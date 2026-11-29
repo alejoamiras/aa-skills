@@ -4,6 +4,7 @@
 // Usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid>
 //        agy tui <state dir> [models | --conversation <uuid>]
 //        agy run <run dir> <top level> <model> <effort> <limit> <turn> [<conversation id>], the prompt on stdin
+//        agy auth
 import { type ChildProcess, execFile, type SpawnOptions, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -15,6 +16,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Log, readKey } from "./api.ts";
 import { call, turnFile } from "./agy-run.ts";
+import { findLogin, subHome } from "./agy-sub.ts";
 import {
   conversationOf, fit, isObj, isStep, type Json, lines, paneText, type Result, resultOf, stepDone, stepIndex, tail, textStep, toolDone, UUID, userEvent,
   withText,
@@ -52,6 +54,8 @@ const NEXT = {
   settings: "the owner fixes agy's settings file as the gemini README says, then starts again",
   config: "a worker may have planted it: the owner reviews and removes it, then starts again",
   key: "the owner fixes the key file as the gemini README says; no agent reads it",
+  auth: "the owner writes key or subscription in ~/.agents/gemini-auth, or removes it for the subscription; no agent writes it",
+  login: "the owner signs in with gemini-usage login, or fixes the login's dirs as the gemini README says; no agent reads it",
   early: "read the log's err lines, then start again",
   review: "review and commit the worktree's changes yourself; start a new worker to go on",
   cap: "the cap is spent: review the worktree's changes, then start a new worker with a higher --cap to go on",
@@ -81,6 +85,8 @@ class Refusal extends Error {
     super(message);
   }
 }
+// The owner has not signed in: auth reports it as a note, every other path as a refusal.
+class NoLogin extends Refusal {}
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : "a non-error value");
 const errCode = (e: unknown) => (isObj(e) && typeof e.code === "string" ? e.code : "error");
@@ -270,11 +276,30 @@ function checkHomeConfig(home: string) {
   if (!isObj(v) || Object.hasOwn(v, "mcpServers")) throw new Refusal(`${mcp} has an mcpServers entry or is not a JSON object`, NEXT.config);
 }
 
-type Checked = { bin: Bin; key: string; settings: string };
+export type Auth = "key" | "subscription";
+const AUTH = /^(key|subscription)\n?$/;
+// Only the owner's word key selects the paid path: no file means the subscription, and no failure falls back to the key.
+function authOf(d: Pick<Deps, "home" | "uid">): Auth {
+  const path = join(d.home, ".agents", "gemini-auth");
+  if (!lstatSync(path, { throwIfNoEntry: false })) return "subscription";
+  const m = AUTH.exec(readChecked(path, NEXT.auth, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : noGroupWrite(st))));
+  if (!m) throw new Refusal(`${path} must hold one line, key or subscription`, NEXT.auth);
+  return m[1] as Auth;
+}
+
+function checkLogin(d: Pick<Deps, "home" | "uid">): string {
+  const r = findLogin(d.home, d.uid);
+  if ("why" in r) throw new (r.absent ? NoLogin : Refusal)(r.why, NEXT.login);
+  return r.login;
+}
+
+// home: the home a worker or tui runs agy in; the subscription's login is checked by its metadata alone.
+type Checked = { bin: Bin; auth: Auth; key: string | null; settings: string | null; home: string; login?: string };
 // The key is read only after the pin, the binary and the settings have passed.
-function checkAll(d: Deps, log: Log): Checked {
+function checkAll(d: Deps, log: Log, auth: Auth): Checked {
   const bin = openPinned(d.home, d.uid);
   try {
+    if (auth === "subscription") return { bin, auth, key: null, settings: null, home: subHome(d.home), login: checkLogin(d) };
     const settings = readSettings(d.home);
     checkHomeConfig(d.home);
     let key: string;
@@ -285,18 +310,18 @@ function checkAll(d: Deps, log: Log): Checked {
     }
     log.hide(key);
     if (settings.includes(key)) throw new Refusal(`${settingsPath(d.home)} holds the API key`, NEXT.settings);
-    return { bin, key, settings };
+    return { bin, auth, key, settings, home: d.home };
   } catch (e) {
     closeSync(bin.fd);
     throw e;
   }
 }
 
-function agyEnv(d: Deps, key: string, marker: string): Record<string, string> {
+function agyEnv(d: Deps, key: string | null, marker: string): Record<string, string> {
   const w = (name: string) => d.env[`WORKER_${name}`] || undefined;
   const env: Record<string, string | undefined> = {
     HOME: d.home, PATH: [SHIMS, w("PATH")].filter(Boolean).join(":"), USER: w("USER"), LOGNAME: w("LOGNAME"), SHELL: w("SHELL"), LANG: w("LANG"),
-    TMPDIR: w("TMPDIR"), TERM: "dumb", GEMINI_API_KEY: key, AGY_CLI_DISABLE_AUTO_UPDATE: "true", GIT_TERMINAL_PROMPT: "0", GEMINI_WORKER: "1",
+    TMPDIR: w("TMPDIR"), TERM: "dumb", GEMINI_API_KEY: key ?? undefined, AGY_CLI_DISABLE_AUTO_UPDATE: "true", GIT_TERMINAL_PROMPT: "0", GEMINI_WORKER: "1",
     CREW_WORKER: "1", GEMINI_WORKER_ID: marker,
   };
   return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
@@ -330,7 +355,7 @@ class Worker {
   // Set once agy's exec is seen to be the pinned file.
   private confirmed = false;
   private id?: Identity;
-  private key = "";
+  private key: string | null = null;
   private director = { pid: 0, start: "" };
   private conversation: string | null = null;
   private first = true;
@@ -410,7 +435,7 @@ class Worker {
     this.director = { pid: dir.pid, start: dir.start };
     if (!statSync(this.a.worktree, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`${this.a.worktree} is not a directory`, NEXT.start);
     if (this.ended) return;
-    const c = checkAll(this.d, this.log);
+    const c = checkAll(this.d, this.log, authOf(this.d));
     this.key = c.key;
     // agy runs a slash command a message quotes, and a quoted /goal re-prompts the model until an answer ends in <!-- GOAL_COMPLETE -->.
     const flags = [
@@ -757,7 +782,7 @@ async function tui(argv: string[], d: Deps): Promise<number> {
   });
   let c: Checked;
   try {
-    c = checkAll(d, log);
+    c = checkAll(d, log, authOf(d));
   } catch (e) {
     say(`ERROR: ${e instanceof Refusal ? e.message : log.field(errText(e))}`);
     say(`NEXT: ${e instanceof Refusal ? e.next : NEXT.bug}`);
@@ -881,15 +906,16 @@ export async function run(argv: string[], d: RunDeps): Promise<number> {
   }
   let checked: Checked;
   try {
-    checked = checkAll(d, log);
+    checked = checkAll(d, log, authOf(d));
   } catch (e) {
     return refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
   }
   const c = checked;
   try {
-    const setting = refusedSetting(c.settings);
+    const setting = c.settings === null ? undefined : refusedSetting(c.settings);
     if (setting) return refuse(`${settingsPath(d.home)} holds ${setting}, which grants access or runs code`, NEXT.settings, 4);
-    if (prompt.includes(c.key) || KEY_LINE.test(prompt)) {
+    // No key is null, never "": every text includes the empty string.
+    if ((c.key !== null && prompt.includes(c.key)) || KEY_LINE.test(prompt)) {
       say("ERROR: the prompt holds the Gemini key: stop and tell the owner");
       return 2;
     }
@@ -947,6 +973,36 @@ async function readStdin(max: number): Promise<Buffer> {
   return Buffer.concat(parts);
 }
 
+// The auth a script resolves once and passes on: key, or subscription once its login passes the checks.
+export function auth(argv: string[], d: Pick<Deps, "home" | "uid" | "out">): number {
+  const sink = { line: "" };
+  const log = new Log((line) => {
+    sink.line = line;
+  });
+  const say = (text: string) => {
+    log.line(text);
+    d.out(sink.line);
+  };
+  if (argv.length) {
+    say("ERROR: usage: agy auth");
+    return 2;
+  }
+  try {
+    const a = authOf(d);
+    if (a === "subscription") checkLogin(d);
+    d.out(a);
+    return 0;
+  } catch (e) {
+    if (e instanceof NoLogin) {
+      d.out("note login");
+      return 3;
+    }
+    say(`ERROR: ${e instanceof Refusal ? e.message : log.field(errText(e))}`);
+    say(`NEXT: ${e instanceof Refusal ? e.next : NEXT.auth}`);
+    return 4;
+  }
+}
+
 export async function pump(argv: string[], d: Deps): Promise<number> {
   if (argv[0] === "tui") return tui(argv.slice(1), d);
   const a = parseArgs(argv);
@@ -977,6 +1033,7 @@ if (import.meta.main) {
     env: process.env,
   };
   const argv = process.argv.slice(2);
-  const code = argv[0] === "run" ? await run(argv.slice(1), { ...deps, stdin: readStdin, clock: () => performance.now() }) : await pump(argv, deps);
+  const code =
+    argv[0] === "auth" ? auth(argv.slice(1), deps) : argv[0] === "run" ? await run(argv.slice(1), { ...deps, stdin: readStdin, clock: () => performance.now() }) : await pump(argv, deps);
   process.exit(code);
 }

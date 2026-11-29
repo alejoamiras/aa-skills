@@ -49,19 +49,19 @@ REPO="$S/repo" WT1="$S/repo/.claude/worktrees/w1" WT2="$S/repo/.claude/worktrees
   bun build --compile --outfile "$S/agy-stub" "$ROOT/tests/fixtures/agy-stub.ts" > /dev/null &&
   cp "$S/agy-stub" "$HOME/bin/agy" && SHA=$(sha256sum "$HOME/bin/agy" | cut -d' ' -f1) &&
   printf 'path=%s\nsha256=%s\nversion=1.5.15-stub\n' "$HOME/bin/agy" "$SHA" > "$HOME/.agents/gemini-agy" &&
-  echo '{ "modelProvider": "gemini" }' > "$HOME/.gemini/antigravity-cli/settings.json" &&
+  echo key > "$HOME/.agents/gemini-auth" && echo '{ "modelProvider": "gemini" }' > "$HOME/.gemini/antigravity-cli/settings.json" &&
   echo "GEMINI_API_KEY=$CANARY" > "$HOME/.config/gemini/.env" && mkfifo "$GWS_FIFO" &&
   mkdir -p "$S/tree/skills/gemini/engines" "$S/tree/skills/gemini/scripts" "$S/tree/lib" &&
   cp "$ROOT/skills/gemini/engines/agy" "$S/tree/skills/gemini/engines/agy" && cp -R "$ROOT/skills/gemini/shims" "$S/tree/skills/gemini/shims" &&
   cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$S/tree/lib/"; } ||
   { echo "FAIL  fixture setup: the stub, the home and the tree"; exit 1; }
 cat > "$S/tree/skills/gemini/engines/agy.ts" << EOF || { echo "FAIL  fixture setup: the harness"; exit 1; }
-// The real pump core with the smoke's home, short limits and real signals. The stub records itself first thing, so a
-// worker's spawn returns once that record exists: a stub that exits at once is then gone before the pump checks it.
+// The real pump core and auth with the smoke's home, short limits and real signals. The stub records itself first thing,
+// so a worker's spawn returns once that record exists: a stub that exits at once is then gone before the pump checks it.
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { LIMITS, pump } from "$ROOT/skills/gemini/engines/agy.ts";
+import { auth, type Deps, LIMITS, pump } from "$ROOT/skills/gemini/engines/agy.ts";
 
 const home = "$HOME";
 const settled = (child: ChildProcess) =>
@@ -72,7 +72,7 @@ const settled = (child: ChildProcess) =>
     tick();
   });
 const tui = process.argv[2] === "tui";
-const code = await pump(process.argv.slice(2), {
+const deps: Deps = {
   home, uid: process.getuid?.() ?? -1, now: () => Date.now(),
   timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
   limits: { ...LIMITS, director: 1000, grace: 1000, poll: 100 },
@@ -89,8 +89,8 @@ const code = await pump(process.argv.slice(2), {
     } catch {}
   },
   env: process.env,
-});
-process.exit(code);
+};
+process.exit(process.argv[2] === "auth" ? auth(process.argv.slice(3), deps) : await pump(process.argv.slice(2), deps));
 EOF
 { git init -q "$REPO" && echo x > "$REPO/README" && git -C "$REPO" add . && git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qm init &&
   (cd "$REPO" && for w in w1 w2 w3; do AGENTS_DIR="$S/agents" "$ROOT/bin/agent-worktree" new "$w" --no-start > /dev/null 2>&1 || exit 1; done) &&
@@ -125,6 +125,9 @@ for _ in $(seq 40); do
   sleep 0.2
 done
 exit 1'
+
+env -i WORKER_PATH="$PATH" "$S/tree/skills/gemini/engines/agy" auth > "$S/au" 2>&1; rc=$?
+gws_t "auth: the launcher reaches the harness, which answers key from the smoke's home" sh -c '[ "$0" = 0 ] && [ "$(cat "$1")" = key ]' "$rc" "$S/au"
 
 # --- refusals before anything starts ----------------------------------------------------------------------------------
 env -u CLAUDE_PID "$CLI" start "$WT1" > /dev/null 2> "$S/e"; rc=$?

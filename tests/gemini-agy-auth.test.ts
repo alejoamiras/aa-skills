@@ -1,0 +1,115 @@
+// The engine's auth resolution (engines/agy.ts auth) and the login's per-turn link (engines/agy-sub.ts), in-process,
+// against temp homes holding a fake login and a fake key file: no agy, no real login or key, no network.
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { auth } from "../skills/gemini/engines/agy.ts";
+import { dropLogin, linkLogin, loginPath, subHome } from "../skills/gemini/engines/agy-sub.ts";
+
+const UID = process.getuid?.() ?? 0;
+const root = realpathSync(mkdtempSync(join(tmpdir(), "gemini-auth-test-")));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+let seq = 0;
+function makeHome(): string {
+  const home = join(root, `home${++seq}`);
+  mkdirSync(join(subHome(home), ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
+  for (const d of [".agents", ".config/gemini"]) mkdirSync(join(home, d), { recursive: true });
+  writeFileSync(loginPath(subHome(home)), "fake-login-token\n", { mode: 0o600 });
+  writeFileSync(join(home, ".config/gemini/.env"), "GEMINI_API_KEY=fake-key-aaaa-bbbb\n", { mode: 0o600 });
+  return home;
+}
+const authFile = (home: string) => join(home, ".agents", "gemini-auth");
+const login = (home: string) => loginPath(subHome(home));
+// Moves path aside to <home>/<name> and leaves a link to it in its place.
+const linked = (home: string, path: string, name: string) => {
+  renameSync(path, join(home, name));
+  symlinkSync(join(home, name), path);
+};
+
+describe("auth", () => {
+  test("one resolution table: the subscription unless the owner wrote key, never the key on a missing login", () => {
+    const rows: [string, (h: string) => void, number, string][] = [
+      ["no file plus the login", () => {}, 0, "subscription"],
+      ["the word subscription plus the login", (h) => writeFileSync(authFile(h), "subscription\n", { mode: 0o600 }), 0, "subscription"],
+      ["no login plus a key file", (h) => unlinkSync(login(h)), 3, "note login"],
+      ["key", (h) => writeFileSync(authFile(h), "key\n", { mode: 0o600 }), 0, "key"],
+      ["a bad word", (h) => writeFileSync(authFile(h), "api\n", { mode: 0o600 }), 4, "must hold one line, key or subscription"],
+      ["a linked auth file", (h) => {
+        writeFileSync(join(h, "word"), "key\n", { mode: 0o600 });
+        symlinkSync(join(h, "word"), authFile(h));
+      }, 4, "it must be a regular file, not a symlink"],
+      ["a group-writable auth file", (h) => {
+        writeFileSync(authFile(h), "key\n");
+        chmodSync(authFile(h), 0o664);
+      }, 4, "is writable by group or others"],
+      ["a linked login", (h) => linked(h, login(h), "token"), 4, "is a link"],
+      ["a login of mode 644", (h) => chmodSync(login(h), 0o644), 4, "is not mode 600"],
+      ["a sub of mode 755", (h) => chmodSync(subHome(h), 0o755), 4, "is open to group or others"],
+      ["a login whose parent is a link", (h) => linked(h, join(subHome(h), ".gemini", "antigravity-cli"), "elsewhere"), 4, "is not a real directory"],
+    ];
+    for (const [label, change, code, says] of rows) {
+      const home = makeHome();
+      change(home);
+      const out: string[] = [];
+      const got = auth([], { home, uid: UID, out: (line) => out.push(line) });
+      const said = code === 4 ? [out.length, out[0].startsWith("ERROR: ") && out[0].includes(says), out[1].startsWith("NEXT: ")] : out;
+      expect([label, got, said]).toEqual([label, code, code === 4 ? [2, true, true] : [says]]);
+    }
+  });
+});
+
+describe("the login's link", () => {
+  const priv = () => {
+    const p = join(root, `priv${++seq}`);
+    mkdirSync(join(p, ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
+    return p;
+  };
+  const gone = (p: string) => lstatSync(p, { throwIfNoEntry: false }) === undefined;
+
+  test("a leftover is cleared before the link; drop removes the link, or a file under the same dirs; a link above the leaf refuses", () => {
+    const home = makeHome();
+    const p = priv();
+    writeFileSync(loginPath(p), "left by a killed turn");
+    const h = linkLogin(p, login(home), UID);
+    expect([readlinkSync(h.leaf), dropLogin(h), gone(h.leaf)]).toEqual([login(home), undefined, true]);
+    // A refresh by rename leaves a file of its own at the leaf.
+    const r = linkLogin(p, login(home), UID);
+    unlinkSync(r.leaf);
+    writeFileSync(r.leaf, "renamed", { mode: 0o600 });
+    expect([dropLogin(r), gone(r.leaf)]).toEqual([undefined, true]);
+    mkdirSync(loginPath(p));
+    expect(() => linkLogin(p, login(home), UID)).toThrow("it is neither a link nor a file");
+    rmdirSync(loginPath(p));
+    const q = priv();
+    linked(q, join(q, ".gemini"), "aside");
+    expect(() => linkLogin(q, login(home), UID)).toThrow("is not a real directory");
+    expect(lstatSync(login(home)).isFile()).toBe(true);
+  });
+
+  test("a dir above the leaf swapped for a link after the link: drop removes nothing, the real login or another dir's link alike", () => {
+    const home = makeHome();
+    const other = join(root, `other${++seq}`);
+    mkdirSync(other);
+    symlinkSync(login(home), join(other, "antigravity-oauth-token"));
+    const loginDir = (p: string) => join(p, ".gemini", "antigravity-cli");
+    const onto = (dir: string, target: string) => {
+      rmSync(dir, { recursive: true });
+      symlinkSync(target, dir);
+    };
+    // label, the swap, the entry that must survive it, and what it must still be
+    const swaps: [string, (p: string) => void, string, "file" | "link"][] = [
+      ["home itself, onto the subscription home", (p) => onto(p, subHome(home)), login(home), "file"],
+      ["its login dir, onto the subscription home's", (p) => onto(loginDir(p), loginDir(subHome(home))), login(home), "file"],
+      ["its login dir, onto a dir holding a link at the leaf's name", (p) => onto(loginDir(p), other), join(other, "antigravity-oauth-token"), "link"],
+    ];
+    for (const [label, swap, kept, kind] of swaps) {
+      const p = priv();
+      const h = linkLogin(p, login(home), UID);
+      swap(p);
+      const st = lstatSync(kept);
+      expect([label, dropLogin(h)?.includes("is left in place"), kind === "file" ? st.isFile() : st.isSymbolicLink()]).toEqual([label, true, true]);
+    }
+  });
+});

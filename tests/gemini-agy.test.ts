@@ -1,5 +1,5 @@
 // The gemini worker pump's core, in-process, against a stand-in agy compiled from tests/fixtures/agy-stub.ts, in a temp
-// git worktree with a temp home holding a pin, settings and a canary key: no real agy, no real key, no network. Key
+// git worktree with a temp home holding a pin, the auth key, settings and a canary key: no real agy, no real key, no network. Key
 // values are compared only as booleans, so a failing assertion never prints one.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process";
@@ -59,6 +59,7 @@ function makeHome(): Home {
   const bin = join(dir, "bin", "agy");
   linkSync(stubBin, bin);
   writeFileSync(join(dir, ".agents", "gemini-agy"), `path=${bin}\nsha256=${stubSha}\nversion=1.5.15-stub\n`, { mode: 0o600 });
+  writeFileSync(join(dir, ".agents", "gemini-auth"), "key\n", { mode: 0o600 });
   writeFileSync(join(dir, ".gemini/antigravity-cli/settings.json"), '{ "modelProvider": "gemini" }\n');
   writeFileSync(join(dir, ".config/gemini/.env"), `GEMINI_API_KEY=${CANARY}\n`, { mode: 0o600 });
   return { dir, bin };

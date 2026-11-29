@@ -1,9 +1,9 @@
 // A stand-in for agy, compiled per test run with `bun build --compile`: the pump's inode self-check needs a native
 // executable, and a script's exe is its interpreter. It speaks agy 1.5.15's stream-json shapes. stub.json in the home its
-// pinned binary sits in (<home>/bin/agy) picks its behaviour; it records its argv, environment names, session and every
-// message under $HOME/stub/, never the key's value.
+// pinned binary sits in (<home>/bin/agy) picks its behaviour; it records its argv, environment names, session, what its
+// HOME holds at the login's path (link, file or none) and every message under $HOME/stub/, never the key's value.
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 // Lines recorded from real runs (cwd and the tool list cut down), plus agy's documented error result. The last two are a
@@ -160,10 +160,13 @@ function stub() {
   const script = cfg.child === "cleared" ? `/usr/bin/env -i /bin/sh -c "${loop}" & wait` : loop;
   const child = cfg.child || mode === "child" ? spawn("/bin/sh", ["-c", script], { detached: true, stdio: "ignore" }) : undefined;
   child?.unref();
-  const keyFile = readFileSync(join(owner, ".config", "gemini", ".env"), "utf8").trim().replace(/^GEMINI_API_KEY=/, "");
+  // Read only with a key in the environment, so a subscription run's FIFO in the key file's place stays unopened.
+  const keyFile = process.env.GEMINI_API_KEY === undefined ? "" : readFileSync(join(owner, ".config", "gemini", ".env"), "utf8").trim().replace(/^GEMINI_API_KEY=/, "");
+  const entry = lstatSync(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), { throwIfNoEntry: false });
   writeFileSync(at(".json"), JSON.stringify({
     pid: process.pid, sid: Number(f[3]), tty: Number(f[4]), start: f[19], child: child?.pid, args: process.argv.slice(2), cwd: process.cwd(), fds,
     argv0, envNames: Object.keys(process.env).sort(), keyMatches: key !== "" && key === keyFile,
+    login: entry?.isSymbolicLink() ? "link" : entry?.isFile() ? "file" : "none",
     env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "GEMINI_API_KEY")),
   }));
   const args = process.argv.slice(2);

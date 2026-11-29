@@ -48,6 +48,8 @@ OFF='Gemini leg: off'
 SHA7=$(git -C "$REPO" rev-parse HEAD | cut -c1-7)
 
 # --- --check and the off checks ---------------------------------------------------------------------------------------
+gls_call au env -i WORKER_PATH="$PATH" "${RUN%/scripts/*}/engines/agy" auth
+gls_t "auth: the launcher reaches the staged engine, which answers key from the staged home" sh -c '[ "$0" = 0 ] && [ "$(cat "$1")" = key ]' "$(gls_rc au)" "$S/au.out"
 gls_call c0 "$RUN" --check "$REPO"
 gls_t "--check: a set-up, unmarked repo exits 0 and prints nothing" sh -c '[ "$0" = 0 ] && [ ! -s "$1" ]' "$(gls_rc c0)" "$S/c0.out"
 chmod 644 "$HOME/.config/gemini/.env"
