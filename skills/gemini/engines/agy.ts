@@ -19,7 +19,7 @@ import {
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { Log, publish, readKey } from "./api.ts";
+import { type Auth, blank, Log, publish, readKey, selectedAuth, Unselected } from "./api.ts";
 import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
 import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
 import {
@@ -74,7 +74,7 @@ const NEXT = {
   restart: "nothing was sent, and this conversation cannot go on: start a new one with run-gemini.sh",
   agent: "a command may have changed it; nothing was sent, and this conversation cannot go on: start a new one with run-gemini.sh",
   partial: "the turn may have been sent and left no full record, so this conversation cannot go on: start a new one with run-gemini.sh",
-  tool: "the model reached for a tool, which a consult never runs; the conversation keeps the turn: ask again for an answer that needs none",
+  tool: "the model reached for a tool, which may have run before the turn was ended; the answer is withheld, and the conversation keeps the turn: ask again for an answer that needs none",
   ended: "the turn was sent and its answer is withheld for the reason above; the conversation keeps the turn: do not resend it unchanged",
 };
 
@@ -295,15 +295,15 @@ function checkHomeConfig(home: string) {
   if (!isObj(v) || Object.hasOwn(v, "mcpServers")) throw new Refusal(`${mcp} has an mcpServers entry or is not a JSON object`, NEXT.config);
 }
 
-export type Auth = "key" | "subscription";
-const AUTH = /^(key|subscription)\n?$/;
-// Only the owner's word key selects the paid path: no file means the subscription, and no failure falls back to the key.
+export type { Auth };
+const authPath = (home: string) => join(home, ".agents", "gemini-auth");
+// No failure falls back to the key.
 function authOf(d: Pick<Deps, "home" | "uid">): Auth {
-  const path = join(d.home, ".agents", "gemini-auth");
-  if (!lstatSync(path, { throwIfNoEntry: false })) return "subscription";
-  const m = AUTH.exec(readChecked(path, NEXT.auth, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : noGroupWrite(st))));
-  if (!m) throw new Refusal(`${path} must hold one line, key or subscription`, NEXT.auth);
-  return m[1] as Auth;
+  try {
+    return selectedAuth(authPath(d.home), d.uid);
+  } catch (e) {
+    throw new Refusal(errText(e), NEXT.auth);
+  }
 }
 
 function checkLogin(d: Pick<Deps, "home" | "uid">): string {
@@ -323,9 +323,9 @@ function checkAll(d: Deps, log: Log, auth: Auth): Checked {
     checkHomeConfig(d.home);
     let key: string;
     try {
-      key = readKey(join(d.home, ".config", "gemini", ".env"), d.uid);
+      key = readKey(join(d.home, ".config", "gemini", ".env"), authPath(d.home), d.uid);
     } catch (e) {
-      throw new Refusal(log.field(errText(e)), NEXT.key);
+      throw new Refusal(log.field(errText(e)), e instanceof Unselected ? NEXT.auth : NEXT.key);
     }
     log.hide(key);
     if (settings.includes(key)) throw new Refusal(`${settingsPath(d.home)} holds the API key`, NEXT.settings);
@@ -1013,8 +1013,9 @@ function checkAgent(priv: string, a: Agent, uid: number) {
   if (text !== a.text) throw new Refusal(`${dir} must hold only ${a.name}.md, as the engine wrote it`, NEXT.agent);
 }
 
-type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent };
-// One turn of a one-shot path, from the checks on: the private home, the login's link, redaction, the spawn and the sweep.
+// input: a consult dir's copy of the prompt, which a prompt holding a credential must not leave behind.
+type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent; input?: string };
+// Exit 2 or 4 with nothing sent when a check refuses before agy runs, else call's 0 or 1.
 async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   const { log, say, refuse, why } = v;
   const priv = join(l.dir, "home");
@@ -1027,20 +1028,20 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   const c = checked;
   const pieces = new Set<string>();
   let link: LoginLink | undefined;
+  const held = (what: string) => {
+    say(`ERROR: the prompt holds ${what}: stop and tell the owner`);
+    const input = l.input;
+    if (input) say(`NEXT: nothing was sent; ${blank(input) ? `${input} is emptied, and the prompt file passed in still holds it` : `${input} still holds it: delete it`}`);
+    return 2;
+  };
   try {
     const setting = c.settings === null ? undefined : refusedSetting(c.settings);
     if (setting) return refuse(`${settingsPath(d.home)} holds ${setting}, which grants access or runs code`, NEXT.settings, 4);
     // No key is null, never "": every text includes the empty string.
-    if ((c.key !== null && l.prompt.includes(c.key)) || KEY_LINE.test(l.prompt)) {
-      say("ERROR: the prompt holds the Gemini key: stop and tell the owner");
-      return 2;
-    }
+    if ((c.key !== null && l.prompt.includes(c.key)) || KEY_LINE.test(l.prompt)) return held("the Gemini key");
     if (c.login) {
       hideLogin(d, log, pieces);
-      if ([...pieces].some((p) => l.prompt.includes(p))) {
-        say("ERROR: the prompt holds a piece of the subscription login: stop and tell the owner");
-        return 2;
-      }
+      if ([...pieces].some((p) => l.prompt.includes(p))) return held("a piece of the subscription login");
     }
     if (l.turn === 1) makeHome(priv, l.auth);
     if (l.turn === 1 && l.agent) writeAgent(priv, l.agent);
@@ -1188,7 +1189,7 @@ function consultCall(a: ConsultArgs, prompt: string, d: RunDeps): Launch {
   const r: RunArgs = { dir, top, model, effort, limit: CONSULT_LIMIT, turn, auth, conversation };
   const refused = turnRefusal(r, join(dir, "home"));
   if (refused) throw new Refusal(refused, NEXT.restart);
-  return { ...r, prompt: text, deny: CONSULT_DENY, toolFree: true, agent: CONSULT_AGENT };
+  return { ...r, prompt: text, deny: CONSULT_DENY, toolFree: true, agent: CONSULT_AGENT, input: join(a.dir, prompt) };
 }
 
 // Turn n of a consult on the subscription: response[-n].md, or ended[-n].txt with the call's reason (not-sent when

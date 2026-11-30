@@ -1,6 +1,4 @@
-// The subscription login's paths and checks, by metadata alone, its per-turn link into a private home, the pieces of
-// its text that redaction hides, and the parse of agy's quota report. Nothing here reads a file: agy.ts reads the login
-// only through its own checked open.
+// Nothing here reads a file: agy.ts reads the login only through its own checked open.
 import { lstatSync, type Stats, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 

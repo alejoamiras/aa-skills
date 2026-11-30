@@ -187,7 +187,8 @@ class Run {
         if ((r.status === "SUCCESS" || r.conversation !== undefined) && r.conversation !== s.conversation) return "error";
         return s.init ? undefined : "error";
       }
-      if (c.toolFree && !TALK.has(String(payload(ev, "step_update")?.step_type))) {
+      const type = payload(ev, "step_update")?.step_type;
+      if (c.toolFree && !(typeof type === "string" && TALK.has(type))) {
         this.agy(ev);
         return "tool";
       }

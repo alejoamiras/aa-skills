@@ -747,7 +747,6 @@ describe("consult on the subscription", () => {
   const DENY = '{"permissions":{"deny":["command(*)","write_file(*)","read_file(*)","read_url(*)","execute_url(*)","mcp(*)"]}}';
   const CARBON = [...FLAGS.map((f) => (f === "gemini-4-neon" ? "gemini-4-carbon" : f)), DENY, "--agent", "consult"];
   const OK = "OK: gemini-4-carbon in=1000 cached=500 thought=? out=10 total=1510";
-  const UNSENT = "NEXT: nothing was sent: fix the cause, then call again";
 
   // A consult dir as run-gemini.sh leaves it on the subscription, with x naming its agy/ for the run helpers.
   function consultDir(home: Home) {
@@ -758,7 +757,9 @@ describe("consult on the subscription", () => {
     return { dir, x };
   }
 
-  // Turn n, its follow-up written first; after it no file holds a piece of the canary, and nothing the stub started is left.
+  const held = (text: string) => leaks(text) || [ACCESS, REFRESH, OLD].some((p) => text.includes(p));
+  // Turn n, its follow-up written first; after it no file holds a piece of the canary key or the login, or the old key,
+  // and nothing the stub started is left.
   async function turn(c: { dir: string; x: Ctx }, n: number, o: { cfg?: object; prompt?: string; auth?: "key" | "subscription" } = {}) {
     writeFileSync(join(c.x.home.dir, "stub.json"), JSON.stringify(o.cfg ?? { script: FINE }));
     if (n > 0 || o.prompt) writeFileSync(join(c.dir, n === 0 ? "prompt.md" : `followup-${n}.md`), o.prompt ?? `Follow-up ${n}.`);
@@ -774,7 +775,7 @@ describe("consult on the subscription", () => {
       stdin: async () => Buffer.alloc(0), clock: () => performance.now(),
     };
     const code = await consult([c.dir, String(n), o.auth ?? "subscription"], deps);
-    for (const f of walk(c.dir)) expect([relative(c.dir, f), leaks(readFileSync(f, "latin1"))]).toEqual([relative(c.dir, f), false]);
+    for (const f of walk(c.dir)) expect([relative(c.dir, f), held(readFileSync(f, "latin1"))]).toEqual([relative(c.dir, f), false]);
     for (const r of records(c.x)) expect(leftovers(r.env.GEMINI_WORKER_ID, [r.sid, r.child].filter(Boolean))).toEqual([]);
     expect(started(c.x)).toEqual([]);
     const s = n === 0 ? "" : `-${n}`;
@@ -808,9 +809,11 @@ describe("consult on the subscription", () => {
     const home = makeHome();
     subscribe(home);
     const unknown = { event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 4, state: "DONE", step_type: "browser_action" } };
+    const listed = { event: "step_update", step_update: { ...SYSTEM.step_update, step_type: ["system_message"] } };
     const cases: [string, object[]][] = [
       ["a tool step", [{ tool: "manage_task" }, ...FINE]],
       ["a step of an unknown type", [{ raw: JSON.stringify(unknown) }, ...FINE]],
+      ["a step whose type is a list holding an allowed name", [{ raw: JSON.stringify(listed) }, ...FINE]],
       ["an event of another kind", [{ raw: '{"event":"other","other":{}}' }, ...FINE]],
     ];
     for (const [label, script] of cases) {
@@ -819,17 +822,29 @@ describe("consult on the subscription", () => {
       const result = JSON.parse(readFileSync(join(c.x.dir, "result.json"), "utf8"));
       expect([label, r.code, r.response, r.ended, result.reason, r.out.slice(-2)]).toEqual([
         label, 1, undefined, "tool\n", "tool",
-        ["ERROR: turn 0 ended tool, so no answer is kept", "NEXT: the model reached for a tool, which a consult never runs; the conversation keeps the turn: ask again for an answer that needs none"],
+        [
+          "ERROR: turn 0 ended tool, so no answer is kept",
+          "NEXT: the model reached for a tool, which may have run before the turn was ended; the answer is withheld, and the conversation keeps the turn: ask again for an answer that needs none",
+        ],
       ]);
     }
   }, 30_000);
 
-  test("a prompt holding a piece of the login ends the turn not-sent unspawned; a consult naming key under the subscription refuses before any read", async () => {
+  test("a prompt holding a piece of the login, or a key-file line, ends the turn not-sent unspawned, its copy emptied in place; a consult naming key under the subscription refuses before any read", async () => {
     const home = makeHome();
     const s = subscribe(home);
     const c = consultDir(home);
     const p = await turn(c, 0, { prompt: `quoting ${REFRESH}` });
-    expect([p.code, p.spawns, p.response, p.ended, p.out]).toEqual([2, 0, undefined, "not-sent\n", ["ERROR: the prompt holds a piece of the subscription login: stop and tell the owner", UNSENT]]);
+    const emptied = (dir: string, name: string) => `NEXT: nothing was sent; ${join(dir, name)} is emptied, and the prompt file passed in still holds it`;
+    expect([p.code, p.spawns, p.response, p.ended, p.out]).toEqual([
+      2, 0, undefined, "not-sent\n", ["ERROR: the prompt holds a piece of the subscription login: stop and tell the owner", emptied(c.dir, "prompt.md")],
+    ]);
+    const f = consultDir(home);
+    expect((await turn(f, 0)).code).toBe(0);
+    const q = await turn(f, 1, { prompt: `see:\nGEMINI_API_KEY=${OLD}\n` });
+    expect([q.code, q.spawns, q.ended, q.out, readFileSync(join(f.dir, "followup-1.md"), "utf8")]).toEqual([
+      2, 0, "not-sent\n", ["ERROR: the prompt holds the Gemini key: stop and tell the owner", emptied(f.dir, "followup-1.md")], "",
+    ]);
     const d = consultDir(home);
     const k = await turn(d, 0, { auth: "key" });
     expect([k.code, k.spawns, k.ended, k.out[0], existsSync(d.x.dir), await s.unopened()]).toEqual([

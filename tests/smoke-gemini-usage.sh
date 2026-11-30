@@ -12,7 +12,7 @@ BASE="${XDG_CACHE_HOME:-$HOME/.cache}"
 { mkdir -p "$BASE" && S="$(mktemp -d "$BASE/smoke-gemini-usage.XXXXXX")" && S="$(cd "$S" && pwd -P)"; } ||
   { echo "FAIL  fixture setup: a dir"; exit 1; }
 T="$S/tree" E="$S/tree/skills/gemini/engines" GU="$S/home/.local/bin/gemini-usage"
-SNAP="$S/cache/gemini-usage/snapshot.tsv" LOCK="$S/cache/gemini-usage/refresh.lock" FAIL=0 HOLD=""
+SNAP="$S/home/.cache/gemini-usage/snapshot.tsv" LOCK="$S/home/.cache/gemini-usage/refresh.lock" FAIL=0 HOLD=""
 
 gus_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 # Until no live process holds the tool's lock.
@@ -31,8 +31,8 @@ gus_cleanup() {
   if [ -n "${KEEP:-}" ]; then echo "kept $S"; else rm -rf "$S"; fi
 }
 trap gus_cleanup EXIT
-export HOME="$S/home" XDG_CACHE_HOME="$S/cache" TMPDIR="$S/tmp" GUS_PLANTED=1
-unset CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER
+export HOME="$S/home" TMPDIR="$S/tmp" GUS_PLANTED=1
+unset CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER XDG_CACHE_HOME
 
 { mkdir -p "$HOME/.local/bin" "$TMPDIR" "$T/bin" "$T/lib" "$E" "$T/skills/gemini/scripts" "${SNAP%/*}" "$S/darwin" &&
   cp "$ROOT/bin/gemini-usage" "$T/bin/" && cp "$ROOT/lib/usage.sh" "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$T/lib/" &&
@@ -140,6 +140,12 @@ gus_run t4 "$GU"
 gus_run j2 "$GU" --json
 gus_t "a window not started: idle in the table, a null reset in --json" sh -c '[ "$(cat "$1.rc")" = 0 ] && grep -Eqx "│ sub +│ 100%  idle +│ 100%  idle +│" "$2.out" &&
   python3 -c "import json,sys; r = json.load(open(sys.argv[1]))[0]; assert r[\"week_resets_at\"] is None and r[\"session_resets_at\"] is None and r[\"session_left_pct\"] == 100, r" "$3.out"' _ "$S/r1" "$S/t4" "$S/j2"
+gus_fresh
+gus_answer $'week 87 @+259000\nsession 99 @+7980' 0
+gus_run x1 env XDG_CACHE_HOME="$S/xdg" "$GU" refresh
+gus_run x2 env -i PATH="$PATH" HOME="$HOME" "$GU" gate
+gus_t "the cache: a refresh under XDG_CACHE_HOME and the leg's gate under env -i share one snapshot, so one probe" sh -c '[ "$0" = 1 ] &&
+  grep -qx "ok: week 87% left, 5h 99% left" "$1.out" && [ -f "$2" ] && [ ! -e "$3" ]' "$(gus_calls)" "$S/x2" "$SNAP" "$S/xdg"
 
 # --- the gate -------------------------------------------------------------------------------------------------------
 gus_fresh
@@ -200,6 +206,18 @@ echo 2 > "$E/sleep"
 gus_run g12 "$GU" gate
 gus_t "gate: a reset that passes while the probe runs leaves no usable reading: exit 3" sh -c '[ "$0" = 1 ] && [ "$(cat "$1.rc")" = 3 ] &&
   grep -qx "stop: no usable quota reading: the reading went stale while the probe ran" "$1.out"' "$(gus_calls)" "$S/g12"
+
+# A clock whose first `date +%s` reads the time in clock/now and every later one 700 s after it, counted in clock/n.
+mkdir -p "$S/clock" && printf '#!/bin/sh\n[ "$1" = +%%s ] || exec %s "$@"\nn=$(cat "${0%%/*}/n" 2> /dev/null || echo 0)\necho $((n + 1)) > "${0%%/*}/n"\necho $(($(cat "${0%%/*}/now") + 700 * (n > 0)))\n' \
+  "$(command -v date)" > "$S/clock/date" && chmod +x "$S/clock/date" || { echo "FAIL  fixture setup: the clock"; exit 1; }
+gus_clock() { gus_fresh; rm -f "$S/clock/n"; date +%s > "$S/clock/now"; gus_snap "$@" > "$SNAP"; }
+gus_clock 0 +300 99 +7980 -60 -
+gus_run k1 env PATH="$S/clock:$PATH" "$GU" gate
+gus_clock 87 +259000 99 +7980 -590 -
+gus_run k2 env PATH="$S/clock:$PATH" "$GU" gate
+gus_t "gate: validity and verdict share one clock sample, so the week resetting or the reading aging past 10 minutes between them changes nothing" sh -c '
+  grep -Eqx "stop: the week is spent, back .*" "$1.out" && [ "$(cat "$2")" = 1 ] && grep -qx "ok: week 87% left, 5h 99% left" "$3.out" && [ "$0" = 0 ]' \
+  "$(gus_calls)" "$S/k1" "$S/clock/n" "$S/k2"
 
 # Another probe holds the lock: the gate waits in its poll loop (a sleep child), then rereads.
 gus_waiting() {

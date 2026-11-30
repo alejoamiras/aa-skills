@@ -12,6 +12,9 @@ const ID = "int-abc_123";
 const UID = process.getuid?.() ?? 0;
 const root = mkdtempSync(join(tmpdir(), "gemini-api-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+// The owner's auth file, saying key unless a test passes another.
+const KEY_MODE = join(root, "gemini-auth");
+writeFileSync(KEY_MODE, "key\n", { mode: 0o600 });
 
 let seq = 0;
 type Conv = { dir: string; keyPath: string };
@@ -28,7 +31,7 @@ function conv(records: { effort?: string; model?: string } = {}): Conv {
 
 type Reply = Response | Error;
 type Call = { url: string; init: RequestInit; idSaved: boolean };
-type Opts = { turn?: number; mode?: "submit" | "collect"; keyPath?: string; sleep?: (ms: number) => Promise<void> };
+type Opts = { turn?: number; mode?: "submit" | "collect"; keyPath?: string; authPath?: string; sleep?: (ms: number) => Promise<void> };
 async function run(c: Conv, replies: Reply[] | ((call: Call) => Reply), opts: Opts = {}) {
   const turn = opts.turn ?? 0;
   const idFile = join(c.dir, turn === 0 ? "id.txt" : `id-${turn}.txt`);
@@ -38,6 +41,7 @@ async function run(c: Conv, replies: Reply[] | ((call: Call) => Reply), opts: Op
   let clock = 0;
   const code = await main([c.dir, String(turn), opts.mode ?? "submit"], {
     keyPath: opts.keyPath ?? c.keyPath,
+    authPath: opts.authPath ?? KEY_MODE,
     uid: UID,
     now: () => clock,
     sleep:
@@ -238,6 +242,23 @@ describe("collect", () => {
     const r = await run(c, [done()], { mode: "collect" });
     expect([r.calls.length, r.file("ended.txt")]).toEqual([0, undefined]);
   });
+
+  test("while the owner's file selects the subscription, a pending turn stays pending unread and unsent, and collects once it says key", async () => {
+    const sub = join(root, "auth-subscription");
+    writeFileSync(sub, "subscription\n", { mode: 0o600 });
+    const c = conv();
+    writeFileSync(join(c.dir, "id.txt"), ID);
+    for (const authPath of [join(root, "auth-absent"), sub]) {
+      const r = await run(c, [done()], { mode: "collect", authPath });
+      expect([r.code, r.calls.length, r.file("ended.txt"), r.file("response.md"), r.lines.slice(-2)]).toEqual([1, 0, undefined, undefined, [
+        `ERROR: ${authPath} selects the subscription, so the key file is not read`,
+        "NEXT: nothing was read or sent: this turn ran on the key, and fetch-gemini.sh collects it without a new charge once the owner writes key in ~/.agents/gemini-auth",
+      ]]);
+    }
+    const s = await run(conv(), [running(), done()], { authPath: sub });
+    expect([s.code, s.calls.length, s.file("ended.txt")]).toEqual([1, 0, "not-sent\n"]);
+    expect((await run(c, [done()], { mode: "collect" })).file("response.md")).toBe("Hello, world.");
+  });
 });
 
 describe("terminal resources", () => {
@@ -347,19 +368,23 @@ describe("the key", () => {
     expect(leaks(r.log)).toBe(false);
   });
 
-  test("a prompt holding the key is not sent, and no line or file the engine writes holds it", async () => {
+  test("a prompt holding the key is not sent, and no file left in the dir holds it, the emptied prompt's name kept", async () => {
     const c = conv();
     writeFileSync(join(c.dir, "prompt.md"), `review this config:\nGEMINI_API_KEY=${KEY}\n`);
     const r = await run(c, [running(), done()]);
     expect(r.code).toBe(1);
     expect(r.calls.length).toBe(0);
     expect(r.file("ended.txt")).toBe("not-sent\n");
-    expect(r.lines.slice(-2)).toEqual(["ERROR: the prompt holds an API key, so it is not sent", `NEXT: nothing was sent or billed; ${join(c.dir, "prompt.md")} holds a key: delete it`]);
+    const prompt = join(c.dir, "prompt.md");
+    expect(r.lines.slice(-2)).toEqual([
+      "ERROR: the prompt holds an API key, so it is not sent", `NEXT: nothing was sent or billed; ${prompt} is emptied, and the prompt file passed in still holds the key`,
+    ]);
     expect(leaks(r.log)).toBe(false);
     expect(readdirSync(c.dir).sort()).toEqual(["effort", "ended.txt", "model", "prompt.md"]);
+    expect([r.file("prompt.md"), statSync(prompt).mode & 0o777]).toEqual(["", 0o600]);
   });
 
-  test("caller text that is only a key-file line is not sent, whatever key it holds; a longer text naming one is", async () => {
+  test("caller text that is only a key-file line is not sent, whatever key it holds, nor kept; a longer text naming one is sent", async () => {
     const preamble = "You are a subagent. Don't run memo.\nYou are consulted as an independent reviewer. You cannot read files or run commands: judge only the material below, and say what is missing instead of guessing.\n\n";
     const OLD = "fake-old-key-dddd-eeee-ffff";
     const c = conv();
@@ -367,6 +392,7 @@ describe("the key", () => {
     const r = await run(c, [running(), done()]);
     expect(r.calls.length).toBe(0);
     expect(r.file("ended.txt")).toBe("not-sent\n");
+    expect(r.file("prompt.md")).toBe("");
     expect(leaks(r.log) || leaks(r.log, OLD)).toBe(false);
     const sent = conv();
     writeFileSync(join(sent.dir, "prompt.md"), `${preamble}Is it safe to commit a .env line such as GEMINI_API_KEY=${OLD}?\n`);

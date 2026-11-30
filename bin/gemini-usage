@@ -28,7 +28,8 @@
 # 100 s and judges what that probe left, never probing itself. A window not started counts as full.
 #
 # Accepted limits: a probe killed outright leaves its lock for 5 minutes, and a gate that needs a probe in that time
-# exits 3; the floors are fixed here, not tuned per caller.
+# exits 3; the floors are fixed here, not tuned per caller; the gate is a verdict at one moment, and the call it admits
+# starts seconds later.
 
 set -uo pipefail
 unset CDPATH
@@ -57,7 +58,8 @@ ENGINE="${SKILL}/engines/agy"
 WORKER="${SKILL}/scripts/worker-gemini.sh"
 LOGIN="${HOME}/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
 
-case ${XDG_CACHE_HOME:-} in /*) CACHE_DIR="${XDG_CACHE_HOME}/gemini-usage" ;; *) CACHE_DIR="${HOME}/.cache/gemini-usage" ;; esac
+# From HOME alone: the leg's gate runs with nothing else, and one dir keeps one snapshot and one lock for every caller.
+CACHE_DIR="${HOME}/.cache/gemini-usage"
 # One line: week_left week_reset session_left session_reset observed_at note, tab-separated. "-" is a reset for a
 # window not started, every field of a row with no reading but its note, and a note for none.
 SNAPSHOT="${CACHE_DIR}/snapshot.tsv"
@@ -93,11 +95,11 @@ gu_read() {
 # Whether a reset $1 leaves the reading current at $2: not passed yet, or passed before the reading was taken.
 gu_after() { [[ $1 == - ]] || (($1 > $2 || $1 <= GU_OBS)); }
 
+# GU_NOW: the moment judged, which the gate's verdict reuses.
 gu_usable() {
-  local now
-  now=$(date +%s)
-  [[ ${GU_NOTE} == - && ${GU_OBS} != - ]] && ((GU_OBS <= now && now - GU_OBS <= TTL)) || return 1
-  gu_after "${GU_WR}" "${now}" && gu_after "${GU_SR}" "${now}"
+  GU_NOW=$(date +%s)
+  [[ ${GU_NOTE} == - && ${GU_OBS} != - ]] && ((GU_OBS <= GU_NOW && GU_NOW - GU_OBS <= TTL)) || return 1
+  gu_after "${GU_WR}" "${GU_NOW}" && gu_after "${GU_SR}" "${GU_NOW}"
 }
 
 gu_note_text() {
@@ -191,15 +193,14 @@ gu_fresh() {
 
 gu_stop() { printf 'stop: %s\n' "$2"; exit "$1"; }
 
-# The gate's verdict on a usable reading: spent, then the floors, then ok.
+# The gate's verdict on a reading usable at GU_NOW, at that same moment: spent, then the floors, then ok.
 gu_judge() {
-  local now wl=${GU_WL} sl=${GU_SL} back=0 which=""
-  now=$(date +%s)
+  local wl=${GU_WL} sl=${GU_SL} back=0 which=""
   [[ ${GU_WR} == - ]] && wl=100
   [[ ${GU_SR} == - ]] && sl=100
   # Back once the last spent window resets.
-  if ((wl == 0)) && ((GU_WR > now)); then back=${GU_WR} which="the week is"; fi
-  if ((sl == 0)) && ((GU_SR > now && GU_SR > back)); then back=${GU_SR} which="the 5h window is"; fi
+  if ((wl == 0)) && ((GU_WR > GU_NOW)); then back=${GU_WR} which="the week is"; fi
+  if ((sl == 0)) && ((GU_SR > GU_NOW && GU_SR > back)); then back=${GU_SR} which="the 5h window is"; fi
   ((back)) && gu_stop 1 "${which} spent, back $(in_reset "${back}")"
   ((wl < WEEK_FLOOR)) && gu_stop 1 "the week has ${wl}% left, under its ${WEEK_FLOOR}% floor"
   ((sl < SESSION_FLOOR)) && gu_stop 1 "the 5h window has ${sl}% left, under its ${SESSION_FLOOR}% floor"

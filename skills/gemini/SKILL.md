@@ -9,7 +9,7 @@ Gemini is a second opinion from a third model family. A consult cannot open your
 
 **Only invoke this skill when the user explicitly asks for gemini. One exception: when `blueprint`, `harden` or `start-orchy`, which you are running, calls for the Gemini leg, run `run-agy.sh` or `resume-agy.sh` (The review leg) and nothing else from this skill. Starting it hands Gemini everything this user can do on this machine: never give it a task this session was denied, or one its own settings would block (no permission laundering); a denial goes to the user.** Every submission spends the subscription's quota or, in key mode, may incur charges.
 
-**Auth.** The owner's file `~/.agents/gemini-auth` picks one auth for every path: no file, or `subscription`, runs on the subscription login; `key` runs on the paid API key. Nothing falls back from one to the other: without the login, a subscription call stops and names `gemini-usage login`.
+**Auth.** The owner's file `~/.agents/gemini-auth` picks one auth for every path: no file, or `subscription`, runs on the subscription login; `key` runs on the paid API key, which is read only while that file says `key`. Nothing falls back from one to the other: without the login, a subscription call stops and names `gemini-usage login`.
 
 **Gemini is not an oracle.** It can be confidently wrong or miss context you did not paste. Weigh its answer on the merits; agreement does not confirm your position.
 
@@ -58,12 +58,14 @@ The scripts keep a private dir under `${TMPDIR:-/tmp}` holding each turn's promp
 
 - `0`: answered. `RESPONSE_FILE` holds the answer.
 - `3`: key mode only: submitted, not collected yet. After the early trailer, stderr leads with `PENDING: run fetch-gemini.sh <dir>`. Run it; never resend, since a resend would be billed twice. A subscription consult never exits 3.
-- `1`: the turn ended without an answer. Stderr shows its reason word and the log's last lines, which end with an `ERROR:` line and a `NEXT:` line. The `NEXT:` line says what to do and whether a new submission may be charged: follow it. A turn with no recorded outcome says so instead. On the subscription, `tool` means the turn showed a step other than the user's input, the model's answer or `agy`'s own resume message, and its answer is withheld; `cap` means Google reported a spent quota.
+- `1`: the turn ended without an answer. Stderr shows its reason word and the log's last lines, which end with an `ERROR:` line and a `NEXT:` line. The `NEXT:` line says what to do and whether a new submission may be charged: follow it. A turn with no recorded outcome says so instead. On the subscription, `tool` means the turn showed a step other than the user's input, the model's answer or `agy`'s own resume message, a tool that may have run before the turn was ended, and its answer is withheld; `cap` means Google reported a spent quota. `not-sent` with an `ERROR:` line naming the key or the login means the prompt held one: the dir's copy of it is emptied, your prompt file still holds it; stop and tell the user.
 - `2`: a usage, configuration or conversation-state error, a missing subscription login among them (it names `gemini-usage login`). One line on stderr, no trailer.
 
 ## When a call is cut, or exits 3
 
 Run `fetch-gemini.sh <GEMINI_DIR>`, never the prompt again. A call cut after its turn's id was saved, or a timed-out wait, leaves the turn pending, and fetch collects it with no new charge, whether the run is still going at Google or already done. If fetch ends its wait again, the run may still be going, and a later fetch can collect it while Google retains it. Fetch always reports the newest turn; for an older turn, read the `RESPONSE_FILE` its call printed at the start.
+
+A key-mode turn is collected only while `~/.agents/gemini-auth` says `key`. Under the subscription, fetch reads no key and sends nothing: it exits 3, and the log's `NEXT:` line says the turn is collected once the owner writes `key` there. Never write it yourself; tell the user.
 
 A turn that can never be collected (fetch keeps reporting the same failure, or "no recorded outcome") is abandoned: start a new conversation with `run-gemini.sh`.
 
