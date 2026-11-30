@@ -292,8 +292,8 @@ gu_statusline() {
   elif [[ ${GU_WL} == - ]]; then
     out+=" ${RED}no reading${RST} ${DIM}(${GU_NOTE})${RST}"
   else
-    out+=" ${DIM}wk${RST} $(paint_left "${GU_WL}") ${DIM}$(gu_when "${GU_WR}") · 5h${RST} $(paint_left "${GU_SL}")"
-    out+=" ${DIM}$(gu_when "${GU_SR}")${RST}"
+    out+=" ${DIM}5h${RST} $(paint_left "${GU_SL}") ${DIM}$(gu_when "${GU_SR}") · wk${RST} $(paint_left "${GU_WL}")"
+    out+=" ${DIM}$(gu_when "${GU_WR}")${RST}"
     # This old means the background refreshes are failing.
     ((now - GU_OBS > TTL * 6)) && out+=" ${DIM}(stale)${RST}"
   fi

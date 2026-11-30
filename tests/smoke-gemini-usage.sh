@@ -98,13 +98,14 @@ assert len(r) == 1 and r[0] == {\"account\": \"sub\", \"week_left_pct\": 87, \"w
   \"session_left_pct\": 99, \"session_resets_at\": int(sys.argv[2]) + 7980, \"observed_at\": int(sys.argv[2]) - 60, \"note\": \"\"}, r" "$1.out" "$2"' _ "$S/c3" "$(cut -f5 "$SNAP" | awk '{ print $1 + 60 }')"
 gus_run c4 "$GU" statusline
 gus_t "statusline: one segment from a fresh snapshot, and no probe" sh -c '[ "$(cat "$1.rc")" = 0 ] && [ "$0" = 0 ] &&
-  grep -Eqx "gemini wk 87% 2d23h · 5h 99% 2h1[23]m" "$1.out"' "$(gus_calls)" "$S/c4"
+  grep -Eqx "gemini 5h 99% 2h1[23]m · wk 87% 2d23h" "$1.out"' "$(gus_calls)" "$S/c4"
 gus_run c5 "$GU" statusline --exact
-gus_t "statusline --exact: a reset as its date and time" grep -Eq "^gemini wk 87% [A-Z][a-z]{2} [0-9]{1,2} [0-9]{1,2}(:[0-9]{2})?(am|pm) · 5h" "$S/c5.out"
+gus_t "statusline --exact: a reset as its date and time" grep -Eqx \
+  "gemini 5h 99% ([A-Z][a-z]{2} [0-9]{1,2} )?[0-9]{1,2}(:[0-9]{2})?(am|pm) · wk 87% [A-Z][a-z]{2} [0-9]{1,2} [0-9]{1,2}(:[0-9]{2})?(am|pm)" "$S/c5.out"
 gus_snap 87 +259000 99 +7980 -4000 timeout > "$SNAP"
 gus_run c6 gus_darwin "$GU" statusline
 sleep 1
-gus_t "statusline: an hour-old reading reads stale, and no probe" sh -c 'grep -Eqx "gemini wk 87% .* \(stale\)" "$1.out" && [ "$0" = 0 ]' \
+gus_t "statusline: an hour-old reading reads stale, and no probe" sh -c 'grep -Eqx "gemini 5h 99% .* \(stale\)" "$1.out" && [ "$0" = 0 ]' \
   "$(gus_calls)" "$S/c6"
 gus_snap - - - - - login > "$SNAP"
 gus_run c7 "$GU" statusline
@@ -253,7 +254,7 @@ touch -d "@$((NOW - 4000))" "$SNAP"
 cp "$SNAP" "$S/before.tsv"
 : > "$E/hold"
 gus_run s1 "$GU" statusline
-gus_t "statusline: a stale snapshot shows at once, the probe still held" sh -c 'grep -Eqx "gemini wk 87% .* \(stale\)" "$1.out" && cmp -s "$2" "$3"' _ "$S/s1" "$S/before.tsv" "$SNAP"
+gus_t "statusline: a stale snapshot shows at once, the probe still held" sh -c 'grep -Eqx "gemini 5h 99% .* \(stale\)" "$1.out" && cmp -s "$2" "$3"' _ "$S/s1" "$S/before.tsv" "$SNAP"
 i=0; while [ "$(gus_calls)" = 0 ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
 : > "$E/go"
 gus_settle
