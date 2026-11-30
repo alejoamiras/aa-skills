@@ -9,6 +9,11 @@ import { dirname, join } from "node:path";
 
 // The piece a refresh adds to the login: letters only, so no 5-character run of a test's key canary occurs in it.
 export const REFRESHED = "LoginRefreshedPieceOscarPapa";
+// agy -p /usage on a real subscription login; a window not started is dated at the epoch.
+export const USAGE = [
+  "Gemini Models\tWeekly Limit Remaining\t99%\t2026-12-06T22:04:16Z", "Gemini Models\tFive Hour Limit Remaining\t99%\t2026-11-30T03:04:16Z",
+  "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z", "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z",
+].map((row) => `${row}\n`).join("");
 
 // Lines recorded from real runs (cwd and the tool list cut down), plus agy's documented error result. The last two are a
 // response that only calls a tool, so it has no text, and the step agy adds when a command it started finishes.
@@ -58,10 +63,11 @@ type Item = {
 // false sends no init event; resumeAs is the conversation id the init names when argv carries --conversation; onTerm is
 // a line written on stderr when TERM arrives, before exiting; refresh replaces the script with a token refresh through
 // HOME's login path (inplace: written through the link; rename: a new file renamed over it) that adds REFRESHED, then
-// the login's pieces echoed on stderr, as the answer and as a denied action, the one text result.json keeps.
+// the login's pieces echoed on stderr, as the answer and as a denied action, the one text result.json keeps; usage
+// "login" answers -p /usage with agy's sign-in failure in place of USAGE.
 type Config = {
   mode?: string; child?: boolean | "cleared"; split?: boolean; delay?: number; tick?: number; turns?: Turn[]; script?: Item[]; resume?: Item[];
-  init?: false | { model?: string; mode?: string }; resumeAs?: string; onTerm?: string; refresh?: "inplace" | "rename";
+  init?: false | { model?: string; mode?: string }; resumeAs?: string; onTerm?: string; refresh?: "inplace" | "rename"; usage?: "login";
 };
 
 function writeAll(fd: number, text: string) {
@@ -198,6 +204,11 @@ function stub() {
   }));
   const args = process.argv.slice(2);
   if (mode === "exit") process.exit(3);
+  if (args[0] === "-p" && args[1] === "/usage") {
+    if (cfg.usage === "login") writeAll(2, "error: authentication failed or timed out\n");
+    else writeAll(1, USAGE);
+    process.exit(cfg.usage === "login" ? 1 : 0);
+  }
   // models, or an interactive start with no arguments (tui's or signin's), which the stub does not emulate.
   if (args.length === 0 || args[0] === "models") process.exit(0);
   if (cfg.onTerm) {

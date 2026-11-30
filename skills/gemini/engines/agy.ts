@@ -7,18 +7,19 @@
 //        agy run <run dir> <top level> <model> <effort> <limit> <turn> <auth> [<conversation id>], the prompt on stdin
 //        agy consult <consult dir> <turn> <auth>
 //        agy auth
+//        agy usage
 import { type ChildProcess, execFile, type SpawnOptions, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, type Stats, statSync,
-  unlinkSync, writeFileSync, writeSync,
+  closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, type Stats,
+  statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Log, publish, readKey } from "./api.ts";
 import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
-import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, splitPieces, subHome } from "./agy-sub.ts";
+import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
 import {
   conversationOf, fit, isObj, isStep, type Json, lines, paneText, type Result, resultOf, safe, stepDone, stepIndex, tail, textStep, toolDone, UUID,
   userEvent, withText,
@@ -75,7 +76,8 @@ const NEXT = {
   ended: "the turn was sent and its answer is withheld for the reason above; the conversation keeps the turn: do not resend it unchanged",
 };
 
-export const LIMITS = { silence: 15 * 60_000, turn: 30 * 60_000, director: 30_000, grace: 5_000, sweep: 10_000, git: 10_000, poll: 500 };
+// probe: agy -p waits 60 s on a missing login before it says so.
+export const LIMITS = { silence: 15 * 60_000, turn: 30 * 60_000, director: 30_000, grace: 5_000, sweep: 10_000, git: 10_000, poll: 500, probe: 90_000 };
 export type Limits = typeof LIMITS;
 const capped = (l: Limits) => Object.fromEntries(Object.entries(LIMITS).map(([k, v]) => [k, Math.min(v, l[k as keyof Limits])])) as Limits;
 export type Timers = { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
@@ -1279,6 +1281,105 @@ export function auth(argv: string[], d: Pick<Deps, "home" | "uid" | "out">): num
   }
 }
 
+// ---- The quota report ---------------------------------------------------------------------------------------------
+
+// agy's words for a missing login, on either stream.
+const AUTH_FAILED = /authentication failed/i;
+// Per stream: a report past it ends the probe, unread.
+const REPORT_MAX = 64 * 1024;
+// end: why the engine ended the probe before agy did; unchecked and pin mean agy's output is not trusted at all.
+type Report = { code: number | null; out: string; err: string; end?: "stopped" | "unchecked" | "pin" | "timeout" | "over" };
+
+// One agy -p /usage in cwd, ended at its close, the bound, the probe limit or a signal for this process; always swept.
+async function probe(d: Deps, c: Checked, cwd: string): Promise<Report> {
+  const lim = capped(d.limits);
+  const marker = `usage.${randomBytes(16).toString("hex")}`;
+  const r: Report = { code: null, out: "", err: "" };
+  let settle = () => {};
+  const ended = new Promise<void>((done) => {
+    settle = done;
+  });
+  const stop = (why: Report["end"]) => {
+    r.end ??= why;
+    settle();
+  };
+  d.signals(() => stop("stopped"));
+  if (r.end) return r;
+  const child = await d.spawn(`/proc/self/fd/${c.bin.fd}`, ["-p", "/usage"], { argv0: c.bin.path, cwd, env: agyEnv(d, c, marker), detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  child.on("error", () => {});
+  const kept = { out: [] as Buffer[], err: [] as Buffer[] };
+  const size = { out: 0, err: 0 };
+  const take = (k: "out" | "err") => (chunk: Buffer) => {
+    size[k] += chunk.length;
+    if (size[k] > REPORT_MAX) stop("over");
+    else kept[k].push(chunk);
+  };
+  child.stdout?.on("data", take("out"));
+  child.stderr?.on("data", take("err"));
+  child.once("close", (code) => {
+    r.code = code;
+    settle();
+  });
+  const timer = d.timers.set(() => stop("timeout"), lim.probe);
+  const p = child.pid === undefined ? undefined : procStat(child.pid);
+  let id: Identity | undefined = p && { pid: p.pid, sid: p.sid, start: p.start };
+  const exe = p && p.state !== "Z" ? await exeOf(d, p.pid) : undefined;
+  const pinned = exe !== undefined && exe.dev === c.bin.dev && exe.ino === c.bin.ino;
+  if (p && exe) id = identity(p);
+  if (!pinned) stop(exe ? "pin" : "unchecked");
+  await ended;
+  d.timers.clear(timer);
+  if (!pinned) await drop(child, d.timers, lim.sweep);
+  await sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id);
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+  return { ...r, out: Buffer.concat(kept.out).toString("utf8"), err: Buffer.concat(kept.err).toString("utf8") };
+}
+
+// The subscription home's quota, whatever the auth word says, probed from a fresh empty dir there, since agy reads
+// .agents/ and AGENTS.md from its working dir. Nothing agy printed leaves the engine: exit 0 prints "week <left>
+// <reset>" and "session <left> <reset>", 3 note login, 1 note timeout, unreadable or error; 4 is a refusal.
+export async function usage(argv: string[], d: Deps): Promise<number> {
+  const { log, say, refuse, why } = voice(d);
+  if (argv.length) {
+    say("ERROR: usage: agy usage");
+    return 2;
+  }
+  const note = (word: string, code: number) => {
+    d.out(`note ${word}`);
+    return code;
+  };
+  let c: Checked;
+  try {
+    c = ownHome(d, log, checkAll(d, log, "subscription"));
+  } catch (e) {
+    return e instanceof NoLogin ? note("login", 3) : refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
+  }
+  let cwd: string | undefined;
+  let r: Report;
+  try {
+    cwd = mkdtempSync(join(c.home, ".usage-"));
+    r = await probe(d, c, cwd);
+  } catch {
+    return note("error", 1);
+  } finally {
+    closeSync(c.bin.fd);
+    // rmSync removes a link in its way, never what the link names.
+    const dir = cwd;
+    if (dir) attempt(() => rmSync(dir, { recursive: true, force: true }), undefined);
+  }
+  if (r.end === "pin") return refuse("agy did not run from the approved file", NEXT.pin, 4);
+  if (r.end === "unchecked" || r.end === "stopped") return note("error", 1);
+  if (AUTH_FAILED.test(r.out) || AUTH_FAILED.test(r.err)) return note("login", 3);
+  if (r.end) return note(r.end === "timeout" ? "timeout" : "unreadable", 1);
+  if (r.code !== 0) return note("error", 1);
+  const q = parseUsage(r.out);
+  if (!q) return note("unreadable", 1);
+  d.out(`week ${q.week.left} ${q.week.reset}`);
+  d.out(`session ${q.session.left} ${q.session.reset}`);
+  return 0;
+}
+
 export async function pump(argv: string[], d: Deps): Promise<number> {
   if (argv[0] === "tui" || argv[0] === "signin") return tui(argv.slice(1), d, argv[0] === "signin");
   const a = parseArgs(argv);
@@ -1310,7 +1411,8 @@ if (import.meta.main) {
   };
   const argv = process.argv.slice(2);
   const once: RunDeps = { ...deps, stdin: readStdin, clock: () => performance.now() };
+  const rest = argv.slice(1);
   const code =
-    argv[0] === "auth" ? auth(argv.slice(1), deps) : argv[0] === "run" ? await run(argv.slice(1), once) : argv[0] === "consult" ? await consult(argv.slice(1), once) : await pump(argv, deps);
+    argv[0] === "auth" ? auth(rest, deps) : argv[0] === "usage" ? await usage(rest, deps) : argv[0] === "run" ? await run(rest, once) : argv[0] === "consult" ? await consult(rest, once) : await pump(argv, deps);
   process.exit(code);
 }

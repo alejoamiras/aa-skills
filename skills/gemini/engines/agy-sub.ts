@@ -1,5 +1,6 @@
-// The subscription login's paths and checks, by metadata alone, its per-turn link into a private home, and the pieces
-// of its text that redaction hides. Nothing here reads a file: agy.ts reads the login only through its own checked open.
+// The subscription login's paths and checks, by metadata alone, its per-turn link into a private home, the pieces of
+// its text that redaction hides, and the parse of agy's quota report. Nothing here reads a file: agy.ts reads the login
+// only through its own checked open.
 import { lstatSync, type Stats, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
@@ -96,3 +97,25 @@ export function linkLogin(priv: string, login: string, uid: number): LoginLink {
 
 // Every run of 16 or more characters a token can be written in; no format is parsed, so a format change splits the same.
 export const splitPieces = (text: string) => text.split(/[^A-Za-z0-9._~+/=-]+/).filter((p) => p.length >= 16);
+
+// left: percent of the window left; reset: epoch seconds, 0 for a window not started, which agy dates at the epoch.
+export type Window = { left: number; reset: number };
+export type Quota = { week: Window; session: Window };
+const ROW = /^Gemini Models\t(Weekly|Five Hour) Limit Remaining\t(\d{1,3})%\t(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/;
+
+// The Gemini group's two windows from agy -p /usage, each exactly once, or nothing; every other line, the Claude and
+// GPT group's included, is skipped.
+export function parseUsage(text: string): Quota | undefined {
+  const found: Partial<Quota> = {};
+  for (const line of text.split("\n")) {
+    const m = ROW.exec(line);
+    if (!m) continue;
+    const name = m[1] === "Weekly" ? "week" : "session";
+    const ms = Date.parse(m[3]);
+    // Date.parse rolls a day like 02-30 over, so only a date that prints back unchanged is one.
+    const date = ms >= 0 && new Date(ms).toISOString() === m[3].replace("Z", ".000Z");
+    if (found[name] || Number(m[2]) > 100 || !date) return undefined;
+    found[name] = { left: Number(m[2]), reset: ms / 1000 };
+  }
+  return found.week && found.session ? { week: found.week, session: found.session } : undefined;
+}

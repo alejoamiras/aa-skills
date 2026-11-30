@@ -59,13 +59,14 @@ REPO="$S/repo" WT1="$S/repo/.claude/worktrees/w1" WT2="$S/repo/.claude/worktrees
   cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$S/tree/lib/"; } ||
   { echo "FAIL  fixture setup: the stub, the home and the tree"; exit 1; }
 cat > "$S/tree/skills/gemini/engines/agy.ts" << EOF || { echo "FAIL  fixture setup: the harness"; exit 1; }
-// The real pump core and auth with the smoke's home, short limits and real signals. The stub records itself first thing,
-// so a worker's spawn returns once that record exists: a stub that exits at once is then gone before the pump checks it.
-// tui and signin spawn as the engine does, since the owner's agy writes to the terminal.
+// The real pump core, auth and usage with the smoke's home, short limits and real signals. The stub records itself first
+// thing, so a worker's spawn returns once that record exists: a stub that exits at once is then gone before the pump
+// checks it. tui, signin and usage spawn as the engine does: the owner's agy writes to the terminal, and a probe's exits
+// at once.
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { auth, type Deps, LIMITS, pump } from "$ROOT/skills/gemini/engines/agy.ts";
+import { auth, type Deps, LIMITS, pump, usage } from "$ROOT/skills/gemini/engines/agy.ts";
 
 const home = "$HOME";
 const settled = (child: ChildProcess) =>
@@ -75,7 +76,7 @@ const settled = (child: ChildProcess) =>
     const tick = () => (existsSync(\`\${home}/stub/\${child.pid}.json\`) || child.exitCode !== null || Date.now() > end ? setTimeout(() => done(child), 100) : setTimeout(tick, 10));
     tick();
   });
-const tui = process.argv[2] === "tui" || process.argv[2] === "signin";
+const tui = ["tui", "signin", "usage"].includes(process.argv[2]);
 const deps: Deps = {
   home, uid: process.getuid?.() ?? -1, now: () => Date.now(),
   timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
@@ -94,7 +95,8 @@ const deps: Deps = {
   },
   env: process.env,
 };
-process.exit(process.argv[2] === "auth" ? auth(process.argv.slice(3), deps) : await pump(process.argv.slice(2), deps));
+const rest = process.argv.slice(3);
+process.exit(process.argv[2] === "auth" ? auth(rest, deps) : process.argv[2] === "usage" ? await usage(rest, deps) : await pump(process.argv.slice(2), deps));
 EOF
 { git init -q "$REPO" && echo x > "$REPO/README" && git -C "$REPO" add . && git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qm init &&
   (cd "$REPO" && for w in w1 w2 w3; do AGENTS_DIR="$S/agents" "$ROOT/bin/agent-worktree" new "$w" --no-start > /dev/null 2>&1 || exit 1; done) &&
@@ -405,6 +407,14 @@ gws_t "signin: the owner's run makes the subscription home and its parent mode 7
 R11=$(ls -t "$SUBH"/stub/*.json | head -n 1)
 gws_t "tui: in subscription mode the stub starts with HOME set to the subscription home, the login there, and no key" \
   sh -c '[ "$0" = 0 ] && [ "$2" != "$3" ] && jq -e --arg h "$1" ".env.HOME == \$h and .args == [\"models\"] and .login == \"file\" and (.envNames | index(\"GEMINI_API_KEY\") | not)" "$2"' "$rc" "$SUBH" "$R11" "$R10"
+# Called from .tui, whose planted bunfig.toml loads into any Bun started there.
+rm -f "$S/tui-mark"
+(cd "$SR/.tui" && env -i WORKER_PATH="$PATH" "$S/tree/skills/gemini/engines/agy" usage) > "$S/us" 2>&1; rc=$?
+R12=$(ls -t "$SUBH"/stub/*.json | head -n 1)
+gws_t "usage: the launcher starts Bun in the engine's own dir, and the engine reports both windows from a fresh dir in the subscription home, then removes it" \
+  sh -c 'c=$(jq -r .cwd "$4") && [ "$0" = 0 ] && [ "$4" != "$5" ] && ! grep -qs "/engines/agy\.ts" "$2" && [ "${c%/.usage-*}" = "$3" ] && [ ! -e "$c" ] &&
+    [ "$(cat "$1")" = "$(printf "week 99 %s\nsession 99 %s" "$(date -ud 2026-12-06T22:04:16Z +%s)" "$(date -ud 2026-11-30T03:04:16Z +%s)")" ] &&
+    jq -e --arg h "$3" ".env.HOME == \$h and .args == [\"-p\", \"/usage\"]" "$4"' "$rc" "$S/us" "$S/tui-mark" "$SUBH" "$R12" "$R11"
 
 gws_t "stop: a crew-x session on another server survives every stop" tmux -L "$SOCK2" has-session -t =crew-x
 gws_t "stop: the non-worker session on the workers' server survives too" tmux -L "$SOCK" has-session -t =keep

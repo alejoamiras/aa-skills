@@ -1,11 +1,18 @@
-// The engine's auth resolution (engines/agy.ts auth) and the login's per-turn link (engines/agy-sub.ts), in-process,
-// against temp homes holding a fake login and a fake key file: no agy, no real login or key, no network.
-import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+// The engine's auth resolution (engines/agy.ts auth), the login's per-turn link (engines/agy-sub.ts) and the quota
+// report (engines/agy.ts usage), in-process, against temp homes holding a fake login and a fake key file, and a
+// stand-in agy compiled from tests/fixtures/agy-stub.ts: no real agy, login or key, no network.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync,
+  symlinkSync, unlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { auth } from "../skills/gemini/engines/agy.ts";
-import { dropLogin, linkLogin, loginPath, subHome } from "../skills/gemini/engines/agy-sub.ts";
+import { dirname, join } from "node:path";
+import { auth, LIMITS, usage } from "../skills/gemini/engines/agy.ts";
+import { dropLogin, linkLogin, loginPath, parseUsage, subHome } from "../skills/gemini/engines/agy-sub.ts";
+import { USAGE } from "./fixtures/agy-stub.ts";
 
 const UID = process.getuid?.() ?? 0;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "gemini-auth-test-")));
@@ -112,4 +119,72 @@ describe("the login's link", () => {
       expect([label, dropLogin(h)?.includes("is left in place"), kind === "file" ? st.isFile() : st.isSymbolicLink()]).toEqual([label, true, true]);
     }
   });
+});
+
+describe("the quota report", () => {
+  const epoch = (iso: string) => Date.parse(iso) / 1000;
+  const rows = USAGE.split("\n");
+
+  test("parseUsage reads the Gemini group's two windows, a window not started as 0; a missing row or a percentage over 100 is no reading", () => {
+    const notStarted = USAGE.replace("2026-11-30T03:04:16Z", "1970-01-01T00:00:00Z");
+    const cases: [string, string, unknown][] = [
+      ["agy's report", USAGE, { week: { left: 99, reset: epoch("2026-12-06T22:04:16Z") }, session: { left: 99, reset: epoch("2026-11-30T03:04:16Z") } }],
+      ["a window not started", notStarted, { week: { left: 99, reset: epoch("2026-12-06T22:04:16Z") }, session: { left: 99, reset: 0 } }],
+      ["the five-hour row missing", rows.filter((r) => !r.startsWith("Gemini Models\tFive")).join("\n"), undefined],
+      ["101%", USAGE.replace("Weekly Limit Remaining\t99%", "Weekly Limit Remaining\t101%"), undefined],
+    ];
+    for (const [label, text, want] of cases) expect([label, parseUsage(text)]).toEqual([label, want]);
+  });
+
+  let stubBin = "";
+  let stubSha = "";
+  beforeAll(() => {
+    stubBin = join(root, "agy-stub");
+    const r = spawnSync(process.execPath, ["build", "--compile", "--outfile", stubBin, join(import.meta.dir, "fixtures", "agy-stub.ts")], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`the stub did not compile: ${r.stderr}`);
+    stubSha = createHash("sha256").update(readFileSync(stubBin)).digest("hex");
+  }, 120_000);
+
+  // One probe of a home holding the pinned stub and the auth word key: usage ignores the word.
+  async function probe(change: (home: string) => void, stub: object = {}) {
+    const home = makeHome();
+    // The stub reads stub.json two dirs above its own path.
+    mkdirSync(join(home, "bin"));
+    linkSync(stubBin, join(home, "bin", "agy"));
+    writeFileSync(join(home, ".agents", "gemini-agy"), `path=${join(home, "bin", "agy")}\nsha256=${stubSha}\nversion=1.5.15-stub\n`, { mode: 0o600 });
+    writeFileSync(authFile(home), "key\n", { mode: 0o600 });
+    writeFileSync(join(home, "stub.json"), JSON.stringify(stub));
+    change(home);
+    const out: string[] = [];
+    let spawns = 0;
+    const code = await usage([], {
+      home, uid: UID, now: () => Date.now(), timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      limits: { ...LIMITS, grace: 300 }, signals: () => {}, input: () => {}, out: (line) => out.push(line), env: { WORKER_PATH: "/usr/bin:/bin" },
+      spawn: (file, args, opts) => {
+        spawns++;
+        return spawn(file, args, opts);
+      },
+    });
+    const dir = join(subHome(home), "stub");
+    const recs = existsSync(dir) ? readdirSync(dir).filter((f) => /^[0-9]+\.json$/.test(f)) : [];
+    return { code, out, spawns, rec: recs.length === 1 ? JSON.parse(readFileSync(join(dir, recs[0]), "utf8")) : undefined, sub: subHome(home) };
+  }
+
+  test("usage probes the subscription home from a fresh dir it then removes: two lines and exit 0, or note login and exit 3, or a refusal and exit 4", async () => {
+    const ok = await probe(() => {});
+    expect([ok.code, ok.out]).toEqual([0, [`week 99 ${epoch("2026-12-06T22:04:16Z")}`, `session 99 ${epoch("2026-11-30T03:04:16Z")}`]]);
+    const r = ok.rec;
+    expect([r.args, r.env.HOME, dirname(r.cwd), r.cwd.startsWith(join(ok.sub, ".usage-")), existsSync(r.cwd), r.login, r.envNames.includes("GEMINI_API_KEY")]).toEqual([
+      ["-p", "/usage"], ok.sub, ok.sub, true, false, "file", false,
+    ]);
+    const failed = await probe(() => {}, { usage: "login" });
+    const absent = await probe((h) => unlinkSync(login(h)));
+    const hooks = await probe((h) => {
+      mkdirSync(join(subHome(h), ".gemini", "config"));
+      writeFileSync(join(subHome(h), ".gemini", "config", "hooks.json"), "{}");
+    });
+    expect([failed.code, failed.out, failed.spawns]).toEqual([3, ["note login"], 1]);
+    expect([absent.code, absent.out, absent.spawns]).toEqual([3, ["note login"], 0]);
+    expect([hooks.code, hooks.out.length, hooks.out[0]?.startsWith("ERROR: ") && hooks.out[0].includes("hooks.json exists"), hooks.out[1]?.startsWith("NEXT: "), hooks.spawns]).toEqual([4, 2, true, true, 0]);
+  }, 60_000);
 });
