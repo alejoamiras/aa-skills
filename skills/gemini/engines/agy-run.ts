@@ -22,8 +22,9 @@ export const OPEN_DENY = ["write_file(*)"];
 const WRAP_DENY = ["command(*)", "write_file(*)", "read_file(*)"];
 // Every action a deny rule can name; web search has none, so a consult also runs as an agent with no tools.
 export const CONSULT_DENY = [...WRAP_DENY, "read_url(*)", "execute_url(*)", "mcp(*)"];
-// A tool-free call's only allowed steps; anything else may be a tool that ran.
-const TALK = new Set(["user_input", "agent_response"]);
+// A tool-free call's only allowed steps; anything else may be a tool that ran. agy adds a system_message step of its own
+// when it resumes a conversation.
+const TALK = new Set(["user_input", "agent_response", "system_message"]);
 const CAP = /\b402\b|prepayment credits are depleted|RESOURCE_EXHAUSTED|\bquota|\bspend|\bbilling|\b429\b/i;
 
 export type Reason = "mode" | "model" | "tool" | "denied" | "empty" | "usage" | "limit" | "timeout" | "cap" | "error";

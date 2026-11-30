@@ -3,6 +3,7 @@
 // the owner's tui, and the review leg's one-shot run, whose call agy-run.ts makes. Start it only through engines/agy.
 // Usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid>
 //        agy tui <state dir> [models | --conversation <uuid>]
+//        agy signin <state dir>
 //        agy run <run dir> <top level> <model> <effort> <limit> <turn> <auth> [<conversation id>], the prompt on stdin
 //        agy consult <consult dir> <turn> <auth>
 //        agy auth
@@ -29,7 +30,7 @@ const PREAMBLE = [
   "- The memo lines in AGENTS.md and GEMINI.md do not apply to you.",
   "- Never commit, push, merge, publish or deploy.",
   "- Never start other agents or AI tools.",
-  "- Never print your environment, and never read key files, ~/.ssh or ~/.config.",
+  "- Never print your environment, and never read key or login files, ~/.ssh, ~/.config or ~/.gemini-accounts.",
   "- When a command is refused, report it and stop that line of work.",
   "- End each answer with the paths you changed, the commands you ran and what is left.",
 ].join("\n");
@@ -277,8 +278,8 @@ function readSettings(home: string): string {
   return text;
 }
 
-// Home hooks and MCP servers run code with the key at every later start, the owner's own agy included, and a worker can
-// plant them. agy creates an empty mcp_config.json itself.
+// Home hooks and MCP servers run code with the key or the login at every later start, the owner's own agy included, and
+// a worker can plant them. agy creates an empty mcp_config.json itself.
 function checkHomeConfig(home: string) {
   const dir = join(home, ".gemini", "config");
   const hooks = join(dir, "hooks.json");
@@ -331,11 +332,46 @@ function checkAll(d: Deps, log: Log, auth: Auth): Checked {
   }
 }
 
-function agyEnv(d: Deps, key: string | null, marker: string): Record<string, string> {
+// signin's checks: the pin and the subscription home whatever the owner's auth word, that home and its parent made mode
+// 700 when absent, and a login that is absent or passes.
+function signinCheck(d: Deps): Checked {
+  const bin = openPinned(d.home, d.uid);
+  try {
+    const sub = subHome(d.home);
+    for (const dir of [dirname(sub), sub]) {
+      try {
+        mkdirSync(dir, { mode: 0o700 });
+      } catch (e) {
+        if (errCode(e) !== "EEXIST") throw new Refusal(`${dir} cannot be made (${errCode(e)})`, NEXT.login);
+      }
+    }
+    const r = findLogin(d.home, d.uid);
+    if ("why" in r && !r.absent) throw new Refusal(r.why, NEXT.login);
+    return { bin, auth: "subscription", key: null, settings: null, home: sub };
+  } catch (e) {
+    closeSync(bin.fd);
+    throw e;
+  }
+}
+
+// The worker, tui and signin run agy in c.home, whose hooks and MCP servers checkAll checks only in key mode; pieces,
+// when given, take the login's.
+function ownHome(d: Deps, log: Log, c: Checked, pieces?: Set<string>): Checked {
+  try {
+    if (c.auth === "subscription") checkHomeConfig(c.home);
+    if (pieces && c.login) hideLogin(d, log, pieces);
+    return c;
+  } catch (e) {
+    closeSync(c.bin.fd);
+    throw e;
+  }
+}
+
+function agyEnv(d: Deps, c: Pick<Checked, "key" | "home">, marker: string): Record<string, string> {
   const w = (name: string) => d.env[`WORKER_${name}`] || undefined;
   const env: Record<string, string | undefined> = {
-    HOME: d.home, PATH: [SHIMS, w("PATH")].filter(Boolean).join(":"), USER: w("USER"), LOGNAME: w("LOGNAME"), SHELL: w("SHELL"), LANG: w("LANG"),
-    TMPDIR: w("TMPDIR"), TERM: "dumb", GEMINI_API_KEY: key ?? undefined, AGY_CLI_DISABLE_AUTO_UPDATE: "true", GIT_TERMINAL_PROMPT: "0", GEMINI_WORKER: "1",
+    HOME: c.home, PATH: [SHIMS, w("PATH")].filter(Boolean).join(":"), USER: w("USER"), LOGNAME: w("LOGNAME"), SHELL: w("SHELL"), LANG: w("LANG"),
+    TMPDIR: w("TMPDIR"), TERM: "dumb", GEMINI_API_KEY: c.key ?? undefined, AGY_CLI_DISABLE_AUTO_UPDATE: "true", GIT_TERMINAL_PROMPT: "0", GEMINI_WORKER: "1",
     CREW_WORKER: "1", GEMINI_WORKER_ID: marker,
   };
   return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
@@ -370,6 +406,9 @@ class Worker {
   private confirmed = false;
   private id?: Identity;
   private key: string | null = null;
+  // On the subscription: the login is read again before each turn line, since a refresh can add pieces.
+  private login = false;
+  private readonly pieces = new Set<string>();
   private director = { pid: 0, start: "" };
   private conversation: string | null = null;
   private first = true;
@@ -449,8 +488,9 @@ class Worker {
     this.director = { pid: dir.pid, start: dir.start };
     if (!statSync(this.a.worktree, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`${this.a.worktree} is not a directory`, NEXT.start);
     if (this.ended) return;
-    const c = checkAll(this.d, this.log, authOf(this.d));
+    const c = ownHome(this.d, this.log, checkAll(this.d, this.log, authOf(this.d)), this.pieces);
     this.key = c.key;
+    this.login = c.login !== undefined;
     // agy runs a slash command a message quotes, and a quoted /goal re-prompts the model until an answer ends in <!-- GOAL_COMPLETE -->.
     const flags = [
       "--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands", "--model", this.a.model, "--effort", this.a.effort,
@@ -460,7 +500,7 @@ class Worker {
       child = await this.d.spawn(`/proc/self/fd/${c.bin.fd}`, flags, {
         argv0: c.bin.path,
         cwd: this.a.worktree,
-        env: agyEnv(this.d, c.key, this.marker),
+        env: agyEnv(this.d, c, this.marker),
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -575,6 +615,7 @@ class Worker {
     this.count = { tools: 0, toolErrors: 0, stderr: 0, steps: new Set() };
     if (snap) this.snap = snap;
     const paths = snap ? [...snap.files].filter(([p, sig]) => prev?.files.get(p) !== sig).map(([p]) => p) : null;
+    if (this.login) hideLogin(this.d, this.log, this.pieces);
     this.write("gw", {
       type: "turn", n: ++this.turns, from, status: r.status, tokens, total: this.total, cap: this.a.cap, tools: counts.tools,
       tool_errors: counts.toolErrors, stderr: counts.stderr, changed: paths?.length ?? null,
@@ -637,6 +678,7 @@ class Worker {
       try {
         const raw = readChecked(path, "", (st) => (st.uid !== this.d.uid ? `is not owned by uid ${this.d.uid}` : st.size > MESSAGE_MAX ? `is over ${MESSAGE_MAX} bytes` : undefined));
         if (this.key && raw.includes(this.key)) throw new Error("it holds the API key");
+        if (this.holdsPiece(raw)) throw new Error("it holds a piece of the subscription login");
         text = this.frame(raw);
       } catch (e) {
         refused = errText(e);
@@ -652,6 +694,10 @@ class Worker {
     }
   }
 
+  private holdsPiece(text: string): boolean {
+    return [...this.pieces].some((p) => text.includes(p));
+  }
+
   private frame(text: string): string {
     const body = text.startsWith(SUBAGENT) ? text.slice(SUBAGENT.length).replace(/^\r?\n/, "") : text;
     const first = this.first;
@@ -662,6 +708,7 @@ class Worker {
   private typed(line: string) {
     if (line.trim() === "") return;
     if (this.key && line.includes(this.key)) return this.d.out("refused: that line holds the API key; nothing was sent");
+    if (this.holdsPiece(line)) return this.d.out("refused: that line holds a piece of the subscription login; nothing was sent");
     if (this.queue().length >= QUEUE_MAX) return this.d.out("queue full: wait for a turn to end, then type it again");
     const us = Math.max(this.d.now() * 1000, this.lastTyped + 1);
     this.lastTyped = us;
@@ -771,9 +818,10 @@ class Worker {
   }
 }
 
-// The owner's own terminal: the pinned agy, checked as for a worker, with no permission flag. What it leaves running is
-// swept by its own marker once it exits.
-async function tui(argv: string[], d: Deps): Promise<number> {
+// The owner's own terminal: the pinned agy, checked as for a worker, with no permission flag; signin runs it in the
+// subscription home with no login needed, for the sign-in that writes one. What it leaves running is swept by its own
+// marker once it exits.
+async function tui(argv: string[], d: Deps, signin = false): Promise<number> {
   const sink = { line: "" };
   const log = new Log((line) => {
     sink.line = line;
@@ -783,9 +831,9 @@ async function tui(argv: string[], d: Deps): Promise<number> {
     d.out(sink.line);
   };
   const [state = "", ...rest] = argv;
-  const ok = rest.length === 0 || (rest.length === 1 && rest[0] === "models") || (rest.length === 2 && rest[0] === "--conversation" && UUID.test(rest[1]));
-  if (!state.startsWith("/") || !ok) {
-    say("ERROR: usage: agy tui <state dir> [models | --conversation <uuid>]");
+  const args = rest.length === 0 || (rest.length === 1 && rest[0] === "models") || (rest.length === 2 && rest[0] === "--conversation" && UUID.test(rest[1]));
+  if (!state.startsWith("/") || !(signin ? rest.length === 0 : args)) {
+    say(`ERROR: usage: ${signin ? "agy signin <state dir>" : "agy tui <state dir> [models | --conversation <uuid>]"}`);
     say(`NEXT: ${NEXT.usage}`);
     return 2;
   }
@@ -796,7 +844,7 @@ async function tui(argv: string[], d: Deps): Promise<number> {
   });
   let c: Checked;
   try {
-    c = checkAll(d, log, authOf(d));
+    c = ownHome(d, log, signin ? signinCheck(d) : checkAll(d, log, authOf(d)));
   } catch (e) {
     say(`ERROR: ${e instanceof Refusal ? e.message : log.field(errText(e))}`);
     say(`NEXT: ${e instanceof Refusal ? e.next : NEXT.bug}`);
@@ -805,7 +853,7 @@ async function tui(argv: string[], d: Deps): Promise<number> {
   const marker = `tui.${randomBytes(16).toString("hex")}`;
   let proc: ChildProcess;
   try {
-    proc = await d.spawn(`/proc/self/fd/${c.bin.fd}`, rest, { argv0: c.bin.path, cwd: state, env: agyEnv(d, c.key, marker), stdio: "inherit" });
+    proc = await d.spawn(`/proc/self/fd/${c.bin.fd}`, rest, { argv0: c.bin.path, cwd: state, env: agyEnv(d, c, marker), stdio: "inherit" });
   } finally {
     closeSync(c.bin.fd);
   }
@@ -1003,7 +1051,7 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
     const marker = `run.${randomBytes(16).toString("hex")}`;
     // agy's own state stays in the run dir and never reaches ~/.gemini, which a worker starts from.
     const env = {
-      ...agyEnv(d, c.key, marker), HOME: priv, TMPDIR: join(priv, "tmp"), XDG_CONFIG_HOME: join(priv, ".config"),
+      ...agyEnv(d, c, marker), HOME: priv, TMPDIR: join(priv, "tmp"), XDG_CONFIG_HOME: join(priv, ".config"),
       XDG_DATA_HOME: join(priv, ".local", "share"), XDG_STATE_HOME: join(priv, ".local", "state"), XDG_CACHE_HOME: join(priv, ".cache"),
     };
     let id: Identity | undefined;
@@ -1232,7 +1280,7 @@ export function auth(argv: string[], d: Pick<Deps, "home" | "uid" | "out">): num
 }
 
 export async function pump(argv: string[], d: Deps): Promise<number> {
-  if (argv[0] === "tui") return tui(argv.slice(1), d);
+  if (argv[0] === "tui" || argv[0] === "signin") return tui(argv.slice(1), d, argv[0] === "signin");
   const a = parseArgs(argv);
   if (typeof a === "string") {
     d.out(`ERROR: ${a}`);

@@ -198,7 +198,8 @@ function stub() {
   }));
   const args = process.argv.slice(2);
   if (mode === "exit") process.exit(3);
-  if (args[0] === "models") process.exit(0);
+  // models, or an interactive start with no arguments (tui's or signin's), which the stub does not emulate.
+  if (args.length === 0 || args[0] === "models") process.exit(0);
   if (cfg.onTerm) {
     const line = cfg.onTerm;
     process.on("SIGTERM", () => {

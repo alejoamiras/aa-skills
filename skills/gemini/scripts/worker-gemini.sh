@@ -15,6 +15,8 @@
 #       exit 0 stopped or already gone · 1 something agy started outlived KILL · 2 usage or refused
 #   worker-gemini.sh tui [models | --conversation <uuid>]
 #       the owner's own terminal only: the pinned agy, interactive, without the permission flag
+#   worker-gemini.sh signin
+#       the owner's own terminal only: the pinned agy in the subscription home, made if absent, to sign in there
 #
 # List workers with: tmux -L gemini-worker ls (GEMINI_WORKER_TMUX_SOCKET names another server). Linux only. The
 # guards here prevent accidents; a worker is a same-user process and could bypass every one of them.
@@ -369,9 +371,11 @@ gw_send() {
   (($# == 2)) || gw_die 2 "usage: worker-gemini.sh send <slug> <file>"
   local slug="$1" file="$2" dir owner tmp seen v
   gw_valid_slug "${slug}" || gw_die 2 "invalid worker name: ${slug}"
-  # By identity only: this script never reads the key file. The pump takes it from the passwd home.
+  # By identity only: this script never reads the key file or the login. The pump takes both from the passwd home.
   for v in "$(getent passwd "${UID}" | cut -d: -f6)" "${HOME}"; do
     [[ -n ${v} && ${file} -ef ${v}/.config/gemini/.env ]] && gw_die 2 "refusing the key file as a message: never send a secret to a worker"
+    [[ -n ${v} && ${file} -ef ${v}/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token ]] &&
+      gw_die 2 "refusing the subscription login as a message: never send a secret to a worker"
   done
   [[ -f ${file} && -r ${file} ]] || gw_die 2 "not a readable regular file: ${file}"
   (($(stat -c %s -- "${file}") <= MESSAGE_MAX)) || gw_die 2 "over 256 KiB: ${file}"
@@ -480,24 +484,40 @@ gw_stop() {
   echo "stopped gemini-${slug}"
 }
 
-# --- tui ------------------------------------------------------------------------------------------------------------
-gw_tui() {
-  local v state="${STATE_ROOT}/.tui"
-  [[ -t 0 && -t 1 ]] || gw_die 2 "tui runs only in the owner's own terminal"
+# --- tui and signin -------------------------------------------------------------------------------------------------
+gw_owner_tty() {
+  local v
+  [[ -t 0 && -t 1 ]] || gw_die 2 "$1 runs only in the owner's own terminal"
   # script(1) can fake a terminal, so an agent's environment refuses too.
   for v in CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER; do
-    [[ -n ${!v+set} ]] && gw_die 2 "tui runs only in the owner's own terminal, never under an agent (${v} is set)"
+    [[ -n ${!v+set} ]] && gw_die 2 "$1 runs only in the owner's own terminal, never under an agent (${v} is set)"
   done
+}
+
+# The engine's interactive command $1, with the rest of its arguments, in the reused .tui dir.
+gw_owner_agy() {
+  local state="${STATE_ROOT}/.tui"
+  gw_check_engine
+  gw_wenv
+  gw_root
+  mkdir -m 700 -- "${state}" 2> /dev/null || [[ -d ${state} ]] || gw_die 2 "cannot create ${state}"
+  exec "${ENV_BIN}" -i "${GW_ENV[@]}" "${ENGINE}" "$1" "${state}" "${@:2}"
+}
+
+gw_tui() {
+  gw_owner_tty tui
   case "$#:${1:-}" in
     0: | 1:models) ;;
     2:--conversation) [[ $2 =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || gw_die 2 "--conversation needs a uuid" ;;
     *) gw_die 2 "usage: worker-gemini.sh tui [models | --conversation <uuid>]" ;;
   esac
-  gw_check_engine
-  gw_wenv
-  gw_root
-  mkdir -m 700 -- "${state}" 2> /dev/null || [[ -d ${state} ]] || gw_die 2 "cannot create ${state}"
-  exec "${ENV_BIN}" -i "${GW_ENV[@]}" "${ENGINE}" tui "${state}" "$@"
+  gw_owner_agy tui "$@"
+}
+
+gw_signin() {
+  gw_owner_tty signin
+  (($# == 0)) || gw_die 2 "usage: worker-gemini.sh signin"
+  gw_owner_agy signin
 }
 
 case "${1:-}" in
@@ -506,6 +526,7 @@ case "${1:-}" in
   wait) shift; gw_wait "$@" ;;
   stop) shift; gw_stop "$@" ;;
   tui) shift; gw_tui "$@" ;;
+  signin) shift; gw_signin "$@" ;;
   -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) gw_die 2 "usage: worker-gemini.sh start|send|wait|stop|tui (try --help)" ;;
+  *) gw_die 2 "usage: worker-gemini.sh start|send|wait|stop|tui|signin (try --help)" ;;
 esac

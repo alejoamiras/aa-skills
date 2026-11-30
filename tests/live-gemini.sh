@@ -55,8 +55,8 @@ for TURN in 1 2 3; do
     echo "  steps: ${STEPS:-none}"
     if [[ "$ENGINE" != agy || "$(cat "$GD/auth" 2> /dev/null)" != subscription ]]; then
       FAIL="$WHAT ran on ENGINE=$ENGINE, not on the subscription"
-    elif [[ -n "$(tr ' ' '\n' <<< "$STEPS" | grep -vxE 'user_input|agent_response' || true)" ]]; then
-      FAIL="$WHAT was answered with a step other than the user's input or a model response: $STEPS"
+    elif [[ -n "$(tr ' ' '\n' <<< "$STEPS" | grep -vxE 'user_input|agent_response|system_message' || true)" ]]; then
+      FAIL="$WHAT was answered with a step other than the user's input, a model response or agy's system message: $STEPS"
     else
       case $TURN in
         1) DIR1="$GD" ;;

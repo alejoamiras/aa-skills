@@ -42,6 +42,8 @@ export GEMINI_WORKER_TMUX_SOCKET="$SOCK" HOME="$S/home" TMPDIR="$S/tmp" GIT_CONF
 export GWS_FIFO="$S/rc.fifo" CLAUDE_CODE_MESSAGING_TOKEN=director-secret
 unset TMUX CLAUDE_PID GEMINI_WORKER CREW_WORKER
 CANARY=AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3
+# A subscription home with a fake login, staged from the start: key mode never looks there.
+SUBH="$HOME/.gemini-accounts/sub" LOGIN="$HOME/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
 REPO="$S/repo" WT1="$S/repo/.claude/worktrees/w1" WT2="$S/repo/.claude/worktrees/w2" WT3="$S/repo/.claude/worktrees/w3"
 
 # --- fixtures: the stub, the home, the tree, the repo ---------------------------------------------------------------
@@ -50,7 +52,8 @@ REPO="$S/repo" WT1="$S/repo/.claude/worktrees/w1" WT2="$S/repo/.claude/worktrees
   cp "$S/agy-stub" "$HOME/bin/agy" && SHA=$(sha256sum "$HOME/bin/agy" | cut -d' ' -f1) &&
   printf 'path=%s\nsha256=%s\nversion=1.5.15-stub\n' "$HOME/bin/agy" "$SHA" > "$HOME/.agents/gemini-agy" &&
   echo key > "$HOME/.agents/gemini-auth" && echo '{ "modelProvider": "gemini" }' > "$HOME/.gemini/antigravity-cli/settings.json" &&
-  echo "GEMINI_API_KEY=$CANARY" > "$HOME/.config/gemini/.env" && mkfifo "$GWS_FIFO" &&
+  echo "GEMINI_API_KEY=$CANARY" > "$HOME/.config/gemini/.env" && mkfifo "$GWS_FIFO" && mkdir -p "${LOGIN%/*}" &&
+  echo '{"access_token":"ya.SmokeAccessPieceAlphaBravo"}' > "$LOGIN" &&
   mkdir -p "$S/tree/skills/gemini/engines" "$S/tree/skills/gemini/scripts" "$S/tree/lib" &&
   cp "$ROOT/skills/gemini/engines/agy" "$S/tree/skills/gemini/engines/agy" && cp -R "$ROOT/skills/gemini/shims" "$S/tree/skills/gemini/shims" &&
   cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$S/tree/lib/"; } ||
@@ -58,6 +61,7 @@ REPO="$S/repo" WT1="$S/repo/.claude/worktrees/w1" WT2="$S/repo/.claude/worktrees
 cat > "$S/tree/skills/gemini/engines/agy.ts" << EOF || { echo "FAIL  fixture setup: the harness"; exit 1; }
 // The real pump core and auth with the smoke's home, short limits and real signals. The stub records itself first thing,
 // so a worker's spawn returns once that record exists: a stub that exits at once is then gone before the pump checks it.
+// tui and signin spawn as the engine does, since the owner's agy writes to the terminal.
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -71,7 +75,7 @@ const settled = (child: ChildProcess) =>
     const tick = () => (existsSync(\`\${home}/stub/\${child.pid}.json\`) || child.exitCode !== null || Date.now() > end ? setTimeout(() => done(child), 100) : setTimeout(tick, 10));
     tick();
   });
-const tui = process.argv[2] === "tui";
+const tui = process.argv[2] === "tui" || process.argv[2] === "signin";
 const deps: Deps = {
   home, uid: process.getuid?.() ?? -1, now: () => Date.now(),
   timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
@@ -246,6 +250,8 @@ CLAUDE_PID=$$ "$CLI" stop w1 > /dev/null 2> "$S/e2"; rc2=$?
 gws_t "another director: send and stop each exit 2, nothing queued, the worker runs on" sh -c '[ "$0$1" = 22 ] && grep -q "another director" "$2" && grep -q "another director" "$3" && tmux -L "$4" has-session -t =gemini-w1 && [ -z "$(ls -A "$5/inbox")" ]' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK" "$SR/w1"
 CLAUDE_PID=$D1 "$CLI" send w1 "$HOME/.config/gemini/.env" > /dev/null 2> "$S/e"; rc=$?
 gws_t "send: the key file is refused with exit 2, and nothing is queued" sh -c '[ "$0" = 2 ] && grep -q "refusing the key file" "$1" && [ -z "$(ls -A "$2/inbox")" ]' "$rc" "$S/e" "$SR/w1"
+CLAUDE_PID=$D1 "$CLI" send w1 "$LOGIN" > /dev/null 2> "$S/e"; rc=$?
+gws_t "send: the subscription login is refused with exit 2, and nothing is queued" sh -c '[ "$0" = 2 ] && grep -q "refusing the subscription login" "$1" && [ -z "$(ls -A "$2/inbox")" ]' "$rc" "$S/e" "$SR/w1"
 tmux -L "$SOCK" send-keys -t =gemini-w1: C-c
 for _ in $(seq 50); do tmux -L "$SOCK" has-session -t =gemini-w1 2> /dev/null || break; sleep 0.1; done
 gws_t "Ctrl-C: gone: stopped by SIGINT, and the session closes" sh -c '! tmux -L "$1" has-session -t =gemini-w1 && jq -eR "fromjson? | select(.type == \"gone\") | .reason == \"stopped by SIGINT\"" "$0"' "$L1" "$SOCK"
@@ -380,6 +386,25 @@ gws_tn "tui: the pump starts outside the reused .tui dir, so a bunfig.toml there
 R9=$(ls -t "$HOME"/stub/*.json | head -n 1)
 gws_t "tui: the owner's own run reaches the pinned stub through the launcher, in the tui state dir" sh -c '[ "$0" = 0 ] && jq -e --arg d "$1" ".args == [\"models\"] and .cwd == \$d" "$2"' "$rc" "$SR/.tui" "$R9"
 gws_t "tui: nothing it started is left, its child ignoring HUP and TERM included" sh -c "$EMPTY" "$R9"
+
+# --- the subscription: signin, then tui ---------------------------------------------------------------------------------
+echo '{}' > "$HOME/stub.json"
+"${NOAGENT[@]}" "$CLI" signin < /dev/null > /dev/null 2> "$S/e"; rc=$?
+gws_t "signin: exit 2 without a terminal" sh -c '[ "$0" = 2 ] && grep -q "signin runs only in the owner.s own terminal" "$1"' "$rc" "$S/e"
+"${NOAGENT[@]}" CLAUDE_PID=$$ script -qec "$CLI signin" /dev/null < /dev/null > "$S/t5" 2>&1; rc=$?
+gws_t "signin: under a terminal, CLAUDE_PID alone exits 2 and starts nothing" sh -c '[ "$0" = 2 ] && grep -q "CLAUDE_PID is set" "$1" && [ ! -e "$2/stub" ]' "$rc" "$S/t5" "$SUBH"
+# The auth file still says key: signin signs into the subscription whatever it says.
+rm -rf -- "$HOME/.gemini-accounts"
+"${NOAGENT[@]}" script -qec "$CLI signin" /dev/null < /dev/null > "$S/t6" 2>&1; rc=$?
+R10=$(ls -t "$SUBH"/stub/*.json 2> /dev/null | head -n 1)
+gws_t "signin: the owner's run makes the subscription home and its parent mode 700, and starts the stub there with no argument, login or key" \
+  sh -c '[ "$0" = 0 ] && [ "$(stat -c %a "$1" "$1/..")" = "$(printf "700\n700")" ] && jq -e --arg h "$1" --arg d "$3" ".env.HOME == \$h and .args == [] and .cwd == \$d and .login == \"none\" and (.envNames | index(\"GEMINI_API_KEY\") | not)" "$2"' "$rc" "$SUBH" "$R10" "$SR/.tui"
+{ mkdir -p "${LOGIN%/*}" && echo '{"access_token":"ya.SmokeAccessPieceAlphaBravo"}' > "$LOGIN" && echo subscription > "$HOME/.agents/gemini-auth"; } ||
+  echo "FAIL  fixture: the subscription login and auth"
+"${NOAGENT[@]}" script -qec "$CLI tui models" /dev/null < /dev/null > "$S/t7" 2>&1; rc=$?
+R11=$(ls -t "$SUBH"/stub/*.json | head -n 1)
+gws_t "tui: in subscription mode the stub starts with HOME set to the subscription home, the login there, and no key" \
+  sh -c '[ "$0" = 0 ] && [ "$2" != "$3" ] && jq -e --arg h "$1" ".env.HOME == \$h and .args == [\"models\"] and .login == \"file\" and (.envNames | index(\"GEMINI_API_KEY\") | not)" "$2"' "$rc" "$SUBH" "$R11" "$R10"
 
 gws_t "stop: a crew-x session on another server survives every stop" tmux -L "$SOCK2" has-session -t =crew-x
 gws_t "stop: the non-worker session on the workers' server survives too" tmux -L "$SOCK" has-session -t =keep

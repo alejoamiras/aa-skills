@@ -48,9 +48,12 @@ beforeAll(() => {
   if (r.status !== 0) throw new Error(`the stub did not compile: ${r.stderr}`);
   stubSha = createHash("sha256").update(readFileSync(stubBin)).digest("hex");
 }, 120_000);
+// Each blocks on its FIFO until a reader opens it, so one whose test never checks would outlive the run.
+const writers: ChildProcess[] = [];
 // A failed test can leave a stub or its HUP- and TERM-ignoring child running; agy's TMPDIR, and so every process it
 // starts, is inside a run dir under root.
 afterAll(() => {
+  for (const w of writers) w.kill("SIGKILL");
   for (const pid of readdirSync("/proc").filter((n) => /^[0-9]+$/.test(n) && Number(n) !== process.pid)) {
     try {
       if (statSync(`/proc/${pid}`).uid === UID && `\0${readFileSync(`/proc/${pid}/environ`, "latin1")}`.includes(`\0TMPDIR=${root}/`)) process.kill(Number(pid), "SIGKILL");
@@ -643,6 +646,7 @@ function subscribe(home: Home) {
   expect(spawnSync("mkfifo", ["-m", "600", key]).status).toBe(0);
   const opened = join(root, `opened${++seq}`);
   const writer = spawn("/bin/sh", ["-c", ': > "$0" && : > "$1"', key, opened], { stdio: "ignore" });
+  writers.push(writer);
   const unopened = async () => {
     await Bun.sleep(300);
     writer.kill("SIGKILL");
@@ -778,14 +782,17 @@ describe("consult on the subscription", () => {
     return { code, out, spawns, response: read(`response${s}.md`), ended: read(`ended${s}.txt`) };
   }
 
+  // agy's own step on a resumed conversation, which a tool-free call allows.
+  const SYSTEM = { event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 3, state: "DONE", step_type: "system_message", duration_seconds: 0.0005 } };
+
   test("a turn and its resume answer in an empty agy/cwd as the tool-less consult agent, all six actions denied, on the login's link, with no key", async () => {
     const home = makeHome();
     const s = subscribe(home);
     const c = consultDir(home);
     const first = await turn(c, 0);
-    const second = await turn(c, 1);
+    const second = await turn(c, 1, { cfg: { resume: [{ raw: JSON.stringify(SYSTEM) }, ...FINE] } });
     expect([first.code, second.code, first.response, second.response, first.ended, second.ended]).toEqual([0, 0, "fine", "fine", undefined, undefined]);
-    expect([first.out.at(-1), second.out.at(-1)]).toEqual([OK, OK]);
+    expect([first.out.at(-1), second.out.at(-1), readFileSync(join(c.x.dir, "log.2.ndjson"), "utf8").includes('"system_message"')]).toEqual([OK, OK, true]);
     const [a, b] = records(c.x);
     expect([a.args, b.args]).toEqual([CARBON, [...CARBON, "--conversation", CONVERSATION]]);
     expect([a.cwd, b.cwd, a.login, b.login, a.envNames, b.envNames, a.agents, b.agents]).toEqual([c.x.top, c.x.top, "link", "link", SUB_ENV, SUB_ENV, { "consult.md": AGENT }, { "consult.md": AGENT }]);
@@ -797,13 +804,13 @@ describe("consult on the subscription", () => {
     expect([readdirSync(c.x.top), gone(join(c.x.dir, "home", LEAF)), private600(s.login), await s.unopened()]).toEqual([[], true, true, true]);
   }, 30_000);
 
-  test("any step but the user's input and a model response, or any other event, ends the turn tool with no answer published", async () => {
+  test("any step but the user's input, a model response or agy's system message, or any other event, ends the turn tool with no answer published", async () => {
     const home = makeHome();
     subscribe(home);
-    const system = { event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 4, state: "DONE", step_type: "system_message" } };
+    const unknown = { event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 4, state: "DONE", step_type: "browser_action" } };
     const cases: [string, object[]][] = [
       ["a tool step", [{ tool: "manage_task" }, ...FINE]],
-      ["a system_message step", [{ raw: JSON.stringify(system) }, ...FINE]],
+      ["a step of an unknown type", [{ raw: JSON.stringify(unknown) }, ...FINE]],
       ["an event of another kind", [{ raw: '{"event":"other","other":{}}' }, ...FINE]],
     ];
     for (const [label, script] of cases) {
