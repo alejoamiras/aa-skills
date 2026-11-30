@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Start a Gemini consult through the api engine; Google keeps the conversation for resume-gemini.sh.
+# Start a Gemini consult. In key mode the api engine runs it and Google keeps the conversation for resume-gemini.sh; on
+# the subscription engines/agy runs it with no tools and keeps the conversation in the dir's agy/.
 # Usage: run-gemini.sh <prompt-file> [cwd] [effort] [model]   (an empty argument takes its default)
 # Stdout is only the trailer (GEMINI_DIR, RESPONSE_FILE, LOG_FILE, ENGINE), also printed on stderr before the engine starts.
-# Exit: 0 answered; 1 ended, or no recorded outcome; 2 usage or configuration, no trailer; 3 pending: run fetch-gemini.sh.
+# Exit: 0 answered; 1 ended, or no recorded outcome; 2 usage or configuration, no trailer; 3 pending: run fetch-gemini.sh
+# (key mode only).
 set -euo pipefail
 unset CDPATH
 
@@ -14,13 +16,11 @@ EFFORT="${3:-high}"
 MODEL="${4:-}"
 
 [[ -f "$PROMPT_FILE" && -r "$PROMPT_FILE" ]] || { echo "ERROR: prompt file not found: $PROMPT_FILE" >&2; exit 2; }
-# By identity only, before any turn file exists: the engine would refuse to send it, but the copy would stay behind.
-for h in "$(getent passwd "$UID" 2> /dev/null | cut -d: -f6)" "${HOME:-}"; do
-  if [[ -n "$h" && "$PROMPT_FILE" -ef "$h/.config/gemini/.env" ]]; then
-    echo "ERROR: refusing the key file as a prompt: never send a secret to Gemini" >&2
-    exit 2
-  fi
-done
+GC_SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# shellcheck source=SCRIPTDIR/consult-lib.sh
+. "$GC_SKILL/scripts/consult-lib.sh"
+# Before any turn file exists: the engine would refuse to send a secret, but the copy would stay behind.
+gc_open "$PROMPT_FILE"
 # Checked, never entered or recorded: it catches a shifted call such as `run-gemini.sh p.md low`.
 [[ -d "$CWD" ]] || { echo "ERROR: cwd is not a directory: $CWD" >&2; exit 2; }
 case "$EFFORT" in
@@ -29,14 +29,14 @@ case "$EFFORT" in
 esac
 [[ -z "$MODEL" || "$MODEL" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { echo "ERROR: model must match ^[a-z0-9][a-z0-9.-]*\$, got: $MODEL" >&2; exit 2; }
 
-CONF="${HOME:-}/.agents/gemini-engine"
-[[ -e "$CONF" || -L "$CONF" ]] || { echo "ERROR: no engine configured" >&2; exit 2; }
-[[ -f "$CONF" && "$(cat "$CONF" 2> /dev/null)" == api ]] || { echo "ERROR: $CONF must hold exactly: api" >&2; exit 2; }
-SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-ENGINE="$SKILL_DIR/engines/api"
-if [[ -L "$SKILL_DIR/engines" || -L "$ENGINE" || ! -f "$ENGINE" || ! -x "$ENGINE" ]]; then
-  echo "ERROR: the engine must be a regular executable file in a real directory: $ENGINE" >&2
-  exit 2
+gc_env
+gc_auth
+gc_engine
+if [[ $GC_AUTH == subscription ]]; then
+  case "$MODEL" in
+    "" | gemini-4-carbon | gemini-4-neon) ;;
+    *) echo "ERROR: on the subscription the model must be empty, gemini-4-carbon or gemini-4-neon, got: $MODEL" >&2; exit 2 ;;
+  esac
 fi
 
 GEMINI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gemini-XXXXXXXX")" || { echo "ERROR: cannot create a dir under ${TMPDIR:-/tmp}" >&2; exit 2; }
@@ -48,21 +48,24 @@ MEMO_PREAMBLE="You are a subagent. Don't run memo."
 REVIEWER="You are consulted as an independent reviewer. You cannot read files or run commands: judge only the material below, and say what is missing instead of guessing."
 
 set -C
-# The engine re-reads both on every turn: chaining at Google does not carry generation_config.
+# The engine re-reads both on every turn: chaining at Google does not carry generation_config. A dir that records no
+# auth ran on the key.
 if ! { printf '%s' "$EFFORT" > "$GEMINI_DIR/effort" && printf '%s' "$MODEL" > "$GEMINI_DIR/model" &&
-  { echo "$MEMO_PREAMBLE"; echo "$REVIEWER"; echo; cat < "$PROMPT_FILE"; } > "$GEMINI_DIR/prompt.md"; }; then
+  { [[ $GC_AUTH == key ]] || printf subscription > "$GEMINI_DIR/auth"; } &&
+  { echo "$MEMO_PREAMBLE"; echo "$REVIEWER"; echo; cat <&3; } > "$GEMINI_DIR/prompt.md"; }; then
   echo "ERROR: cannot write the turn's files in $GEMINI_DIR" >&2
   exit 2
 fi
+exec 3<&-
 
 TRAILER="GEMINI_DIR=$GEMINI_DIR
 RESPONSE_FILE=$RESPONSE_FILE
 LOG_FILE=$LOG_FILE
-ENGINE=api"
+ENGINE=$GC_NAME"
 echo "$TRAILER" >&2
 
 # The outcome is read from the turn's files, never from the engine's status.
-"$ENGINE" "$GEMINI_DIR" 0 submit < /dev/null >> "$LOG_FILE" 2>&1 || true
+gc_turn "$GEMINI_DIR" 0 >> "$LOG_FILE" 2>&1 || true
 
 if [[ -e "$RESPONSE_FILE" ]]; then
   grep '^OK: ' "$LOG_FILE" 2> /dev/null | tail -n 1 >&2 || true

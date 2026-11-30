@@ -1,0 +1,101 @@
+# shellcheck shell=bash
+# The consult scripts' shared steps, sourced by run-gemini.sh, resume-gemini.sh and fetch-gemini.sh once they set
+# GC_SKILL, the skill's physical dir: the secret check on a prompt, the auth the agy engine resolves, the engine a turn
+# runs on and the auth a consult dir records. Bash 3.2 syntax: a key-mode consult runs on stock macOS too.
+
+# By identity, so a link or a hard link to the key file or the login is refused too.
+gc_secret() {
+  local h
+  for h in "$(getent passwd "$UID" 2> /dev/null | cut -d: -f6)" "${HOME:-}"; do
+    [[ -n "$h" ]] || continue
+    if [[ "$1" -ef "$h/.config/gemini/.env" ]]; then
+      echo "ERROR: refusing the key file as a prompt: never send a secret to Gemini" >&2
+      exit 2
+    fi
+    if [[ "$1" -ef "$h/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token" ]]; then
+      echo "ERROR: refusing the subscription login as a prompt: never send a secret to Gemini" >&2
+      exit 2
+    fi
+  done
+}
+
+# Prompt $1 on fd 3, checked by path and again as opened, so a swap after the open changes nothing; the caller copies
+# it from there before any turn file exists, then closes it.
+gc_open() {
+  gc_secret "$1"
+  # Checked by path first: opening a FIFO would block.
+  [[ -f "$1" ]] && { exec 3< "$1"; } 2> /dev/null || { echo "ERROR: prompt file not found: $1" >&2; exit 2; }
+  gc_secret /dev/fd/3
+  [[ -f /dev/fd/3 ]] || { echo "ERROR: prompt file not found: $1" >&2; exit 2; }
+}
+
+# GC_ENV: the only values the agy engine receives. Its WORKER_PATH keeps the caller's absolute entries alone, so no
+# relative one can supply the launcher's bun; GC_ENV_BIN is env, found there.
+gc_env() {
+  local e abs="" user
+  local -a parts=()
+  IFS=: read -r -a parts <<< "${PATH:-}"
+  for e in ${parts[@]+"${parts[@]}"}; do [[ $e == /* ]] && abs="${abs:+$abs:}$e"; done
+  GC_ENV_BIN=$(PATH="$abs" command -v env) || { echo "ERROR: env is not on PATH" >&2; exit 2; }
+  user="${USER:-$(PATH="$abs" id -un)}"
+  GC_ENV=(WORKER_PATH="$abs" WORKER_USER="$user" WORKER_LOGNAME="${LOGNAME:-$user}" WORKER_SHELL="${SHELL:-/bin/bash}"
+    WORKER_LANG="${LANG:-C.UTF-8}" WORKER_TMPDIR="${TMPDIR:-/tmp}")
+}
+
+# GC_AUTH: the agy engine's answer, resolved once for the whole call. No login, or any refusal, stops the call; nothing
+# here falls back to the key.
+gc_auth() {
+  local agy="$GC_SKILL/engines/agy" out rc=0 why
+  if [[ -L "$GC_SKILL/engines" || -L "$agy" || ! -f "$agy" || ! -x "$agy" ]]; then
+    echo "ERROR: the engine must be a regular executable file in a real directory: $agy" >&2
+    exit 2
+  fi
+  out=$("$GC_ENV_BIN" -i "${GC_ENV[@]}" "$agy" auth < /dev/null 2> /dev/null) || rc=$?
+  case "$rc:$out" in
+    0:subscription | 0:key) GC_AUTH="$out" ;;
+    "3:note login") echo "ERROR: no subscription login: the owner signs in with gemini-usage login" >&2; exit 2 ;;
+    *)
+      why=$(grep -m 1 '^ERROR: ' <<< "$out") || why="ERROR: the agy engine resolved no auth"
+      echo "$why" >&2
+      exit 2
+      ;;
+  esac
+}
+
+# GC_ENGINE and GC_NAME, the trailer's ENGINE: in key mode engines/api, once ~/.agents/gemini-engine holds api; on the
+# subscription engines/agy, which gc_auth checked, on Linux only and with that file unread.
+gc_engine() {
+  local conf="${HOME:-}/.agents/gemini-engine"
+  if [[ $GC_AUTH == subscription ]]; then
+    [[ $(uname -s) == Linux ]] || { echo "ERROR: a consult on the subscription runs on Linux only" >&2; exit 2; }
+    GC_ENGINE="$GC_SKILL/engines/agy" GC_NAME=agy
+    return 0
+  fi
+  [[ -e "$conf" || -L "$conf" ]] || { echo "ERROR: no engine configured" >&2; exit 2; }
+  [[ -f "$conf" && "$(cat "$conf" 2> /dev/null)" == api ]] || { echo "ERROR: $conf must hold exactly: api" >&2; exit 2; }
+  GC_ENGINE="$GC_SKILL/engines/api" GC_NAME=api
+  if [[ -L "$GC_SKILL/engines" || -L "$GC_ENGINE" || ! -f "$GC_ENGINE" || ! -x "$GC_ENGINE" ]]; then
+    echo "ERROR: the engine must be a regular executable file in a real directory: $GC_ENGINE" >&2
+    exit 2
+  fi
+}
+
+# GC_RECORDED: the auth consult dir $1 ran on; a dir that records none ran on the key.
+# shellcheck disable=SC2034 # read by the sourcing scripts
+gc_recorded() {
+  local f="$1/auth"
+  GC_RECORDED=key
+  [[ -e "$f" || -L "$f" ]] || return 0
+  [[ -f "$f" && ! -L "$f" && "$(head -c 64 "$f" 2> /dev/null)" == subscription ]] ||
+    { echo "ERROR: $f must be a regular file holding subscription" >&2; exit 2; }
+  GC_RECORDED=subscription
+}
+
+# Turn $2 of consult dir $1 on GC_ENGINE. The agy engine runs under env -i, so only GC_ENV reaches its launcher.
+gc_turn() {
+  if [[ $GC_NAME == agy ]]; then
+    "$GC_ENV_BIN" -i "${GC_ENV[@]}" "$GC_ENGINE" consult "$1" "$2" subscription < /dev/null
+  else
+    "$GC_ENGINE" "$1" "$2" submit < /dev/null
+  fi
+}

@@ -1,4 +1,4 @@
-// The review leg's one-shot run (engines/agy.ts run, engines/agy-run.ts), in-process, against a stand-in agy compiled
+// The review leg's one-shot run and a consult's turn (engines/agy.ts run and consult, engines/agy-run.ts), in-process, against a stand-in agy compiled
 // from tests/fixtures/agy-stub.ts and driven by its scripts, with a temp home holding a pin, the auth key, settings and a canary key,
 // or on the subscription a fake login: no real agy, no real key or login, no network. Key values are compared only as
 // booleans, so a failing assertion never prints one.
@@ -6,13 +6,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync,
-  unlinkSync, writeFileSync,
+  chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync,
+  symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { turnFile } from "../skills/gemini/engines/agy-run.ts";
-import { LIMITS, type RunDeps, run } from "../skills/gemini/engines/agy.ts";
+import { consult, LIMITS, type RunDeps, run } from "../skills/gemini/engines/agy.ts";
 import { REFRESHED } from "./fixtures/agy-stub.ts";
 
 // Every third character is a capital, so no 5-character run of it occurs in timestamps, hex ids or plain words.
@@ -619,39 +619,40 @@ describe("run", () => {
   }, 30_000);
 });
 
-describe("run on the subscription", () => {
-  // Letters, dots and slashes: CANARY holds a digit in every 5 characters, so leaks() never matches these.
-  const ACCESS = "ya.LoginAccessPieceKiloLima";
-  const REFRESH = "1//LoginRefreshPieceMikeNovember";
-  const LEAF = join(".gemini", "antigravity-cli", "antigravity-oauth-token");
-  const SUB_OPEN = '{"permissions":{"deny":["write_file(*)"]}}';
-  const SUB_ENV = ENV_NAMES.filter((n) => n !== "GEMINI_API_KEY");
-  const gone = (p: string) => lstatSync(p, { throwIfNoEntry: false }) === undefined;
-  const private600 = (p: string) => {
-    const st = lstatSync(p);
-    return st.isFile() && (st.mode & 0o777) === 0o600;
-  };
+// Letters, dots and slashes: CANARY holds a digit in every 5 characters, so leaks() never matches these.
+const ACCESS = "ya.LoginAccessPieceKiloLima";
+const REFRESH = "1//LoginRefreshPieceMikeNovember";
+const LEAF = join(".gemini", "antigravity-cli", "antigravity-oauth-token");
+const SUB_ENV = ENV_NAMES.filter((n) => n !== "GEMINI_API_KEY");
+const gone = (p: string) => lstatSync(p, { throwIfNoEntry: false }) === undefined;
+const private600 = (p: string) => {
+  const st = lstatSync(p);
+  return st.isFile() && (st.mode & 0o777) === 0o600;
+};
 
-  // No auth file, a login of mode 600 in the subscription home, and a FIFO in the key file's place whose writer leaves
-  // the opened marker only once a reader opens it.
-  function subscribe(home: Home) {
-    const sub = join(home.dir, ".gemini-accounts", "sub");
-    mkdirSync(join(sub, ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
-    const login = join(sub, LEAF);
-    writeFileSync(login, `{"access_token":"${ACCESS}","refresh_token":"${REFRESH}"}\n`, { mode: 0o600 });
-    unlinkSync(join(home.dir, ".agents", "gemini-auth"));
-    const key = join(home.dir, ".config/gemini/.env");
-    unlinkSync(key);
-    expect(spawnSync("mkfifo", ["-m", "600", key]).status).toBe(0);
-    const opened = join(root, `opened${++seq}`);
-    const writer = spawn("/bin/sh", ["-c", ': > "$0" && : > "$1"', key, opened], { stdio: "ignore" });
-    const unopened = async () => {
-      await Bun.sleep(300);
-      writer.kill("SIGKILL");
-      return !existsSync(opened);
-    };
-    return { sub, login, unopened };
-  }
+// No auth file, a login of mode 600 in the subscription home, and a FIFO in the key file's place whose writer leaves
+// the opened marker only once a reader opens it.
+function subscribe(home: Home) {
+  const sub = join(home.dir, ".gemini-accounts", "sub");
+  mkdirSync(join(sub, ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
+  const login = join(sub, LEAF);
+  writeFileSync(login, `{"access_token":"${ACCESS}","refresh_token":"${REFRESH}"}\n`, { mode: 0o600 });
+  unlinkSync(join(home.dir, ".agents", "gemini-auth"));
+  const key = join(home.dir, ".config/gemini/.env");
+  unlinkSync(key);
+  expect(spawnSync("mkfifo", ["-m", "600", key]).status).toBe(0);
+  const opened = join(root, `opened${++seq}`);
+  const writer = spawn("/bin/sh", ["-c", ': > "$0" && : > "$1"', key, opened], { stdio: "ignore" });
+  const unopened = async () => {
+    await Bun.sleep(300);
+    writer.kill("SIGKILL");
+    return !existsSync(opened);
+  };
+  return { sub, login, unopened };
+}
+
+describe("run on the subscription", () => {
+  const SUB_OPEN = '{"permissions":{"deny":["write_file(*)"]}}';
 
   test("a run and its resume: no key and no modelProvider, the login linked for each turn and gone after it, a planted file replaced", async () => {
     const home = makeHome();
@@ -733,5 +734,147 @@ describe("run on the subscription", () => {
     const y = setup();
     const k = await go(y, { auth: "subscription" });
     expect([k.code, k.out[0], records(y).length, readdirSync(y.dir)]).toEqual([4, "ERROR: the call names subscription auth, and the owner's file selects key", 0, []]);
+  }, 30_000);
+});
+
+describe("consult on the subscription", () => {
+  // Written out here, not imported, so the test pins the profile itself: a main agent with no tools.
+  const AGENT = "---\nname: consult\ndescription: Answers the user's messages with no tools.\nmainAgent: true\ntools: []\n---\nAnswer the user's messages.\n";
+  const DENY = '{"permissions":{"deny":["command(*)","write_file(*)","read_file(*)","read_url(*)","execute_url(*)","mcp(*)"]}}';
+  const CARBON = [...FLAGS.map((f) => (f === "gemini-4-neon" ? "gemini-4-carbon" : f)), DENY, "--agent", "consult"];
+  const OK = "OK: gemini-4-carbon in=1000 cached=500 thought=? out=10 total=1510";
+  const UNSENT = "NEXT: nothing was sent: fix the cause, then call again";
+
+  // A consult dir as run-gemini.sh leaves it on the subscription, with x naming its agy/ for the run helpers.
+  function consultDir(home: Home) {
+    const dir = join(root, `consult${++seq}`);
+    mkdirSync(dir, { mode: 0o700 });
+    for (const [name, text] of [["effort", "high"], ["model", ""], ["auth", "subscription"], ["prompt.md", "Judge this.\n"]]) writeFileSync(join(dir, name), text);
+    const x: Ctx = { home, top: join(dir, "agy", "cwd"), dir: join(dir, "agy") };
+    return { dir, x };
+  }
+
+  // Turn n, its follow-up written first; after it no file holds a piece of the canary, and nothing the stub started is left.
+  async function turn(c: { dir: string; x: Ctx }, n: number, o: { cfg?: object; prompt?: string; auth?: "key" | "subscription" } = {}) {
+    writeFileSync(join(c.x.home.dir, "stub.json"), JSON.stringify(o.cfg ?? { script: FINE }));
+    if (n > 0 || o.prompt) writeFileSync(join(c.dir, n === 0 ? "prompt.md" : `followup-${n}.md`), o.prompt ?? `Follow-up ${n}.`);
+    const out: string[] = [];
+    let spawns = 0;
+    const deps: RunDeps = {
+      home: c.x.home.dir, uid: UID, now: () => Date.now(), timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      limits: { ...LIMITS, grace: 300, poll: POLL }, signals: () => {}, input: () => {}, out: (line) => out.push(line), env: WORKER_ENV,
+      spawn: (file, args, opts) => {
+        spawns++;
+        return spawn(file, args, opts);
+      },
+      stdin: async () => Buffer.alloc(0), clock: () => performance.now(),
+    };
+    const code = await consult([c.dir, String(n), o.auth ?? "subscription"], deps);
+    for (const f of walk(c.dir)) expect([relative(c.dir, f), leaks(readFileSync(f, "latin1"))]).toEqual([relative(c.dir, f), false]);
+    for (const r of records(c.x)) expect(leftovers(r.env.GEMINI_WORKER_ID, [r.sid, r.child].filter(Boolean))).toEqual([]);
+    expect(started(c.x)).toEqual([]);
+    const s = n === 0 ? "" : `-${n}`;
+    const read = (name: string) => (existsSync(join(c.dir, name)) ? readFileSync(join(c.dir, name), "utf8") : undefined);
+    return { code, out, spawns, response: read(`response${s}.md`), ended: read(`ended${s}.txt`) };
+  }
+
+  test("a turn and its resume answer in an empty agy/cwd as the tool-less consult agent, all six actions denied, on the login's link, with no key", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const c = consultDir(home);
+    const first = await turn(c, 0);
+    const second = await turn(c, 1);
+    expect([first.code, second.code, first.response, second.response, first.ended, second.ended]).toEqual([0, 0, "fine", "fine", undefined, undefined]);
+    expect([first.out.at(-1), second.out.at(-1)]).toEqual([OK, OK]);
+    const [a, b] = records(c.x);
+    expect([a.args, b.args]).toEqual([CARBON, [...CARBON, "--conversation", CONVERSATION]]);
+    expect([a.cwd, b.cwd, a.login, b.login, a.envNames, b.envNames, a.agents, b.agents]).toEqual([c.x.top, c.x.top, "link", "link", SUB_ENV, SUB_ENV, { "consult.md": AGENT }, { "consult.md": AGENT }]);
+    expect(JSON.parse(received(c.x, a.pid)).message.content).toBe("Judge this.\n");
+    // A wrap-up is a launch too: the same agent and deny rules.
+    const w = consultDir(home);
+    const wrapped = await turn(w, 0, { cfg: { script: [{ answer: "a", usage: [4_100_000, 0, 0] }, { hold: true }], resume: FINE } });
+    expect([wrapped.code, wrapped.response, records(w.x)[1]?.args]).toEqual([0, "fine", [...CARBON, "--conversation", CONVERSATION]]);
+    expect([readdirSync(c.x.top), gone(join(c.x.dir, "home", LEAF)), private600(s.login), await s.unopened()]).toEqual([[], true, true, true]);
+  }, 30_000);
+
+  test("any step but the user's input and a model response, or any other event, ends the turn tool with no answer published", async () => {
+    const home = makeHome();
+    subscribe(home);
+    const system = { event: "step_update", step_update: { conversation_id: CONVERSATION, step_index: 4, state: "DONE", step_type: "system_message" } };
+    const cases: [string, object[]][] = [
+      ["a tool step", [{ tool: "manage_task" }, ...FINE]],
+      ["a system_message step", [{ raw: JSON.stringify(system) }, ...FINE]],
+      ["an event of another kind", [{ raw: '{"event":"other","other":{}}' }, ...FINE]],
+    ];
+    for (const [label, script] of cases) {
+      const c = consultDir(home);
+      const r = await turn(c, 0, { cfg: { script } });
+      const result = JSON.parse(readFileSync(join(c.x.dir, "result.json"), "utf8"));
+      expect([label, r.code, r.response, r.ended, result.reason, r.out.slice(-2)]).toEqual([
+        label, 1, undefined, "tool\n", "tool",
+        ["ERROR: turn 0 ended tool, so no answer is kept", "NEXT: the model reached for a tool, which a consult never runs; the conversation keeps the turn: ask again for an answer that needs none"],
+      ]);
+    }
+  }, 30_000);
+
+  test("a prompt holding a piece of the login ends the turn not-sent unspawned; a consult naming key under the subscription refuses before any read", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const c = consultDir(home);
+    const p = await turn(c, 0, { prompt: `quoting ${REFRESH}` });
+    expect([p.code, p.spawns, p.response, p.ended, p.out]).toEqual([2, 0, undefined, "not-sent\n", ["ERROR: the prompt holds a piece of the subscription login: stop and tell the owner", UNSENT]]);
+    const d = consultDir(home);
+    const k = await turn(d, 0, { auth: "key" });
+    expect([k.code, k.spawns, k.ended, k.out[0], existsSync(d.x.dir), await s.unopened()]).toEqual([
+      4, 0, "not-sent\n", "ERROR: the call names key auth, and the owner's file selects subscription", false, true,
+    ]);
+  }, 30_000);
+
+  test("answer, then turns refused unsent (the agent file changed or joined, agy/, home/ or cwd/ not as made), then an answer in the agy turn they left free", async () => {
+    const home = makeHome();
+    subscribe(home);
+    const c = consultDir(home);
+    expect((await turn(c, 0)).code).toBe(0);
+    const at = (p: string) => join(c.x.dir, p);
+    const agent = at("home/.gemini/config/agents/consult.md");
+    const cases: [string, number, () => void, () => void][] = [
+      ["consult.md given a tool", 4, () => writeFileSync(agent, AGENT.replace("tools: []", "tools: [search_web]")), () => writeFileSync(agent, AGENT)],
+      ["another agent beside it", 4, () => writeFileSync(at("home/.gemini/config/agents/other.md"), AGENT), () => unlinkSync(at("home/.gemini/config/agents/other.md"))],
+      ["agy/ open to group", 2, () => chmodSync(c.x.dir, 0o750), () => chmodSync(c.x.dir, 0o700)],
+      ["home/ a link", 2, () => {
+        renameSync(at("home"), at("home.real"));
+        symlinkSync(at("home.real"), at("home"));
+      }, () => {
+        unlinkSync(at("home"));
+        renameSync(at("home.real"), at("home"));
+      }],
+      ["cwd/ holding a file", 2, () => writeFileSync(at("cwd/AGENTS.md"), "steer"), () => unlinkSync(at("cwd/AGENTS.md"))],
+    ];
+    let n = 1;
+    for (const [label, code, change, undo] of cases) {
+      change();
+      const r = await turn(c, n++);
+      undo();
+      expect([label, r.code, r.spawns, r.response, r.ended]).toEqual([label, code, 0, undefined, "not-sent\n"]);
+    }
+    const last = await turn(c, n);
+    expect([last.code, last.response, records(c.x).length, records(c.x).at(-1)?.args, existsSync(at("prompt.2.md")), existsSync(at("prompt.3.md"))]).toEqual([
+      0, "fine", 2, [...CARBON, "--conversation", CONVERSATION], true, false,
+    ]);
+  }, 60_000);
+
+  test("answer, then a tool stop, then a follow-up the conversation still takes; a sent turn that leaves no full record gets no outcome file", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const c = consultDir(home);
+    expect((await turn(c, 0)).code).toBe(0);
+    const stop = await turn(c, 1, { cfg: { script: [{ tool: "search_web" }, ...FINE] } });
+    const next = await turn(c, 2);
+    expect([stop.code, stop.ended, next.code, next.response, records(c.x).at(-1)?.args]).toEqual([1, "tool\n", 0, "fine", [...CARBON, "--conversation", CONVERSATION]]);
+    // The login unreadable at the turn's end: the refresh hook throws, so the call writes no result.
+    const cut = await turn(c, 3, { cfg: { script: [{ sh: `chmod 644 '${s.login}'` }, ...FINE] } });
+    chmodSync(s.login, 0o600);
+    expect([cut.code, cut.response, cut.ended, existsSync(join(c.x.dir, "prompt.4.md")), existsSync(join(c.x.dir, "result.4.json"))]).toEqual([1, undefined, undefined, true, false]);
+    expect(cut.out.at(-1)).toBe("NEXT: the turn may have been sent and left no full record, so this conversation cannot go on: start a new one with run-gemini.sh");
   }, 30_000);
 });

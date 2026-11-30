@@ -1,12 +1,12 @@
-// The review leg's one call of agy. agy.ts hands it every outside effect: it never reads the key file and is given no
-// key value.
+// One call of agy, for the review leg or a consult. agy.ts hands it every outside effect: it never reads the key file and
+// is given no key value.
 import type { ChildProcess } from "node:child_process";
 import { closeSync, openSync, realpathSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { Auth } from "./agy.ts";
 import {
-  initOf, isObj, type Json, lines, modelDone, namesTool, type Outcome, outcomeOf, stepDone, stepIndex, textStep, toolDone, toolOutput, type Usage,
-  UUID, userEvent, withOutput, withText,
+  initOf, isObj, type Json, lines, modelDone, namesTool, type Outcome, outcomeOf, payload, stepDone, stepIndex, textStep, toolDone, toolOutput,
+  type Usage, UUID, userEvent, withOutput, withText,
 } from "./agy-stream.ts";
 
 const DEADLINE = 40 * 60_000;
@@ -20,6 +20,10 @@ const WRAP_TEXT = "Your budget is spent. Answer now from what you have already r
 export const OPEN_DENY = ["write_file(*)"];
 // command(*) and write_file(*) are shown to hold under the skip flag; read_file(*) is inferred from its path-scoped form.
 const WRAP_DENY = ["command(*)", "write_file(*)", "read_file(*)"];
+// Every action a deny rule can name; web search has none, so a consult also runs as an agent with no tools.
+export const CONSULT_DENY = [...WRAP_DENY, "read_url(*)", "execute_url(*)", "mcp(*)"];
+// A tool-free call's only allowed steps; anything else may be a tool that ran.
+const TALK = new Set(["user_input", "agent_response"]);
 const CAP = /\b402\b|prepayment credits are depleted|RESOURCE_EXHAUSTED|\bquota|\bspend|\bbilling|\b429\b/i;
 
 export type Reason = "mode" | "model" | "tool" | "denied" | "empty" | "usage" | "limit" | "timeout" | "cap" | "error";
@@ -27,8 +31,9 @@ const TRIPWIRES: Reason[] = ["mode", "model", "tool"];
 
 export type Call = {
   dir: string; top: string; home: string; model: string; effort: string; limit: number; turn: number; conversation?: string; prompt: string;
-  // deny: the first launch's deny rules; a wrap-up's are WRAP_DENY.
-  auth: Auth; deny: string[];
+  // deny: the first launch's deny rules, to which a wrap-up adds WRAP_DENY. toolFree: any event but init, the result
+  // and a TALK step ends the shot tool. agent: the custom main agent every launch names.
+  auth: Auth; deny: string[]; toolFree?: boolean; agent?: string;
   // Starts the pinned agy in the top level; it throws, nothing sent, when agy did not run from the approved file.
   spawn: (args: string[]) => Promise<ChildProcess>;
   sweep: () => Promise<void>;
@@ -52,7 +57,7 @@ const head = (s: string, max: number) => Buffer.from(s).subarray(0, max).toStrin
 const flags = (c: Call, deny: string[], conversation?: string) => [
   "--dangerously-skip-permissions", "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json", "--model", c.model, "--effort", c.effort,
   "--settings", JSON.stringify(c.auth === "key" ? { modelProvider: "gemini", permissions: { deny } } : { permissions: { deny } }),
-  ...(conversation ? ["--conversation", conversation] : []),
+  ...(c.agent ? ["--agent", c.agent] : []), ...(conversation ? ["--conversation", conversation] : []),
 ];
 
 // One agy process: the call's turn, or its wrap-up. end is set when the engine ended it before agy did.
@@ -107,7 +112,7 @@ class Run {
       if (first.end === "limit" && !this.stopped && !this.broken && id && this.used * 100 < c.limit * 115 && c.clock() - this.start < DEADLINE) {
         // A wrap-up that cannot start leaves the call ended limit; one refused after its spawn left a child, swept as the
         // first launch's is.
-        const next = await c.spawn(flags(c, WRAP_DENY, id)).catch(() => c.sweep().then(() => undefined));
+        const next = await c.spawn(flags(c, [...new Set([...WRAP_DENY, ...c.deny])], id)).catch(() => c.sweep().then(() => undefined));
         wrap = next && (await this.shot(next, WRAP_TEXT, true, id));
       }
       return this.finish(first, wrap, id);
@@ -180,6 +185,10 @@ class Run {
         // none has been seen.
         if ((r.status === "SUCCESS" || r.conversation !== undefined) && r.conversation !== s.conversation) return "error";
         return s.init ? undefined : "error";
+      }
+      if (c.toolFree && !TALK.has(String(payload(ev, "step_update")?.step_type))) {
+        this.agy(ev);
+        return "tool";
       }
       const t = textStep(ev);
       const index = stepIndex(ev);

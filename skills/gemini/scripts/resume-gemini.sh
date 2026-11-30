@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Send a follow-up in a conversation run-gemini.sh started; effort and model stay as recorded at turn 0.
+# Send a follow-up in a conversation run-gemini.sh started; effort, model and auth stay as recorded at turn 0. On the
+# subscription the conversation keeps ended turns too.
 # Usage: resume-gemini.sh <gemini-dir> <prompt-file>   One call at a time per dir.
 # Stdout is only the trailer (GEMINI_DIR, RESPONSE_FILE, LOG_FILE, ENGINE), also printed on stderr before the engine starts.
 # Exit: 0 answered; 1 ended, or no recorded outcome; 2 usage, configuration or conversation state, no trailer; 3 pending: run fetch-gemini.sh.
@@ -10,13 +11,11 @@ unset CDPATH
 GEMINI_DIR="$1"
 PROMPT_FILE="$2"
 [[ -f "$PROMPT_FILE" && -r "$PROMPT_FILE" ]] || { echo "ERROR: prompt file not found: $PROMPT_FILE" >&2; exit 2; }
-# By identity only, before any turn file exists: the engine would refuse to send it, but the copy would stay behind.
-for h in "$(getent passwd "$UID" 2> /dev/null | cut -d: -f6)" "${HOME:-}"; do
-  if [[ -n "$h" && "$PROMPT_FILE" -ef "$h/.config/gemini/.env" ]]; then
-    echo "ERROR: refusing the key file as a prompt: never send a secret to Gemini" >&2
-    exit 2
-  fi
-done
+GC_SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# shellcheck source=SCRIPTDIR/consult-lib.sh
+. "$GC_SKILL/scripts/consult-lib.sh"
+# Before any turn file exists: the engine would refuse to send a secret, but the copy would stay behind.
+gc_open "$PROMPT_FILE"
 
 while [[ "$GEMINI_DIR" == */ && "$GEMINI_DIR" != / ]]; do GEMINI_DIR="${GEMINI_DIR%/}"; done
 PRIVATE=""
@@ -30,15 +29,13 @@ for r in effort model; do
   [[ -f "$GEMINI_DIR/$r" && ! -L "$GEMINI_DIR/$r" ]] || { echo "ERROR: $GEMINI_DIR/$r must be a regular file, not a symlink" >&2; exit 2; }
 done
 
-CONF="${HOME:-}/.agents/gemini-engine"
-[[ -e "$CONF" || -L "$CONF" ]] || { echo "ERROR: no engine configured" >&2; exit 2; }
-[[ -f "$CONF" && "$(cat "$CONF" 2> /dev/null)" == api ]] || { echo "ERROR: $CONF must hold exactly: api" >&2; exit 2; }
-SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-ENGINE="$SKILL_DIR/engines/api"
-if [[ -L "$SKILL_DIR/engines" || -L "$ENGINE" || ! -f "$ENGINE" || ! -x "$ENGINE" ]]; then
-  echo "ERROR: the engine must be a regular executable file in a real directory: $ENGINE" >&2
-  exit 2
-fi
+gc_recorded "$GEMINI_DIR"
+gc_env
+gc_auth
+# A conversation stays on the auth it started on, so a resume never moves it onto the paid path or off it.
+[[ $GC_RECORDED == "$GC_AUTH" ]] ||
+  { echo "ERROR: $GEMINI_DIR ran on $GC_RECORDED auth, and the auth is now $GC_AUTH: start a new conversation with run-gemini.sh" >&2; exit 2; }
+gc_engine
 
 # Pick N, then check the newest turn, then claim N once: checking first would let a second call
 # skip a slot claimed meanwhile and submit beside it. Any trace of a turn, a dangling link or FIFO included, takes its slot.
@@ -80,16 +77,17 @@ REVIEWER="You are consulted as an independent reviewer. You cannot read files or
 # noclobber creates a missing file exclusively: this is the claim on turn N.
 set -C
 { : > "$FOLLOWUP"; } 2> /dev/null || { echo "ERROR: another call is using this conversation" >&2; exit 2; }
-{ echo "$MEMO_PREAMBLE"; echo "$REVIEWER"; echo; cat < "$PROMPT_FILE"; } >> "$FOLLOWUP" || { echo "ERROR: cannot write $FOLLOWUP" >&2; exit 2; }
+{ echo "$MEMO_PREAMBLE"; echo "$REVIEWER"; echo; cat <&3; } >> "$FOLLOWUP" || { echo "ERROR: cannot write $FOLLOWUP" >&2; exit 2; }
+exec 3<&-
 
 TRAILER="GEMINI_DIR=$GEMINI_DIR
 RESPONSE_FILE=$RESPONSE_FILE
 LOG_FILE=$LOG_FILE
-ENGINE=api"
+ENGINE=$GC_NAME"
 echo "$TRAILER" >&2
 
 # The outcome is read from the turn's files, never from the engine's status.
-"$ENGINE" "$GEMINI_DIR" "$N" submit < /dev/null >> "$LOG_FILE" 2>&1 || true
+gc_turn "$GEMINI_DIR" "$N" >> "$LOG_FILE" 2>&1 || true
 
 if [[ -e "$RESPONSE_FILE" ]]; then
   grep '^OK: ' "$LOG_FILE" 2> /dev/null | tail -n 1 >&2 || true

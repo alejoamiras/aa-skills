@@ -4,9 +4,9 @@
 #   home  the stub pinned at bin/agy, the auth key, a stub key (AGY_CANARY), agy's settings file and stub.json, which
 #         picks the stub's behaviour (by default one answer); every staged call runs with HOME set to it. With sub: the
 #         auth subscription and a fake login (AGY_LOGIN) of mode 600 in its subscription home, and no key or settings;
-#   tree  the leg's scripts, lib/agy-repo.sh and the launcher, beside an engines/agy.ts that runs the repo's real run
-#         and auth with that home. The real engine takes its home from the passwd entry, never from HOME, so calling the
-#         repo's own scripts with a stub HOME would still start the real agy with the real key.
+#   tree  the leg's scripts, lib/agy-repo.sh and the launcher, beside an engines/agy.ts that runs the repo's real run,
+#         consult and auth with that home. The real engine takes its home from the passwd entry, never from HOME, so
+#         calling the repo's own scripts with a stub HOME would still start the real agy with the real key.
 # Sets AGY_HOME, AGY_RUN and AGY_RESUME; fails, with nothing set, if any step fails. The stub records each spawn as
 # stub/<pid>.json in the run dir's private home, beside the message it read (<pid>.in.ndjson).
 AGY_CANARY=AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3
@@ -36,9 +36,9 @@ agy_stage() {
     cp -- "${root}/skills/gemini/scripts/run-agy.sh" "${root}/skills/gemini/scripts/resume-agy.sh" \
       "${root}/skills/gemini/scripts/leg-lib.sh" "${tree}/scripts/" &&
     cp -- "${root}/lib/agy-repo.sh" "${dir}/tree/lib/" || return 1
-  { printf 'const HOME = %s;\nimport { auth, LIMITS, type RunDeps, run } from %s;\n' "$(jq -n --arg v "${home}" '$v')" \
+  { printf 'const HOME = %s;\nimport { auth, consult, LIMITS, type RunDeps, run } from %s;\n' "$(jq -n --arg v "${home}" '$v')" \
     "$(jq -n --arg v "${root}/skills/gemini/engines/agy.ts" '$v')" && cat << 'EOF'; } > "${tree}/engines/agy.ts" || return 1
-// The repo's real run and auth with the staged home in place of the passwd home; every other dependency is the engine's own.
+// The repo's real run, consult and auth with the staged home in place of the passwd home; every other dependency is the engine's own.
 import { spawn } from "node:child_process";
 import { writeSync } from "node:fs";
 
@@ -69,7 +69,8 @@ const deps: RunDeps = {
   },
   env: process.env, stdin, clock: () => performance.now(),
 };
-process.exit(argv[0] === "auth" ? auth(argv.slice(1), deps) : argv[0] === "run" ? await run(argv.slice(1), deps) : 2);
+const once = argv[0] === "run" ? run : argv[0] === "consult" ? consult : undefined;
+process.exit(argv[0] === "auth" ? auth(argv.slice(1), deps) : once ? await once(argv.slice(1), deps) : 2);
 EOF
   # shellcheck disable=SC2034 # read by the sourcing script
   AGY_HOME="${home}" AGY_RUN="${tree}/scripts/run-agy.sh" AGY_RESUME="${tree}/scripts/resume-agy.sh"

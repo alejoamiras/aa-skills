@@ -4,6 +4,7 @@
 // Usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid>
 //        agy tui <state dir> [models | --conversation <uuid>]
 //        agy run <run dir> <top level> <model> <effort> <limit> <turn> <auth> [<conversation id>], the prompt on stdin
+//        agy consult <consult dir> <turn> <auth>
 //        agy auth
 import { type ChildProcess, execFile, type SpawnOptions, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -14,12 +15,12 @@ import {
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { Log, readKey } from "./api.ts";
-import { call, OPEN_DENY, turnFile } from "./agy-run.ts";
+import { Log, publish, readKey } from "./api.ts";
+import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
 import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, splitPieces, subHome } from "./agy-sub.ts";
 import {
-  conversationOf, fit, isObj, isStep, type Json, lines, paneText, type Result, resultOf, stepDone, stepIndex, tail, textStep, toolDone, UUID, userEvent,
-  withText,
+  conversationOf, fit, isObj, isStep, type Json, lines, paneText, type Result, resultOf, safe, stepDone, stepIndex, tail, textStep, toolDone, UUID,
+  userEvent, withText,
 } from "./agy-stream.ts";
 
 const SUBAGENT = "You are a subagent. Don't run memo.";
@@ -64,6 +65,13 @@ const NEXT = {
   bug: "read the log's last lines, run stop, and review the worktree",
   run: "call the engine only through run-agy.sh or resume-agy.sh; nothing was sent",
   unsent: "nothing was sent: fix the cause, then call again",
+  consult: "call the engine only through run-gemini.sh or resume-gemini.sh; nothing was sent",
+  taken: "nothing was sent; this turn belongs to another call",
+  restart: "nothing was sent, and this conversation cannot go on: start a new one with run-gemini.sh",
+  agent: "a command may have changed it; nothing was sent, and this conversation cannot go on: start a new one with run-gemini.sh",
+  partial: "the turn may have been sent and left no full record, so this conversation cannot go on: start a new one with run-gemini.sh",
+  tool: "the model reached for a tool, which a consult never runs; the conversation keeps the turn: ask again for an answer that needs none",
+  ended: "the turn was sent and its answer is withheld for the reason above; the conversation keeps the turn: do not resend it unchanged",
 };
 
 export const LIMITS = { silence: 15 * 60_000, turn: 30 * 60_000, director: 30_000, grace: 5_000, sweep: 10_000, git: 10_000, poll: 500 };
@@ -933,7 +941,27 @@ function appendLog(path: string, entry: string) {
   }, undefined);
 }
 
-type Launch = RunArgs & { prompt: string; deny: string[] };
+// A custom main agent, by the whole text of the file agy reads it from.
+type Agent = { name: string; text: string };
+const agentsDir = (priv: string) => join(priv, ".gemini", "config", "agents");
+const AGENT_MAX = 4096;
+
+function writeAgent(priv: string, a: Agent) {
+  mkdirSync(agentsDir(priv), { recursive: true, mode: 0o700 });
+  writeFileSync(join(agentsDir(priv), `${a.name}.md`), a.text, { flag: "wx", mode: 0o600 });
+}
+
+// Any other file there could define another agent or redefine this one, so the dir holds exactly the one written.
+function checkAgent(priv: string, a: Agent, uid: number) {
+  const dir = agentsDir(priv);
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  const names = st?.isDirectory() && st.uid === uid ? readdirSync(dir) : [];
+  const own = (f: Stats) => (f.uid !== uid ? `is not owned by uid ${uid}` : undefined);
+  const text = names.length === 1 && names[0] === `${a.name}.md` ? attempt(() => readChecked(join(dir, names[0]), NEXT.agent, own, AGENT_MAX), "") : "";
+  if (text !== a.text) throw new Refusal(`${dir} must hold only ${a.name}.md, as the engine wrote it`, NEXT.agent);
+}
+
+type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent };
 // One turn of a one-shot path, from the checks on: the private home, the login's link, redaction, the spawn and the sweep.
 async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   const { log, say, refuse, why } = v;
@@ -963,6 +991,7 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
       }
     }
     if (l.turn === 1) makeHome(priv, l.auth);
+    if (l.turn === 1 && l.agent) writeAgent(priv, l.agent);
     if (c.login) {
       try {
         link = linkLogin(priv, c.login, d.uid);
@@ -980,6 +1009,7 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
     let id: Identity | undefined;
     const start = async (args: string[]) => {
       id = undefined;
+      if (l.agent) checkAgent(priv, l.agent, d.uid);
       const child = await d.spawn(`/proc/self/fd/${c.bin.fd}`, args, { argv0: c.bin.path, cwd: l.top, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
       child.on("error", () => {});
       const p = child.pid === undefined ? undefined : procStat(child.pid);
@@ -998,7 +1028,7 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
       if (link) hideLogin(d, log, pieces, link);
     };
     return await call({
-      ...l, home: d.home, spawn: start, sweep: () => sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id), redact: v.redact, refresh, clock: d.clock, now: d.now,
+      ...l, agent: l.agent?.name, home: d.home, spawn: start, sweep: () => sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id), redact: v.redact, refresh, clock: d.clock, now: d.now,
       poll: lim.poll, timers: d.timers, signals: d.signals,
     });
   } catch (e) {
@@ -1043,6 +1073,120 @@ export async function run(argv: string[], d: RunDeps): Promise<number> {
   // The scripts resolve the auth once per call, so a change of the owner's file since then stops it here.
   if (auth !== a.auth) return refuse(`the call names ${a.auth} auth, and the owner's file selects ${auth}`, NEXT.auth, 4);
   return launch({ ...a, prompt, deny: OPEN_DENY }, d, v);
+}
+
+// ---- A consult's turn on the subscription ---------------------------------------------------------------------------
+
+// tools: [] leaves agy's main agent only manage_task, whose step toolFree stops.
+const CONSULT_AGENT: Agent = {
+  name: "consult",
+  text: "---\nname: consult\ndescription: Answers the user's messages with no tools.\nmainAgent: true\ntools: []\n---\nAnswer the user's messages.\n",
+};
+const CONSULT_MODEL = "gemini-4-carbon";
+const CONSULT_LIMIT = 4_000_000;
+
+type ConsultArgs = { dir: string; n: number; auth: Auth };
+function parseConsult(argv: string[], uid: number): ConsultArgs | string {
+  const [dir = "", n = "", auth = "", ...extra] = argv;
+  if (extra.length || !dir.startsWith("/")) return "usage: agy consult <consult dir> <turn> <auth>, the path absolute";
+  if (resolve(dir) !== dir || attempt(() => realpathSync(dir), "") !== dir) return `${dir} must be in normal form and its own real path`;
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  if (!st?.isDirectory() || st.uid !== uid || st.mode & 0o077) return `${dir} must be a directory of uid ${uid} with mode 700`;
+  if (!/^(0|[1-9][0-9]{0,3})$/.test(n)) return "the turn must be a whole number from 0 to 9999";
+  if (auth !== "key" && auth !== "subscription") return "the auth must be key or subscription";
+  return { dir, n: Number(n), auth };
+}
+
+// Named as api.ts names them, so the consult scripts read either engine's turn alike.
+function consultFiles(n: number) {
+  const s = n === 0 ? "" : `-${n}`;
+  return { prompt: n === 0 ? "prompt.md" : `followup-${n}.md`, response: `response${s}.md`, ended: `ended${s}.txt` };
+}
+
+function madeDir(path: string, uid: number) {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (!st?.isDirectory() || st.uid !== uid || st.mode & 0o077) throw new Refusal(`${path} must be a directory of uid ${uid} with mode 700`, NEXT.restart);
+}
+
+// Turn n's call in its run dir <dir>/agy, or a Refusal with nothing sent. The agy turn is the first with no prompt
+// there, so one refused before its spawn leaves no gap. agy reads .agents/ and AGENTS.md from its working dir, which
+// therefore stays empty.
+function consultCall(a: ConsultArgs, prompt: string, d: RunDeps): Launch {
+  const auth = authOf(d);
+  if (auth !== a.auth) throw new Refusal(`the call names ${a.auth} auth, and the owner's file selects ${auth}`, NEXT.auth, 4);
+  if (auth === "key") throw new Refusal("a key-mode consult runs on engines/api, never here", NEXT.consult);
+  const own = (st: Stats) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined);
+  const read = (name: string, max: number) => readChecked(join(a.dir, name), NEXT.consult, own, max);
+  const effort = read("effort", 16);
+  const model = read("model", 64) || CONSULT_MODEL;
+  if (!EFFORTS.includes(effort)) throw new Refusal(`${join(a.dir, "effort")} must hold low, medium or high`, NEXT.consult);
+  if (!RUN_MODELS.includes(model)) throw new Refusal(`${join(a.dir, "model")} must be empty or hold ${RUN_MODELS.join(" or ")}`, NEXT.consult);
+  const text = read(prompt, PROMPT_MAX);
+  const dir = join(a.dir, "agy");
+  const top = join(dir, "cwd");
+  if (a.n === 0) {
+    mkdirSync(dir, { mode: 0o700 });
+    mkdirSync(top, { mode: 0o700 });
+  } else for (const p of [dir, join(dir, "home"), top]) madeDir(p, d.uid);
+  if (readdirSync(top).length) throw new Refusal(`${top} is not empty`, NEXT.restart);
+  let turn = 1;
+  while (lstatSync(join(dir, turnFile(turn, "prompt", "md")), { throwIfNoEntry: false })) turn++;
+  const conversation = a.n === 0 ? undefined : readChecked(join(dir, "session_id"), NEXT.restart, own, 64).trim();
+  if (conversation !== undefined && !UUID.test(conversation)) throw new Refusal(`${join(dir, "session_id")} holds no conversation id`, NEXT.restart);
+  const r: RunArgs = { dir, top, model, effort, limit: CONSULT_LIMIT, turn, auth, conversation };
+  const refused = turnRefusal(r, join(dir, "home"));
+  if (refused) throw new Refusal(refused, NEXT.restart);
+  return { ...r, prompt: text, deny: CONSULT_DENY, toolFree: true, agent: CONSULT_AGENT };
+}
+
+// Turn n of a consult on the subscription: response[-n].md, or ended[-n].txt with the call's reason (not-sent when
+// nothing was sent). A sent turn that left no full record gets neither, which ends the conversation.
+export async function consult(argv: string[], d: RunDeps): Promise<number> {
+  let next = false;
+  const v = voice({
+    out: (line) => {
+      next ||= line.startsWith("NEXT: ");
+      d.out(line);
+    },
+  });
+  const { say, refuse, why } = v;
+  try {
+    const a = parseConsult(argv, d.uid);
+    if (typeof a === "string") return refuse(a, NEXT.consult, 2);
+    const f = consultFiles(a.n);
+    const taken = [f.response, f.ended, ...(a.n === 0 ? ["agy"] : [])].find((name) => lstatSync(join(a.dir, name), { throwIfNoEntry: false }));
+    if (taken) return refuse(`turn ${a.n} already has ${taken}`, NEXT.taken, 2);
+    const ended = (word: string, code: number) => {
+      publish(a.dir, f.ended, `${word}\n`);
+      return code;
+    };
+    let l: Launch;
+    try {
+      l = consultCall(a, f.prompt, d);
+    } catch (e) {
+      return ended("not-sent", e instanceof Refusal ? refuse(e.message, e.next, e.code) : refuse(why(e), NEXT.unsent, 2));
+    }
+    const code = await launch(l, d, v);
+    const at = (name: string, ext: string) => join(l.dir, turnFile(l.turn, name, ext));
+    // call writes the turn's prompt after the spawn and before agy's stdin, so without it nothing was sent.
+    if (!lstatSync(at("prompt", "md"), { throwIfNoEntry: false })) {
+      if (!next) say(`NEXT: ${NEXT.unsent}`);
+      return ended("not-sent", code);
+    }
+    const r = attempt(() => parse(readChecked(at("result", "json"), NEXT.partial)), undefined);
+    if (!isObj(r)) return refuse(`turn ${a.n} was sent, and ${at("result", "json")} is missing or not a JSON object`, NEXT.partial, 1);
+    if (r.verdict === "answered" && r.response === turnFile(l.turn, "response", "md")) {
+      const answer = readChecked(at("response", "md"), NEXT.partial, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined));
+      if (!publish(a.dir, f.response, answer)) say(`response: another call published ${f.response} first; left as it is`);
+      const n = (k: string) => (safe(r[k]) ? r[k] : "?");
+      say(`OK: ${l.model} in=${n("in")} cached=${n("cached")} thought=? out=${n("out")} total=${n("counted")}`);
+      return 0;
+    }
+    const reason = typeof r.reason === "string" && /^[a-z]+$/.test(r.reason) ? r.reason : "error";
+    return ended(reason, refuse(`turn ${a.n} ended ${reason}, so no answer is kept`, reason === "tool" ? NEXT.tool : NEXT.ended, 1));
+  } catch (e) {
+    return refuse(`the engine stopped unexpectedly: ${why(e)}`, NEXT.partial, 1);
+  }
 }
 
 // Stops past max, so an oversize prompt is refused without being read whole.
@@ -1117,7 +1261,8 @@ if (import.meta.main) {
     env: process.env,
   };
   const argv = process.argv.slice(2);
+  const once: RunDeps = { ...deps, stdin: readStdin, clock: () => performance.now() };
   const code =
-    argv[0] === "auth" ? auth(argv.slice(1), deps) : argv[0] === "run" ? await run(argv.slice(1), { ...deps, stdin: readStdin, clock: () => performance.now() }) : await pump(argv, deps);
+    argv[0] === "auth" ? auth(argv.slice(1), deps) : argv[0] === "run" ? await run(argv.slice(1), once) : argv[0] === "consult" ? await consult(argv.slice(1), once) : await pump(argv, deps);
   process.exit(code);
 }

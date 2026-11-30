@@ -142,7 +142,7 @@ export function readKey(path: string, uid: number): string {
 }
 
 // The final name appears complete and is never replaced.
-function publish(dir: string, name: string, data: string): boolean {
+export function publish(dir: string, name: string, data: string): boolean {
   const tmp = join(dir, `.${name}.${randomBytes(8).toString("hex")}`);
   try {
     writeFileSync(tmp, data, { flag: "wx", mode: 0o600 });
