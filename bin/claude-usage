@@ -25,7 +25,7 @@
 #
 #   claude-usage                 table for every account; a reset reads as the
 #                                time left (1d6h, 2h13m, 49m)
-#   claude-usage --exact [best|statusline]
+#   claude-usage --exact [best]
 #                                resets as a date and time, which stays true in a log
 #   claude-usage --json          machine-readable (statusline, cron); each
 #                                reset also as epoch seconds (*_resets_at, or null);
@@ -227,7 +227,7 @@ lower() { tr '[:upper:]' '[:lower:]' <<< "$1"; }
 
 # Account query -> directory key, "main" for the slot. Exact names win; any
 # other query must be part of exactly one roster name, so `clu proton` reaches
-# alejo-proton without the prefix.
+# work-proton without the prefix.
 resolve_key() {
   local q="$1" key lq dir name n=0 found="" all=""
   [[ ${q} == main ]] && { printf 'main'; return 0; }
@@ -439,8 +439,8 @@ token_org() {
   if [[ ${g} == "$(token_gen "$1")" && ${o} =~ ^[A-Za-z0-9_-]+$ ]]; then printf '%s' "${o}"; else printf -- '-'; fi
 }
 
-# Epoch -> the CLI's own reset spelling ("Oct 12 at 5am"), which to_epoch and
-# reset_day already read.
+# Epoch -> the CLI's own reset spelling ("Oct 12 at 5am"), which to_epoch
+# already reads.
 fmt_reset() {
   [[ $1 =~ ^[0-9]+$ ]] || { printf -- '-'; return; }
   fmt_clock "$1" '%b %-d at %-I:%M%p'
@@ -1209,9 +1209,6 @@ cmd_best() {
   fi
 }
 
-# "Sep 28, 7:59am" or "Sep 28 at 7:59am" → "Sep 28".
-reset_day() { local d=${1/ at */}; printf '%s' "${d%%,*}"; }
-
 # " ⚠ <name> token <N>d left" for every token in its last month, live from
 # the add dates: an expiry must surface even when no refresh is running.
 token_warnings() {
@@ -1233,28 +1230,18 @@ token_warnings() {
 # Deliberately omits 5h/week percentages: the status line already gets those
 # live for the current account, and the snapshot's copy would only be staler.
 cmd_statusline() {
-  local rows cur best_name best_pv best_wr best_how best_wa back cur_pv cur_pl found=0 age oldest
+  local rows cur cur_pv cur_pl found=0 age oldest
   local key name email plan sl sr wl wr pl pv active org obs sa wa pa note out now
 
   rows=$(cached_rows) || return 0
   cur=$(current_account "${rows}")
 
-  # Both halves of the segment come from ONE snapshot read: two reads could
-  # straddle a refresh and render a current/best pair that never coexisted.
-  if ! IFS=$'\t' read -r best_name best_pv _ best_wr best_how best_wa < <(best_row <<< "${rows}"); then
-    out=$(token_warnings)
-    [[ -n ${out} ]] && printf '%s\n' "${out# }"
-    return 0
-  fi
-  if relative "${best_wa}"; then back=$(until_reset "${best_wa}"); else back=$(reset_day "${best_wr}"); fi
-
   # Token readings are not refreshed by the status line's own trigger, so the
-  # age that matters is the oldest reading shown, not the snapshot's.
+  # row's own reading can be older than the snapshot.
   oldest=$(date +%s)
   while IFS=$'\t' read -r key name email plan sl sr wl wr pl pv active org obs sa wa pa note; do
-    [[ ${name} == "${cur}" || ${name} == "${best_name}" ]] || continue
-    [[ ${obs} =~ ^[0-9]+$ ]] && ((obs < oldest)) && oldest=${obs}
     [[ ${name} == "${cur}" ]] || continue
+    [[ ${obs} =~ ^[0-9]+$ ]] && ((obs < oldest)) && oldest=${obs}
     cur_pv="${pv}"; cur_pl="${pl}"; [[ ${wr} == idle ]] && cur_pl=idle; found=1
   done <<< "${rows}"
 
@@ -1263,24 +1250,6 @@ cmd_statusline() {
   if [[ ${cur} == "${UNKNOWN}" ]]; then out="${DIM}unknown acct${RST}"; else out="${cur}"; fi
   if ((found)) && [[ ${cur_pv} != "-" ]]; then
     out="${out} ${DIM}$(tr '[:upper:]' '[:lower:]' <<< "${cur_pl}")${RST} $(paint_left "${cur_pv}")"
-  fi
-  if [[ ${best_name} != "${cur}" ]]; then
-    out="${out} ${YEL}→${RST} ${best_name}"
-    if [[ ${best_how} == unknown ]]; then
-      out="${out} ${DIM}usage ?${RST}"
-    elif [[ ${best_how} == fallback ]]; then
-      # A fallback pick is not usable yet; quoting its premium headroom would
-      # read as "switch here now".
-      out="${out} ${DIM}back ${back}${RST}"
-    elif [[ ${best_pv} != "-" ]] && ((best_pv > 0)); then
-      out="${out} $(paint_left "${best_pv}")"
-    else
-      out="${out} ${DIM}${back}${RST}"
-    fi
-  elif [[ ${best_how} == fallback ]]; then
-    out="${out} ${DIM}all spent, back ${back}${RST}"
-  else
-    out="${out} ${GRN}✓${RST}"
   fi
   # A snapshot this old means background refreshes are failing, not that usage
   # has been flat for an hour.

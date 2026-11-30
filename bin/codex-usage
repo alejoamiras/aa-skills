@@ -708,17 +708,11 @@ cmd_home() {
 
 # One compact status-line segment. Reads cache only — never probes inline.
 cmd_statusline() {
-  local rows cur best_name best_wl best_wr best_cr best_un best_how age n=0
+  local rows cur age n=0
   local key name email plan wl wr rl rr cr un seen active note out=""
 
   rows=$(cached_rows) || return 0
   cur=$(current_account)
-
-  # Both halves of the segment come from ONE snapshot read: two reads could
-  # straddle a refresh and render a current/best pair that never coexisted.
-  # No candidate at all (every row failed or expired) still renders the
-  # current account, so an outage shows as "(stale)" rather than as nothing.
-  IFS=$'\t' read -r best_name best_wl best_wr best_cr best_un best_how < <(best_row <<< "${rows}") || best_name=""
 
   local cur_wl="-" cur_wr="-" cur_rl="-" cur_cr="-" cur_un=false cur_note="" cur_seen=""
   while IFS=$'\t' read -r key name email plan wl wr rl rr cr un seen active note; do
@@ -729,8 +723,8 @@ cmd_statusline() {
   done <<< "${rows}"
 
   out="${DIM}codex${RST}"
-  # With only the slot in play the name is noise; it matters once there is
-  # something to switch to.
+  # With only the slot in play the name is noise; with a roster it says which
+  # account consults run on.
   if ((n > 1)); then
     if [[ ${cur} == "${UNKNOWN}" ]]; then out="${out} ${DIM}unknown acct${RST}"; else out="${out} ${cur}"; fi
   fi
@@ -746,26 +740,6 @@ cmd_statusline() {
       out="${out} ${GRN}∞${RST}"
     elif [[ ${cur_cr} =~ ^[0-9]+ ]] && { ((10#${cur_cr%.*} > 0)) || spent "${cur_wl}" || spent "${cur_rl}"; }; then
       out="${out} $(paint_credits "${cur_cr}" "${cur_un}")${DIM}cr${RST}"
-    fi
-  fi
-  if ((n > 1)) && [[ -n ${best_name} ]]; then
-    if [[ ${best_name} != "${cur}" ]]; then
-      out="${out} ${YEL}→${RST} ${best_name}"
-      if [[ ${best_how} == fallback ]]; then
-        # A fallback pick is not usable yet; quoting its headroom would read
-        # as "switch here now".
-        out="${out} ${DIM}back $(reset_when "${best_wr}")${RST}"
-      elif [[ ${best_un} == true ]]; then
-        out="${out} ${GRN}∞${RST}"
-      elif [[ ${best_wl} =~ ^[0-9]+$ ]] && ((best_wl > 0)); then
-        out="${out} $(paint_left "${best_wl}")"
-      else
-        out="${out} $(paint_credits "${best_cr}" "${best_un}")${DIM}cr${RST}"
-      fi
-    elif [[ ${best_how} == fallback ]]; then
-      out="${out} ${DIM}all spent, back $(reset_when "${best_wr}")${RST}"
-    else
-      out="${out} ${GRN}✓${RST}"
     fi
   fi
   # A snapshot this old means background refreshes are failing, not that usage
