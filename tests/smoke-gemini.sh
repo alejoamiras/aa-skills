@@ -83,6 +83,9 @@ KEY="$HOME/.config/gemini/.env"
 { mkdir -p "${KEY%/*}" && echo placeholder > "$KEY"; } || { echo "FAIL  fixture setup: the key file"; exit 1; }
 (cd "$S/caller" && "$RUN" "$KEY") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "key file: run refuses it as a prompt with exit 2, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qx "ERROR: refusing the key file as a prompt: never send a secret to Gemini" "$4"' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e"
+{ rm "$HOME/.agents/gemini-engine" && ln "$KEY" "$HOME/.agents/gemini-engine"; } || { echo "FAIL  fixture setup: a config hard-linked to the key file"; exit 1; }
+(cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "config: a hard link to the key file is refused unread: exit 2, its one line naming the config, no dir, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(cat "$4")" = "ERROR: refusing $5: it is the key file or the subscription login" ] && [ ! -e "$6" ]' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e" "$HOME/.agents/gemini-engine" "$GM_CALLS"
 { rm "$HOME/.agents/gemini-engine" && echo api > "$S/engine-word" && ln -s "$S/engine-word" "$HOME/.agents/gemini-engine"; } ||
   { echo "FAIL  fixture setup: a linked config"; exit 1; }
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?

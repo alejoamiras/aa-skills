@@ -3,17 +3,17 @@
 # GC_SKILL, the skill's physical dir: the secret check on a prompt, the auth the agy engine resolves, the engine a turn
 # runs on and the auth a consult dir records. Bash 3.2 syntax: a key-mode consult runs on stock macOS too.
 
-# By identity, so a link or a hard link to the key file or the login is refused too.
+# By identity, so a link or a hard link to the key file or the login is refused too; $2, if given, is the error line.
 gc_secret() {
   local h
   for h in "$(getent passwd "$UID" 2> /dev/null | cut -d: -f6)" "${HOME:-}"; do
     [[ -n "$h" ]] || continue
     if [[ "$1" -ef "$h/.config/gemini/.env" ]]; then
-      echo "ERROR: refusing the key file as a prompt: never send a secret to Gemini" >&2
+      echo "${2:-ERROR: refusing the key file as a prompt: never send a secret to Gemini}" >&2
       exit 2
     fi
     if [[ "$1" -ef "$h/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token" ]]; then
-      echo "ERROR: refusing the subscription login as a prompt: never send a secret to Gemini" >&2
+      echo "${2:-ERROR: refusing the subscription login as a prompt: never send a secret to Gemini}" >&2
       exit 2
     fi
   done
@@ -72,6 +72,7 @@ gc_engine() {
     return 0
   fi
   [[ -e "$conf" || -L "$conf" ]] || { echo "ERROR: no engine configured" >&2; exit 2; }
+  gc_secret "$conf" "ERROR: refusing $conf: it is the key file or the subscription login"
   [[ -f "$conf" && ! -L "$conf" && "$(head -c 64 "$conf" 2> /dev/null)" == api ]] ||
     { echo "ERROR: $conf must be a regular file, not a link, holding exactly: api" >&2; exit 2; }
   GC_NAME=api

@@ -799,8 +799,7 @@ class Worker {
     return this.sink.line;
   }
 
-  // Passed JSON-escaped, so the redactor's flattening spares newlines: the key needs no escaping, and hideLogin also
-  // registers a login piece's escaped forms, so each still matches.
+  // Passed JSON-escaped, so the redactor's flattening spares newlines.
   private scrubString(s: string): string {
     const v = parse(this.scrub(JSON.stringify(s)));
     return typeof v === "string" ? v : "[redacted]";
@@ -974,8 +973,7 @@ function voice(d: Pick<Deps, "out">): Voice {
     return code;
   };
   const why = (e: unknown) => (e instanceof Refusal ? e.message : log.field(errText(e)));
-  // Passed JSON-escaped, so the redactor's flattening spares newlines: the key needs no escaping, and hideLogin also
-  // registers a login piece's escaped forms, so each still matches.
+  // Passed JSON-escaped, so the redactor's flattening spares newlines.
   const redact = (text: string) => {
     log.line(JSON.stringify(text));
     const v = parse(sink.line);

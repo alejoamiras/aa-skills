@@ -19,10 +19,10 @@ Gemini is a second opinion from a third model family. A consult cannot open your
 
 Never read the owner's config (`~/.agents/gemini-auth`, `~/.agents/gemini-engine`) yourself: the scripts report what it selects.
 
-1. `~/.claude/skills/gemini/scripts/run-agy.sh --check <a git work tree>` sends nothing; on exit 0 its stderr is `auth: subscription` or `auth: key`. Its exit 4 means the review leg is off or not set up there, and its stderr says why; a consult may still run, and its own refusal names what is missing.
+1. `run-gemini.sh` checks its own setup: a consult that cannot run exits 2 with one `ERROR:` line before it sends anything. `~/.claude/skills/gemini/scripts/run-agy.sh --check <a git work tree>` is the review leg's preflight, Linux and a git repository only, and sends nothing; on exit 0 its stderr is `auth: subscription` or `auth: key`, an optional way to see which auth a consult will use. A consult never needs it to pass: a key-mode consult on macOS, or one from outside a git repository, runs where it fails.
 2. On the subscription: Linux, and `ls -l ~/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token` must show `-rw-------`. That listing is the only look at the login you ever take: never read it.
 3. In key mode: `ls -l ~/.config/gemini/.env` must show `-rw-------` (the only look at the key file you ever take: never read it). `run-gemini.sh` checks the engine config itself, and refuses with exit 2 and `ERROR: no engine configured`, or an `ERROR:` line naming `~/.agents/gemini-engine`, when key mode is not set up.
-4. If a check fails, or a call exits 2 on its setup (no login, no engine configured, the auth file), stop and tell the user. Only the owner sets this up (see README.md, Owner setup); never sign in, and never create the auth file, the config or the key file yourself.
+4. If a listing above shows anything else, or `run-gemini.sh` exits 2 on its setup (no login, no engine configured, the auth file), stop and tell the user. Only the owner sets this up (see README.md, Owner setup); never sign in, and never create the auth file, the config or the key file yourself.
 
 ## How it works
 
