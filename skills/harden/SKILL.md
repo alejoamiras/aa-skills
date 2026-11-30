@@ -399,8 +399,8 @@ Until the audit dir lands, it is a finding's only record, and an unlanded worktr
      - a draft or triage advisory gets nothing, recorded as already tracked.
    - Only when there is no active match does a closed issue, or a closed or published advisory, make this a recurrence. Check the finding against that item's fix first, then propose a new item that names the old one.
    - **A finding routed to an advisory never touches a public item.** It gets no comment on, and no link from, an existing issue, even one it matched. Its advisory may name the issue.
-3. **Approve**: show the owner the target repository and the plan, with action, route, title, severity and match for each row, and a note on each row whose path runs through uncommitted code, which its body then describes. Ask once with `AskUserQuestion`: file the proposed actions, or file nothing ("Other" edits the list). Nothing is created or commented on before an explicit yes, and the yes covers that list only.
-4. **File** the approved actions in order. Write each body to a `mktemp` file and pass it by path (`--body-file`, `--input`), never inline. No body holds a local path or the Artifact URL, which is private to the owner.
+3. **Approve**: show the owner the target repository and the plan, with action, route, title, severity and match for each row, and, for each row whose path runs through uncommitted code, the `## What happens` text its body will carry. Ask once with `AskUserQuestion`: file the proposed actions, or file nothing ("Other" edits the list). Nothing is created or commented on before an explicit yes, and the yes covers that list only.
+4. **File** the approved actions in order. Write each body to a `mktemp` file and pass it by path (`--body-file`, `--input`), never inline. No body holds a local path or any link to the report or the audit folder, the Artifact URL and a remote-view URL included: they are private to the owner.
    - **Issue**: `gh issue create --repo <owner/repo> --title "<title>" --body-file <file>`.
      - Add `--label` only for labels that already exist (`gh label list`); never create one.
      - The body uses blueprint's five sections:
