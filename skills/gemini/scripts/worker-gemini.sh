@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # worker-gemini — a live Gemini worker on the Antigravity CLI (agy) for a Claude Code director started with
 # --dangerously-skip-permissions. Each worker is one pump (engines/agy) in its own session on a private tmux server;
-# the pump alone reads the key file, owns agy and writes the worker's log, which every command here reads.
+# the pump alone reads the key file (key mode) or the subscription login (to hide its pieces), owns agy and writes the
+# worker's log, which every command here reads. On the subscription agy runs with the subscription home as HOME.
 #
 #   worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>]
 #       exit 0 ready, printing GEMINI_WORKER, GEMINI_WORKER_LOG and GEMINI_WORKER_ATTACH · 2 refused, nothing
 #       started · 4 the pump or agy died first, or neither was ready within 30 s (removed, its last log lines shown)
 #   worker-gemini.sh send <slug> <file>
-#       exit 0 queued · 1 the worker is gone · 2 usage, another director's worker, or 20 messages already queued
+#       exit 0 queued · 1 the worker is gone · 2 usage, another director's worker, the key file or the login, or 20
+#       messages already queued
 #   worker-gemini.sh wait <slug> <seen> [--timeout <s>]
 #       every turn after <seen>; exit 0 new turns · 1 gone · 3 nothing new: busy at the timeout (wait again, never
 #       resend) or idle with an empty queue · 2 usage
 #   worker-gemini.sh stop <slug> [--force]
 #       exit 0 stopped or already gone · 1 something agy started outlived KILL · 2 usage or refused
 #   worker-gemini.sh tui [models | --conversation <uuid>]
-#       the owner's own terminal only: the pinned agy, interactive, without the permission flag
+#       the owner's own terminal only: the pinned agy, interactive, without the permission flag, in the home the
+#       worker uses (the subscription home, or in key mode the default one)
 #   worker-gemini.sh signin
 #       the owner's own terminal only: the pinned agy in the subscription home, made if absent, to sign in there
 #

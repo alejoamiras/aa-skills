@@ -1,6 +1,8 @@
-// The gemini skill's agy engine, which alone reads the key for agy: a worker's pump (one per worker, the process in its
-// tmux pane, which owns agy's stdin and stdout, writes the log, and enforces the optional token cap and the watchdog),
-// the owner's tui, and the review leg's one-shot run, whose call agy-run.ts makes. Start it only through engines/agy.
+// The gemini skill's agy engine, which alone reads the key for agy, or the subscription login to hide its pieces: a
+// worker's pump (one per worker, the process in its tmux pane, which owns agy's stdin and stdout, writes the log, and
+// enforces the optional token cap and the watchdog), the owner's tui and signin, the review leg's run and the
+// subscription consult, whose calls agy-run.ts makes, the auth the scripts resolve, and the quota report
+// bin/gemini-usage reads. Start it only through engines/agy.
 // Usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid>
 //        agy tui <state dir> [models | --conversation <uuid>]
 //        agy signin <state dir>
@@ -65,9 +67,9 @@ const NEXT = {
   unreadable: "a capped worker cannot count this turn's tokens: read the log's last result and review the worktree before a new start",
   watchdog: "agy hung or stalled: review the worktree and the log's last lines, then start a new worker",
   bug: "read the log's last lines, run stop, and review the worktree",
-  run: "call the engine only through run-agy.sh or resume-agy.sh; nothing was sent",
+  run: "start agy run only through run-agy.sh or resume-agy.sh; nothing was sent",
   unsent: "nothing was sent: fix the cause, then call again",
-  consult: "call the engine only through run-gemini.sh or resume-gemini.sh; nothing was sent",
+  consult: "start agy consult only through run-gemini.sh or resume-gemini.sh; nothing was sent",
   taken: "nothing was sent; this turn belongs to another call",
   restart: "nothing was sent, and this conversation cannot go on: start a new one with run-gemini.sh",
   agent: "a command may have changed it; nothing was sent, and this conversation cannot go on: start a new one with run-gemini.sh",
@@ -272,7 +274,7 @@ function openPinned(home: string, uid: number): Bin {
 
 const settingsPath = (home: string) => join(home, ".gemini", "antigravity-cli", "settings.json");
 
-// Without modelProvider agy ignores the key and may run on the owner's Google sign-in, a consumer plan.
+// Key mode only: without modelProvider agy ignores the key and may run on a Google sign-in in the default home.
 function readSettings(home: string): string {
   const text = readChecked(settingsPath(home), NEXT.settings);
   const s = parse(text);
