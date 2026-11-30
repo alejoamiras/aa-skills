@@ -725,4 +725,4 @@ From the multi-agent LLM auditing literature plus codex-flagged failure modes sp
 - NOT for diff-only review (use `/code-review max --fix`).
 - NOT a substitute for human review on critical findings. Verify before acting on Critical / Blocker.
 - NOT idempotent: rerunning on the same codebase gives slightly different results (different model rollouts, agent contexts). Cross-run agreement is signal.
-- NOT composed with `/blueprint`. The report, plus any items Phase 6 filed, is the deliverable. The user decides what to fix; `/blueprint` is a separate skill for implementing fixes if the user chooses to.
+- NOT composed with `/blueprint`. The report, plus any items Phase 6 filed, is the deliverable. The user decides what to fix; `/blueprint` is a separate skill for implementing fixes if the user chooses to. When a `/blueprint` plan implements the fixes, its post-implementation audit re-tests each finding against its fix.
