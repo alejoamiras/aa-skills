@@ -714,12 +714,12 @@ cmd_statusline() {
   rows=$(cached_rows) || return 0
   cur=$(current_account)
 
-  local cur_wl="-" cur_wr="-" cur_rl="-" cur_cr="-" cur_un=false cur_note="" cur_seen=""
+  local cur_wl="-" cur_wr="-" cur_rl="-" cur_rr="-" cur_cr="-" cur_un=false cur_note="" cur_seen=""
   while IFS=$'\t' read -r key name email plan wl wr rl rr cr un seen active note; do
     [[ -z ${name} ]] && continue
     ((n++))
     [[ ${name} == "${cur}" ]] || continue
-    cur_wl="${wl}"; cur_wr="${wr}"; cur_rl="${rl}"; cur_cr="${cr}"; cur_un="${un}"; cur_note="${note}"; cur_seen="${seen}"
+    cur_wl="${wl}"; cur_wr="${wr}"; cur_rl="${rl}"; cur_rr="${rr}"; cur_cr="${cr}"; cur_un="${un}"; cur_note="${note}"; cur_seen="${seen}"
   done <<< "${rows}"
 
   out="${DIM}codex${RST}"
@@ -731,8 +731,15 @@ cmd_statusline() {
   if [[ -n ${cur_note} ]]; then
     out="${out} ${RED}${cur_note%% —*}${RST}"
   else
-    [[ ${cur_wl} != "-" ]] && out="${out} $(paint_left "${cur_wl}")"
-    [[ ${cur_wr} != "-" && ${cur_wl} != "?" ]] && out="${out} ${DIM}$(reset_when "${cur_wr}")${RST}"
+    # A spent 5h window blocks the account until it resets, unless a spent
+    # week outlasts it; then the week's own reset says when it is back.
+    if spent "${cur_rl}" && { ! spent "${cur_wl}" || { [[ ${cur_rr} =~ ^[0-9]+$ && ${cur_wr} =~ ^[0-9]+$ ]] && ((cur_rr > cur_wr)); }; }; then
+      out="${out} ${RED}5h spent${RST}"
+      [[ ${cur_rr} =~ ^[0-9]+$ ]] && out="${out}${DIM}, back $(reset_when "${cur_rr}")${RST}"
+    else
+      [[ ${cur_wl} != "-" ]] && out="${out} $(paint_left "${cur_wl}")"
+      [[ ${cur_wr} != "-" && ${cur_wl} != "?" ]] && out="${out} ${DIM}$(reset_when "${cur_wr}")${RST}"
+    fi
     # Credits are only drawn on once the subscription windows are spent, so a
     # zero balance is noise while there is headroom; a positive one is worth
     # knowing about either way.

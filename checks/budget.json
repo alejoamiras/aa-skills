@@ -1,7 +1,7 @@
 {
   "files": {
     "bin/claude-usage": 2021,
-    "bin/codex-usage": 887
+    "bin/codex-usage": 894
   },
   "functions": {
     "bin/agent-worktree": {

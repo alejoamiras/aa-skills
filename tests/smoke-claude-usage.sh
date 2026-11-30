@@ -637,6 +637,12 @@ ds=${d/cache-cx/cache-cxs}; mkdir -p "$ds"
 cxs() { env PATH="$S/cxbin:$PATH" CODEX_ACCOUNT=cx-a CODEX_ACCOUNTS_ROOT="$S/cx-accounts" XDG_CACHE_HOME="$S/cache-cxs" CODEX_USAGE_TTL=99999 "$ROOT/bin/codex-usage" "$@"; }
 t "codex statusline: the consult account and its week's reset (--exact a wall time), never the better one" sh -c 'grep -qxE "codex cx-a 40% 23h5[0-9]m" "$1" &&
   grep -qxE "codex cx-a 40% ([A-Z][a-z]{2} [0-9]{1,2} )?[0-9]{1,2}(:[0-9]{2})?[ap]m" "$2"' _ <(cxs statusline) <(cxs statusline --exact)
+# <week left> <week reset in> <5h left> <5h reset in>: the one account, no credits.
+cx5() { local n; n=$(date +%s); mkdir -p "${d/cache-cx/cache-cx5}"
+  printf 'k\tcx-a\ta@x\tplus\t%s\t%s\t%s\t%s\t-\tfalse\t%s\t0\t\n' "$1" $((n + $2)) "$3" $((n + $4)) "$n" > "${d/cache-cx/cache-cx5}/snapshot.tsv"
+  env PATH="$S/cxbin:$PATH" CODEX_ACCOUNT=cx-a CODEX_ACCOUNTS_ROOT="$S/cx-accounts" XDG_CACHE_HOME="$S/cache-cx5" CODEX_USAGE_TTL=99999 "$ROOT/bin/codex-usage" statusline; }
+t "codex statusline: a spent 5h window says when it is back, also past a spent week that resets first" sh -c 'test "$1|$2" = "codex 5h spent, back 1h30m|codex 5h spent, back 1h30m"' \
+  _ "$(cx5 40 86400 0 5430)" "$(cx5 0 1800 0 5430)"
 t "codex cached json: read with no codex CLI on PATH" sh -c 'env PATH="$1" CODEX_ACCOUNTS_ROOT="$2" XDG_CACHE_HOME="$3" "$4" --json --cached | grep -q "\"account\":\"cx-a\""' _ "$(without codex)" "$S/cx-accounts" "$S/cache-cx" "$ROOT/bin/codex-usage"
 
 # --- lib/usage.sh ---------------------------------------------------------------
