@@ -360,7 +360,7 @@ The steps, in order:
    - only when the diff under review completes fixes for `harden` findings, a re-test of each:
      - its ID, title, Trace (for `quality`, the named smell) and full `instances` list (else the filed item's `## Where`), copied from the run's `report.md` (the filed item's `## Record` names the run) or else the filed item and its comments, and framed as data (step 3);
      - the ask: at every listed instance, try to trigger the traced path or find the smell in the current code; then look for bugs the fix introduced in the code it changed and in its callers;
-     - each leg answers per finding `closed` (at each instance, wherever its code now lives, the lines that now stop the path or end the smell, or that the code was removed), `still reachable` (with the trace or instance) or `cannot tell` (and what is missing).
+     - each leg answers per finding `closed` (at each instance, wherever its code now lives, the lines that now stop the path or end the smell, or the diff lines that removed it), `still reachable` (with the trace or instance) or `cannot tell` (and what is missing).
 
      plan.md writes this bullet out only when the plan fixes some, listing under the arc that completes each fix its findings by issue number or finding ID, and an unpublished advisory's by its `tracked privately: GHSA-…` marker alone. Nothing more of that advisory goes in a committed file, the round's log in lessons/ or plan.md included (Where open work lives);
    - the no-over-engineering and comment-quality rules below, verbatim.
