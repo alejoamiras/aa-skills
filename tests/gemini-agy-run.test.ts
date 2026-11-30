@@ -1,17 +1,19 @@
 // The review leg's one-shot run (engines/agy.ts run, engines/agy-run.ts), in-process, against a stand-in agy compiled
-// from tests/fixtures/agy-stub.ts and driven by its scripts, with a temp home holding a pin, the auth key, settings and a canary key:
-// no real agy, no real key, no network. Key values are compared only as booleans, so a failing assertion never prints one.
+// from tests/fixtures/agy-stub.ts and driven by its scripts, with a temp home holding a pin, the auth key, settings and a canary key,
+// or on the subscription a fake login: no real agy, no real key or login, no network. Key values are compared only as
+// booleans, so a failing assertion never prints one.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync,
-  writeFileSync,
+  chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync,
+  unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { turnFile } from "../skills/gemini/engines/agy-run.ts";
 import { LIMITS, type RunDeps, run } from "../skills/gemini/engines/agy.ts";
+import { REFRESHED } from "./fixtures/agy-stub.ts";
 
 // Every third character is a capital, so no 5-character run of it occurs in timestamps, hex ids or plain words.
 const CANARY = "AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3";
@@ -133,6 +135,7 @@ function started(x: Ctx): number[] {
 // that child lacks the marker and stays in the engine's session, as one caught before its setsid and exec looks.
 type Opts = {
   cfg?: object; prompt?: string; turn?: number; conversation?: string; hand?: Hand; whole?: boolean; late?: Record<number, number>; hidden?: boolean;
+  auth?: "key" | "subscription";
 };
 // One engine run. After it: no run-dir file holds a piece of the canary, and nothing a stub started is left.
 async function go(x: Ctx, o: Opts = {}) {
@@ -160,7 +163,7 @@ async function go(x: Ctx, o: Opts = {}) {
     signals: () => {}, input: () => {},
     out: (line) => out.push(line), env: WORKER_ENV, stdin: async () => Buffer.from(o.prompt ?? "Review the repository."), clock: o.hand?.clock ?? (() => performance.now()),
   };
-  const code = await run([x.dir, x.top, "gemini-4-neon", "high", "100000", String(turn), ...(turn > 1 ? [o.conversation ?? CONVERSATION] : [])], deps);
+  const code = await run([x.dir, x.top, "gemini-4-neon", "high", "100000", String(turn), o.auth ?? "key", ...(turn > 1 ? [o.conversation ?? CONVERSATION] : [])], deps);
   if (o.hand) o.hand.over = true;
   const holds = o.whole ? (text: string) => text.includes(CANARY) : leaks;
   for (const f of walk(x.dir)) expect([relative(x.dir, f), holds(readFileSync(f, "latin1"))]).toEqual([relative(x.dir, f), false]);
@@ -613,5 +616,122 @@ describe("run", () => {
     const turn2 = readdirSync(x.dir).filter((f) => f.includes(".2."));
     expect(turn2.sort()).toEqual(["log.2.ndjson", "prompt.2.md", "response.2.md", "result.2.json", "stderr.2.txt"]);
     expect(readFileSync(join(x.dir, "session_id"), "utf8")).toBe(`${CONVERSATION}\n`);
+  }, 30_000);
+});
+
+describe("run on the subscription", () => {
+  // Letters, dots and slashes: CANARY holds a digit in every 5 characters, so leaks() never matches these.
+  const ACCESS = "ya.LoginAccessPieceKiloLima";
+  const REFRESH = "1//LoginRefreshPieceMikeNovember";
+  const LEAF = join(".gemini", "antigravity-cli", "antigravity-oauth-token");
+  const SUB_OPEN = '{"permissions":{"deny":["write_file(*)"]}}';
+  const SUB_ENV = ENV_NAMES.filter((n) => n !== "GEMINI_API_KEY");
+  const gone = (p: string) => lstatSync(p, { throwIfNoEntry: false }) === undefined;
+  const private600 = (p: string) => {
+    const st = lstatSync(p);
+    return st.isFile() && (st.mode & 0o777) === 0o600;
+  };
+
+  // No auth file, a login of mode 600 in the subscription home, and a FIFO in the key file's place whose writer leaves
+  // the opened marker only once a reader opens it.
+  function subscribe(home: Home) {
+    const sub = join(home.dir, ".gemini-accounts", "sub");
+    mkdirSync(join(sub, ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
+    const login = join(sub, LEAF);
+    writeFileSync(login, `{"access_token":"${ACCESS}","refresh_token":"${REFRESH}"}\n`, { mode: 0o600 });
+    unlinkSync(join(home.dir, ".agents", "gemini-auth"));
+    const key = join(home.dir, ".config/gemini/.env");
+    unlinkSync(key);
+    expect(spawnSync("mkfifo", ["-m", "600", key]).status).toBe(0);
+    const opened = join(root, `opened${++seq}`);
+    const writer = spawn("/bin/sh", ["-c", ': > "$0" && : > "$1"', key, opened], { stdio: "ignore" });
+    const unopened = async () => {
+      await Bun.sleep(300);
+      writer.kill("SIGKILL");
+      return !existsSync(opened);
+    };
+    return { sub, login, unopened };
+  }
+
+  test("a run and its resume: no key and no modelProvider, the login linked for each turn and gone after it, a planted file replaced", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const x = setup({ home });
+    const leaf = join(x.dir, "home", LEAF);
+    const first = await go(x, { auth: "subscription" });
+    const goneAfterFirst = gone(leaf);
+    writeFileSync(leaf, "planted by a command", { mode: 0o600 });
+    const second = await go(x, { auth: "subscription", turn: 2 });
+    const [a, b] = records(x);
+    expect([first.code, second.code, first.result.auth, second.result.auth, second.response]).toEqual([0, 0, "subscription", "subscription", "fine"]);
+    expect([a.envNames, b.envNames, a.keyMatches, b.keyMatches]).toEqual([SUB_ENV, SUB_ENV, false, false]);
+    expect([a.args, b.args]).toEqual([[...FLAGS, SUB_OPEN], [...FLAGS, SUB_OPEN, "--conversation", CONVERSATION]]);
+    expect([a.login, b.login, goneAfterFirst, gone(leaf), private600(s.login)]).toEqual(["link", "link", true, true, true]);
+    expect(existsSync(join(x.dir, "home", ".gemini", "antigravity-cli", "settings.json"))).toBe(false);
+    expect(await s.unopened()).toBe(true);
+  }, 30_000);
+
+  test("the login's pieces are hidden from the turn's start; a refresh's new piece, in place or by rename, from the answer and result.json", async () => {
+    for (const refresh of ["inplace", "rename"]) {
+      const home = makeHome();
+      const s = subscribe(home);
+      const x = setup({ home });
+      const r = await go(x, { auth: "subscription", cfg: { refresh } });
+      const text = (f: string) => readFileSync(join(x.dir, f), "utf8");
+      const echoed = ["response.md", "log.ndjson", "stderr.txt", "result.json"].map((f) => text(f).includes("[redacted]"));
+      expect([refresh, r.code, ...echoed]).toEqual([refresh, 0, true, true, true, true]);
+      const held = ["response.md", "log.ndjson", "stderr.txt"].flatMap((f) => [ACCESS, REFRESH].map((p) => text(f).includes(p)));
+      expect([refresh, ...held, text("response.md").includes(REFRESHED), text("result.json").includes(REFRESHED)]).toEqual([refresh, ...held.map(() => false), false, false]);
+      // In place lands in the login itself; a rename leaves the login as it was.
+      expect([refresh, gone(join(x.dir, "home", LEAF)), private600(s.login), readFileSync(s.login, "utf8").includes(REFRESHED)]).toEqual([refresh, true, true, refresh === "inplace"]);
+    }
+    const home = makeHome();
+    subscribe(home);
+    const y = setup({ home });
+    const p = await go(y, { auth: "subscription", prompt: `quoting ${REFRESH}` });
+    expect([p.code, p.out, records(y).length, readdirSync(y.dir)]).toEqual([2, ["ERROR: the prompt holds a piece of the subscription login: stop and tell the owner"], 0, []]);
+  }, 30_000);
+
+  test("a turn's command that swaps a dir above the link for a link leaves the login, or another dir's link, in place; the run keeps its outcome, and the next turn is refused unspawned", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const other = join(root, `other${++seq}`);
+    mkdirSync(other);
+    symlinkSync(s.login, join(other, "antigravity-oauth-token"));
+    const loginDir = (base: string) => join(base, ".gemini", "antigravity-cli");
+    // label, the dir under the private home to swap, its new target, and the entry that must survive as what it was
+    const swaps: [string, string, string, string, "file" | "link"][] = [
+      ["home itself, onto the subscription home", "", s.sub, s.login, "file"],
+      ["its login dir, onto the subscription home's", loginDir(""), loginDir(s.sub), s.login, "file"],
+      ["its login dir, onto a dir holding a link at the leaf's name", loginDir(""), other, join(other, "antigravity-oauth-token"), "link"],
+    ];
+    for (const [label, under, target, kept, kind] of swaps) {
+      const x = setup({ home });
+      const priv = join(x.dir, "home");
+      const swapped = join(priv, under);
+      // Only ever the private home the engine made: HOME is checked before anything is removed.
+      const sh = `[ "$HOME" = '${priv}' ] && rm -rf -- '${swapped}' && ln -s '${target}' '${swapped}'`;
+      const r = await go(x, { auth: "subscription", cfg: { script: [{ sh }, ...FINE] } });
+      const st = lstatSync(kept);
+      const note = r.out.find((l) => l.startsWith("NOTE: "));
+      expect([label, r.code, r.response, lstatSync(swapped).isSymbolicLink(), kind === "file" ? private600(kept) : st.isSymbolicLink()]).toEqual([label, 0, "fine", true, true]);
+      expect([label, note?.includes("is left in place"), r.log.at(-1)?.left === note?.slice("NOTE: ".length)]).toEqual([label, true, true]);
+      const again = await go(x, { auth: "subscription", turn: 2 });
+      expect([label, again.code, again.spawns, lstatSync(kept).isSymbolicLink()]).toEqual([label, 2, 0, kind === "link"]);
+    }
+    expect(readFileSync(s.login, "utf8")).toBe(`{"access_token":"${ACCESS}","refresh_token":"${REFRESH}"}\n`);
+  }, 30_000);
+
+  test("a run naming the other auth than the owner's file refuses before any read, the key file unopened", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const x = setup({ home });
+    const r = await go(x, { auth: "key" });
+    expect([r.code, r.out[0], records(x).length, readdirSync(x.dir), await s.unopened()]).toEqual([
+      4, "ERROR: the call names key auth, and the owner's file selects subscription", 0, [], true,
+    ]);
+    const y = setup();
+    const k = await go(y, { auth: "subscription" });
+    expect([k.code, k.out[0], records(y).length, readdirSync(y.dir)]).toEqual([4, "ERROR: the call names subscription auth, and the owner's file selects key", 0, []]);
   }, 30_000);
 });

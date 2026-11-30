@@ -6,7 +6,8 @@
 # gemini-dir: the GEMINI_DIR it printed, a real dir of this user, mode 700, directly under ~/.cache/gemini-leg/.
 # effort: default the recorded one. limit: counted tokens, 100000 to 4000000, default 2000000.
 # Exit, record line and trailer as run-agy.sh, with this turn's numbered files (response.<n>.md, log.<n>.ndjson); a
-# resume that exits 2 or 4 leaves the run dir as it was. A last turn that ended on the mode or model tripwire bars it.
+# resume that exits 2 or 4 leaves the run dir as it was. A last turn that ended on the mode or model tripwire bars it,
+# and so does an auth other than the one meta records (none recorded is key).
 set -uo pipefail
 unset CDPATH
 case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac
@@ -38,6 +39,8 @@ gl_top "${META[top]}"
 gl_env
 gl_engine_check
 gl_off_checks
+# A conversation stays on the auth it started on, so a resume never moves it onto the paid path or off it.
+[[ ${META[auth]:-key} == "${GL_AUTH}" ]] || gl_die 2 "${DIR} ran on ${META[auth]:-key} auth, and the auth is now ${GL_AUTH}: start a new run"
 
 [[ -f ${DIR}/lock && ! -L ${DIR}/lock ]] && exec 9< "${DIR}/lock" || gl_die 2 "${DIR}/lock is missing"
 flock 9 || gl_die 2 "cannot lock ${DIR}/lock"

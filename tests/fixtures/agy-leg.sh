@@ -1,29 +1,37 @@
 # shellcheck shell=bash
 # Stages a stand-in for the Gemini review leg, for the smoke and for hand checks: no real agy, key or network.
-# agy_stage <dir> <repo root> makes <dir> if missing, compiles tests/fixtures/agy-stub.ts and makes, under <dir>:
+# agy_stage <dir> <repo root> [sub] makes <dir> if missing, compiles tests/fixtures/agy-stub.ts and makes, under <dir>:
 #   home  the stub pinned at bin/agy, the auth key, a stub key (AGY_CANARY), agy's settings file and stub.json, which
-#         picks the stub's behaviour (by default one answer); every staged call runs with HOME set to it;
+#         picks the stub's behaviour (by default one answer); every staged call runs with HOME set to it. With sub: the
+#         auth subscription and a fake login (AGY_LOGIN) of mode 600 in its subscription home, and no key or settings;
 #   tree  the leg's scripts, lib/agy-repo.sh and the launcher, beside an engines/agy.ts that runs the repo's real run
 #         and auth with that home. The real engine takes its home from the passwd entry, never from HOME, so calling the
 #         repo's own scripts with a stub HOME would still start the real agy with the real key.
 # Sets AGY_HOME, AGY_RUN and AGY_RESUME; fails, with nothing set, if any step fails. The stub records each spawn as
 # stub/<pid>.json in the run dir's private home, beside the message it read (<pid>.in.ndjson).
 AGY_CANARY=AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3
+# Two pieces for the engine to hide; letters, so no 5-character run of AGY_CANARY occurs in them.
+AGY_LOGIN='{"access_token":"ya.LoginAccessPieceKiloLima","refresh_token":"1//LoginRefreshPieceMikeNovember"}'
 
 agy_stage() {
-  local dir root home tree sha
+  local dir root home tree sha sub
   mkdir -p -- "$1" && dir=$(cd -P -- "$1" && pwd -P) && root=$(cd -P -- "$2" && pwd -P) || return 1
-  home="${dir}/home" tree="${dir}/tree/skills/gemini"
-  mkdir -p -- "${home}/bin" "${home}/.agents" "${home}/.gemini/antigravity-cli" "${home}/.config/gemini" "${tree}/engines" \
-    "${tree}/scripts" "${dir}/tree/lib" || return 1
+  home="${dir}/home" tree="${dir}/tree/skills/gemini" sub="${dir}/home/.gemini-accounts/sub"
+  mkdir -p -- "${home}/bin" "${home}/.agents" "${tree}/engines" "${tree}/scripts" "${dir}/tree/lib" || return 1
   bun build --compile --outfile "${home}/bin/agy" "${root}/tests/fixtures/agy-stub.ts" > /dev/null || return 1
   sha=$(sha256sum "${home}/bin/agy" | cut -d' ' -f1) || return 1
   { printf 'path=%s\nsha256=%s\nversion=1.5.15-stub\n' "${home}/bin/agy" "${sha}" > "${home}/.agents/gemini-agy" &&
-    printf 'key\n' > "${home}/.agents/gemini-auth" &&
-    printf '{"modelProvider":"gemini"}\n' > "${home}/.gemini/antigravity-cli/settings.json" &&
-    printf 'GEMINI_API_KEY=%s\n' "${AGY_CANARY}" > "${home}/.config/gemini/.env" &&
-    chmod 600 "${home}/.agents/gemini-agy" "${home}/.agents/gemini-auth" "${home}/.config/gemini/.env" &&
     printf '%s\n' '{"script":[{"answer":"stub answer"},{"result":"SUCCESS","response":"stub answer"}]}' > "${home}/stub.json"; } || return 1
+  if [[ ${3:-} == sub ]]; then
+    { mkdir -p -- "${sub}/.gemini/antigravity-cli" && chmod 700 "${sub}" && printf 'subscription\n' > "${home}/.agents/gemini-auth" &&
+      printf '%s\n' "${AGY_LOGIN}" > "${sub}/.gemini/antigravity-cli/antigravity-oauth-token" &&
+      chmod 600 "${sub}/.gemini/antigravity-cli/antigravity-oauth-token"; } || return 1
+  else
+    { mkdir -p -- "${home}/.gemini/antigravity-cli" "${home}/.config/gemini" && printf 'key\n' > "${home}/.agents/gemini-auth" &&
+      printf '{"modelProvider":"gemini"}\n' > "${home}/.gemini/antigravity-cli/settings.json" &&
+      printf 'GEMINI_API_KEY=%s\n' "${AGY_CANARY}" > "${home}/.config/gemini/.env" && chmod 600 "${home}/.config/gemini/.env"; } || return 1
+  fi
+  chmod 600 "${home}/.agents/gemini-agy" "${home}/.agents/gemini-auth" || return 1
   cp -- "${root}/skills/gemini/engines/agy" "${tree}/engines/agy" &&
     cp -- "${root}/skills/gemini/scripts/run-agy.sh" "${root}/skills/gemini/scripts/resume-agy.sh" \
       "${root}/skills/gemini/scripts/leg-lib.sh" "${tree}/scripts/" &&

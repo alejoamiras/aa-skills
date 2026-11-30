@@ -3,6 +3,7 @@
 import type { ChildProcess } from "node:child_process";
 import { closeSync, openSync, realpathSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import type { Auth } from "./agy.ts";
 import {
   initOf, isObj, type Json, lines, modelDone, namesTool, type Outcome, outcomeOf, stepDone, stepIndex, textStep, toolDone, toolOutput, type Usage,
   UUID, userEvent, withOutput, withText,
@@ -16,7 +17,7 @@ const KEEP_MAX = 64 * 1024;
 const MODE = "always-proceed";
 const WRAP_TEXT = "Your budget is spent. Answer now from what you have already read.";
 // The edit tools only: a command can still write, so this is hardening, not a boundary.
-const OPEN_DENY = ["write_file(*)"];
+export const OPEN_DENY = ["write_file(*)"];
 // command(*) and write_file(*) are shown to hold under the skip flag; read_file(*) is inferred from its path-scoped form.
 const WRAP_DENY = ["command(*)", "write_file(*)", "read_file(*)"];
 const CAP = /\b402\b|prepayment credits are depleted|RESOURCE_EXHAUSTED|\bquota|\bspend|\bbilling|\b429\b/i;
@@ -26,10 +27,15 @@ const TRIPWIRES: Reason[] = ["mode", "model", "tool"];
 
 export type Call = {
   dir: string; top: string; home: string; model: string; effort: string; limit: number; turn: number; conversation?: string; prompt: string;
+  // deny: the first launch's deny rules; a wrap-up's are WRAP_DENY.
+  auth: Auth; deny: string[];
   // Starts the pinned agy in the top level; it throws, nothing sent, when agy did not run from the approved file.
   spawn: (args: string[]) => Promise<ChildProcess>;
   sweep: () => Promise<void>;
   redact: (text: string) => string;
+  // Runs once agy is swept and before the answer and result.json are written, so text a token refresh brought in is
+  // redacted there; a throw withholds the answer.
+  refresh: () => void;
   // clock is monotonic and bounds the call; now only stamps the log.
   clock: () => number; now: () => number; poll: number;
   timers: { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
@@ -42,10 +48,11 @@ const ZERO: Usage = { input: 0, output: 0, cached: 0, counted: 0 };
 const plus = (a: Usage, b: Usage): Usage => ({ input: a.input + b.input, output: a.output + b.output, cached: a.cached + b.cached, counted: a.counted + b.counted });
 const head = (s: string, max: number) => Buffer.from(s).subarray(0, max).toString("utf8");
 // A prompt quotes the material under review, and agy runs slash commands it finds there: a /goal re-prompts the model
-// until an answer ends in <!-- GOAL_COMPLETE -->.
+// until an answer ends in <!-- GOAL_COMPLETE -->. On the subscription modelProvider would make agy demand the key.
 const flags = (c: Call, deny: string[], conversation?: string) => [
   "--dangerously-skip-permissions", "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json", "--model", c.model, "--effort", c.effort,
-  "--settings", JSON.stringify({ modelProvider: "gemini", permissions: { deny } }), ...(conversation ? ["--conversation", conversation] : []),
+  "--settings", JSON.stringify(c.auth === "key" ? { modelProvider: "gemini", permissions: { deny } } : { permissions: { deny } }),
+  ...(conversation ? ["--conversation", conversation] : []),
 ];
 
 // One agy process: the call's turn, or its wrap-up. end is set when the engine ended it before agy did.
@@ -85,7 +92,7 @@ class Run {
     });
     let child: ChildProcess;
     try {
-      child = await c.spawn(flags(c, OPEN_DENY, c.conversation));
+      child = await c.spawn(flags(c, c.deny, c.conversation));
     } catch (e) {
       await c.sweep();
       throw e;
@@ -266,6 +273,7 @@ class Run {
   // there than in its steps: every other result also counts the conversation's earlier turns.
   private finish(first: Shot, wrap: Shot | undefined, id: string | undefined): number {
     const c = this.c;
+    c.refresh();
     const reason = verdict(wrap ?? first);
     const failed = reason !== undefined || wrap !== undefined;
     const r = first.result?.usage;
@@ -279,7 +287,7 @@ class Run {
     const last = wrap?.result ?? first.result;
     this.write(turnFile(c.turn, "result", "json"), `${JSON.stringify({
       verdict: reason ? "unavailable" : "answered", reason: reason ?? null, tripwire: reason && TRIPWIRES.includes(reason) ? reason : null,
-      model: c.model, effort: c.effort, turn: c.turn, in: usage.input, out: usage.output, cached: usage.cached, counted: usage.counted,
+      model: c.model, effort: c.effort, auth: c.auth, turn: c.turn, in: usage.input, out: usage.output, cached: usage.cached, counted: usage.counted,
       agy_usage: this.clean(last?.raw ?? null), tools: this.tools, seconds: Math.round((c.clock() - this.start) / 1000),
       denied_actions: (last?.denied ?? []).map((a) => c.redact(a)), unparsed_bytes: this.unparsed, capped_bytes: this.capped, response,
     }, null, 2)}\n`);

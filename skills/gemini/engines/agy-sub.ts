@@ -1,5 +1,5 @@
-// The subscription login's paths and checks, by metadata alone, and its per-turn link into a private home. Nothing here
-// reads a file: agy.ts reads the login only through its own checked open.
+// The subscription login's paths and checks, by metadata alone, its per-turn link into a private home, and the pieces
+// of its text that redaction hides. Nothing here reads a file: agy.ts reads the login only through its own checked open.
 import { lstatSync, type Stats, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
@@ -55,16 +55,23 @@ export function findLogin(home: string, uid: number): { login: string } | Miss {
 
 export type LoginLink = { leaf: string; uid: number; dirs: Dir[] };
 
-// Nothing goes unless the three dirs are still the real dirs the link was made in: through a swapped one the leaf's
-// name reaches another dir, where even a link is not ours and a file can be the login itself. Then a link or a file
-// goes. Never throws; anything it leaves comes back as a note.
+// The first of the three dirs that is no longer the real dir the link was made in: through it the leaf's name reaches
+// another dir, where even a link is not ours and a file can be the login itself.
+const moved = (h: LoginLink) =>
+  h.dirs.find((d) => {
+    const now = realDir(d.path, h.uid);
+    return "why" in now || now.dev !== d.dev || now.ino !== d.ino;
+  });
+
+// The leaf when it is a regular file under the link's own dirs, as a refresh by rename would leave it.
+export const copyAt = (h: LoginLink) => (!moved(h) && lstatSync(h.leaf, { throwIfNoEntry: false })?.isFile() ? h.leaf : undefined);
+
+// Nothing goes unless the three dirs are unmoved; then a link or a file goes. Never throws; anything it leaves comes
+// back as a note.
 export function dropLogin(h: LoginLink): string | undefined {
   try {
-    const moved = h.dirs.find((d) => {
-      const now = realDir(d.path, h.uid);
-      return "why" in now || now.dev !== d.dev || now.ino !== d.ino;
-    });
-    if (moved) return `${h.leaf} is left in place: ${moved.path} is no longer the real dir the link was made in`;
+    const m = moved(h);
+    if (m) return `${h.leaf} is left in place: ${m.path} is no longer the real dir the link was made in`;
     const st = lstatSync(h.leaf, { throwIfNoEntry: false });
     if (!st) return undefined;
     if (!st.isSymbolicLink() && !st.isFile()) return `${h.leaf} is left in place: it is neither a link nor a file`;
@@ -86,3 +93,6 @@ export function linkLogin(priv: string, login: string, uid: number): LoginLink {
   symlinkSync(login, h.leaf);
   return h;
 }
+
+// Every run of 16 or more characters a token can be written in; no format is parsed, so a format change splits the same.
+export const splitPieces = (text: string) => text.split(/[^A-Za-z0-9._~+/=-]+/).filter((p) => p.length >= 16);

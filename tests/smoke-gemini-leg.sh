@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Smoke test for the review leg's scripts (skills/gemini/scripts/run-agy.sh, resume-agy.sh and leg-lib.sh), staged by
-# tests/fixtures/agy-leg.sh: the real launcher and scripts, the real run in-process with a staged home, a stand-in agy
-# compiled from tests/fixtures/agy-stub.ts, fixture repos and real git. The engine's own cases live in
-# tests/gemini-agy-run.test.ts. No real agy, key or network; everything lives under ~/.cache, never /tmp.
+# tests/fixtures/agy-leg.sh in key mode and again on the subscription: the real launcher and scripts, the real run
+# in-process with a staged home, a stand-in agy compiled from tests/fixtures/agy-stub.ts, fixture repos and real git.
+# The engine's own cases live in tests/gemini-agy-run.test.ts. No real agy, key, login or network; everything lives
+# under ~/.cache, never /tmp.
 set -uo pipefail
 export LC_ALL=C
 
@@ -33,6 +34,8 @@ gls_commit() { git -C "$1" -c user.name=t -c user.email=t@example.com commit -qm
 
 # shellcheck source=fixtures/agy-leg.sh
 . "$ROOT/tests/fixtures/agy-leg.sh"
+agy_stage "$S/sub" "$ROOT" sub || { echo "FAIL  fixture setup: the staged subscription home and tree"; exit 1; }
+SUBH="$AGY_HOME" SUBRUN="$AGY_RUN" SUBRESUME="$AGY_RESUME"
 agy_stage "$S/stage" "$ROOT" || { echo "FAIL  fixture setup: the staged home and tree"; exit 1; }
 export HOME="$AGY_HOME" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset CLAUDE_PID GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -52,6 +55,7 @@ gls_call au env -i WORKER_PATH="$PATH" "${RUN%/scripts/*}/engines/agy" auth
 gls_t "auth: the launcher reaches the staged engine, which answers key from the staged home" sh -c '[ "$0" = 0 ] && [ "$(cat "$1")" = key ]' "$(gls_rc au)" "$S/au.out"
 gls_call c0 "$RUN" --check "$REPO"
 gls_t "--check: a set-up, unmarked repo exits 0 and prints nothing" sh -c '[ "$0" = 0 ] && [ ! -s "$1" ]' "$(gls_rc c0)" "$S/c0.out"
+gls_t "--check: in key mode, auth: key alone on stderr" sh -c '[ "$(cat "$0")" = "auth: key" ]' "$S/c0.err"
 chmod 644 "$HOME/.config/gemini/.env"
 gls_call c1 "$RUN" --check "$REPO"
 chmod 600 "$HOME/.config/gemini/.env"
@@ -97,6 +101,7 @@ gls_t "run: the run dir is mode 700 under ~/.cache/gemini-leg/, its files mode 6
 gls_t "run: the stub ran in the top level, in place, where the git-ignored file is" sh -c '[ -n "$0" ] && [ "$(jq -r .cwd "$0")" = "$1" ] && [ -f "$1/ignored.log" ]' "$R1" "$REPO"
 gls_t "run: the caller's prompt reaches agy after a frame" sh -c 'p=$(cat "$1") && [ "$(jq -r .message.content "${0%.json}.in.ndjson")" = "$(cat "$2/prompt.md")" ] && [ "$(tail -c "$(wc -c < "$1")" "$2/prompt.md")" = "$p" ] && [ "$(wc -c < "$2/prompt.md")" -gt "$(($(wc -c < "$1") + 200))" ]' "$R1" "$S/p.md" "$D1"
 gls_t "PATH: the bun planted inside the repository did not run" test ! -e "$S/planted"
+gls_t "run: a key-mode call says auth: key on stderr" grep -qx "auth: key" "$S/r1.err"
 mkdir -p "$S/outbin" && ln -s "$REPO/node_modules/.bin/bun" "$S/outbin/bun"
 PATH="$S/outbin:$PATH" gls_call bl "$RUN" "$S/p.md" "$REPO" high open neon
 gls_t "PATH: a link outside the repository to that bun exits 4 off-setup, no run dir" sh -c '[ "$0" = 4 ] && [ "$(cat "$1")" = "GEMINI: unavailable (off-setup)" ] && [ "$2" = 1 ] && [ ! -e "$3" ]' "$(gls_rc bl)" "$S/bl.out" "$(gls_runs)" "$S/planted"
@@ -253,5 +258,41 @@ if [ -n "$READS" ]; then
 else
   echo "skip  refuse resume: the linked result's target was never opened (this filesystem does not record reads)"
 fi
+
+# --- the subscription ---------------------------------------------------------------------------------------------------
+SUBGL="$SUBH/.cache/gemini-leg" SUBLOGIN="$SUBH/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
+HOME="$SUBH" gls_call s0 "$SUBRUN" --check "$REPO"
+gls_t "--check: on the subscription exits 0, stdout empty, auth: subscription alone on stderr" sh -c '[ "$0" = 0 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "auth: subscription" ]' "$(gls_rc s0)" "$S/s0.out" "$S/s0.err"
+HOME="$SUBH" gls_call s1 "$SUBRUN" "$S/p.md" "$REPO" high open neon
+DS=$(gls_key s1 GEMINI_DIR)
+gls_t "run: on the subscription answers with no auth line, meta and result.json say subscription, the stub saw the link, none is left" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && ! grep -q "^auth: " "$2" && grep -qx auth=subscription "$3/meta" && [ "$(jq -r .auth "$3/result.json")" = subscription ] && [ "$(jq -r .login "$4")" = link ] && [ ! -e "$3/$5" ] && [ ! -L "$3/$5" ] && [ "$(stat -c "%F %a" "$6")" = "regular file 600" ]' "$(gls_rc s1)" "$S/s1.out" "$S/s1.err" "$DS" "$(gls_rec "$DS")" home/.gemini/antigravity-cli/antigravity-oauth-token "$SUBLOGIN"
+HOME="$SUBH" gls_call s2 "$SUBRESUME" "" "$S/p2.md" "$DS"
+gls_t "resume: on the subscription answers turn 2 with the login linked again" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && [ "$(jq -r .auth "$2/result.2.json")" = subscription ] && [ "$(jq -r .login "$3")" = link ]' "$(gls_rc s2)" "$S/s2.out" "$DS" "$(gls_rec "$DS")"
+ln -s "$SUBLOGIN" "$S/lp.md"
+n=$(GL="$SUBGL" gls_runs)
+HOME="$SUBH" gls_call lp "$SUBRUN" "$S/lp.md" "$REPO" high open neon
+gls_t "refuse: a link to the login as the prompt: exit 2, its one stderr line, nothing on stdout, no run dir" sh -c '[ "$0" = 2 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "ERROR: refusing the subscription login as a prompt: never send a secret to Gemini" ] && [ "$3" = "$4" ]' "$(gls_rc lp)" "$S/lp.out" "$S/lp.err" "$n" "$(GL="$SUBGL" gls_runs)"
+mv "$SUBLOGIN" "$S/login.aside"
+HOME="$SUBH" gls_call nl "$SUBRUN" "$S/p.md" "$REPO" high open neon
+mv "$S/login.aside" "$SUBLOGIN"
+gls_t "off: no login exits 4 off-setup naming gemini-usage login, no run dir" sh -c '[ "$0" = 4 ] && [ "$(cat "$1")" = "GEMINI: unavailable (off-setup)" ] && grep -q "gemini-usage login" "$2" && [ "$3" = "$4" ]' "$(gls_rc nl)" "$S/nl.out" "$S/nl.err" "$n" "$(GL="$SUBGL" gls_runs)"
+# A command that turns the private home's login dir into a link: only ever under a run dir's home.
+SWAP='case $HOME in */.cache/gemini-leg/*/home) rm -rf -- "$HOME/.gemini/antigravity-cli" && ln -s /nonexistent "$HOME/.gemini/antigravity-cli" ;; esac'
+jq -nc --arg sh "$SWAP" '{script: [{sh: $sh}, {answer: "x"}, {result: "SUCCESS", response: "x"}]}' > "$SUBH/stub.json"
+HOME="$SUBH" gls_call sw "$SUBRUN" "$S/p.md" "$REPO" high open neon
+printf '%s\n' "$ANSWER" > "$SUBH/stub.json"
+gls_t "run: a command's swap above the link still answers, the engine's note on stderr, the login in place" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && grep -q "^NOTE: .* is left in place" "$2" && [ -L "$3/home/.gemini/antigravity-cli" ] && [ "$(stat -c "%F %a" "$4")" = "regular file 600" ]' "$(gls_rc sw)" "$S/sw.out" "$S/sw.err" "$(gls_key sw GEMINI_DIR)" "$SUBLOGIN"
+# label|a change before the call|its undo after it; each an sh -c body: $0 the subscription stage's home, $1 the run dir.
+while IFS='|' read -r label change undo; do
+  sh -c "$change" "$SUBH" "$DS"
+  before=$(gls_snap "$DS")
+  HOME="$SUBH" gls_call ac "$SUBRESUME" "" "$S/p2.md" "$DS"
+  after=$(gls_snap "$DS")
+  sh -c "$undo" "$SUBH" "$DS"
+  gls_t "refuse resume: $label: exit 2 naming both auths, every entry unchanged" sh -c '[ "$0" = 2 ] && [ ! -s "$1" ] && grep -q "auth, and the auth is now" "$2" && [ "$3" = "$4" ]' "$(gls_rc ac)" "$S/ac.out" "$S/ac.err" "$before" "$after"
+done << 'EOF'
+the owner's file switched to key, with key mode set up|mkdir -p "$0/.gemini/antigravity-cli" "$0/.config/gemini" && echo '{"modelProvider":"gemini"}' > "$0/.gemini/antigravity-cli/settings.json" && echo GEMINI_API_KEY=unread > "$0/.config/gemini/.env" && chmod 600 "$0/.config/gemini/.env" && echo key > "$0/.agents/gemini-auth"|echo subscription > "$0/.agents/gemini-auth" && rm -- "$0/.gemini/antigravity-cli/settings.json" "$0/.config/gemini/.env"
+a meta with no auth line, which reads as key|sed -i "/^auth=/d" "$1/meta"|echo auth=subscription >> "$1/meta"
+EOF
 
 exit "$FAIL"
