@@ -1,0 +1,341 @@
+#!/usr/bin/env bash
+# gemini-usage — the Gemini quota left on the Google AI subscription the gemini skill runs on: the week and the
+# five-hour window, as headroom LEFT, for its one account ("sub", ~/.gemini-accounts/sub). Gemini models only.
+#
+# The numbers come from the skill's engine (engines/agy usage, found beside this file's real path), which runs the
+# pinned agy's /usage in the subscription home: no model turn, no quota spent. A reading is reused for 10 minutes;
+# past that, or once a window it predates has reset, the next command that needs one probes again. Probing needs
+# Linux and bun; one probe runs at a time, and a command that finds another probing waits for its reading.
+#
+#   gemini-usage                 table; a reset reads as the time left (1d6h, 2h13m, 49m), "idle" for a window
+#                                not started, "reset" for one that has reset since the reading
+#   gemini-usage --exact [table|statusline]
+#                                resets as a date and time in this machine's zone
+#   gemini-usage --json          machine-readable: week_left_pct, week_resets_at, session_left_pct,
+#                                session_resets_at and observed_at as numbers or null (a reset is null for a
+#                                window not started); note "" or login, timeout, unreadable, error, setup
+#   gemini-usage --json --cached the snapshot only: never probes or spawns a refresh (exit 1 with no snapshot)
+#   gemini-usage statusline      compact cached segment for statusline.sh; a snapshot over 10 minutes old is
+#                                refreshed in the background, never inline
+#   gemini-usage refresh         probe now into the snapshot
+#   gemini-usage gate            whether the review leg may start a Gemini call: "ok: …" exit 0; "stop: …" exit 1
+#                                when a window is spent or under its floor (week 10%, 5h 10%); "stop: …" exit 3
+#                                when no usable reading can be had; exit 2 on a usage error
+#   gemini-usage login           sign in (worker-gemini.sh signin): your own terminal only, never under an agent
+#
+# A usable reading is at most 10 minutes old, not dated in the future, newer than every reset that has passed, and
+# not followed by a failed probe. Without one, the gate probes once; if another probe holds the lock it waits up to
+# 100 s and judges what that probe left, never probing itself. A window not started counts as full.
+#
+# Accepted limits: a probe killed outright leaves its lock for 5 minutes, and a gate that needs a probe in that time
+# exits 3; the floors are fixed here, not tuned per caller.
+
+set -uo pipefail
+unset CDPATH
+# Relative PATH entries would let the caller's cwd supply what this runs, the engine's bun included.
+IFS=: read -r -a GU_PARTS <<< "${PATH:-}"
+GU_PATH=""
+for GU_E in ${GU_PARTS[@]+"${GU_PARTS[@]}"}; do [[ ${GU_E} == /* ]] && GU_PATH+="${GU_PATH:+:}${GU_E}"; done
+PATH=${GU_PATH}
+
+# install.sh links this file into ~/.local/bin; the lib and the skill sit beside the real one. The paths are opened
+# as is, never cd'd into: a logical cd would fold a symlinked bin/.. before following it.
+GU_BIN=$(f=${BASH_SOURCE[0]}
+  while [[ -L ${f} ]]; do l=$(readlink "${f}"); [[ ${l} == /* ]] || l="$(dirname "${f}")/${l}"; f=${l}; done
+  dirname "${f}")
+# shellcheck source=SCRIPTDIR/../lib/usage.sh
+. "${GU_BIN}/../lib/usage.sh" || exit 1
+TOOL=gemini-usage
+# shellcheck disable=SC2034 # file_age's answer for a missing file
+NEVER=999999999999
+TTL=600
+WAIT=100
+WEEK_FLOOR=10
+SESSION_FLOOR=10
+SKILL="${GU_BIN}/../skills/gemini"
+ENGINE="${SKILL}/engines/agy"
+WORKER="${SKILL}/scripts/worker-gemini.sh"
+LOGIN="${HOME}/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
+
+case ${XDG_CACHE_HOME:-} in /*) CACHE_DIR="${XDG_CACHE_HOME}/gemini-usage" ;; *) CACHE_DIR="${HOME}/.cache/gemini-usage" ;; esac
+# One line: week_left week_reset session_left session_reset observed_at note, tab-separated. "-" is a reset for a
+# window not started, every field of a row with no reading but its note, and a note for none.
+SNAPSHOT="${CACHE_DIR}/snapshot.tsv"
+LOCK_DIR="${CACHE_DIR}/refresh.lock"
+GU_ROW=$'^(100|[1-9]?[0-9]|-)\t([1-9][0-9]{0,10}|-)\t(100|[1-9]?[0-9]|-)\t([1-9][0-9]{0,10}|-)\t([1-9][0-9]{0,10}|-)\t(-|login|timeout|unreadable|error|setup)$'
+# The engine's whole answer on success; 0 is a window not started.
+GU_ANSWER=$'^week (100|[1-9]?[0-9]) (0|[1-9][0-9]{0,10})\nsession (100|[1-9]?[0-9]) (0|[1-9][0-9]{0,10})$'
+
+# An EXIT trap holds the refresh lock's release; bash 3.2 skips it on a signal it does not trap.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+gu_die() { printf '%s: %s\n' "${TOOL}" "$2" >&2; exit "$1"; }
+
+gu_linux() { [[ $(uname -s) == Linux ]] || gu_die 1 "probing runs on Linux only (the engine does)"; }
+
+# GU_WL GU_WR GU_SL GU_SR GU_OBS GU_NOTE from the snapshot, all "-" unless it is one well-formed row.
+gu_read() {
+  local row
+  GU_WL=- GU_WR=- GU_SL=- GU_SR=- GU_OBS=- GU_NOTE=-
+  [[ -f ${SNAPSHOT} ]] && row=$(cat -- "${SNAPSHOT}" 2> /dev/null) && [[ ${row} =~ ${GU_ROW} ]] || return 1
+  local wl=${BASH_REMATCH[1]} wr=${BASH_REMATCH[2]} sl=${BASH_REMATCH[3]} sr=${BASH_REMATCH[4]} obs=${BASH_REMATCH[5]}
+  local note=${BASH_REMATCH[6]}
+  # A reading has both windows and its time; a row without one holds a note and nothing else.
+  if [[ ${wl} != - && ${sl} != - && ${obs} != - ]] || [[ ${wl}${wr}${sl}${sr}${obs} == ----- && ${note} != - ]]; then
+    GU_WL=${wl} GU_WR=${wr} GU_SL=${sl} GU_SR=${sr} GU_OBS=${obs} GU_NOTE=${note}
+    return 0
+  fi
+  return 1
+}
+
+# Whether a reset $1 leaves the reading current at $2: not passed yet, or passed before the reading was taken.
+gu_after() { [[ $1 == - ]] || (($1 > $2 || $1 <= GU_OBS)); }
+
+gu_usable() {
+  local now
+  now=$(date +%s)
+  [[ ${GU_NOTE} == - && ${GU_OBS} != - ]] && ((GU_OBS <= now && now - GU_OBS <= TTL)) || return 1
+  gu_after "${GU_WR}" "${now}" && gu_after "${GU_SR}" "${now}"
+}
+
+gu_note_text() {
+  case $1 in
+    login) printf 'not signed in — run: gemini-usage login' ;;
+    timeout) printf 'the last quota probe timed out' ;;
+    unreadable) printf "the last quota probe's report was unreadable" ;;
+    setup) printf 'the engine refused the last quota probe — its ERROR line shows when a command probes' ;;
+    *) printf 'the last quota probe failed' ;;
+  esac
+}
+
+# The only values the engine's launcher passes on; WORKER_PATH must hold bun.
+gu_env() {
+  local user="${USER:-$(id -un)}"
+  GU_ENV=(WORKER_PATH="${PATH}" WORKER_USER="${user}" WORKER_LOGNAME="${LOGNAME:-${user}}" WORKER_SHELL="${SHELL:-/bin/bash}"
+    WORKER_LANG="${LANG:-C.UTF-8}" WORKER_TMPDIR="${TMPDIR:-/tmp}")
+}
+
+# Publishes a row, unless the lock was stolen: its new holder owns the snapshot now.
+gu_store() {
+  local tmp="${SNAPSHOT}.$$"
+  [[ $(cat "${LOCK_DIR}/pid" 2> /dev/null) == "$$" ]] || return 0
+  { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@" > "${tmp}" && mv -f "${tmp}" "${SNAPSHOT}"; } 2> /dev/null || rm -f "${tmp}"
+}
+
+# One probe under the lock: the reading, dated at the probe's start so a reset passing while it runs still shows; or
+# the old reading kept beside the failure's note. Status 0 for a reading.
+gu_probe() {
+  local start out rc=0 note=error wr sr
+  local -a cmd
+  start=$(date +%s)
+  if [[ -L ${SKILL}/engines || -L ${ENGINE} || ! -f ${ENGINE} || ! -x ${ENGINE} ]]; then
+    printf '%s: the engine must be a regular executable file in a real dir: %s\n' "${TOOL}" "${ENGINE}" >&2
+    note=setup
+  else
+    gu_env
+    cmd=(env -i "${GU_ENV[@]}" "${ENGINE}" usage)
+    # The engine bounds agy at 90 s; this bounds a hung Bun, which would otherwise hold the lock.
+    command -v timeout > /dev/null && cmd=(timeout -k 5 115 "${cmd[@]}")
+    out=$("${cmd[@]}" < /dev/null 2> /dev/null) || rc=$?
+    if ((rc == 0)) && [[ ${out} =~ ${GU_ANSWER} ]]; then
+      wr=${BASH_REMATCH[2]} sr=${BASH_REMATCH[4]}
+      [[ ${wr} == 0 ]] && wr=-
+      [[ ${sr} == 0 ]] && sr=-
+      gu_store "${BASH_REMATCH[1]}" "${wr}" "${BASH_REMATCH[3]}" "${sr}" "${start}" -
+      return 0
+    fi
+    case "${rc}:${out}" in
+      "3:note login") note=login ;;
+      "1:note timeout" | "1:note unreadable" | "1:note error") note=${out#note } ;;
+      124:* | 137:*) note=timeout ;;
+      2:* | 4:*)
+        note=setup
+        grep -E '^(ERROR|NEXT): ' <<< "${out}" | sed "s/^/${TOOL}: engine: /" >&2
+        ;;
+    esac
+  fi
+  gu_read
+  gu_store "${GU_WL}" "${GU_WR}" "${GU_SL}" "${GU_SR}" "${GU_OBS}" "${note}"
+  return 1
+}
+
+# Until the lock is free, its holder is gone, or WAIT seconds pass.
+gu_wait() {
+  local i=0 holder
+  while ((i < WAIT)) && [[ -d ${LOCK_DIR} ]]; do
+    holder=$(cat "${LOCK_DIR}/pid" 2> /dev/null)
+    [[ ${holder} =~ ^[0-9]+$ ]] && ! kill -0 "${holder}" 2> /dev/null && return 0
+    sleep 1
+    i=$((i + 1))
+  done
+}
+
+# Leaves the snapshot's row in GU_*; status 0 when it is a usable reading, after at most one probe, which only the
+# lock's holder runs. GU_WHY: why there is none.
+gu_fresh() {
+  GU_WHY=""
+  gu_read && gu_usable && return 0
+  if take_refresh_lock; then
+    gu_probe
+    GU_WHY="the reading went stale while the probe ran"
+  else
+    gu_wait
+    GU_WHY="another probe held the lock and left no usable reading"
+  fi
+  gu_read && gu_usable && return 0
+  [[ ${GU_NOTE} != - ]] && GU_WHY=$(gu_note_text "${GU_NOTE}")
+  return 1
+}
+
+gu_stop() { printf 'stop: %s\n' "$2"; exit "$1"; }
+
+# The gate's verdict on a usable reading: spent, then the floors, then ok.
+gu_judge() {
+  local now wl=${GU_WL} sl=${GU_SL} back=0 which=""
+  now=$(date +%s)
+  [[ ${GU_WR} == - ]] && wl=100
+  [[ ${GU_SR} == - ]] && sl=100
+  # Back once the last spent window resets.
+  if ((wl == 0)) && ((GU_WR > now)); then back=${GU_WR} which="the week is"; fi
+  if ((sl == 0)) && ((GU_SR > now && GU_SR > back)); then back=${GU_SR} which="the 5h window is"; fi
+  ((back)) && gu_stop 1 "${which} spent, back $(in_reset "${back}")"
+  ((wl < WEEK_FLOOR)) && gu_stop 1 "the week has ${wl}% left, under its ${WEEK_FLOOR}% floor"
+  ((sl < SESSION_FLOOR)) && gu_stop 1 "the 5h window has ${sl}% left, under its ${SESSION_FLOOR}% floor"
+  printf 'ok: week %s%% left, 5h %s%% left\n' "${wl}" "${sl}"
+}
+
+gu_gate() {
+  (($# == 0)) || gu_die 2 "usage: gemini-usage gate"
+  [[ $(uname -s) == Linux ]] || gu_stop 3 "no usable quota reading: probing runs on Linux only"
+  gu_fresh || gu_stop 3 "no usable quota reading: ${GU_WHY}"
+  gu_judge
+}
+
+# A reset as a cell reads it: "idle" for a window not started, "reset" once it has passed (the percentage predates
+# it), else the time left or, on --exact, its wall time.
+gu_when() {
+  if [[ $1 == - ]]; then printf idle
+  elif (($1 <= $(date +%s))); then printf reset
+  elif [[ ${TIMES} == exact ]]; then clock_when "$1"
+  else until_reset "$1"; fi
+}
+
+# "87%  2h13m" plain, then painted, tab-separated; "-" alone with no reading.
+gu_cell() {
+  local when
+  [[ $1 == - ]] && { printf -- '-\t%s' "$(paint_left -)"; return; }
+  when=$(gu_when "$2")
+  printf '%4s  %s\t%*s%s  %s%s%s' "$1%" "${when}" "$((3 - ${#1}))" "" "$(paint_left "$1")" "${DIM}" "${when}" "${RST}"
+}
+
+gu_table() {
+  local wpl wpa spl spa now w0=7 w1=4 w2=2 n legend
+  local -a notes=()
+  gu_linux
+  gu_fresh
+  gu_read || gu_die 1 "no reading yet: ${GU_WHY:-run gemini-usage refresh}"
+  now=$(date +%s)
+  [[ ${GU_NOTE} != - ]] && notes+=("sub: $(gu_note_text "${GU_NOTE}")")
+  [[ ${GU_OBS} != - ]] && ((now - GU_OBS > TTL)) && notes+=("sub: numbers are $(until_reset $((2 * now - GU_OBS))) old")
+  IFS=$'\t' read -r wpl wpa < <(gu_cell "${GU_WL}" "${GU_WR}")
+  IFS=$'\t' read -r spl spa < <(gu_cell "${GU_SL}" "${GU_SR}")
+  ((${#wpl} > w1)) && w1=${#wpl}
+  ((${#spl} > w2)) && w2=${#spl}
+
+  hrule "┌" "┬" "┐" "${w0}" "${w1}" "${w2}"
+  printf '│ %s%-*s%s │ %s%-*s%s │ %s%-*s%s │\n' "${BOLD}" "${w0}" ACCOUNT "${RST}" "${BOLD}" "${w1}" WEEK "${RST}" \
+    "${BOLD}" "${w2}" 5H "${RST}"
+  hrule "├" "┼" "┤" "${w0}" "${w1}" "${w2}"
+  printf '│ '
+  pad_cell sub sub "${w0}" left;          printf ' │ '
+  pad_cell "${wpa}" "${wpl}" "${w1}" left; printf ' │ '
+  pad_cell "${spa}" "${spl}" "${w2}" left; printf ' │\n'
+  hrule "└" "┴" "┘" "${w0}" "${w1}" "${w2}"
+
+  legend="  Gemini models · % LEFT · the gate stops a leg call under ${WEEK_FLOOR}% of the week or ${SESSION_FLOOR}% of the 5h"
+  [[ -n ${GRN} ]] && legend="${DIM}${legend}   ${GRN}green >50${RST}${DIM} · ${YEL}yellow ≤50${RST}${DIM} · ${RED}red ≤15${RST}"
+  printf '%s\n' "${legend}"
+  ((${#notes[@]})) || return 0
+  for n in "${notes[@]}"; do printf '%s  %s%s\n' "${DIM}" "${n}" "${RST}"; done
+  return 0
+}
+
+gu_jnum() { if [[ $1 =~ ^(0|[1-9][0-9]*)$ ]]; then printf '%s' "$1"; else printf null; fi; }
+
+gu_json() {
+  if [[ ${1:-} == cached ]]; then
+    [[ -f ${SNAPSHOT} ]] || gu_die 1 "no snapshot yet: run gemini-usage refresh"
+  else
+    gu_linux
+    gu_fresh
+  fi
+  gu_read || gu_die 1 "the snapshot holds no reading: ${SNAPSHOT}"
+  printf '[\n  {"account":"sub","week_left_pct":%s,"week_resets_at":%s,"session_left_pct":%s,"session_resets_at":%s,"observed_at":%s,"note":"%s"}\n]\n' \
+    "$(gu_jnum "${GU_WL}")" "$(gu_jnum "${GU_WR}")" "$(gu_jnum "${GU_SL}")" "$(gu_jnum "${GU_SR}")" "$(gu_jnum "${GU_OBS}")" \
+    "${GU_NOTE#-}"
+}
+
+gu_spawn() { ( "$0" refresh > /dev/null 2>&1 & ) 2> /dev/null; }
+
+# Reads the cache only; off Linux nothing could refresh it, so nothing is spawned.
+gu_statusline() {
+  local out now
+  [[ $(uname -s) == Linux ]] && (($(file_age "${SNAPSHOT}") > TTL)) && gu_spawn
+  gu_read || return 0
+  now=$(date +%s)
+  out="${DIM}gemini${RST}"
+  if [[ ${GU_NOTE} == login ]]; then
+    out+=" ${RED}not signed in${RST}"
+  elif [[ ${GU_WL} == - ]]; then
+    out+=" ${RED}no reading${RST} ${DIM}(${GU_NOTE})${RST}"
+  else
+    out+=" ${DIM}wk${RST} $(paint_left "${GU_WL}") ${DIM}$(gu_when "${GU_WR}") · 5h${RST} $(paint_left "${GU_SL}")"
+    out+=" ${DIM}$(gu_when "${GU_SR}")${RST}"
+    # This old means the background refreshes are failing.
+    ((now - GU_OBS > TTL * 6)) && out+=" ${DIM}(stale)${RST}"
+  fi
+  printf '%s\n' "${out}"
+}
+
+gu_refresh() {
+  gu_linux
+  take_refresh_lock || return 0
+  gu_probe
+  return 0
+}
+
+gu_login() {
+  local v rc=0
+  (($# == 0)) || gu_die 2 "usage: gemini-usage login"
+  gu_linux
+  [[ -t 0 && -t 1 ]] || gu_die 2 "login runs only in your own terminal"
+  # script(1) can fake a terminal, so an agent's environment refuses too.
+  for v in CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER; do
+    [[ -n ${!v+set} ]] && gu_die 2 "login runs only in your own terminal, never under an agent (${v} is set)"
+  done
+  # A Ctrl-C that agy handles must not end this run before the snapshot drop; no lock is held here.
+  trap - INT
+  "${WORKER}" signin || rc=$?
+  rm -f -- "${SNAPSHOT}"
+  if [[ -f ${LOGIN} && ! -L ${LOGIN} ]]; then
+    printf 'signed in: the subscription login is in ~/.gemini-accounts/sub\n'
+  else
+    printf 'not signed in: no login in ~/.gemini-accounts/sub\n'
+    ((rc)) || rc=1
+  fi
+  exit "${rc}"
+}
+
+exact_flag "$@" && shift
+case "${1:-table}" in
+  table | '') gu_table ;;
+  --json) if [[ ${2:-} == --cached ]]; then gu_json cached; else gu_json; fi ;;
+  statusline) gu_statusline ;;
+  refresh) gu_refresh ;;
+  gate) shift; gu_gate "$@" ;;
+  login) shift; gu_login "$@" ;;
+  -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^#\{1,\} \{0,1\}//;s/^#$//' ;;
+  *) gu_die 1 "unknown command: $1 (try --help)" ;;
+esac

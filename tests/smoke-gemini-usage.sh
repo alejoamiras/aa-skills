@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+# Smoke test for bin/gemini-usage: a copy of the tool and lib/usage.sh in a staged tree, beside the real
+# worker-gemini.sh and its libs and a canned engine that answers from files next to it and records each call; a temp
+# HOME and cache. One case runs the real launcher and engine instead, staged by tests/fixtures/agy-leg.sh over a
+# compiled stand-in agy. No real agy, login or network. Off Linux only the cases that read the cache run.
+# shellcheck disable=SC2016 # literal $… in sh -c bodies
+set -uo pipefail
+export LC_ALL=C
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+BASE="${XDG_CACHE_HOME:-$HOME/.cache}"
+{ mkdir -p "$BASE" && S="$(mktemp -d "$BASE/smoke-gemini-usage.XXXXXX")" && S="$(cd "$S" && pwd -P)"; } ||
+  { echo "FAIL  fixture setup: a dir"; exit 1; }
+T="$S/tree" E="$S/tree/skills/gemini/engines" GU="$S/home/.local/bin/gemini-usage"
+SNAP="$S/cache/gemini-usage/snapshot.tsv" LOCK="$S/cache/gemini-usage/refresh.lock" FAIL=0 HOLD=""
+
+gus_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
+# Until no live process holds the tool's lock.
+gus_settle() {
+  local i=0 p
+  while [ "$i" -lt 300 ]; do
+    p=$(cat "$LOCK/pid" 2> /dev/null) && kill -0 "$p" 2> /dev/null || return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+}
+gus_cleanup() {
+  [ -n "$HOLD" ] && kill "$HOLD" 2> /dev/null
+  touch "$E/go" 2> /dev/null
+  gus_settle
+  if [ -n "${KEEP:-}" ]; then echo "kept $S"; else rm -rf "$S"; fi
+}
+trap gus_cleanup EXIT
+export HOME="$S/home" XDG_CACHE_HOME="$S/cache" TMPDIR="$S/tmp" GUS_PLANTED=1
+unset CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER
+
+{ mkdir -p "$HOME/.local/bin" "$TMPDIR" "$T/bin" "$T/lib" "$E" "$T/skills/gemini/scripts" "${SNAP%/*}" "$S/darwin" &&
+  cp "$ROOT/bin/gemini-usage" "$T/bin/" && cp "$ROOT/lib/usage.sh" "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$T/lib/" &&
+  cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$T/skills/gemini/scripts/" && ln -s "$T/bin/gemini-usage" "$GU" &&
+  printf '#!/bin/sh\n[ "$1" = -s ] && echo Darwin || exec /usr/bin/uname "$@"\n' > "$S/darwin/uname" && chmod +x "$S/darwin/uname"; } ||
+  { echo "FAIL  fixture setup: the staged tree"; exit 1; }
+cat > "$E/agy" << 'EOF' || { echo "FAIL  fixture setup: the canned engine"; exit 1; }
+#!/bin/bash
+# Records "<pid> <args>" in calls and its environment as env.<pid>, waits while hold exists and go does not, sleeps
+# for the seconds in sleep, then answers usage from out (@+<s> is <s> seconds after its start) and exits with rc;
+# signin writes a login at the path in login.
+d="${BASH_SOURCE[0]%/*}"
+/usr/bin/env > "$d/env.$$"
+export PATH=/usr/bin:/bin
+start=$(date +%s)
+printf '%s %s\n' "$$" "$*" >> "$d/calls"
+i=0
+while [ -f "$d/hold" ] && [ ! -f "$d/go" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+[ -f "$d/sleep" ] && sleep "$(cat "$d/sleep")"
+case $1 in
+  usage)
+    awk -v t="$start" '{ for (i = 1; i <= NF; i++) if ($i ~ /^@\+[0-9]+$/) $i = t + substr($i, 3) } 1' "$d/out"
+    exit "$(cat "$d/rc")" ;;
+  signin) l=$(cat "$d/login") && mkdir -p "${l%/*}" && echo x > "$l" && chmod 600 "$l" ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$E/agy"
+
+gus_calls() { if [ -f "$E/calls" ]; then wc -l < "$E/calls" | tr -d ' '; else echo 0; fi; }
+gus_fresh() { rm -f "$E/calls" "$E"/env.* "$E/sleep" "$E/hold" "$E/go" "$SNAP"; }
+gus_answer() { printf '%s\n' "$1" > "$E/out" && echo "$2" > "$E/rc"; }
+gus_at() { if [ "$1" = - ]; then printf -- -; else printf '%s' "$(($2 + $1))"; fi; }
+# A snapshot row: week left and reset, session left and reset, observed at, note; each time "-" or seconds from now.
+gus_snap() {
+  local now
+  now=$(date +%s)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$(gus_at "$2" "$now")" "$3" "$(gus_at "$4" "$now")" "$(gus_at "$5" "$now")" "$6"
+}
+# Runs a tool call as <name>: $S/<name>.out, .err and .rc.
+gus_run() { local n="$1"; shift; "$@" < /dev/null > "$S/$n.out" 2> "$S/$n.err"; echo "$?" > "$S/$n.rc"; }
+# Call <name> exited <rc> with a stdout line matching the ERE <pattern> whole.
+gus_is() { [ "$(cat "$S/$1.rc")" = "$2" ] && grep -Eqx -- "$3" "$S/$1.out"; }
+gus_darwin() { env PATH="$S/darwin:$PATH" "$@"; }
+NOW=$(date +%s)
+
+# --- the cache only, on every platform ------------------------------------------------------------------------------
+gus_run help "$GU" -h
+gus_t "-h: the leading comment block, through the link install.sh makes" sh -c '[ "$(cat "$1.rc")" = 0 ] &&
+  head -n 1 "$1.out" | grep -q "^gemini-usage — " && grep -q "gemini-usage gate" "$1.out" && ! grep -q "^#" "$1.out"' _ "$S/help"
+gus_run c1 "$GU" --json --cached
+gus_t "--json --cached: exit 1 with no snapshot, and no probe" sh -c '[ "$(cat "$1.rc")" = 1 ] && [ "$0" = 0 ]' "$(gus_calls)" "$S/c1"
+gus_run c2 gus_darwin "$GU" statusline
+sleep 1
+gus_t "statusline: nothing with no snapshot, and no probe" sh -c '[ "$(cat "$1.rc")" = 0 ] && [ ! -s "$1.out" ] && [ "$0" = 0 ] &&
+  [ ! -e "$2" ]' "$(gus_calls)" "$S/c2" "$SNAP"
+gus_snap 87 +259000 99 +7980 -60 - > "$SNAP"
+gus_run c3 "$GU" --json --cached
+gus_t "--json --cached: the snapshot's row, parsed strictly" sh -c '[ "$(cat "$1.rc")" = 0 ] &&
+  python3 -c "import json,sys; json.load(sys.stdin)" < "$1.out" && python3 -c "import json,sys
+r = json.load(open(sys.argv[1]))
+assert len(r) == 1 and r[0] == {\"account\": \"sub\", \"week_left_pct\": 87, \"week_resets_at\": int(sys.argv[2]) + 259000,
+  \"session_left_pct\": 99, \"session_resets_at\": int(sys.argv[2]) + 7980, \"observed_at\": int(sys.argv[2]) - 60, \"note\": \"\"}, r" "$1.out" "$2"' _ "$S/c3" "$(cut -f5 "$SNAP" | awk '{ print $1 + 60 }')"
+gus_run c4 "$GU" statusline
+gus_t "statusline: one segment from a fresh snapshot, and no probe" sh -c '[ "$(cat "$1.rc")" = 0 ] && [ "$0" = 0 ] &&
+  grep -Eqx "gemini wk 87% 2d23h · 5h 99% 2h1[23]m" "$1.out"' "$(gus_calls)" "$S/c4"
+gus_run c5 "$GU" statusline --exact
+gus_t "statusline --exact: a reset as its date and time" grep -Eq "^gemini wk 87% [A-Z][a-z]{2} [0-9]{1,2} [0-9]{1,2}(:[0-9]{2})?(am|pm) · 5h" "$S/c5.out"
+gus_snap 87 +259000 99 +7980 -4000 timeout > "$SNAP"
+gus_run c6 gus_darwin "$GU" statusline
+sleep 1
+gus_t "statusline: an hour-old reading reads stale, and no probe" sh -c 'grep -Eqx "gemini wk 87% .* \(stale\)" "$1.out" && [ "$0" = 0 ]' \
+  "$(gus_calls)" "$S/c6"
+gus_snap - - - - - login > "$SNAP"
+gus_run c7 "$GU" statusline
+gus_t "statusline: no login reads not signed in" grep -qx "gemini not signed in" "$S/c7.out"
+gus_run d1 gus_darwin "$GU"
+gus_run d2 gus_darwin "$GU" gate
+gus_run d3 gus_darwin "$GU" refresh
+gus_t "off Linux: the table and refresh exit 1, the gate exits 3 with a stop line, and none probes" sh -c '[ "$(cat "$1.rc")$(cat "$3.rc")" = 11 ] &&
+  grep -q "Linux only" "$1.err" && [ "$(cat "$2.rc")" = 3 ] && grep -Eqx "stop: .*Linux only" "$2.out" && [ "$0" = 0 ]' "$(gus_calls)" "$S/d1" "$S/d2" "$S/d3"
+
+[ "$(uname -s)" = Linux ] || { echo "skip  the cases that probe run on Linux only"; exit "$FAIL"; }
+for c in python3 pgrep; do command -v "$c" > /dev/null || { echo "skip  $c not installed"; exit "$FAIL"; }; done
+
+# --- probes through the canned engine -------------------------------------------------------------------------------
+gus_fresh
+gus_answer $'week 87 @+259000\nsession 99 @+7980' 0
+gus_run t1 "$GU"
+gus_t "table off a terminal: one probe, the box, the row, no colour" sh -c '[ "$(cat "$1.rc")" = 0 ] && [ "$0" = 1 ] &&
+  grep -Eqx "│ sub +│  87%  2d23h +│  99%  2h1[23]m +│" "$1.out" && grep -q "^┌─" "$1.out" && grep -q "^  Gemini models" "$1.out" &&
+  ! grep -q "$(printf "\033")" "$1.out"' "$(gus_calls)" "$S/t1"
+gus_t "the engine got usage and the WORKER_* values only, its PATH absolute" sh -c 'p=$(cut -d" " -f1 "$1") && e="$2/env.$p" &&
+  [ "$(cut -d" " -f2- "$1")" = usage ] && grep -q "^WORKER_PATH=/" "$e" && ! grep -Eq "^(WORKER_PATH=.*:[^/]|HOME=|XDG_CACHE_HOME=|GUS_PLANTED=)" "$e"' _ "$E/calls" "$E"
+gus_run t2 "$GU" --exact
+gus_run t3 "$GU" table --exact
+gus_t "--exact: resets as a date and time, and a reading under 10 minutes old is reused" sh -c '[ "$0" = 1 ] &&
+  grep -Eq "│ sub +│  87%  [A-Z][a-z]{2} [0-9]{1,2} [0-9]{1,2}(:[0-9]{2})?(am|pm) +│" "$1.out" && cmp -s "$1.out" "$2.out"' "$(gus_calls)" "$S/t2" "$S/t3"
+gus_run j1 "$GU" --json
+gus_t "--json: parsed strictly, from the reading" sh -c '[ "$(cat "$1.rc")" = 0 ] && python3 -c "import json,sys; json.load(sys.stdin)" < "$1.out" &&
+  python3 -c "import json,sys; r = json.load(open(sys.argv[1]))[0]; assert r[\"week_left_pct\"] == 87 and r[\"note\"] == \"\" and r[\"session_resets_at\"] > r[\"observed_at\"], r" "$1.out"' _ "$S/j1"
+gus_answer $'week 100 0\nsession 100 0' 0
+gus_run r1 "$GU" refresh
+gus_run t4 "$GU"
+gus_run j2 "$GU" --json
+gus_t "a window not started: idle in the table, a null reset in --json" sh -c '[ "$(cat "$1.rc")" = 0 ] && grep -Eqx "│ sub +│ 100%  idle +│ 100%  idle +│" "$2.out" &&
+  python3 -c "import json,sys; r = json.load(open(sys.argv[1]))[0]; assert r[\"week_resets_at\"] is None and r[\"session_resets_at\"] is None and r[\"session_left_pct\"] == 100, r" "$3.out"' _ "$S/r1" "$S/t4" "$S/j2"
+
+# --- the gate -------------------------------------------------------------------------------------------------------
+gus_fresh
+gus_snap 87 +259000 99 +7980 -60 - > "$SNAP"
+gus_run g1 "$GU" gate
+gus_t "gate: a fresh reading over the floors is ok, exit 0, no probe" sh -c '[ "$0" = 0 ] && grep -qx "ok: week 87% left, 5h 99% left" "$1.out" &&
+  [ "$(cat "$1.rc")" = 0 ]' "$(gus_calls)" "$S/g1"
+gus_snap 7 +259000 99 +7980 -60 - > "$SNAP"
+gus_run g2 "$GU" gate
+gus_t "gate: the week under its floor stops, exit 1" gus_is g2 1 "stop: the week has 7% left, under its 10% floor"
+gus_snap 87 +259000 0 +7980 -60 - > "$SNAP"
+gus_run g3 "$GU" gate
+gus_t "gate: a spent window stops, exit 1, back when it resets" gus_is g3 1 "stop: the 5h window is spent, back in 2h1[23]m"
+gus_snap 50 +259000 0 - -60 - > "$SNAP"
+gus_run g4 "$GU" gate
+gus_t "gate: a window not started counts as full" gus_is g4 0 "ok: week 50% left, 5h 100% left"
+gus_run g5 "$GU" gate now
+gus_t "gate: an argument is a usage error, exit 2" sh -c '[ "$(cat "$1.rc")" = 2 ] && grep -q "usage: gemini-usage gate" "$1.err"' _ "$S/g5"
+gus_fresh
+gus_answer "note login" 3
+gus_run g6 "$GU" gate
+gus_run t5 "$GU"
+gus_t "gate: no login exits 3 naming gemini-usage login" gus_is g6 3 "stop: no usable quota reading: not signed in — run: gemini-usage login"
+gus_t "table: no login shows as a note on a row with no reading" sh -c 'grep -q "sub: not signed in — run: gemini-usage login" "$1.out" &&
+  grep -Eqx "│ sub +│ - +│ - +│" "$1.out" && [ "$(cat "$2")" = "$(printf "%s\t%s\t%s\t%s\t%s\t%s" - - - - - login)" ]' _ "$S/t5" "$SNAP"
+gus_fresh
+gus_snap 87 +259000 99 +7980 -900 - > "$SNAP"
+OLD=$(cut -f5 "$SNAP")
+gus_answer "note error" 1
+gus_run g7 "$GU" gate
+gus_t "gate: a failing probe beside a 15-minute-old reading over the floors exits 3" sh -c '[ "$0" = 1 ] && [ "$(cat "$1.rc")" = 3 ] &&
+  grep -qx "stop: no usable quota reading: the last quota probe failed" "$1.out"' "$(gus_calls)" "$S/g7"
+gus_run t6 "$GU"
+gus_t "a failed probe keeps the old row, shown stale with its note" sh -c '[ "$(cut -f1,3,5,6 "$1")" = "$(printf "87\t99\t%s\terror" "$2")" ] &&
+  grep -Eqx "│ sub +│  87%  2d23h +│  99%  2h[0-9]+m +│" "$3.out" && grep -q "sub: numbers are 1[56]m old" "$3.out" &&
+  grep -q "sub: the last quota probe failed" "$3.out"' _ "$SNAP" "$OLD" "$S/t6"
+gus_answer "ERROR: the pin names another file"$'\n'"NEXT: run the pin step again" 4
+gus_run g8 "$GU" gate
+gus_t "gate: an engine refusal exits 3, its ERROR line on stderr" sh -c '[ "$(cat "$1.rc")" = 3 ] && grep -q "^stop: no usable quota reading: the engine refused" "$1.out" &&
+  grep -qx "gemini-usage: engine: ERROR: the pin names another file" "$1.err"' _ "$S/g8"
+gus_fresh
+gus_answer $'week 87 @+259000\nsession 99 @+7980' 0
+gus_snap 87 +259000 60 -60 -120 - > "$SNAP"
+gus_run g9 "$GU" gate
+gus_t "gate: a reading from before a passed reset is probed again" sh -c '[ "$0" = 1 ] && grep -qx "ok: week 87% left, 5h 99% left" "$1.out"' "$(gus_calls)" "$S/g9"
+gus_fresh
+gus_snap 87 +259000 99 +7980 +300 - > "$SNAP"
+gus_run g10 "$GU" gate
+gus_t "gate: a reading dated in the future is probed again" sh -c '[ "$0" = 1 ] && [ "$(cat "$1.rc")" = 0 ]' "$(gus_calls)" "$S/g10"
+gus_fresh
+{ gus_snap 87 +259000 99 +7980 -60 - && gus_snap 87 +259000 99 +7980 -60 -; } > "$SNAP"
+gus_answer $'week 87 @+259000\nweek 87 @+259000\nsession 99 @+7980' 0
+gus_run g11 "$GU" gate
+gus_t "gate: a duplicate row is no reading, in the snapshot and in the engine's answer: exit 3" sh -c '[ "$0" = 1 ] && [ "$(cat "$1.rc")" = 3 ]' "$(gus_calls)" "$S/g11"
+gus_fresh
+gus_answer $'week 87 @+259000\nsession 50 @+1' 0
+echo 2 > "$E/sleep"
+gus_run g12 "$GU" gate
+gus_t "gate: a reset that passes while the probe runs leaves no usable reading: exit 3" sh -c '[ "$0" = 1 ] && [ "$(cat "$1.rc")" = 3 ] &&
+  grep -qx "stop: no usable quota reading: the reading went stale while the probe ran" "$1.out"' "$(gus_calls)" "$S/g12"
+
+# Another probe holds the lock: the gate waits in its poll loop (a sleep child), then rereads.
+gus_waiting() {
+  local i=0
+  while ! pgrep -P "$1" -x sleep > /dev/null && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+}
+gus_fresh
+gus_snap 87 +259000 99 +7980 -900 - > "$SNAP"
+sleep 300 & HOLD=$!
+mkdir -p "$LOCK" && echo "$HOLD" > "$LOCK/pid"
+"$GU" gate < /dev/null > "$S/w1.out" 2> "$S/w1.err" & GP=$!
+gus_waiting "$GP"
+gus_snap 87 +259000 98 +7980 -1 - > "$SNAP"
+rm -rf "$LOCK"
+wait "$GP"; echo "$?" > "$S/w1.rc"
+gus_t "gate: one that waited for the lock rereads the snapshot and never probes" sh -c '[ "$0" = 0 ] && grep -qx "ok: week 87% left, 5h 98% left" "$1.out" &&
+  [ "$(cat "$1.rc")" = 0 ]' "$(gus_calls)" "$S/w1"
+gus_snap 87 +259000 99 +7980 -900 - > "$SNAP"
+mkdir -p "$LOCK" && echo "$HOLD" > "$LOCK/pid"
+"$GU" gate < /dev/null > "$S/w2.out" 2> "$S/w2.err" & GP=$!
+gus_waiting "$GP"
+kill "$HOLD"; wait "$HOLD" 2> /dev/null; HOLD=""
+wait "$GP"; echo "$?" > "$S/w2.rc"
+gus_t "gate: a lock holder that dies leaving no usable reading exits 3, unprobed" sh -c '[ "$0" = 0 ] && [ "$(cat "$1.rc")" = 3 ] &&
+  grep -qx "stop: no usable quota reading: another probe held the lock and left no usable reading" "$1.out"' "$(gus_calls)" "$S/w2"
+rm -rf "$LOCK"
+
+# --- statusline on Linux: a stale snapshot refreshes in the background, never inline --------------------------------
+gus_fresh
+gus_answer $'week 80 @+259000\nsession 90 @+7980' 0
+gus_snap 87 +259000 99 +7980 -4000 - > "$SNAP"
+touch -d "@$((NOW - 4000))" "$SNAP"
+cp "$SNAP" "$S/before.tsv"
+: > "$E/hold"
+gus_run s1 "$GU" statusline
+gus_t "statusline: a stale snapshot shows at once, the probe still held" sh -c 'grep -Eqx "gemini wk 87% .* \(stale\)" "$1.out" && cmp -s "$2" "$3"' _ "$S/s1" "$S/before.tsv" "$SNAP"
+i=0; while [ "$(gus_calls)" = 0 ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+: > "$E/go"
+gus_settle
+gus_t "statusline: the background refresh then writes the new reading" sh -c '[ "$(cut -f1,3,6 "$1")" = "$(printf "80\t90\t-")" ]' _ "$SNAP"
+
+# --- login ----------------------------------------------------------------------------------------------------------
+NOAGENT=(env -u CLAUDECODE -u CLAUDE_PID -u GEMINI_WORKER -u CREW_WORKER)
+LOGIN="$HOME/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
+echo "$LOGIN" > "$E/login"
+gus_fresh
+gus_snap 87 +259000 99 +7980 -60 - > "$SNAP"
+gus_run l1 "${NOAGENT[@]}" "$GU" login
+gus_t "login: exit 2 without a terminal, nothing started" sh -c '[ "$(cat "$1.rc")" = 2 ] && grep -q "own terminal" "$1.err" && [ "$0" = 0 ]' "$(gus_calls)" "$S/l1"
+if command -v script > /dev/null && command -v tmux > /dev/null && command -v jq > /dev/null; then
+  "${NOAGENT[@]}" CLAUDECODE=1 script -qec "$GU login" /dev/null < /dev/null > "$S/l2.out" 2>&1; echo "$?" > "$S/l2.rc"
+  gus_t "login: under a terminal, CLAUDECODE alone exits 2, nothing started" sh -c '[ "$(cat "$1.rc")" = 2 ] && grep -q "CLAUDECODE is set" "$1.out" &&
+    [ "$0" = 0 ] && [ -e "$2" ]' "$(gus_calls)" "$S/l2" "$SNAP"
+  "${NOAGENT[@]}" script -qec "$GU login" /dev/null < /dev/null > "$S/l3.out" 2>&1; echo "$?" > "$S/l3.rc"
+  gus_t "login: the owner's run reaches signin through worker-gemini.sh, drops the snapshot and finds the login" sh -c '[ "$(cat "$1.rc")" = 0 ] &&
+    [ "$(cut -d" " -f2- "$2")" = "signin $3" ] && [ ! -e "$4" ] && [ -f "$5" ] && grep -q "^signed in" "$1.out"' _ "$S/l3" "$E/calls" \
+    "$HOME/.cache/gemini-worker/.tui" "$SNAP" "$LOGIN"
+else
+  echo "skip  login under a terminal: script, tmux or jq not installed"
+fi
+
+# --- the real launcher and engine, from a dir holding a bunfig.toml and a .env --------------------------------------
+if command -v bun > /dev/null && command -v jq > /dev/null; then
+  # shellcheck source=fixtures/agy-leg.sh
+  . "$ROOT/tests/fixtures/agy-leg.sh"
+  R="$S/real/tree"
+  { agy_stage "$S/real" "$ROOT" sub && mkdir -p "$R/bin" "$S/hostile" && cp "$ROOT/bin/gemini-usage" "$R/bin/" && cp "$ROOT/lib/usage.sh" "$R/lib/" &&
+    { printf 'if (process.env.GUS_DOTENV) require("node:fs").writeFileSync("%s", "loaded");\n' "$S/dotenv-mark" && cat "$R/skills/gemini/engines/agy.ts"; } > "$S/agy.ts" &&
+    mv "$S/agy.ts" "$R/skills/gemini/engines/agy.ts" &&
+    printf 'require("node:fs").appendFileSync("%s", process.argv.join(" ") + "\\n");\n' "$S/bunfig-mark" > "$S/hostile/mark.ts" &&
+    echo 'preload = ["./mark.ts"]' > "$S/hostile/bunfig.toml" && echo GUS_DOTENV=loaded > "$S/hostile/.env" &&
+    printf 'if (process.env.GUS_DOTENV) require("node:fs").writeFileSync("%s", "loaded");\n' "$S/dotenv-mark" > "$S/proof.ts" &&
+    (cd "$S/hostile" && env -i PATH=/usr/bin:/bin "$(command -v bun)" "$S/proof.ts"); } > /dev/null 2>&1
+  gus_t "fixture: Bun started in the hostile dir loads its bunfig.toml and its .env" test -s "$S/bunfig-mark" -a -s "$S/dotenv-mark"
+  rm -f "$S/bunfig-mark" "$S/dotenv-mark"
+  (cd "$S/hostile" && env -i PATH="$PATH" HOME="$S/realhome" "$R/bin/gemini-usage" gate) > "$S/a1.out" 2> "$S/a1.err"; echo "$?" > "$S/a1.rc"
+  (cd "$S/hostile" && env -i PATH="$PATH" HOME="$S/realhome" "$R/bin/gemini-usage" --json --cached) > "$S/a2.out" 2> /dev/null
+  gus_t "the real tool and launcher from that dir: the engine's reading admits a call, and neither file loads" sh -c '[ "$(cat "$1.rc")" = 0 ] &&
+    grep -qx "ok: week 99% left, 5h 99% left" "$1.out" && [ ! -e "$3/bunfig-mark" ] && [ ! -e "$3/dotenv-mark" ] &&
+    python3 -c "import json,sys; r = json.load(open(sys.argv[1]))[0]; assert r[\"week_resets_at\"] == int(sys.argv[2]) and r[\"note\"] == \"\", r" "$2" \
+      "$(date -ud 2026-12-06T22:04:16Z +%s)"' _ "$S/a1" "$S/a2.out" "$S"
+else
+  echo "skip  the real launcher: bun or jq not installed"
+fi
+
+exit "$FAIL"
