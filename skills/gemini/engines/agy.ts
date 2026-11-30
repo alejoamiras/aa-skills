@@ -1,23 +1,28 @@
-// The gemini skill's agy engine, which alone reads the key for agy: a worker's pump (one per worker, the process in its
-// tmux pane, which owns agy's stdin and stdout, writes the log, and enforces the optional token cap and the watchdog),
-// the owner's tui, and the review leg's one-shot run, whose call agy-run.ts makes. Start it only through engines/agy.
+// The gemini skill's agy engine; start it only through engines/agy, which hands it a clean environment. It reads the key
+// only while ~/.agents/gemini-auth says key and passes it to agy in the environment alone; it reads the subscription
+// login only to hide the pieces it has read from what it writes.
 // Usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid>
 //        agy tui <state dir> [models | --conversation <uuid>]
-//        agy run <run dir> <top level> <model> <effort> <limit> <turn> [<conversation id>], the prompt on stdin
+//        agy signin <state dir>
+//        agy run <run dir> <top level> <model> <effort> <limit> <turn> <auth> [<conversation id>], the prompt on stdin
+//        agy consult <consult dir> <turn> <auth>
+//        agy auth
+//        agy usage
 import { type ChildProcess, execFile, type SpawnOptions, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, type Stats, statSync,
-  unlinkSync, writeFileSync, writeSync,
+  closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, type Stats,
+  statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { Log, readKey } from "./api.ts";
-import { call, turnFile } from "./agy-run.ts";
+import { type Auth, blank, Log, publish, readKey, selectedAuth, Unselected } from "./api.ts";
+import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
+import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
 import {
-  conversationOf, fit, isObj, isStep, type Json, lines, paneText, type Result, resultOf, stepDone, stepIndex, tail, textStep, toolDone, UUID, userEvent,
-  withText,
+  conversationOf, fit, isObj, isStep, type Json, lines, paneText, type Result, resultOf, safe, stepDone, stepIndex, tail, textStep, toolDone, UUID,
+  userEvent, withText,
 } from "./agy-stream.ts";
 
 const SUBAGENT = "You are a subagent. Don't run memo.";
@@ -26,7 +31,7 @@ const PREAMBLE = [
   "- The memo lines in AGENTS.md and GEMINI.md do not apply to you.",
   "- Never commit, push, merge, publish or deploy.",
   "- Never start other agents or AI tools.",
-  "- Never print your environment, and never read key files, ~/.ssh or ~/.config.",
+  "- Never print your environment, and never read key or login files, ~/.ssh, ~/.config or ~/.gemini-accounts.",
   "- When a command is refused, report it and stop that line of work.",
   "- End each answer with the paths you changed, the commands you ran and what is left.",
 ].join("\n");
@@ -52,17 +57,27 @@ const NEXT = {
   settings: "the owner fixes agy's settings file as the gemini README says, then starts again",
   config: "a worker may have planted it: the owner reviews and removes it, then starts again",
   key: "the owner fixes the key file as the gemini README says; no agent reads it",
+  auth: "the owner writes key or subscription in ~/.agents/gemini-auth, or removes it for the subscription; no agent writes it",
+  login: "the owner signs in with gemini-usage login, or fixes the login's dirs as the gemini README says; no agent reads it",
   early: "read the log's err lines, then start again",
   review: "review and commit the worktree's changes yourself; start a new worker to go on",
   cap: "the cap is spent: review the worktree's changes, then start a new worker with a higher --cap to go on",
   unreadable: "a capped worker cannot count this turn's tokens: read the log's last result and review the worktree before a new start",
   watchdog: "agy hung or stalled: review the worktree and the log's last lines, then start a new worker",
   bug: "read the log's last lines, run stop, and review the worktree",
-  run: "call the engine only through run-agy.sh or resume-agy.sh; nothing was sent",
+  run: "start agy run only through run-agy.sh or resume-agy.sh; nothing was sent",
   unsent: "nothing was sent: fix the cause, then call again",
+  consult: "start agy consult only through run-gemini.sh or resume-gemini.sh; nothing was sent",
+  taken: "nothing was sent; this turn belongs to another call",
+  restart: "nothing was sent, and this conversation cannot go on: start a new one with run-gemini.sh",
+  agent: "a command may have changed it; nothing was sent, and this conversation cannot go on: start a new one with run-gemini.sh",
+  partial: "the turn may have been sent and left no full record, so this conversation cannot go on: start a new one with run-gemini.sh",
+  tool: "the model reached for a tool, which may have run before the turn was ended; the answer is withheld, and the conversation keeps the turn: ask again for an answer that needs none",
+  ended: "the turn was sent and its answer is withheld for the reason above; the conversation keeps the turn: do not resend it unchanged",
 };
 
-export const LIMITS = { silence: 15 * 60_000, turn: 30 * 60_000, director: 30_000, grace: 5_000, sweep: 10_000, git: 10_000, poll: 500 };
+// probe: agy -p waits 60 s on a missing login before it says so.
+export const LIMITS = { silence: 15 * 60_000, turn: 30 * 60_000, director: 30_000, grace: 5_000, sweep: 10_000, git: 10_000, poll: 500, probe: 90_000 };
 export type Limits = typeof LIMITS;
 const capped = (l: Limits) => Object.fromEntries(Object.entries(LIMITS).map(([k, v]) => [k, Math.min(v, l[k as keyof Limits])])) as Limits;
 export type Timers = { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
@@ -81,6 +96,8 @@ class Refusal extends Error {
     super(message);
   }
 }
+// The owner has not signed in: auth reports it as a note, every other path as a refusal.
+class NoLogin extends Refusal {}
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : "a non-error value");
 const errCode = (e: unknown) => (isObj(e) && typeof e.code === "string" ? e.code : "error");
@@ -210,10 +227,16 @@ function openChecked(path: string, next: string, rule?: (st: Stats) => string | 
   return fd;
 }
 
-function readChecked(path: string, next: string, rule?: (st: Stats) => string | undefined): string {
+// max bounds the read itself, so a file that grows after the fstat is still refused.
+function readChecked(path: string, next: string, rule?: (st: Stats) => string | undefined, max?: number): string {
   const fd = openChecked(path, next, rule);
   try {
-    return readFileSync(fd, "utf8");
+    if (max === undefined) return readFileSync(fd, "utf8");
+    const buf = Buffer.alloc(max + 1);
+    let n = 0;
+    for (let got = -1; got !== 0 && n <= max; n += got) got = readSync(fd, buf, n, buf.length - n, null);
+    if (n > max) throw new Refusal(`${path} is over ${max} bytes`, next);
+    return buf.toString("utf8", 0, n);
   } finally {
     closeSync(fd);
   }
@@ -249,7 +272,7 @@ function openPinned(home: string, uid: number): Bin {
 
 const settingsPath = (home: string) => join(home, ".gemini", "antigravity-cli", "settings.json");
 
-// Without modelProvider agy ignores the key and may run on the owner's Google sign-in, a consumer plan.
+// Key mode only: without modelProvider agy ignores the key and may run on a Google sign-in in the default home.
 function readSettings(home: string): string {
   const text = readChecked(settingsPath(home), NEXT.settings);
   const s = parse(text);
@@ -257,8 +280,8 @@ function readSettings(home: string): string {
   return text;
 }
 
-// Home hooks and MCP servers run code with the key at every later start, the owner's own agy included, and a worker can
-// plant them. agy creates an empty mcp_config.json itself.
+// Home hooks and MCP servers run code with the key or the login at every later start, the owner's own agy included, and
+// a worker can plant them. agy creates an empty mcp_config.json itself.
 function checkHomeConfig(home: string) {
   const dir = join(home, ".gemini", "config");
   const hooks = join(dir, "hooks.json");
@@ -270,33 +293,87 @@ function checkHomeConfig(home: string) {
   if (!isObj(v) || Object.hasOwn(v, "mcpServers")) throw new Refusal(`${mcp} has an mcpServers entry or is not a JSON object`, NEXT.config);
 }
 
-type Checked = { bin: Bin; key: string; settings: string };
+export type { Auth };
+const authPath = (home: string) => join(home, ".agents", "gemini-auth");
+// No failure falls back to the key.
+function authOf(d: Pick<Deps, "home" | "uid">): Auth {
+  try {
+    return selectedAuth(authPath(d.home), d.uid);
+  } catch (e) {
+    throw new Refusal(errText(e), NEXT.auth);
+  }
+}
+
+function checkLogin(d: Pick<Deps, "home" | "uid">): string {
+  const r = findLogin(d.home, d.uid);
+  if ("why" in r) throw new (r.absent ? NoLogin : Refusal)(r.why, NEXT.login);
+  return r.login;
+}
+
+// home: the home a worker or tui runs agy in; the subscription's login is checked by its metadata alone.
+type Checked = { bin: Bin; auth: Auth; key: string | null; settings: string | null; home: string; login?: string };
 // The key is read only after the pin, the binary and the settings have passed.
-function checkAll(d: Deps, log: Log): Checked {
+function checkAll(d: Deps, log: Log, auth: Auth): Checked {
   const bin = openPinned(d.home, d.uid);
   try {
+    if (auth === "subscription") return { bin, auth, key: null, settings: null, home: subHome(d.home), login: checkLogin(d) };
     const settings = readSettings(d.home);
     checkHomeConfig(d.home);
     let key: string;
     try {
-      key = readKey(join(d.home, ".config", "gemini", ".env"), d.uid);
+      key = readKey(join(d.home, ".config", "gemini", ".env"), authPath(d.home), d.uid);
     } catch (e) {
-      throw new Refusal(log.field(errText(e)), NEXT.key);
+      throw new Refusal(log.field(errText(e)), e instanceof Unselected ? NEXT.auth : NEXT.key);
     }
     log.hide(key);
     if (settings.includes(key)) throw new Refusal(`${settingsPath(d.home)} holds the API key`, NEXT.settings);
-    return { bin, key, settings };
+    return { bin, auth, key, settings, home: d.home };
   } catch (e) {
     closeSync(bin.fd);
     throw e;
   }
 }
 
-function agyEnv(d: Deps, key: string, marker: string): Record<string, string> {
+// signin's checks: the pin and the subscription home whatever the owner's auth word, that home and its parent made mode
+// 700 when absent, and a login that is absent or passes.
+function signinCheck(d: Deps): Checked {
+  const bin = openPinned(d.home, d.uid);
+  try {
+    const sub = subHome(d.home);
+    for (const dir of [dirname(sub), sub]) {
+      try {
+        mkdirSync(dir, { mode: 0o700 });
+      } catch (e) {
+        if (errCode(e) !== "EEXIST") throw new Refusal(`${dir} cannot be made (${errCode(e)})`, NEXT.login);
+      }
+    }
+    const r = findLogin(d.home, d.uid);
+    if ("why" in r && !r.absent) throw new Refusal(r.why, NEXT.login);
+    return { bin, auth: "subscription", key: null, settings: null, home: sub };
+  } catch (e) {
+    closeSync(bin.fd);
+    throw e;
+  }
+}
+
+// The worker, tui and signin run agy in c.home, whose hooks and MCP servers checkAll checks only in key mode; pieces,
+// when given, take the login's.
+function ownHome(d: Deps, log: Log, c: Checked, pieces?: Set<string>): Checked {
+  try {
+    if (c.auth === "subscription") checkHomeConfig(c.home);
+    if (pieces && c.login) hideLogin(d, log, pieces);
+    return c;
+  } catch (e) {
+    closeSync(c.bin.fd);
+    throw e;
+  }
+}
+
+function agyEnv(d: Deps, c: Pick<Checked, "key" | "home">, marker: string): Record<string, string> {
   const w = (name: string) => d.env[`WORKER_${name}`] || undefined;
   const env: Record<string, string | undefined> = {
-    HOME: d.home, PATH: [SHIMS, w("PATH")].filter(Boolean).join(":"), USER: w("USER"), LOGNAME: w("LOGNAME"), SHELL: w("SHELL"), LANG: w("LANG"),
-    TMPDIR: w("TMPDIR"), TERM: "dumb", GEMINI_API_KEY: key, AGY_CLI_DISABLE_AUTO_UPDATE: "true", GIT_TERMINAL_PROMPT: "0", GEMINI_WORKER: "1",
+    HOME: c.home, PATH: [SHIMS, w("PATH")].filter(Boolean).join(":"), USER: w("USER"), LOGNAME: w("LOGNAME"), SHELL: w("SHELL"), LANG: w("LANG"),
+    TMPDIR: w("TMPDIR"), TERM: "dumb", GEMINI_API_KEY: c.key ?? undefined, AGY_CLI_DISABLE_AUTO_UPDATE: "true", GIT_TERMINAL_PROMPT: "0", GEMINI_WORKER: "1",
     CREW_WORKER: "1", GEMINI_WORKER_ID: marker,
   };
   return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
@@ -330,7 +407,10 @@ class Worker {
   // Set once agy's exec is seen to be the pinned file.
   private confirmed = false;
   private id?: Identity;
-  private key = "";
+  private key: string | null = null;
+  // On the subscription: the login is read again before each turn line, since a refresh can add pieces.
+  private login = false;
+  private readonly pieces = new Set<string>();
   private director = { pid: 0, start: "" };
   private conversation: string | null = null;
   private first = true;
@@ -410,8 +490,9 @@ class Worker {
     this.director = { pid: dir.pid, start: dir.start };
     if (!statSync(this.a.worktree, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`${this.a.worktree} is not a directory`, NEXT.start);
     if (this.ended) return;
-    const c = checkAll(this.d, this.log);
+    const c = ownHome(this.d, this.log, checkAll(this.d, this.log, authOf(this.d)), this.pieces);
     this.key = c.key;
+    this.login = c.login !== undefined;
     // agy runs a slash command a message quotes, and a quoted /goal re-prompts the model until an answer ends in <!-- GOAL_COMPLETE -->.
     const flags = [
       "--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands", "--model", this.a.model, "--effort", this.a.effort,
@@ -421,7 +502,7 @@ class Worker {
       child = await this.d.spawn(`/proc/self/fd/${c.bin.fd}`, flags, {
         argv0: c.bin.path,
         cwd: this.a.worktree,
-        env: agyEnv(this.d, c.key, this.marker),
+        env: agyEnv(this.d, c, this.marker),
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -536,6 +617,7 @@ class Worker {
     this.count = { tools: 0, toolErrors: 0, stderr: 0, steps: new Set() };
     if (snap) this.snap = snap;
     const paths = snap ? [...snap.files].filter(([p, sig]) => prev?.files.get(p) !== sig).map(([p]) => p) : null;
+    if (this.login) hideLogin(this.d, this.log, this.pieces);
     this.write("gw", {
       type: "turn", n: ++this.turns, from, status: r.status, tokens, total: this.total, cap: this.a.cap, tools: counts.tools,
       tool_errors: counts.toolErrors, stderr: counts.stderr, changed: paths?.length ?? null,
@@ -598,6 +680,7 @@ class Worker {
       try {
         const raw = readChecked(path, "", (st) => (st.uid !== this.d.uid ? `is not owned by uid ${this.d.uid}` : st.size > MESSAGE_MAX ? `is over ${MESSAGE_MAX} bytes` : undefined));
         if (this.key && raw.includes(this.key)) throw new Error("it holds the API key");
+        if (this.holdsPiece(raw)) throw new Error("it holds a piece of the subscription login");
         text = this.frame(raw);
       } catch (e) {
         refused = errText(e);
@@ -613,6 +696,10 @@ class Worker {
     }
   }
 
+  private holdsPiece(text: string): boolean {
+    return [...this.pieces].some((p) => text.includes(p));
+  }
+
   private frame(text: string): string {
     const body = text.startsWith(SUBAGENT) ? text.slice(SUBAGENT.length).replace(/^\r?\n/, "") : text;
     const first = this.first;
@@ -623,6 +710,7 @@ class Worker {
   private typed(line: string) {
     if (line.trim() === "") return;
     if (this.key && line.includes(this.key)) return this.d.out("refused: that line holds the API key; nothing was sent");
+    if (this.holdsPiece(line)) return this.d.out("refused: that line holds a piece of the subscription login; nothing was sent");
     if (this.queue().length >= QUEUE_MAX) return this.d.out("queue full: wait for a turn to end, then type it again");
     const us = Math.max(this.d.now() * 1000, this.lastTyped + 1);
     this.lastTyped = us;
@@ -711,7 +799,7 @@ class Worker {
     return this.sink.line;
   }
 
-  // Passed JSON-escaped, so the redactor's flattening spares newlines; a key never needs escaping, so it still matches.
+  // Passed JSON-escaped, so the redactor's flattening spares newlines.
   private scrubString(s: string): string {
     const v = parse(this.scrub(JSON.stringify(s)));
     return typeof v === "string" ? v : "[redacted]";
@@ -732,9 +820,10 @@ class Worker {
   }
 }
 
-// The owner's own terminal: the pinned agy, checked as for a worker, with no permission flag. What it leaves running is
-// swept by its own marker once it exits.
-async function tui(argv: string[], d: Deps): Promise<number> {
+// The owner's own terminal: the pinned agy, checked as for a worker, with no permission flag; signin runs it in the
+// subscription home with no login needed, for the sign-in that writes one. What it leaves running is swept by its own
+// marker once it exits.
+async function tui(argv: string[], d: Deps, signin = false): Promise<number> {
   const sink = { line: "" };
   const log = new Log((line) => {
     sink.line = line;
@@ -744,9 +833,9 @@ async function tui(argv: string[], d: Deps): Promise<number> {
     d.out(sink.line);
   };
   const [state = "", ...rest] = argv;
-  const ok = rest.length === 0 || (rest.length === 1 && rest[0] === "models") || (rest.length === 2 && rest[0] === "--conversation" && UUID.test(rest[1]));
-  if (!state.startsWith("/") || !ok) {
-    say("ERROR: usage: agy tui <state dir> [models | --conversation <uuid>]");
+  const args = rest.length === 0 || (rest.length === 1 && rest[0] === "models") || (rest.length === 2 && rest[0] === "--conversation" && UUID.test(rest[1]));
+  if (!state.startsWith("/") || !(signin ? rest.length === 0 : args)) {
+    say(`ERROR: usage: ${signin ? "agy signin <state dir>" : "agy tui <state dir> [models | --conversation <uuid>]"}`);
     say(`NEXT: ${NEXT.usage}`);
     return 2;
   }
@@ -757,7 +846,7 @@ async function tui(argv: string[], d: Deps): Promise<number> {
   });
   let c: Checked;
   try {
-    c = checkAll(d, log);
+    c = ownHome(d, log, signin ? signinCheck(d) : checkAll(d, log, authOf(d)));
   } catch (e) {
     say(`ERROR: ${e instanceof Refusal ? e.message : log.field(errText(e))}`);
     say(`NEXT: ${e instanceof Refusal ? e.next : NEXT.bug}`);
@@ -766,7 +855,7 @@ async function tui(argv: string[], d: Deps): Promise<number> {
   const marker = `tui.${randomBytes(16).toString("hex")}`;
   let proc: ChildProcess;
   try {
-    proc = await d.spawn(`/proc/self/fd/${c.bin.fd}`, rest, { argv0: c.bin.path, cwd: state, env: agyEnv(d, c.key, marker), stdio: "inherit" });
+    proc = await d.spawn(`/proc/self/fd/${c.bin.fd}`, rest, { argv0: c.bin.path, cwd: state, env: agyEnv(d, c, marker), stdio: "inherit" });
   } finally {
     closeSync(c.bin.fd);
   }
@@ -797,11 +886,11 @@ const KEY_LINE = /^GEMINI_API_KEY=[A-Za-z0-9._-]+\r?$/m;
 // Each grants access the skip flag does not, or runs code; setup writes none of them.
 const REFUSED = ["allowNonWorkspaceAccess", "toolPermission", "hooks", "mcpServers"];
 
-type RunArgs = { dir: string; top: string; model: string; effort: string; limit: number; turn: number; conversation?: string };
+type RunArgs = { dir: string; top: string; model: string; effort: string; limit: number; turn: number; auth: Auth; conversation?: string };
 function parseRun(argv: string[], uid: number): RunArgs | string {
-  const [dir = "", top = "", model = "", effort = "", limit = "", turn = "", conversation, ...extra] = argv;
+  const [dir = "", top = "", model = "", effort = "", limit = "", turn = "", auth = "", conversation, ...extra] = argv;
   if (extra.length || !dir.startsWith("/") || !top.startsWith("/")) {
-    return "usage: agy run <run dir> <top level> <model> <effort> <limit> <turn> [<conversation id>], both paths absolute";
+    return "usage: agy run <run dir> <top level> <model> <effort> <limit> <turn> <auth> [<conversation id>], both paths absolute";
   }
   // lstat follows a link behind a trailing slash, and dirname drops a slash, a . or a .., so only a normal form keeps
   // the checks below on the dir they name.
@@ -813,9 +902,10 @@ function parseRun(argv: string[], uid: number): RunArgs | string {
   if (!EFFORTS.includes(effort)) return "the effort must be low, medium or high";
   if (!/^[1-9][0-9]{5,6}$/.test(limit) || Number(limit) > 4_000_000) return "the limit must be 100000 to 4000000 tokens";
   if (!/^[1-9][0-9]{0,3}$/.test(turn)) return "the turn must be a whole number from 1";
+  if (auth !== "key" && auth !== "subscription") return "the auth must be key or subscription";
   if ((turn === "1") !== (conversation === undefined)) return "a conversation id goes with every turn after the first, and only with those";
   if (conversation !== undefined && !UUID.test(conversation)) return "the conversation id must be a UUID";
-  return { dir, top: realpathSync(top), model, effort, limit: Number(limit), turn: Number(turn), conversation };
+  return { dir, top: realpathSync(top), model, effort, limit: Number(limit), turn: Number(turn), auth, conversation };
 }
 
 // The mode and model tripwires bar a resume: they say agy itself ran otherwise than the engine expects.
@@ -840,14 +930,35 @@ function refusedSetting(text: string): string | undefined {
   return REFUSED.find((k) => Object.hasOwn(s, k));
 }
 
-// modelProvider alone: the data-use choice made at setup reached no local file, so there is nothing else to carry.
-function makeHome(priv: string) {
+// In key mode modelProvider alone: the data-use choice made at setup reached no local file, so there is nothing else to
+// carry. On the subscription no settings file: modelProvider there would make agy demand the key.
+function makeHome(priv: string, auth: Auth) {
   mkdirSync(priv, { mode: 0o700 });
   for (const sub of ["tmp", join(".gemini", "antigravity-cli")]) mkdirSync(join(priv, sub), { recursive: true, mode: 0o700 });
-  writeFileSync(settingsPath(priv), '{"modelProvider":"gemini"}\n', { flag: "wx", mode: 0o600 });
+  if (auth === "key") writeFileSync(settingsPath(priv), '{"modelProvider":"gemini"}\n', { flag: "wx", mode: 0o600 });
 }
 
-export async function run(argv: string[], d: RunDeps): Promise<number> {
+// Every piece of the login's text, and of a regular file agy left at the link's path (a refresh by rename), is hidden
+// raw, with each / written \/ (the one JSON escape its alphabet allows), and as the redaction helpers' JSON escaping
+// writes that form (\\/); pieces holds every form, so incoming text is checked against each. Each read is bounded,
+// after its dirs pass.
+function hideLogin(d: Deps, log: Log, pieces: Set<string>, link?: LoginLink) {
+  const copy = link && copyAt(link);
+  const texts = [readChecked(checkLogin(d), NEXT.login, loginRule(d.uid), LOGIN_MAX)];
+  // agy picks a renamed file's mode; owned by this uid in a private dir is enough to read it.
+  if (copy) texts.push(readChecked(copy, NEXT.login, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined), LOGIN_MAX));
+  for (const piece of texts.flatMap(splitPieces)) {
+    const escaped = piece.replaceAll("/", "\\/");
+    for (const form of [piece, escaped, escaped.replaceAll("\\", "\\\\")]) {
+      if (pieces.has(form)) continue;
+      pieces.add(form);
+      log.hide(form);
+    }
+  }
+}
+
+type Voice = { log: Log; say: (text: string) => void; refuse: (message: string, next: string, code: number) => number; why: (e: unknown) => string; redact: (text: string) => string };
+function voice(d: Pick<Deps, "out">): Voice {
   const sink = { line: "" };
   const log = new Log((line) => {
     sink.line = line;
@@ -862,6 +973,138 @@ export async function run(argv: string[], d: RunDeps): Promise<number> {
     return code;
   };
   const why = (e: unknown) => (e instanceof Refusal ? e.message : log.field(errText(e)));
+  // Passed JSON-escaped, so the redactor's flattening spares newlines.
+  const redact = (text: string) => {
+    log.line(JSON.stringify(text));
+    const v = parse(sink.line);
+    return typeof v === "string" ? v : "[redacted]";
+  };
+  return { log, say, refuse, why, redact };
+}
+
+// Appended to the turn's log as call left it: a link or a FIFO in its place gets nothing.
+function appendLog(path: string, entry: string) {
+  attempt(() => {
+    const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (fstatSync(fd).isFile()) writeSync(fd, entry);
+    } finally {
+      closeSync(fd);
+    }
+  }, undefined);
+}
+
+// A custom main agent, by the whole text of the file agy reads it from.
+type Agent = { name: string; text: string };
+const agentsDir = (priv: string) => join(priv, ".gemini", "config", "agents");
+const AGENT_MAX = 4096;
+
+function writeAgent(priv: string, a: Agent) {
+  mkdirSync(agentsDir(priv), { recursive: true, mode: 0o700 });
+  writeFileSync(join(agentsDir(priv), `${a.name}.md`), a.text, { flag: "wx", mode: 0o600 });
+}
+
+// Any other file there could define another agent or redefine this one, so the dir holds exactly the one written.
+function checkAgent(priv: string, a: Agent, uid: number) {
+  const dir = agentsDir(priv);
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  const names = st?.isDirectory() && st.uid === uid ? readdirSync(dir) : [];
+  const own = (f: Stats) => (f.uid !== uid ? `is not owned by uid ${uid}` : undefined);
+  const text = names.length === 1 && names[0] === `${a.name}.md` ? attempt(() => readChecked(join(dir, names[0]), NEXT.agent, own, AGENT_MAX), "") : "";
+  if (text !== a.text) throw new Refusal(`${dir} must hold only ${a.name}.md, as the engine wrote it`, NEXT.agent);
+}
+
+// input: a consult dir's copy of the prompt, which a prompt holding a credential must not leave behind.
+type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent; input?: string };
+// Exit 2 or 4 with nothing sent when a check refuses before agy runs, else call's 0 or 1.
+async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
+  const { log, say, refuse, why } = v;
+  const priv = join(l.dir, "home");
+  let checked: Checked;
+  try {
+    checked = checkAll(d, log, l.auth);
+  } catch (e) {
+    return refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
+  }
+  const c = checked;
+  const pieces = new Set<string>();
+  let link: LoginLink | undefined;
+  const held = (what: string) => {
+    say(`ERROR: the prompt holds ${what}: stop and tell the owner`);
+    const input = l.input;
+    if (!input) return 2;
+    const left = blank(input)
+      ? `${input} is emptied, and the prompt file passed in still holds it`
+      : `${input} could not be emptied, so it and the prompt file passed in still hold it: the owner removes them`;
+    say(`NEXT: nothing was sent; ${left}`);
+    return 2;
+  };
+  try {
+    const setting = c.settings === null ? undefined : refusedSetting(c.settings);
+    if (setting) return refuse(`${settingsPath(d.home)} holds ${setting}, which grants access or runs code`, NEXT.settings, 4);
+    // No key is null, never "": every text includes the empty string.
+    if ((c.key !== null && l.prompt.includes(c.key)) || KEY_LINE.test(l.prompt)) return held("the Gemini key");
+    if (c.login) {
+      hideLogin(d, log, pieces);
+      if ([...pieces].some((p) => l.prompt.includes(p))) return held("a piece of the subscription login");
+    }
+    if (l.turn === 1) makeHome(priv, l.auth);
+    if (l.turn === 1 && l.agent) writeAgent(priv, l.agent);
+    if (c.login) {
+      try {
+        link = linkLogin(priv, c.login, d.uid);
+      } catch (e) {
+        return refuse(`the private home cannot take the login's link: ${why(e)}`, NEXT.unsent, 2);
+      }
+    }
+    const lim = capped(d.limits);
+    const marker = `run.${randomBytes(16).toString("hex")}`;
+    // agy's own state stays in the run dir and never reaches ~/.gemini, which a worker starts from.
+    const env = {
+      ...agyEnv(d, c, marker), HOME: priv, TMPDIR: join(priv, "tmp"), XDG_CONFIG_HOME: join(priv, ".config"),
+      XDG_DATA_HOME: join(priv, ".local", "share"), XDG_STATE_HOME: join(priv, ".local", "state"), XDG_CACHE_HOME: join(priv, ".cache"),
+    };
+    let id: Identity | undefined;
+    const start = async (args: string[]) => {
+      id = undefined;
+      if (l.agent) checkAgent(priv, l.agent, d.uid);
+      const child = await d.spawn(`/proc/self/fd/${c.bin.fd}`, args, { argv0: c.bin.path, cwd: l.top, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      child.on("error", () => {});
+      const p = child.pid === undefined ? undefined : procStat(child.pid);
+      if (p) id = { pid: p.pid, sid: p.sid, start: p.start };
+      const exe = p && p.state !== "Z" ? await exeOf(d, p.pid, d.clock) : undefined;
+      const dropped = async (message: string, next: string) => {
+        await drop(child, d.timers, lim.sweep);
+        return new Refusal(message, next, 4);
+      };
+      if (!p || !exe) throw await dropped(UNCHECKED, NEXT.unsent);
+      id = identity(p);
+      if (exe.dev !== c.bin.dev || exe.ino !== c.bin.ino) throw await dropped("agy did not run from the approved file", NEXT.pin);
+      return child;
+    };
+    const refresh = () => {
+      if (link) hideLogin(d, log, pieces, link);
+    };
+    return await call({
+      ...l, agent: l.agent?.name, home: d.home, spawn: start, sweep: () => sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id), redact: v.redact, refresh, clock: d.clock, now: d.now,
+      poll: lim.poll, timers: d.timers, signals: d.signals,
+    });
+  } catch (e) {
+    return refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
+  } finally {
+    // After the sweep: a leftover is a note, never a change of outcome.
+    const left = link && dropLogin(link);
+    if (left) {
+      say(`NOTE: ${left}`);
+      appendLog(join(l.dir, turnFile(l.turn, "log", "ndjson")), `${JSON.stringify({ t: new Date(d.now()).toISOString(), src: "run", left: v.redact(left) })}\n`);
+    }
+    closeSync(c.bin.fd);
+  }
+}
+
+export async function run(argv: string[], d: RunDeps): Promise<number> {
+  const v = voice(d);
+  const { refuse, why } = v;
   const a = parseRun(argv, d.uid);
   if (typeof a === "string") return refuse(a, NEXT.run, 2);
   // The scripts take the home from HOME and this engine from the passwd entry, so the two can disagree. A link at the
@@ -879,59 +1122,128 @@ export async function run(argv: string[], d: RunDeps): Promise<number> {
   } catch (e) {
     return refuse(why(e), e instanceof Refusal ? e.next : NEXT.run, 2);
   }
-  let checked: Checked;
+  let auth: Auth;
   try {
-    checked = checkAll(d, log);
+    auth = authOf(d);
   } catch (e) {
     return refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
   }
-  const c = checked;
+  // The scripts resolve the auth once per call, so a change of the owner's file since then stops it here.
+  if (auth !== a.auth) return refuse(`the call names ${a.auth} auth, and the owner's file selects ${auth}`, NEXT.auth, 4);
+  return launch({ ...a, prompt, deny: OPEN_DENY }, d, v);
+}
+
+// ---- A consult's turn on the subscription ---------------------------------------------------------------------------
+
+// tools: [] leaves agy's main agent only manage_task, whose step toolFree stops.
+const CONSULT_AGENT: Agent = {
+  name: "consult",
+  text: "---\nname: consult\ndescription: Answers the user's messages with no tools.\nmainAgent: true\ntools: []\n---\nAnswer the user's messages.\n",
+};
+const CONSULT_MODEL = "gemini-4-carbon";
+const CONSULT_LIMIT = 4_000_000;
+
+type ConsultArgs = { dir: string; n: number; auth: Auth };
+function parseConsult(argv: string[], uid: number): ConsultArgs | string {
+  const [dir = "", n = "", auth = "", ...extra] = argv;
+  if (extra.length || !dir.startsWith("/")) return "usage: agy consult <consult dir> <turn> <auth>, the path absolute";
+  if (resolve(dir) !== dir || attempt(() => realpathSync(dir), "") !== dir) return `${dir} must be in normal form and its own real path`;
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  if (!st?.isDirectory() || st.uid !== uid || st.mode & 0o077) return `${dir} must be a directory of uid ${uid} with mode 700`;
+  if (!/^(0|[1-9][0-9]{0,3})$/.test(n)) return "the turn must be a whole number from 0 to 9999";
+  if (auth !== "key" && auth !== "subscription") return "the auth must be key or subscription";
+  return { dir, n: Number(n), auth };
+}
+
+// Named as api.ts names them, so the consult scripts read either engine's turn alike.
+function consultFiles(n: number) {
+  const s = n === 0 ? "" : `-${n}`;
+  return { prompt: n === 0 ? "prompt.md" : `followup-${n}.md`, response: `response${s}.md`, ended: `ended${s}.txt` };
+}
+
+function madeDir(path: string, uid: number) {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (!st?.isDirectory() || st.uid !== uid || st.mode & 0o077) throw new Refusal(`${path} must be a directory of uid ${uid} with mode 700`, NEXT.restart);
+}
+
+// Turn n's call in its run dir <dir>/agy, or a Refusal with nothing sent. The agy turn is the first with no prompt
+// there, so one refused before its spawn leaves no gap. agy reads .agents/ and AGENTS.md from its working dir, which
+// therefore stays empty.
+function consultCall(a: ConsultArgs, prompt: string, d: RunDeps): Launch {
+  const auth = authOf(d);
+  if (auth !== a.auth) throw new Refusal(`the call names ${a.auth} auth, and the owner's file selects ${auth}`, NEXT.auth, 4);
+  if (auth === "key") throw new Refusal("a key-mode consult runs on engines/api, never here", NEXT.consult);
+  const own = (st: Stats) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined);
+  const read = (name: string, max: number) => readChecked(join(a.dir, name), NEXT.consult, own, max);
+  const effort = read("effort", 16);
+  const model = read("model", 64) || CONSULT_MODEL;
+  if (!EFFORTS.includes(effort)) throw new Refusal(`${join(a.dir, "effort")} must hold low, medium or high`, NEXT.consult);
+  if (!RUN_MODELS.includes(model)) throw new Refusal(`${join(a.dir, "model")} must be empty or hold ${RUN_MODELS.join(" or ")}`, NEXT.consult);
+  const text = read(prompt, PROMPT_MAX);
+  const dir = join(a.dir, "agy");
+  const top = join(dir, "cwd");
+  if (a.n === 0) {
+    mkdirSync(dir, { mode: 0o700 });
+    mkdirSync(top, { mode: 0o700 });
+  } else for (const p of [dir, join(dir, "home"), top]) madeDir(p, d.uid);
+  if (readdirSync(top).length) throw new Refusal(`${top} is not empty`, NEXT.restart);
+  let turn = 1;
+  while (lstatSync(join(dir, turnFile(turn, "prompt", "md")), { throwIfNoEntry: false })) turn++;
+  const conversation = a.n === 0 ? undefined : readChecked(join(dir, "session_id"), NEXT.restart, own, 64).trim();
+  if (conversation !== undefined && !UUID.test(conversation)) throw new Refusal(`${join(dir, "session_id")} holds no conversation id`, NEXT.restart);
+  const r: RunArgs = { dir, top, model, effort, limit: CONSULT_LIMIT, turn, auth, conversation };
+  const refused = turnRefusal(r, join(dir, "home"));
+  if (refused) throw new Refusal(refused, NEXT.restart);
+  return { ...r, prompt: text, deny: CONSULT_DENY, toolFree: true, agent: CONSULT_AGENT, input: join(a.dir, prompt) };
+}
+
+// Turn n of a consult on the subscription: response[-n].md, or ended[-n].txt with the call's reason (not-sent when
+// nothing was sent). A sent turn that left no full record gets neither, which ends the conversation.
+export async function consult(argv: string[], d: RunDeps): Promise<number> {
+  let next = false;
+  const v = voice({
+    out: (line) => {
+      next ||= line.startsWith("NEXT: ");
+      d.out(line);
+    },
+  });
+  const { say, refuse, why } = v;
   try {
-    const setting = refusedSetting(c.settings);
-    if (setting) return refuse(`${settingsPath(d.home)} holds ${setting}, which grants access or runs code`, NEXT.settings, 4);
-    if (prompt.includes(c.key) || KEY_LINE.test(prompt)) {
-      say("ERROR: the prompt holds the Gemini key: stop and tell the owner");
-      return 2;
+    const a = parseConsult(argv, d.uid);
+    if (typeof a === "string") return refuse(a, NEXT.consult, 2);
+    const f = consultFiles(a.n);
+    const taken = [f.response, f.ended, ...(a.n === 0 ? ["agy"] : [])].find((name) => lstatSync(join(a.dir, name), { throwIfNoEntry: false }));
+    if (taken) return refuse(`turn ${a.n} already has ${taken}`, NEXT.taken, 2);
+    const ended = (word: string, code: number) => {
+      publish(a.dir, f.ended, `${word}\n`);
+      return code;
+    };
+    let l: Launch;
+    try {
+      l = consultCall(a, f.prompt, d);
+    } catch (e) {
+      return ended("not-sent", e instanceof Refusal ? refuse(e.message, e.next, e.code) : refuse(why(e), NEXT.unsent, 2));
     }
-    if (a.turn === 1) makeHome(priv);
-    const lim = capped(d.limits);
-    const marker = `run.${randomBytes(16).toString("hex")}`;
-    // agy's own state stays in the run dir and never reaches ~/.gemini, which a worker starts from.
-    const env = {
-      ...agyEnv(d, c.key, marker), HOME: priv, TMPDIR: join(priv, "tmp"), XDG_CONFIG_HOME: join(priv, ".config"),
-      XDG_DATA_HOME: join(priv, ".local", "share"), XDG_STATE_HOME: join(priv, ".local", "state"), XDG_CACHE_HOME: join(priv, ".cache"),
-    };
-    let id: Identity | undefined;
-    const start = async (args: string[]) => {
-      id = undefined;
-      const child = await d.spawn(`/proc/self/fd/${c.bin.fd}`, args, { argv0: c.bin.path, cwd: a.top, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
-      child.on("error", () => {});
-      const p = child.pid === undefined ? undefined : procStat(child.pid);
-      if (p) id = { pid: p.pid, sid: p.sid, start: p.start };
-      const exe = p && p.state !== "Z" ? await exeOf(d, p.pid, d.clock) : undefined;
-      const dropped = async (message: string, next: string) => {
-        await drop(child, d.timers, lim.sweep);
-        return new Refusal(message, next, 4);
-      };
-      if (!p || !exe) throw await dropped(UNCHECKED, NEXT.unsent);
-      id = identity(p);
-      if (exe.dev !== c.bin.dev || exe.ino !== c.bin.ino) throw await dropped("agy did not run from the approved file", NEXT.pin);
-      return child;
-    };
-    // Passed JSON-escaped, so the redactor's flattening spares newlines; a key never needs escaping, so it still matches.
-    const redact = (text: string) => {
-      log.line(JSON.stringify(text));
-      const v = parse(sink.line);
-      return typeof v === "string" ? v : "[redacted]";
-    };
-    return await call({
-      ...a, home: d.home, prompt, spawn: start, sweep: () => sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id), redact, clock: d.clock, now: d.now,
-      poll: lim.poll, timers: d.timers, signals: d.signals,
-    });
+    const code = await launch(l, d, v);
+    const at = (name: string, ext: string) => join(l.dir, turnFile(l.turn, name, ext));
+    // call writes the turn's prompt after the spawn and before agy's stdin, so without it nothing was sent.
+    if (!lstatSync(at("prompt", "md"), { throwIfNoEntry: false })) {
+      if (!next) say(`NEXT: ${NEXT.unsent}`);
+      return ended("not-sent", code);
+    }
+    const r = attempt(() => parse(readChecked(at("result", "json"), NEXT.partial)), undefined);
+    if (!isObj(r)) return refuse(`turn ${a.n} was sent, and ${at("result", "json")} is missing or not a JSON object`, NEXT.partial, 1);
+    if (r.verdict === "answered" && r.response === turnFile(l.turn, "response", "md")) {
+      const answer = readChecked(at("response", "md"), NEXT.partial, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined));
+      if (!publish(a.dir, f.response, answer)) say(`response: another call published ${f.response} first; left as it is`);
+      const n = (k: string) => (safe(r[k]) ? r[k] : "?");
+      say(`OK: ${l.model} in=${n("in")} cached=${n("cached")} thought=? out=${n("out")} total=${n("counted")}`);
+      return 0;
+    }
+    const reason = typeof r.reason === "string" && /^[a-z]+$/.test(r.reason) ? r.reason : "error";
+    return ended(reason, refuse(`turn ${a.n} ended ${reason}, so no answer is kept`, reason === "tool" ? NEXT.tool : NEXT.ended, 1));
   } catch (e) {
-    return refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
-  } finally {
-    closeSync(c.bin.fd);
+    return refuse(`the engine stopped unexpectedly: ${why(e)}`, NEXT.partial, 1);
   }
 }
 
@@ -947,8 +1259,141 @@ async function readStdin(max: number): Promise<Buffer> {
   return Buffer.concat(parts);
 }
 
+// The auth a script resolves once and passes on: key, or subscription once its login passes the checks.
+export function auth(argv: string[], d: Pick<Deps, "home" | "uid" | "out">): number {
+  const sink = { line: "" };
+  const log = new Log((line) => {
+    sink.line = line;
+  });
+  const say = (text: string) => {
+    log.line(text);
+    d.out(sink.line);
+  };
+  if (argv.length) {
+    say("ERROR: usage: agy auth");
+    return 2;
+  }
+  try {
+    const a = authOf(d);
+    if (a === "subscription") checkLogin(d);
+    d.out(a);
+    return 0;
+  } catch (e) {
+    if (e instanceof NoLogin) {
+      d.out("note login");
+      return 3;
+    }
+    say(`ERROR: ${e instanceof Refusal ? e.message : log.field(errText(e))}`);
+    say(`NEXT: ${e instanceof Refusal ? e.next : NEXT.auth}`);
+    return 4;
+  }
+}
+
+// ---- The quota report ---------------------------------------------------------------------------------------------
+
+// agy's words for a missing login, on either stream.
+const AUTH_FAILED = /authentication failed/i;
+// Per stream: a report past it ends the probe, unread.
+const REPORT_MAX = 64 * 1024;
+// end: why the engine ended the probe before agy did; unchecked and pin mean agy's output is not trusted at all.
+type Report = { code: number | null; out: string; err: string; end?: "stopped" | "unchecked" | "pin" | "timeout" | "over" };
+
+// One agy -p /usage in cwd, ended at its close, the bound, the probe limit or a signal for this process; always swept.
+async function probe(d: Deps, c: Checked, cwd: string): Promise<Report> {
+  const lim = capped(d.limits);
+  const marker = `usage.${randomBytes(16).toString("hex")}`;
+  const r: Report = { code: null, out: "", err: "" };
+  let settle = () => {};
+  const ended = new Promise<void>((done) => {
+    settle = done;
+  });
+  const stop = (why: Report["end"]) => {
+    r.end ??= why;
+    settle();
+  };
+  d.signals(() => stop("stopped"));
+  if (r.end) return r;
+  const child = await d.spawn(`/proc/self/fd/${c.bin.fd}`, ["-p", "/usage"], { argv0: c.bin.path, cwd, env: agyEnv(d, c, marker), detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  child.on("error", () => {});
+  const kept = { out: [] as Buffer[], err: [] as Buffer[] };
+  const size = { out: 0, err: 0 };
+  const take = (k: "out" | "err") => (chunk: Buffer) => {
+    size[k] += chunk.length;
+    if (size[k] > REPORT_MAX) stop("over");
+    else kept[k].push(chunk);
+  };
+  child.stdout?.on("data", take("out"));
+  child.stderr?.on("data", take("err"));
+  child.once("close", (code) => {
+    r.code = code;
+    settle();
+  });
+  const timer = d.timers.set(() => stop("timeout"), lim.probe);
+  const p = child.pid === undefined ? undefined : procStat(child.pid);
+  let id: Identity | undefined = p && { pid: p.pid, sid: p.sid, start: p.start };
+  const exe = p && p.state !== "Z" ? await exeOf(d, p.pid) : undefined;
+  const pinned = exe !== undefined && exe.dev === c.bin.dev && exe.ino === c.bin.ino;
+  if (p && exe) id = identity(p);
+  // Overrides a reason set while the check waited, so usage reads nothing this agy printed.
+  if (!pinned) {
+    r.end = exe ? "pin" : "unchecked";
+    settle();
+  }
+  await ended;
+  d.timers.clear(timer);
+  if (!pinned) await drop(child, d.timers, lim.sweep);
+  await sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id);
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+  return { ...r, out: Buffer.concat(kept.out).toString("utf8"), err: Buffer.concat(kept.err).toString("utf8") };
+}
+
+// The subscription home's quota, whatever the auth word says, probed from a fresh empty dir there, since agy reads
+// .agents/ and AGENTS.md from its working dir. Nothing agy printed leaves the engine: exit 0 prints "week <left>
+// <reset>" and "session <left> <reset>", 3 note login, 1 note timeout, unreadable or error; 4 is a refusal.
+export async function usage(argv: string[], d: Deps): Promise<number> {
+  const { log, say, refuse, why } = voice(d);
+  if (argv.length) {
+    say("ERROR: usage: agy usage");
+    return 2;
+  }
+  const note = (word: string, code: number) => {
+    d.out(`note ${word}`);
+    return code;
+  };
+  let c: Checked;
+  try {
+    c = ownHome(d, log, checkAll(d, log, "subscription"));
+  } catch (e) {
+    return e instanceof NoLogin ? note("login", 3) : refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
+  }
+  let cwd: string | undefined;
+  let r: Report;
+  try {
+    cwd = mkdtempSync(join(c.home, ".usage-"));
+    r = await probe(d, c, cwd);
+  } catch {
+    return note("error", 1);
+  } finally {
+    closeSync(c.bin.fd);
+    // rmSync removes a link in its way, never what the link names.
+    const dir = cwd;
+    if (dir) attempt(() => rmSync(dir, { recursive: true, force: true }), undefined);
+  }
+  if (r.end === "pin") return refuse("agy did not run from the approved file", NEXT.pin, 4);
+  if (r.end === "unchecked" || r.end === "stopped") return note("error", 1);
+  if (AUTH_FAILED.test(r.out) || AUTH_FAILED.test(r.err)) return note("login", 3);
+  if (r.end) return note(r.end === "timeout" ? "timeout" : "unreadable", 1);
+  if (r.code !== 0) return note("error", 1);
+  const q = parseUsage(r.out);
+  if (!q) return note("unreadable", 1);
+  d.out(`week ${q.week.left} ${q.week.reset}`);
+  d.out(`session ${q.session.left} ${q.session.reset}`);
+  return 0;
+}
+
 export async function pump(argv: string[], d: Deps): Promise<number> {
-  if (argv[0] === "tui") return tui(argv.slice(1), d);
+  if (argv[0] === "tui" || argv[0] === "signin") return tui(argv.slice(1), d, argv[0] === "signin");
   const a = parseArgs(argv);
   if (typeof a === "string") {
     d.out(`ERROR: ${a}`);
@@ -977,6 +1422,9 @@ if (import.meta.main) {
     env: process.env,
   };
   const argv = process.argv.slice(2);
-  const code = argv[0] === "run" ? await run(argv.slice(1), { ...deps, stdin: readStdin, clock: () => performance.now() }) : await pump(argv, deps);
+  const once: RunDeps = { ...deps, stdin: readStdin, clock: () => performance.now() };
+  const rest = argv.slice(1);
+  const code =
+    argv[0] === "auth" ? auth(rest, deps) : argv[0] === "usage" ? await usage(rest, deps) : argv[0] === "run" ? await run(rest, once) : argv[0] === "consult" ? await consult(rest, once) : await pump(argv, deps);
   process.exit(code);
 }

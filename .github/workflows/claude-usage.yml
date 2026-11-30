@@ -27,6 +27,7 @@ jobs:
               - 'bin/claude-usage'
               - 'bin/clu'
               - 'bin/codex-usage'
+              - 'bin/gemini-usage'
               - 'lib/usage.sh'
               - 'skills/claude/scripts/**'
               - 'tests/smoke-claude-usage.sh'
@@ -64,6 +65,7 @@ jobs:
           persist-credentials: false
       # bash 3.2 and the BSD userland only, as on a fresh Mac: no Homebrew coreutils, flock, timeout or bash 5.
       - run: checks/stock-macos.sh jq -- bash tests/smoke-claude-usage.sh
+      - run: checks/stock-macos.sh jq -- bash tests/smoke-gemini-usage.sh
 
   claude-usage-status:
     needs: [changes, smoke, smoke-macos]

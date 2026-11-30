@@ -28,6 +28,8 @@ jobs:
               - 'lib/director.sh'
               - 'lib/agy-repo.sh'
               - 'bin/agent-worktree'
+              - 'bin/gemini-usage'
+              - 'lib/usage.sh'
               - 'tests/smoke-gemini.sh'
               - 'tests/gemini-api.test.ts'
               - 'tests/fixtures/agy-stub.ts'
@@ -56,8 +58,10 @@ jobs:
       - run: bun test tests/gemini-api.test.ts
       - run: bun test tests/gemini-agy.test.ts
       - run: bun test tests/gemini-agy-run.test.ts
+      - run: bun test tests/gemini-agy-auth.test.ts
       - run: bash tests/smoke-gemini-leg.sh
       - run: bash tests/smoke-gemini-worker.sh
+      - run: bash tests/smoke-gemini-usage.sh
 
   gemini-status:
     needs: [changes, smoke]

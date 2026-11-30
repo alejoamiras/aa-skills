@@ -1,6 +1,6 @@
 # gemini
 
-Second-opinion consults from Google's Gemini (`gemini-4-carbon`) through the paid Gemini API, usable standalone ("ask gemini", "have gemini review X"). Unlike `codex`, `claude` and `kimi`, a consult is not an agent: it reads only the prompt, never the repo, so the caller pastes the material under review. The [live worker](#live-worker-linux) is an agent, on Google's Antigravity CLI. So is the [review leg](#review-leg-linux), which is not the worker: one headless call per turn that reads the caller's repository in place and runs commands, the Gemini leg that `blueprint`, `harden` and `start-orchy` call for beside Codex.
+Second-opinion consults from Google's Gemini (`gemini-4-carbon` by default), usable standalone ("ask gemini", "have gemini review X"), on the owner's Google AI subscription login by default or, in key mode, through the paid Gemini API. Unlike `codex`, `claude` and `kimi`, a consult cannot read the repo or run commands: it reads only the prompt, so the caller pastes the material under review. On the subscription it is an `agy` agent in an empty dir, offered no file, command, web or MCP tool (`agy`'s own `manage_task` stays callable), and a turn that shows any other step is ended once that step is reported and its answer withheld; in key mode it is not an agent at all. The [live worker](#live-worker-linux) is an agent, on Google's Antigravity CLI. So is the [review leg](#review-leg-linux), which is not the worker: one headless call per turn that reads the caller's repository in place and runs commands, the Gemini leg that `blueprint`, `harden` and `start-orchy` call for beside Codex.
 
 Three scripts, the same shape as the other consult skills:
 
@@ -8,28 +8,47 @@ Three scripts, the same shape as the other consult skills:
 - `scripts/resume-gemini.sh <gemini-dir> <prompt-file>` sends a follow-up.
 - `scripts/fetch-gemini.sh <gemini-dir>` collects or reports the newest turn without submitting anything.
 
-Each turn is a stored background interaction (`POST /v1beta/interactions`), so Google holds the conversation and a call cut after its turn's id was saved can be collected later with no second charge. Stdout ends with a `GEMINI_DIR` / `RESPONSE_FILE` / `LOG_FILE` / `ENGINE` trailer; exit 3 means "pending, run fetch", and SKILL.md's "Exit codes" section says what every other exit prints.
+Stdout ends with a `GEMINI_DIR` / `RESPONSE_FILE` / `LOG_FILE` / `ENGINE` trailer, and SKILL.md's "Exit codes" section says what every exit prints. In key mode each turn is a stored background interaction (`POST /v1beta/interactions`), so Google holds the conversation, a call cut after its turn's id was saved can be collected later with no second charge, and exit 3 means "pending, run fetch". On the subscription (Linux only) each turn is one call of the pinned `agy` as an agent offered no file, command, web or MCP tool, in the consult dir's `agy/`: `ENGINE=agy`, Carbon or Neon only, no exit 3, and the conversation keeps every sent turn, an ended one included.
 
-## Key file
+## Auth
 
-The key lives in `~/.config/gemini/.env`, mode 600, outside every repo: one line, `GEMINI_API_KEY=<value>`, the value only letters, digits and `. _ -` (JSON, percent and form encoding leave such a key as it is, so an echo stays a literal match for the log redactor). It is the second named key-file exception in AGENTS.md. Only `engines/api.ts` and, for a worker or the review leg, `engines/agy.ts` read it; `engines/agy-run.ts`, which runs the leg's call, never does. A consult's reader is started by `engines/api`, a launcher that runs Bun from an empty dir with only `PATH` and `XDG_CONFIG_HOME`, so no inherited `BUN_OPTIONS`, debug variable, `.env` or `bunfig.toml` reaches the process that holds the key. A consult's key leaves only in the `x-goog-api-key` header, to a fixed Google origin, with redirects refused; a worker's path is under [Where the key goes](#where-the-key-goes). Agents never read the file; their preflight is `ls -l`.
+`~/.agents/gemini-auth`, which only the owner writes, picks one auth for every path: no file, or `subscription`, runs on the subscription login; `key` runs on the API key. It must be a regular file of your user that group and others cannot write, so write it as `echo key > ~/.agents/gemini-auth && chmod 600 ~/.agents/gemini-auth`: under umask 002 the `echo` alone makes it group-writable, and the engine refuses it. No failure on the subscription falls back to the key. `scripts/run-agy.sh --check <repo>` prints `auth: subscription` or `auth: key` on stderr.
+
+## Key file (key mode)
+
+The key lives in `~/.config/gemini/.env`, mode 600, outside every repo: one line, `GEMINI_API_KEY=<value>`, the value only letters, digits and `. _ -` (JSON, percent and form encoding leave such a key as it is, so an echo stays a literal match for the log redactor). It is the second named key-file exception in AGENTS.md. Only `engines/api.ts` and, for a key-mode worker or review leg, `engines/agy.ts` read it, and only while `~/.agents/gemini-auth` says `key`; `engines/agy-run.ts`, which runs the leg's call, never does. A consult's reader is started by `engines/api`, a launcher that runs Bun from an empty dir with only `PATH` and `XDG_CONFIG_HOME`, so no inherited `BUN_OPTIONS`, debug variable, `.env` or `bunfig.toml` reaches the process that holds the key. A consult's key leaves only in the `x-goog-api-key` header, to a fixed Google origin, with redirects refused; a worker's path is under [Where the key and the login go](#where-the-key-and-the-login-go). Agents never read the file; their preflight is `ls -l`.
 
 ## Owner setup
 
-On a machine that should consult Gemini:
+### On the subscription (the default)
+
+Every path on the subscription runs on Linux only.
+
+1. **A separate Google account** with the Google AI subscription, holding nothing else of value and with no Cloud billing account. Google's consumer terms do not cover wrapping `agy` in other tools, and say an account can be suspended for it; that is why the account is separate, and why there is one account and no rotation. The login's OAuth scopes are unknown: that account's third-party access page shows them and revokes the login.
+2. **`agy` and its pin**: the [live worker's](#live-worker-linux) setup steps 1, 2 and 5 below (self-update off, `agy` installed by hand, the pin).
+3. **Sign in, in your own terminal, never under an agent: `gemini-usage login`.** It runs `worker-gemini.sh signin`: the pinned `agy` in the subscription home `~/.gemini-accounts/sub`, made mode 700 if absent. Sign in with the separate account. On "Terms of Service & Data Use", untick the data-collection box before Done; in `/config`, set Enable Telemetry off; then quit. `gemini-usage login` then drops the quota snapshot and says whether the login now exists. The snapshot and its refresh lock live in `~/.cache/gemini-usage`, found from `HOME` alone (`XDG_CACHE_HOME` is not read), so your shell, the status line and the leg's gate share one reading. The login is a file under that home, mode 600: a credential agents never read, copy or print. No local file was found to record the data-use or telemetry choice, so whether the leg's and the consult's private homes inherit it is unverified.
+4. **No `~/.agents/gemini-auth`**, or one holding `subscription`. `gemini-usage` should then show both quota windows.
+5. **Never copy a run dir or consult dir with `cp -L`, `tar -h` or `rsync -L`.** During a turn, and after an engine killed mid-turn, its private home holds a link to the login, and those follow it.
+
+The leg, a three-turn consult, the quota probe and `gemini-usage` have run on a real login (2026-11-30); `gemini-usage login` has run only against a stub.
+
+### Key mode
+
+On a machine that should consult Gemini on the paid API:
 
 ```sh
 (umask 077; set -C; mkdir -p ~/.config/gemini && read -rs k && printf 'GEMINI_API_KEY=%s\n' "$k" > ~/.config/gemini/.env)
 echo api > ~/.agents/gemini-engine
+echo key > ~/.agents/gemini-auth && chmod 600 ~/.agents/gemini-auth
 ```
 
 `read -rs` keeps the key out of the shell history and the screen; `set -C` refuses to overwrite an existing file. In AI Studio: restrict the key to "Gemini API only", set a monthly spend cap with an alert (the cap can lag about ten minutes), and pick the retention period. Seven days is enough for follow-ups that come within hours.
 
-A real `bun` binary must be on `PATH`. The launcher starts Bun with no `HOME`, so a version-manager shim that needs `HOME` exits 127.
+Either way, a real `bun` binary must be on `PATH`. The launchers start Bun with no `HOME`, so a version-manager shim that needs `HOME` exits 127.
 
 ## Retention
 
-Prompts and answers stay stored at Google for the retention period: 55 days by default on a paid project, or 7, 14 or 28 days if the owner chose that. A failed turn is left out of later follow-ups but stays stored, no command deletes it, and AI Studio's logs keep their own copy.
+In key mode, prompts and answers stay stored at Google for the retention period: 55 days by default on a paid project, or 7, 14 or 28 days if the owner chose that. A failed turn is left out of later follow-ups but stays stored, no command deletes it, and AI Studio's logs keep their own copy. On the subscription, what Google keeps follows its terms for that plan and the account's data-use choice, not these settings.
 
 Invocation, cost and the hard rules live in [`SKILL.md`](SKILL.md).
 
@@ -39,12 +58,12 @@ Invocation, cost and the hard rules live in [`SKILL.md`](SKILL.md).
 
 ### Owner setup
 
-The worker uses the consult's key file; it does not need `~/.agents/gemini-engine`. It needs Linux, tmux, jq 1.7 or later, git and a real `bun` on `PATH`.
+On the subscription the worker runs on the login `gemini-usage login` made, with the subscription home as `HOME`; in key mode it uses the consult's key file in your default home. It never needs `~/.agents/gemini-engine`. It needs Linux, tmux, jq 1.7 or later, git and a real `bun` on `PATH`. Steps 3 and 4 are key mode's; on the subscription the sign-in already made step 6's choices, and `tui` later opens that same home.
 
 1. Turn off `agy`'s self-update: put `export AGY_CLI_DISABLE_AUTO_UPDATE=true` in your shell profile. The worker sets it for its own `agy`, but a run by hand without it lets `agy` replace itself, and the next start refuses the changed file.
 2. Install `agy` by hand. Read Google's installer (`https://antigravity.google/cli/install.sh`), then do its steps yourself: download the archive, check its SHA512 against the manifest, and copy the binary to `~/.local/bin/agy`. Skip `agy install`: it only edits shell profiles.
-3. Put `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`. Without it `agy` ignores the key and may run on a Google sign-in, a consumer plan, so the worker refuses to start.
-4. Never sign in with Google inside `agy`; if a sign-in exists, sign out first. Its header should read "Gemini API key".
+3. Key mode: put `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`. Without it `agy` ignores the key and may run on a Google sign-in, a consumer plan, so a key-mode worker refuses to start.
+4. Key mode: never sign in with Google inside your default home's `agy`; if a sign-in exists there, sign out first. Its header should read "Gemini API key". The subscription's sign-in lives only in `~/.gemini-accounts/sub`.
 5. Write the pin, the record of the `agy` you approve. Only you write it; agents never do.
 
    ```sh
@@ -52,7 +71,7 @@ The worker uses the consult's key file; it does not need `~/.agents/gemini-engin
    ```
 
    Its three lines are `path=` (the binary's real path), `sha256=` (its hash) and `version=` (its `--version`). The worker hashes the binary at every start, runs exactly the file it hashed, and refuses any other. After every `agy` update, check the new binary, then rewrite the pin. After a re-pin, check by hand that the review leg's edit tools are still refused; nothing enforces it.
-6. In your own terminal, never inside Claude Code, run `~/.claude/skills/gemini/scripts/worker-gemini.sh tui`. It starts the pinned `agy` interactively with the key and without the permission flag, and refuses to run under an agent. When `agy` exits, `tui` ends whatever it left running.
+6. In your own terminal, never inside Claude Code, run `~/.claude/skills/gemini/scripts/worker-gemini.sh tui`. It starts the pinned `agy` interactively without the permission flag, in key mode with the key in your default home and on the subscription in the subscription home, and refuses to run where it sees an agent's environment (a guard against accidents, not a boundary). When `agy` exits, `tui` ends whatever it left running.
    - Pick a colour scheme.
    - On "Terms of Service & Data Use", untick the data-collection box before Done: pressing Done accepts the terms.
    - Answer the folder-trust prompt.
@@ -60,20 +79,22 @@ The worker uses the consult's key file; it does not need `~/.agents/gemini-engin
 
    `worker-gemini.sh tui models` lists the model names.
 
-A worker can plant files that run code with the key at every later start, your own `agy` included. So the worker refuses `~/.gemini/config/hooks.json`, and refuses `mcp_config.json` unless it is empty or has no `mcpServers` entry. `agy` writes an empty `mcp_config.json` itself.
+A worker can plant files that run code with the key or the login at every later start, your own `agy` included. So the worker refuses `.gemini/config/hooks.json` in the home it runs in (`~/.gemini-accounts/sub` on the subscription, your default home in key mode), and refuses `mcp_config.json` there unless it is empty or has no `mcpServers` entry. `agy` writes an empty `mcp_config.json` itself.
 
-### Where the key goes
+### Where the key and the login go
 
-The key is in the environment of `agy`, so every command a worker runs can read it, and so can any process of your user through `/proc`. The worker keeps it out of argv, tmux's environment, its log and its pane. A sender can still put it in a message; the pump refuses and deletes such a message, unsent. What `agy` writes on its own is outside that promise: scan for the literal key yourself now and then, never through an agent (`grep -rlFf <(sed -n 's/^GEMINI_API_KEY=//p' ~/.config/gemini/.env) ~/.gemini ~/.cache/gemini-worker ~/.cache/gemini-leg`; no output means clean). The bounds are the key's "Gemini API only" restriction, the project spend cap and revoking the key. Where `/proc/sys/kernel/core_pattern` pipes crashes to a collector, the launcher's `ulimit -c 0` does not stop the kernel handing that collector a crash image, which can hold the key; on the host this was built on, the collector stored nothing in a test with a canary key.
+On the subscription the login is a file in the worker's own `HOME`, so every command a worker runs can read it, and so can any process of your user. The pump reads it at the start and before each turn line, hides every run of 16 or more of its characters, raw and JSON-escaped, from its log and pane, and refuses, unsent, a message or typed line that holds one. That redaction is best effort: the pump learns a token refreshed within a turn only when it reads the login again for that turn's line, so an echo of it within the turn can reach the log and the pane first. What `agy` writes on its own in that home is outside that promise. The bounds are the separate account and revoking the login from that account's third-party access page.
+
+In key mode the key is in the environment of `agy`, so every command a worker runs can read it, and so can any process of your user through `/proc`. The worker keeps it out of argv, tmux's environment, its log and its pane. A sender can still put it in a message; the pump refuses and deletes such a message, unsent. What `agy` writes on its own is outside that promise: scan for the literal key yourself now and then, never through an agent (`grep -rlFf <(sed -n 's/^GEMINI_API_KEY=//p' ~/.config/gemini/.env) ~/.gemini ~/.cache/gemini-worker ~/.cache/gemini-leg`; no output means clean). The bounds are the key's "Gemini API only" restriction, the project spend cap and revoking the key. Where `/proc/sys/kernel/core_pattern` pipes crashes to a collector, the launcher's `ulimit -c 0` does not stop the kernel handing that collector a crash image, which can hold the key; on the host this was built on, the collector stored nothing in a test with a canary key.
 
 ### Spend
 
 There is no default token cap. `start --cap <tokens>` ends a worker after the turn that reaches the cap. The count includes cached reads, since `agy` reports cumulative totals with them. Without a cap, three things bound a worker:
 - its watchdog: 30 minutes per turn, or 15 minutes with no output;
 - its director's life;
-- the AI Studio project spend cap.
+- on the subscription, the plan's weekly and five-hour quota windows; in key mode, the AI Studio project spend cap.
 
-That project cap is the only bound on money, and it lags about ten minutes, so set it before the first worker. For scale: on 2026-11-23, three short turns counted 28,794 tokens plus 35,972 cached reads, about 7 cents at Carbon's November price.
+No quota gate stands before a worker's turns, so on the subscription a worker can spend a window down until the review leg's gate stops leg calls. In key mode the project cap is the only bound on money, and it lags about ten minutes, so set it before the first worker. For scale: on 2026-11-23, three short key-mode turns counted 28,794 tokens plus 35,972 cached reads, about 7 cents at Carbon's November price.
 
 ### Out of scope
 
@@ -89,12 +110,12 @@ That project cap is the only bound on money, and it lags about ten minutes, so s
 
 `scripts/run-agy.sh` starts one headless call of the pinned `agy` in the caller's own worktree, in place, and `scripts/resume-agy.sh` sends a follow-up turn. Gemini sees uncommitted and git-ignored files there and runs commands to read and search them. It is not the worker: no tmux, no worktree of its own, no director, one prompt and one answer per turn. Any session can start it, through its own permission gate; the runner checks nothing about its caller. SKILL.md's "The review leg" is the caller's guide: arguments, exits, the `GEMINI:` record line, limits.
 
-It runs commands with the key in its environment, as the worker does, and with everything else your user can do: read any file you can, write anywhere, use the network. Its edit tools are refused, but a command still writes, so that is hardening, not a boundary. `agy`'s state for each call stays in a private home inside its run dir under `~/.cache/gemini-leg/`, never in `~/.gemini`. Run dirs accumulate, and a transcript there can hold the key if a command printed it: the scan under [Where the key goes](#where-the-key-goes) covers them.
+It runs commands with the login linked into its private home for each turn (in key mode, the key in its environment, as the worker does), and with everything else your user can do: read any file you can, write anywhere, use the network. Its edit tools are refused, but a command still writes, so that is hardening, not a boundary. `agy`'s state for each call stays in a private home inside its run dir under `~/.cache/gemini-leg/`, never in `~/.gemini` or the subscription home. Run dirs accumulate, and a transcript there can hold a piece of the login (one a command printed encoded, or one from a token refreshed mid-turn, in that turn's `log.ndjson` and `stderr.txt`) or, in key mode, the key if a command printed it: the key scan under [Where the key and the login go](#where-the-key-and-the-login-go) covers them.
 
 ### Owner setup
 
-The key file and the worker's setup steps 1 to 5 above (self-update off, `agy` installed by hand, `"modelProvider": "gemini"`, no Google sign-in, the pin) are all the leg needs; it does not read `~/.agents/gemini-engine`. It also needs `jq`, `flock`, `timeout`, `sha256sum` and a real `bun` on `PATH` outside the repository under review. `agy`'s settings file may hold `trustedWorkspaces` beside `modelProvider`; one that holds `permissions` allow or ask rules, `allowNonWorkspaceAccess`, `toolPermission`, `hooks` or `mcpServers` turns the leg off, as do the home hooks and MCP servers the worker refuses. The engine reads and checks the whole file at each call and copies only `modelProvider` into the leg's private home.
+On the subscription, the owner setup above is all the leg needs, with `bin/gemini-usage` in the same checkout as the skill: the leg runs that copy, not the one on `PATH`, as its quota gate. In key mode, the key file, `key` in `~/.agents/gemini-auth` and the worker's setup steps 1 to 5 above (self-update off, `agy` installed by hand, `"modelProvider": "gemini"`, no Google sign-in, the pin) are all it needs. It never reads `~/.agents/gemini-engine`. It also needs `jq`, `flock`, `timeout`, `sha256sum` and a real `bun` on `PATH` outside the repository under review. In key mode, `agy`'s settings file may hold `trustedWorkspaces` beside `modelProvider`; one that holds `permissions` allow or ask rules, `allowNonWorkspaceAccess`, `toolPermission`, `hooks` or `mcpServers` turns the leg off, as do the home hooks and MCP servers the worker refuses. In key mode the engine reads and checks the whole file at each call and copies only `modelProvider` into the leg's private home; on the subscription it reads no settings file, and the private home gets none.
 
 ### Turning it off and spend
 
-A line exactly `Gemini leg: off` in a repository's `AGENTS.md` or `CLAUDE.md` turns the leg off there; a marker in the main checkout also covers its worktrees. That line is the only thing that keeps a repository's files from Google, and it does not affect a consult you ask for. Each call has a token limit, by default 4,000,000 counted tokens with cached reads for a fresh run and 2,000,000 for a resume, but it is a trigger on observed tokens, not a bound on dollars: the AI Studio project spend cap stays the only bound on money.
+A line exactly `Gemini leg: off` in a repository's `AGENTS.md` or `CLAUDE.md` turns the leg off there; a marker in the main checkout also covers its worktrees. That line is the only thing that keeps a repository's files from Google, and it does not affect a consult you ask for. Each call has a token limit, by default 4,000,000 counted tokens with cached reads for a fresh run and 2,000,000 for a resume, but it is a trigger on observed tokens, not a bound on dollars or quota. On the subscription, `gemini-usage gate` judges the weekly and five-hour windows before each call and stops it, `GEMINI: unavailable (cap)` with nothing sent, when one is spent or under its 10% floor; `gemini-usage` shows both windows. In key mode the AI Studio project spend cap stays the only bound on money.

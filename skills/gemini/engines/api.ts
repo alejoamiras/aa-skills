@@ -1,11 +1,12 @@
 // The gemini skill's api engine, a consult's reader of the Gemini key; agy.ts imports its reader and redactor. Start it
 // through engines/api only.
 // Usage: api <absolute gemini-dir> <turn> submit|collect
-// It writes only the turn's id file, answer and ended marker, each complete or not at all; its output is the turn's log.
+// It writes only the turn's id file, answer and ended marker, each complete or not at all, and empties a prompt that holds
+// the key; its output is the turn's log.
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const REVISION = "2026-05-20";
@@ -33,14 +34,21 @@ const NEXT = {
   withheld: "the run completed and is billed; the answer is withheld for the reason above; do not resend it unchanged",
   wait: "the run may still finish at Google: run fetch-gemini.sh on this conversation to collect it without a new charge, and do not resend",
   local: "nothing was sent; fix the cause, then run fetch-gemini.sh on this conversation to collect the run without a new charge",
+  unselected: "nothing was read or sent: this turn ran on the key, and fetch-gemini.sh collects it without a new charge once the owner writes key in ~/.agents/gemini-auth",
 };
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
-export type Deps = { keyPath: string; fetch: Fetch; uid: number; now: () => number; sleep: (ms: number) => Promise<void>; out: (line: string) => void };
+export type Deps = {
+  keyPath: string; authPath: string; fetch: Fetch; uid: number; now: () => number; sleep: (ms: number) => Promise<void>; out: (line: string) => void;
+};
 type Json = Record<string, unknown>;
 type Outcome = "not-sent" | "rejected" | "unknown" | "failed" | "cancelled" | "incomplete" | "requires_action" | "requires_continuation" | "withheld";
+export type Auth = "key" | "subscription";
+const AUTH = /^(key|subscription)\n?$/;
 
 class Refusal extends Error {}
+// The owner's auth file does not say key, so the key file stays closed.
+export class Unselected extends Refusal {}
 
 // Every line passes here: literal matches of the key and of the ids this call read are redacted, and control characters
 // flattened, so no line splits the log.
@@ -100,20 +108,24 @@ function turnFiles(turn: number) {
   return { prompt: turn === 0 ? "prompt.md" : `followup-${turn}.md`, id: `id${s}.txt`, response: `response${s}.md`, ended: `ended${s}.txt` };
 }
 
+const secret = (mode: number) => (mode & 0o077 ? "is open to group or others; chmod 600 it" : undefined);
+const ownerWrites = (mode: number) => (mode & 0o022 ? "is writable by group or others" : undefined);
+
 // The checks and the read use one no-follow, non-blocking descriptor, so a swap after the open changes nothing, and a symlink
 // or FIFO is refused.
-function readOwned(path: string, uid: number, secret: boolean): string {
+function readOwned(path: string, uid: number, rule?: (mode: number) => string | undefined): string {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (e) {
-    throw new Refusal(`${path} cannot be opened (${errCode(e)}); it must be a file, not a symlink`);
+    throw new Refusal(`${path} cannot be opened (${errCode(e)}); it must be a regular file, not a symlink`);
   }
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) throw new Refusal(`${path} is not a regular file`);
     if (st.uid !== uid) throw new Refusal(`${path} is not owned by uid ${uid}`);
-    if (secret && st.mode & 0o077) throw new Refusal(`${path} is open to group or others; chmod 600 it`);
+    const why = rule?.(st.mode);
+    if (why) throw new Refusal(`${path} ${why}`);
     return readFileSync(fd, "utf8");
   } finally {
     closeSync(fd);
@@ -121,7 +133,7 @@ function readOwned(path: string, uid: number, secret: boolean): string {
 }
 
 function readId(path: string, uid: number): string {
-  const id = readOwned(path, uid, false);
+  const id = readOwned(path, uid);
   if (!ID.test(id)) throw new Refusal(`${path} does not hold a valid interaction id`);
   return id;
 }
@@ -135,14 +147,24 @@ function chainedId(dir: string, turn: number, uid: number): string {
   throw new Refusal("no earlier turn has an answer to follow up on");
 }
 
-export function readKey(path: string, uid: number): string {
-  const m = KEY_LINE.exec(readOwned(path, uid, true));
+// Only the owner's word key selects the paid path: no file means the subscription.
+export function selectedAuth(path: string, uid: number): Auth {
+  if (!exists(path)) return "subscription";
+  const m = AUTH.exec(readOwned(path, uid, ownerWrites));
+  if (!m) throw new Refusal(`${path} must hold one line, key or subscription`);
+  return m[1] as Auth;
+}
+
+// Every reader of the key goes through here, so no caller reaches it while the owner's file selects the subscription.
+export function readKey(path: string, authPath: string, uid: number): string {
+  if (selectedAuth(authPath, uid) !== "key") throw new Unselected(`${authPath} selects the subscription, so the key file is not read`);
+  const m = KEY_LINE.exec(readOwned(path, uid, secret));
   if (!m) throw new Refusal(`${path} must hold one line GEMINI_API_KEY=<letters, digits and . _ - only>`);
   return m[1];
 }
 
-// The final name appears complete and is never replaced.
-function publish(dir: string, name: string, data: string): boolean {
+// A file of ours under a random name in dir, written whole or removed.
+function staged(dir: string, name: string, data: string): string {
   const tmp = join(dir, `.${name}.${randomBytes(8).toString("hex")}`);
   try {
     writeFileSync(tmp, data, { flag: "wx", mode: 0o600 });
@@ -151,6 +173,29 @@ function publish(dir: string, name: string, data: string): boolean {
     if (errCode(e) !== "EEXIST") rmSync(tmp, { force: true });
     throw e;
   }
+  return tmp;
+}
+
+// A turn's input whose text must not stay: an empty file takes its name by rename, so the turn keeps its slot and no
+// other link to the old file is written through. False when the name still holds the text.
+export function blank(path: string): boolean {
+  try {
+    const tmp = staged(dirname(path), basename(path), "");
+    try {
+      renameSync(tmp, path);
+      return true;
+    } catch {
+      rmSync(tmp, { force: true });
+      return false;
+    }
+  } catch {
+    return false;
+  }
+}
+
+// The final name appears complete and is never replaced.
+export function publish(dir: string, name: string, data: string): boolean {
+  const tmp = staged(dir, name, data);
   try {
     linkSync(tmp, join(dir, name));
     return true;
@@ -343,30 +388,34 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
   let id = "";
   let key: string;
   try {
-    effort = readOwned(at("effort"), deps.uid, false);
-    model = readOwned(at("model"), deps.uid, false) || DEFAULT_MODEL;
+    effort = readOwned(at("effort"), deps.uid);
+    model = readOwned(at("model"), deps.uid) || DEFAULT_MODEL;
     if (!EFFORTS.includes(effort)) return refuse(`${at("effort")} must hold low, medium or high`);
     if (!MODEL.test(model)) return refuse(`${at("model")} must hold a model ID such as ${DEFAULT_MODEL}`);
     log.line(`model: ${model}`);
     if (submit) {
       const taken = [files.id, files.response, files.ended].find((name) => exists(at(name)));
       if (taken) return end(undefined, `turn ${turn} already has ${taken}`, "nothing was sent; this turn belongs to another call");
-      input = readOwned(at(files.prompt), deps.uid, false);
+      input = readOwned(at(files.prompt), deps.uid);
       if (turn > 0) parent = chainedId(dir, turn, deps.uid);
       log.hide(parent);
     } else {
       id = readId(at(files.id), deps.uid);
       log.hide(id);
     }
-    key = readKey(deps.keyPath, deps.uid);
+    key = readKey(deps.keyPath, deps.authPath, deps.uid);
     log.hide(key);
   } catch (e) {
+    if (e instanceof Unselected && !submit) return end(undefined, e.message, NEXT.unselected);
     return refuse(e instanceof Refusal ? e.message : `a local check failed: ${log.field(errText(e))}`);
   }
   // The wrappers copy whatever the prompt path names; the key file can be replaced between that copy and this read, so the
   // caller text (after the preamble's blank line) may be a key-file line holding an earlier key.
   if (submit && (input.includes(key) || KEY_LINE.test(input.slice(input.indexOf("\n\n") + 2)))) {
-    return end("not-sent", "the prompt holds an API key, so it is not sent", `nothing was sent or billed; ${at(files.prompt)} holds a key: delete it`);
+    const next = blank(at(files.prompt))
+      ? `nothing was sent or billed; ${at(files.prompt)} is emptied, and the prompt file passed in still holds the key`
+      : `nothing was sent or billed; ${at(files.prompt)} could not be emptied, so it and the prompt file passed in still hold a key: stop and tell the owner, who removes them`;
+    return end("not-sent", "the prompt holds an API key, so it is not sent", next);
   }
   const t: Turn = { deps, log, dir, turn, model, key, end };
   if (submit) {
@@ -391,6 +440,7 @@ export async function main(argv: string[], deps: Deps): Promise<number> {
 if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2), {
     keyPath: join(userInfo().homedir, ".config", "gemini", ".env"),
+    authPath: join(userInfo().homedir, ".agents", "gemini-auth"),
     fetch: (url, init) => fetch(url, init),
     uid: process.getuid?.() ?? -1,
     now: () => Date.now(),

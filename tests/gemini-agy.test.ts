@@ -1,12 +1,15 @@
 // The gemini worker pump's core, in-process, against a stand-in agy compiled from tests/fixtures/agy-stub.ts, in a temp
-// git worktree with a temp home holding a pin, settings and a canary key: no real agy, no real key, no network. Key
+// git worktree with a temp home holding a pin, the auth key, settings and a canary key: no real agy, no real key, no network. Key
 // values are compared only as booleans, so a failing assertion never prints one.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { conversationOf, isStep, paneParts, resultOf, toolDone, userEvent } from "../skills/gemini/engines/agy-stream.ts";
 import { binaryRule, type Deps, LIMITS, type Limits, pump, type Spawn } from "../skills/gemini/engines/agy.ts";
 import { RECORDED, toolStep } from "./fixtures/agy-stub.ts";
@@ -32,9 +35,12 @@ beforeAll(() => {
   if (r.status !== 0) throw new Error(`the stub did not compile: ${r.stderr}`);
   stubSha = sha(stubBin);
 }, 120_000);
+// Each blocks on its FIFO until a reader opens it, so one whose test never checks would outlive the run.
+const writers: ChildProcess[] = [];
 // A failed or timed-out test can leave a stub's HUP- and TERM-ignoring child looping. agy's environment, and so every
 // process it starts, carries TMPDIR=<root>; a child that cleared its environment is found by its recorded session.
 afterAll(() => {
+  for (const w of writers) w.kill("SIGKILL");
   const homes = readdirSync(root).filter((d) => d.startsWith("home"));
   const sids = new Set(homes.flatMap((d) => records({ dir: join(root, d), bin: "" }).map((r) => r.child)).filter(Boolean));
   for (const pid of readdirSync("/proc").filter((n) => /^[0-9]+$/.test(n) && Number(n) !== process.pid)) {
@@ -59,6 +65,7 @@ function makeHome(): Home {
   const bin = join(dir, "bin", "agy");
   linkSync(stubBin, bin);
   writeFileSync(join(dir, ".agents", "gemini-agy"), `path=${bin}\nsha256=${stubSha}\nversion=1.5.15-stub\n`, { mode: 0o600 });
+  writeFileSync(join(dir, ".agents", "gemini-auth"), "key\n", { mode: 0o600 });
   writeFileSync(join(dir, ".gemini/antigravity-cli/settings.json"), '{ "modelProvider": "gemini" }\n');
   writeFileSync(join(dir, ".config/gemini/.env"), `GEMINI_API_KEY=${CANARY}\n`, { mode: 0o600 });
   return { dir, bin };
@@ -129,10 +136,16 @@ function send(w: Worker, text: string) {
   renameSync(tmp, join(w.state, "inbox", `${Math.floor(us / 1e6)}.${String(us % 1e6).padStart(6, "0")}-${process.pid}`));
 }
 
+// The stub records under its HOME: the home itself, or on the subscription the subscription home.
+const subOf = (h: Home) => join(h.dir, ".gemini-accounts", "sub");
+const stubDirs = (h: Home) => [join(h.dir, "stub"), join(subOf(h), "stub")].filter((d) => existsSync(d));
 // biome-ignore lint/suspicious/noExplicitAny: the stub's own records
 const records = (h: Home): Record<string, any>[] =>
-  existsSync(join(h.dir, "stub")) ? readdirSync(join(h.dir, "stub")).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(h.dir, "stub", f), "utf8"))) : [];
-const stubFile = (h: Home, ext: string) => readFileSync(join(h.dir, "stub", `${records(h)[0].pid}${ext}`), "utf8");
+  stubDirs(h).flatMap((d) => readdirSync(d).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(d, f), "utf8"))));
+const stubFile = (h: Home, ext: string) => {
+  const name = `${records(h)[0].pid}${ext}`;
+  return readFileSync(join(stubDirs(h).find((d) => existsSync(join(d, name))) ?? "", name), "utf8");
+};
 const leaks = (text: string) => Array.from({ length: CANARY.length - 4 }, (_, i) => CANARY.slice(i, i + 5)).some((w) => text.includes(w));
 
 // Every live process holding the marker or in one of sids.
@@ -664,5 +677,108 @@ describe("worker", () => {
     ]);
     w.stop();
     await finished(w);
+  }, 30_000);
+});
+
+// Letters, so no 5-character run of CANARY occurs in them.
+const ACCESS = "ya.WorkerAccessPieceQuebecRomeo";
+const REFRESH = "1//WorkerRefreshPieceSierraTango";
+const NEWER = "WorkerRefreshedPieceUniformVictor";
+const SUB_ENV = ENV_NAMES.filter((n) => n !== "GEMINI_API_KEY");
+
+// No auth file, a login of mode 600 in the subscription home, and a FIFO in the key file's place whose writer leaves
+// the opened marker only once a reader opens it.
+function subscribe(home: Home) {
+  const sub = subOf(home);
+  mkdirSync(join(sub, ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
+  const login = join(sub, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+  writeFileSync(login, `{"access_token":"${ACCESS}","refresh_token":"${REFRESH}"}\n`, { mode: 0o600 });
+  unlinkSync(join(home.dir, ".agents", "gemini-auth"));
+  const key = join(home.dir, ".config/gemini/.env");
+  unlinkSync(key);
+  expect(spawnSync("mkfifo", ["-m", "600", key]).status).toBe(0);
+  const opened = join(root, `opened${++seq}`);
+  const writer = spawn("/bin/sh", ["-c", ': > "$0" && : > "$1"', key, opened], { stdio: "ignore" });
+  writers.push(writer);
+  const unopened = async () => {
+    await Bun.sleep(300);
+    writer.kill("SIGKILL");
+    return !existsSync(opened);
+  };
+  return { sub, login, unopened };
+}
+
+describe("on the subscription", () => {
+  test("a worker runs agy in the subscription home with no key, the key file unopened; no turn line shows a piece of the login, and a message or typed line holding one is refused unsent", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    // REFRESH with each / written \/, as a JSON encoder may print it.
+    const esc = REFRESH.replaceAll("/", "\\/");
+    const w = await start({ home, cfg: { turns: [{ answer: `one ${ACCESS} ${esc}` }, { answer: `two ${NEWER}` }] } });
+    await ready(w);
+    send(w, `use ${REFRESH}`);
+    send(w, `use ${esc}`);
+    await until(() => entries(w).filter((e) => e.src === "in").length === 2);
+    w.type(`typed ${ACCESS}`);
+    send(w, "clean");
+    await turns(w, 1);
+    // As a refresh would: the new piece is read before the next turn line.
+    appendFileSync(s.login, `${NEWER}\n`);
+    send(w, "again");
+    const t = await turns(w, 2);
+    const rec = records(home)[0];
+    expect([rec.args, rec.cwd, rec.env.HOME, rec.envNames, rec.keyMatches, rec.login]).toEqual([FLAGS, realpathSync(w.repo.wt), s.sub, SUB_ENV, false, "file"]);
+    expect(t.map((x) => x.answer)).toEqual(["one [redacted] [redacted]", "two [redacted]"]);
+    const refused = [true, "it holds a piece of the subscription login"];
+    expect(entries(w).filter((e) => e.src === "in").map((e) => [e.text === null, e.refused])).toEqual([refused, refused, [false, undefined], [false, undefined]]);
+    expect(w.pane.some((l) => l.includes("that line holds a piece of the subscription login; nothing was sent"))).toBe(true);
+    expect([gw(w, "queued").length, stubFile(home, ".in.ndjson").trim().split("\n").length]).toEqual([0, 2]);
+    const seen = `${readFileSync(join(w.state, "log.ndjson"), "utf8")}\n${w.pane.join("\n")}`;
+    expect([seen.includes(ACCESS), seen.includes(REFRESH.slice("1//".length)), await s.unopened()]).toEqual([false, false, true]);
+    w.stop();
+    await finished(w);
+  }, 30_000);
+
+  test("a hooks.json or an MCP server in the subscription home refuses a worker's start before agy runs", async () => {
+    const cases: [string, string, string][] = [
+      ["hooks.json", "{}", "hooks.json exists"],
+      ["mcp_config.json", '{"mcpServers":{}}', "has an mcpServers entry"],
+    ];
+    for (const [file, text, says] of cases) {
+      const home = makeHome();
+      const s = subscribe(home);
+      mkdirSync(join(s.sub, ".gemini", "config"), { recursive: true });
+      writeFileSync(join(s.sub, ".gemini", "config", file), text);
+      const w = await start({ home });
+      const f = await finished(w);
+      expect([file, f.code, f.gone.code, f.gone.reason.includes(says), gw(w, "spawned").length + records(home).length, await s.unopened()]).toEqual([file, 2, 2, true, 0, true]);
+    }
+  }, 30_000);
+
+  test("tui runs agy in the subscription home; signin, whatever the auth word, makes that home and its parent mode 700 and runs agy there with no login", async () => {
+    const own = async (home: Home, command: string, ...args: string[]) => {
+      writeFileSync(join(home.dir, "stub.json"), "{}");
+      const state = join(root, `tui${++seq}`);
+      mkdirSync(state, { recursive: true });
+      const pane: string[] = [];
+      const code = await pump([command, state, ...args], makeDeps(home, pane, {}));
+      return { code, pane, rec: records(home)[0] };
+    };
+    const home = makeHome();
+    const s = subscribe(home);
+    const t = await own(home, "tui", "models");
+    expect([t.code, t.rec?.env.HOME, t.rec?.envNames, t.rec?.login, await s.unopened()]).toEqual([0, s.sub, SUB_ENV, "file", true]);
+    // makeHome's auth file says key.
+    const fresh = makeHome();
+    const i = await own(fresh, "signin");
+    const mode = (p: string) => statSync(p).mode & 0o777;
+    expect([i.code, i.rec?.args, i.rec?.env.HOME, i.rec?.envNames, i.rec?.login]).toEqual([0, [], subOf(fresh), SUB_ENV, "none"]);
+    expect([mode(subOf(fresh)), mode(dirname(subOf(fresh)))]).toEqual([0o700, 0o700]);
+    const bad = makeHome();
+    void subscribe(bad).unopened();
+    chmodSync(join(subOf(bad), ".gemini", "antigravity-cli", "antigravity-oauth-token"), 0o644);
+    const refused = await own(bad, "signin");
+    const extra = await own(fresh, "signin", "models");
+    expect([refused.code, refused.rec, refused.pane[0]?.includes("is not mode 600"), extra.code, records(fresh).length]).toEqual([2, undefined, true, 2, 1]);
   }, 30_000);
 });

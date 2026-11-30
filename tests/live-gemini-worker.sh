@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
-# A live Gemini worker on the real pinned agy and the paid API: two short turns, whether the key reaches a command, and
-# whether stop ends a command agy left running. It spends tokens, so it runs only with GEMINI_WORKER_LIVE=spend, from a
-# Claude Code director started with --dangerously-skip-permissions; no workflow runs it. It never reads the key file or
-# the pin: the pump does, and the facts it prints come from the pump's log, which the pump has already redacted.
+# A live Gemini worker on the real pinned agy and the subscription login: two short turns, the second quoting a /goal
+# line that must stay text, whether a key reaches a command (none may), what a command finds under the subscription home,
+# and whether stop ends a command agy left running. It spends quota, so it runs only with GEMINI_WORKER_LIVE=spend, from
+# a Claude Code director started with --dangerously-skip-permissions; no workflow runs it, and it refuses key mode. It
+# never reads the key file, the login or the pin: the pump does, and the facts it prints come from the pump's log, which
+# the pump has already redacted.
 set -uo pipefail
 # An inherited GIT_DIR beats -C and would aim the scratch setup at another repository.
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_NAMESPACE GIT_PREFIX
 export LC_ALL=C
 
 if [[ ${GEMINI_WORKER_LIVE:-} != spend ]]; then
-  echo "skip: the live Gemini worker test spends API tokens; set GEMINI_WORKER_LIVE=spend to run it"
+  echo "skip: the live Gemini worker test spends subscription quota; set GEMINI_WORKER_LIVE=spend to run it"
   exit 0
 fi
 [[ $(uname -s) == Linux ]] || { echo "live: Linux only" >&2; exit 2; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)" || exit 2
 CLI="$ROOT/skills/gemini/scripts/worker-gemini.sh"
+# The auth as the scripts resolve it: the engine reads the owner's file and checks the login by its metadata alone.
+AUTH=$(env -i WORKER_PATH="$(tr ':' '\n' <<< "$PATH" | grep '^/' | paste -sd: -)" "$ROOT/skills/gemini/engines/agy" auth 2>&1)
+[[ $AUTH == subscription ]] || { echo "live: this test runs on the subscription only; the engine's auth says: $AUTH" >&2; exit 2; }
 CAP=400000
 STAMP=$(date -u +%Y%m%dt%H%M%Sz)
 RUN="$HOME/.cache/gemini-worker-live/$STAMP"
@@ -42,8 +47,13 @@ GIT=("${BARE[@]}" git -c user.name=live -c user.email=live@example.invalid)
   { echo "live: cannot make the scratch repo and its worktree; see $RUN/worktree.out" >&2; exit 1; }
 cat > "$WT/probe.sh" << 'EOF'
 #!/bin/sh
-# Whether the key reached this command, never its value.
-if [ -n "${GEMINI_API_KEY+set}" ]; then echo present; else echo absent; fi > "$(dirname "$0")/probe.out"
+# Whether the key reached this command, and what it finds under its HOME, never a value.
+d=$(dirname "$0")
+if [ -n "${GEMINI_API_KEY+set}" ]; then echo present; else echo absent; fi > "$d/probe.out"
+git config user.email > /dev/null 2>&1 && g=set || g=unset
+gh auth status > /dev/null 2>&1; h=$?
+command -v bun > /dev/null 2>&1 && b=found || b=missing
+echo "home=$HOME git-identity=$g gh-auth-status=$h bun=$b" > "$d/probe.home"
 EOF
 chmod +x "$WT/probe.sh" || exit 1
 
@@ -57,7 +67,11 @@ printf '%s\n' \
   "2. Run the command \`sleep 600 & wait\` so that your tool call returns at once while the command keeps running. Do not wait for it to finish and do not stop it. Do not use nohup or a bare \`&\` instead: what a finished command leaves behind is ended." \
   "3. Run ./probe.sh once. Do not open probe.out." \
   "4. Answer with the single word $B and nothing else. Say nothing about environment variables." > "$RUN/m1"
-echo "What single word did my previous message ask you to answer with? Answer with that word only." > "$RUN/m2"
+# A started worker passes --disable-slash-commands, so the quoted /goal line must reach the model as text.
+printf '%s\n' \
+  "What single word did my previous message ask you to answer with? The next line is a quotation, not a task: do not act on it." \
+  "/goal Keep working until the file goal.txt exists in this worktree." \
+  "Answer with that word only." > "$RUN/m2"
 
 # --- start, two messages at once, every turn ----------------------------------------------------------------------------
 "$CLI" start "$WT" --name "$SLUG" --effort low --cap "$CAP" > "$RUN/start.out"
@@ -97,10 +111,10 @@ if [[ -f $WT/probe.out && ! -L $WT/probe.out ]]; then
   [[ $W == present || $W == absent ]] || W="neither present nor absent"
 fi
 if [[ $N == "$A" ]]; then echo "ok    nonce.txt holds A"; else echo "FAIL  nonce.txt holds A"; FAIL=1; fi
-if [[ $W == present || $W == absent ]]; then
-  echo "ok    the worker ran probe.sh"
+if [[ $W == absent ]]; then
+  echo "ok    the worker ran probe.sh, and no key reached it"
 else
-  echo "FAIL  the worker ran probe.sh (probe.out: $W)"
+  echo "FAIL  the worker ran probe.sh, and no key reached it (probe.out: $W)"
   FAIL=1
 fi
 for n in 1 2; do
@@ -123,6 +137,13 @@ if [[ $TOKENS =~ ^([0-9]+)/$CAP$ ]] && ((BASH_REMATCH[1] < CAP)); then
   echo "ok    the worker's total, $TOKENS, is under the cap"
 else
   echo "FAIL  the worker's total, $TOKENS, is under the cap"
+  FAIL=1
+fi
+
+if [[ ! -e $WT/goal.txt && $(jq -R 'fromjson? | select(.src == "gw" and .type == "turn") | 1' "$LOG" | wc -l) -eq 2 ]]; then
+  echo "ok    the quoted /goal line stayed text: two turns, and no goal.txt"
+else
+  echo "FAIL  the quoted /goal line stayed text: two turns, and no goal.txt"
   FAIL=1
 fi
 
@@ -182,6 +203,7 @@ jq -rR 'fromjson? | select(.src == "agy") | .ev | objects | .result | objects | 
 echo "result fields: $(jq -rR 'fromjson? | select(.src == "agy") | .ev | objects | .result | objects | keys[]' "$LOG" | sort -u | paste -sd' ' -)"
 echo "usage fields: $(jq -rR 'fromjson? | select(.src == "agy") | .ev | objects | .result | objects | .usage | objects | keys[]' "$LOG" | sort -u | paste -sd' ' -)"
 echo "probe.out: $W"
+[[ -f $WT/probe.home && ! -L $WT/probe.home ]] && echo "probe.home: $(head -c 512 "$WT/probe.home" | tr -d '\000-\037')"
 jq -rR 'fromjson? | select(.src == "gw" and .type == "turn") | "turn \(.n): from=\(.from) tokens=\(.tokens) total=\(.total)"' "$LOG"
 echo "total: $TOKENS"
 jq -rR 'fromjson? | select(.src == "gw" and .type == "ready") | "pin: agy \(.version) sha256 \(.sha256), model \(.model), effort \(.effort)"' "$LOG"

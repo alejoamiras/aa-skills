@@ -4,7 +4,7 @@ A **Gemini worker** is Google's Antigravity CLI (`agy`) running as an agent in i
 
 Script: `~/.claude/skills/gemini/scripts/worker-gemini.sh` (not on PATH; call it by full path). Linux only.
 
-Each worker is one pump process (`engines/agy`) in a session on a private tmux server (`tmux -L gemini-worker`). The pump alone reads the key, owns `agy`, and writes the worker's log, which every command below reads.
+Each worker is one pump process (`engines/agy`) in a session on a private tmux server (`tmux -L gemini-worker`). The pump alone reads the key (key mode) or, on the subscription, the login (only to hide its pieces; `agy` reads it from its own `HOME`), owns `agy`, and writes the worker's log, which every command below reads.
 
 ## Pick the right tool
 
@@ -19,7 +19,7 @@ Each worker is one pump process (`engines/agy`) in a session on a private tmux s
 1. **The owner asked for a Gemini worker** in this conversation. If they did not, suggest it and stop.
 2. **This session was started with `--dangerously-skip-permissions`.** The worker runs everything allowed, so `start` refuses any other director.
 3. **No restrictions the worker cannot copy.** If this session runs with `--allowedTools`, `--disallowedTools`, a sandbox, or rules the owner set for this session only, do not start a worker. Do the work yourself or ask the owner.
-4. **The owner has done the setup** in README.md (the key file, `agy`, its settings, the pin). If `start` refuses with a pin, settings or key reason, tell the owner. Never fix those files yourself.
+4. **The owner has done the setup** in README.md (`agy`, the pin, and the sign-in, or in key mode the key file and `agy`'s settings). If `start` refuses with a pin, auth, login, settings or key reason, tell the owner. Never fix those files, and never sign in, yourself.
 5. **Tools on PATH**: tmux, jq 1.7 or later, git, and a real `bun` binary.
 
 ## The worktree
@@ -39,7 +39,7 @@ Run it in the foreground, never as a background task: `start` checks that it des
 
 - Defaults: the name is the worktree's basename, the model `gemini-4-carbon`, the effort `high`, and no cap.
 - A name is lowercase letters, digits, `-` and `_`, with no dot. Pass `--name` when the basename has one.
-- `--cap` ends the worker after the turn that reaches that many tokens. Pass it when the owner gives a budget. Without it, nothing ends the worker on tokens (see "Cost").
+- `--cap` ends the worker after the turn that reaches that many tokens. Pass it when the owner gives a budget. Without it, nothing ends the worker on tokens, and on the subscription no quota gate stands before its turns (README.md, Spend).
 - Exit codes:
   - **0**: ready. Stdout is three lines; read them by key:
     ```
@@ -48,7 +48,7 @@ Run it in the foreground, never as a background task: `start` checks that it des
     GEMINI_WORKER_ATTACH=tmux -L gemini-worker attach -t =gemini-<slug>
     ```
     Give the owner the attach line. Ready means the checks passed and `agy` started, not that it can answer: an unknown model name fails only on the first turn.
-  - **2**: refused, nothing started. One stderr line says why. "An earlier gemini-<slug> left processes running" means run `stop <slug>` first. A pin, settings, home-config or key refusal prints `gone:` and `NEXT:` lines. Follow `NEXT`, which usually means telling the owner.
+  - **2**: refused, nothing started. One stderr line says why. "An earlier gemini-<slug> left processes running" means run `stop <slug>` first. A pin, auth, login, settings, home-config or key refusal prints `gone:` and `NEXT:` lines. Follow `NEXT`, which usually means telling the owner.
   - **4**: the pump or `agy` died first, or neither was ready within 30 s. The worker is removed, and the log's last 20 lines are printed.
 
 ## The first message
@@ -56,7 +56,7 @@ Run it in the foreground, never as a background task: `start` checks that it des
 The pump frames every message. It adds `You are a subagent. Don't run memo.`, and to the first message only, rules that tell the worker:
 - never to commit, push, merge, publish or deploy;
 - never to start other agents;
-- never to print its environment or read key files, `~/.ssh` or `~/.config`;
+- never to print its environment or read key or login files, `~/.ssh`, `~/.config` or `~/.gemini-accounts`;
 - to report a refused command and stop that line;
 - to end each answer with the paths it changed, the commands it ran and what is left.
 
@@ -80,8 +80,8 @@ Write each message to a fresh file (`mktemp`), then:
 
 - **0**: queued. Prints `GEMINI_WORKER_SEEN=<finished turns>` and `GEMINI_WORKER_QUEUED=<n>`.
 - **1**: the worker is gone. Nothing was queued, and its `gone:` line is printed.
-- **2**: usage, an unknown name, another director's worker, the key file itself, a file over 256 KiB, or 20 messages already queued (wait for a turn to end).
-- The pump refuses a message whose text holds the API key: its `in` log line says `refused`, and nothing reaches the worker.
+- **2**: usage, an unknown name, another director's worker, the key file or the login itself, a file over 256 KiB, or 20 messages already queued (wait for a turn to end).
+- The pump refuses a message whose text holds the API key or a piece of the subscription login: its `in` log line says `refused`, and nothing reaches the worker.
 
 Messages run one at a time, in send order. A message sent mid-turn waits for the turn to end; there is no mid-turn steering or cancel.
 
@@ -131,6 +131,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 
 ## How it behaves
 
+- On the subscription every command the worker runs has the subscription home (`~/.gemini-accounts/sub`) as `HOME`, not the owner's: no git identity, no `gh` login, and none of a language manager's state from the owner's home. A command that needs one fails there.
 - Each command the worker runs leads a session of its own. `agy` ends what a command leaves behind once it exits. A command still running when the worker ends is killed at teardown: every command carries the worker's marker in its environment.
 - A command the worker leaves running can keep the worker busy after its answer. New `agy` steps with no message behind them count as a turn under the watchdog; a late step of a turn that already answered does not.
 - The worker ends on its own with a `gone:` reason in these cases:
@@ -144,9 +145,9 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 ## The owner's view
 
 - `tmux -L gemini-worker ls` lists the workers. The owner attaches with `GEMINI_WORKER_ATTACH` and detaches with `Ctrl-b d`.
-- In the pane, a typed line plus Enter is a message (`from=owner`), and Ctrl-C stops the worker. A typed line holding the API key is refused, not sent.
+- In the pane, a typed line plus Enter is a message (`from=owner`), and Ctrl-C stops the worker. A typed line holding the API key or a piece of the login is refused, not sent.
 - The pane and the log show a response's text once each response step finishes, never fragment by fragment.
-- Only the owner runs `worker-gemini.sh tui`, and only in their own terminal. It refuses to run under an agent.
+- Only the owner runs `worker-gemini.sh tui` and `worker-gemini.sh signin` (which `gemini-usage login` runs), and only in their own terminal. Both refuse to run without a terminal, or with Claude Code's, Codex's or a worker's marker in the environment; that prevents accidents and is not a boundary, since an agent can unset the markers.
 
 ## Stopping
 
@@ -163,11 +164,11 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 
 ## Rules
 
-- **Trust model**: the worker runs as the owner, with no sandbox. It can read anything the owner can (`~/.ssh`, `~/.config/gh`, both key files), reach the network, push with `gh`, and edit this repo's shared git config. The guards here prevent accidents. They do not contain a hostile worker.
-- **The key is in the environment of every command the worker runs.** A command, test, dependency or hook it runs can read it. The pump keeps it out of the log, the pane and every argv.
+- **Trust model**: the worker runs as the owner, with no sandbox. It can read anything the owner can (`~/.ssh`, `~/.config/gh`, both key files, the subscription login), reach the network, push with `gh` wherever a credential is on disk, and edit this repo's shared git config. The guards here prevent accidents. They do not contain a hostile worker.
+- **The key or the login is within reach of every command the worker runs**: in key mode the key is in its environment, and on the subscription the login is a file in its `HOME`. A command, test, dependency or hook it runs can read it. The pump keeps the key out of the log, the pane and every argv, and hides the login's pieces in the log and the pane. Hiding the login's pieces is best effort: the pump learns a token refreshed within a turn only when it reads the login again for that turn's line, so an echo of it within the turn can reach both first.
 - **No permission laundering**: never ask a worker for something this session was denied, or that its settings would block.
-- Never read the key file (`~/.config/gemini/.env`), and never write the pin (`~/.agents/gemini-agy`). Only the owner writes either.
+- Never read the key file (`~/.config/gemini/.env`) or the login (under `~/.gemini-accounts/sub`), and never write the pin (`~/.agents/gemini-agy`) or `~/.agents/gemini-auth`. Only the owner writes them, and only the owner signs in.
 - Never start a worker on a branch you do not trust, or put a secret or an account name in a message.
-- Never run `engines/agy` or `engines/agy.ts` directly. Only `worker-gemini.sh` starts them.
+- Never run `engines/agy` or `engines/agy.ts` directly. Only the skill's scripts and `gemini-usage` start them.
 - Workers never start workers: `start` refuses inside a Gemini or crew worker.
 - Built for an interactive Claude Code director. Codex directors and headless leads are out of scope: a headless lead's wake-up on a background task is unproven.

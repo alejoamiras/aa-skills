@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Report the newest turn of a conversation in any state, collecting it if pending; submits nothing, so it never bills.
+# The dir's recorded auth names its engine, never ~/.agents/gemini-engine. Only a pending key-mode turn starts one: a
+# subscription turn is never pending.
 # Usage: fetch-gemini.sh <gemini-dir>
 # Stdout is only the trailer (GEMINI_DIR, RESPONSE_FILE, LOG_FILE, ENGINE), also printed on stderr before the engine starts.
 # Exit: 0 answered; 1 ended; 2 usage, configuration or no recorded outcome, no trailer; 3 still pending: run it again later.
 set -euo pipefail
 unset CDPATH
+GC_SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# shellcheck source=SCRIPTDIR/consult-lib.sh
+. "$GC_SKILL/scripts/consult-lib.sh"
 
 [[ $# -eq 1 && -n "$1" ]] || { echo "usage: fetch-gemini.sh <gemini-dir>" >&2; exit 2; }
 GEMINI_DIR="$1"
@@ -21,15 +26,8 @@ for r in effort model; do
   [[ -f "$GEMINI_DIR/$r" && ! -L "$GEMINI_DIR/$r" ]] || { echo "ERROR: $GEMINI_DIR/$r must be a regular file, not a symlink" >&2; exit 2; }
 done
 
-CONF="${HOME:-}/.agents/gemini-engine"
-[[ -e "$CONF" || -L "$CONF" ]] || { echo "ERROR: no engine configured" >&2; exit 2; }
-[[ -f "$CONF" && "$(cat "$CONF" 2> /dev/null)" == api ]] || { echo "ERROR: $CONF must hold exactly: api" >&2; exit 2; }
-SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-ENGINE="$SKILL_DIR/engines/api"
-if [[ -L "$SKILL_DIR/engines" || -L "$ENGINE" || ! -f "$ENGINE" || ! -x "$ENGINE" ]]; then
-  echo "ERROR: the engine must be a regular executable file in a real directory: $ENGINE" >&2
-  exit 2
-fi
+gc_recorded "$GEMINI_DIR"
+if [[ $GC_RECORDED == key ]]; then GC_NAME=api; else GC_NAME=agy; fi
 
 N=0
 for f in "$GEMINI_DIR"/followup-*.md; do
@@ -46,16 +44,17 @@ NO_OUTCOME="ERROR: turn $N has no recorded outcome: another call may still be su
 TRAILER="GEMINI_DIR=$GEMINI_DIR
 RESPONSE_FILE=$RESPONSE_FILE
 LOG_FILE=$LOG_FILE
-ENGINE=api"
+ENGINE=$GC_NAME"
 # A copied or unpacked dir can plant links here: tail would print their target, and the engine's output append to it.
 for f in "$RESPONSE_FILE" "$ENDED" "$GEMINI_DIR/id$NS.txt" "$LOG_FILE"; do
   if [[ -L "$f" || (-e "$f" && ! -f "$f") ]]; then echo "ERROR: $f must be a regular file, not a symlink" >&2; exit 2; fi
 done
 
 if [[ ! -e "$RESPONSE_FILE" && ! -e "$ENDED" ]]; then
-  [[ -e "$GEMINI_DIR/id$NS.txt" ]] || { echo "$NO_OUTCOME" >&2; exit 2; }
+  [[ $GC_NAME == api && -e "$GEMINI_DIR/id$NS.txt" ]] || { echo "$NO_OUTCOME" >&2; exit 2; }
+  gc_api
   echo "$TRAILER" >&2
-  "$ENGINE" "$GEMINI_DIR" "$N" collect < /dev/null >> "$LOG_FILE" 2>&1 || true
+  "$GC_ENGINE" "$GEMINI_DIR" "$N" collect < /dev/null >> "$LOG_FILE" 2>&1 || true
 fi
 
 if [[ -e "$RESPONSE_FILE" ]]; then

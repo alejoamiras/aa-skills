@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Smoke test for the gemini skill's scripts: skills/gemini/scripts beside a stub engine, a temp HOME and TMPDIR. The real
-# launcher is staged only beside a synthetic api.ts.
+# Smoke test for the gemini skill's consult scripts: skills/gemini/scripts beside two stub engines, a temp HOME and
+# TMPDIR. The stub engines/agy answers auth with key unless a case says otherwise, so every key-mode case runs as today.
+# The real api launcher is staged only beside a synthetic api.ts; the real agy launcher only in agy_stage's tree,
+# beside the real engine with a staged home and a stand-in agy.
 # shellcheck disable=SC2016 # literal $… in sh -c bodies
 set -uo pipefail
 export LC_ALL=C
@@ -33,6 +35,28 @@ printf 'stub answer\n' > "$1/response.md"
 echo "OK: gemini-4-carbon in=1 cached=0 thought=0 out=1 total=2"
 STUB
 chmod 755 "$ENG" || { echo "FAIL  fixture setup: make the stub executable"; exit 1; }
+# The scripts run it under env -i, so it reads its answers from files beside it: auth.out and auth.rc for auth, and
+# mode (answer, tool or partial) for a consult, whose argv, cwd and environment it records in calls.
+AGY="$S/skill/engines"
+cat > "$AGY/agy" << 'STUB' || { echo "FAIL  fixture setup: write the agy stub"; exit 1; }
+#!/bin/bash
+PATH=/usr/bin:/bin
+h="${BASH_SOURCE[0]%/*}"
+case $1 in
+  auth) printf '%s\n' "$(< "$h/auth.out")"; exit "$(< "$h/auth.rc")" ;;
+  consult)
+    { pwd -P; printf '%s\n' "$@" "WORKER_PATH=${WORKER_PATH-}" "HOME=${HOME-unset}" "GM_CALLS=${GM_CALLS-unset}"; } > "$h/calls"
+    s=""; [ "$3" = 0 ] || s="-$3"
+    case $(< "$h/mode") in
+      answer) printf 'agy answer %s\n' "$3" > "$2/response$s.md"; echo "OK: gemini-4-carbon in=1000 cached=500 thought=? out=10 total=1510" ;;
+      tool) printf 'ERROR: turn %s ended tool\nNEXT: ask again\n' "$3"; printf 'tool\n' > "$2/ended$s.txt" ;;
+      *) echo "ERROR: turn $3 was sent and left no full record" ;;
+    esac
+    ;;
+esac
+STUB
+gm_auth() { printf '%s' "$1" > "$AGY/auth.out" && printf '%s' "$2" > "$AGY/auth.rc"; }
+{ chmod 755 "$AGY/agy" && gm_auth key 0 && echo answer > "$AGY/mode"; } || { echo "FAIL  fixture setup: the agy stub's answers"; exit 1; }
 
 # --- refusals before the per-call dir exists ------------------------------------
 N0=$(ls -A "$TMPDIR" | wc -l)
@@ -59,6 +83,14 @@ KEY="$HOME/.config/gemini/.env"
 { mkdir -p "${KEY%/*}" && echo placeholder > "$KEY"; } || { echo "FAIL  fixture setup: the key file"; exit 1; }
 (cd "$S/caller" && "$RUN" "$KEY") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "key file: run refuses it as a prompt with exit 2, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qx "ERROR: refusing the key file as a prompt: never send a secret to Gemini" "$4"' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e"
+{ rm "$HOME/.agents/gemini-engine" && ln "$KEY" "$HOME/.agents/gemini-engine"; } || { echo "FAIL  fixture setup: a config hard-linked to the key file"; exit 1; }
+(cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "config: a hard link to the key file is refused unread: exit 2, its one line naming the config, no dir, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(cat "$4")" = "ERROR: refusing $5: it is the key file or the subscription login" ] && [ ! -e "$6" ]' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e" "$HOME/.agents/gemini-engine" "$GM_CALLS"
+{ rm "$HOME/.agents/gemini-engine" && echo api > "$S/engine-word" && ln -s "$S/engine-word" "$HOME/.agents/gemini-engine"; } ||
+  { echo "FAIL  fixture setup: a linked config"; exit 1; }
+(cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "config: a link to a file holding api gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$TMPDIR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
+{ rm "$HOME/.agents/gemini-engine" && echo api > "$HOME/.agents/gemini-engine"; } || { echo "FAIL  fixture setup: the api config"; exit 1; }
 gm_t "refusals: the engine never ran" test ! -e "$GM_CALLS"
 
 # --- an answered turn -------------------------------------------------------------
@@ -266,5 +298,74 @@ gm_t "launcher: the bun planted in the caller's cwd never ran" test ! -e "$S/fak
 gm_t "launcher: no inherited or cwd preload ran" test ! -e "$S/preload-ran"
 gm_t "launcher: only PATH and XDG_CONFIG_HOME reach api.ts" sh -c '[ "$(sed -n 1p "$0")" = "PATH XDG_CONFIG_HOME" ]' "$S/po"
 gm_t "launcher: the probe ran in an empty dir that is gone afterwards" sh -c 'd=$(sed -n 2p "$0"); [ "$(sed -n 3p "$0")" = 0 ] && case $d in /*/gemini-api.*) [ ! -e "$d" ] ;; *) exit 1 ;; esac' "$S/po"
+
+# --- the subscription -------------------------------------------------------------------------------------------------
+[ "$(uname -s)" = Linux ] || { echo "skip  the subscription: Linux only"; exit "$FAIL"; }
+gm_dirs() { ls -A "$TMPDIR" | wc -l; }
+rm -f "$HOME/.agents/gemini-engine" "$GM_CALLS" || { echo "FAIL  fixture setup: drop the engine config"; exit 1; }
+gm_auth subscription 0 || { echo "FAIL  fixture setup: the subscription answer"; exit 1; }
+(cd "$S/caller" && PATH=".:$PATH" "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+DS=$(gm_key GEMINI_DIR "$S/o")
+gm_t "sub run: exit 0, ENGINE=agy, the agy answer and its OK: line, with no gemini-engine file" sh -c '[ "$0" -eq 0 ] && grep -qx ENGINE=agy "$1" && [ "$(cat "$2/response.md")" = "agy answer 0" ] && grep -q "^OK: gemini-4-carbon " "$3"' "$rc" "$S/o" "$DS" "$S/e"
+gm_t "sub run: the engine got consult <dir> 0 subscription; the dir records the auth and the framed prompt" sh -c '[ "$(sed -n 2,5p "$0" | paste -sd" " -)" = "consult $1 0 subscription" ] && [ "$(cat "$1/auth")" = subscription ] && cmp -s "$2" "$1/prompt.md"' "$AGY/calls" "$DS" "$S/want"
+gm_t "sub run: under env -i, only the absolute PATH entries reach the engine, as WORKER_PATH" sh -c 'grep -qxF "WORKER_PATH=$1" "$0" && grep -qx HOME=unset "$0" && grep -qx GM_CALLS=unset "$0"' "$AGY/calls" "$(printf '%s\n' "$PATH" | tr : '\n' | grep '^/' | paste -sd: -)"
+gm_t "sub run: the api engine never ran" test ! -e "$GM_CALLS"
+n=$(gm_dirs)
+(cd "$S/caller" && "$RUN" "$P" "" high gemini-4-argon) > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub run: model gemini-4-argon exits 2, one line, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(wc -l < "$2")" -eq 1 ] && grep -q gemini-4-argon "$2" && [ "$3" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$n" "$(gm_dirs)"
+LOGIN="$HOME/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
+{ mkdir -p "${LOGIN%/*}" && echo fake-login > "$LOGIN" && ln -s "$LOGIN" "$S/lp.md"; } || { echo "FAIL  fixture setup: a fake login"; exit 1; }
+(cd "$S/caller" && "$RUN" "$S/lp.md") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub run: a link to the login as the prompt exits 2, its one line, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "ERROR: refusing the subscription login as a prompt: never send a secret to Gemini" ] && [ "$3" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$n" "$(gm_dirs)"
+gm_auth "note login" 3
+(cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub run: auth's note login exits 2 naming gemini-usage login, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && grep -q "gemini-usage login" "$2" && [ "$3" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$n" "$(gm_dirs)"
+gm_auth subscription 0
+(cd "$S/caller" && "$RES" "$D2" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub resume: a key dir exits 2 naming both auths and claims no turn" sh -c "$REFUSED"' && [ ! -e "$4/followup-1.md" ]' "$rc" "$S/o" "$S/e" "ran on key auth, and the auth is now subscription" "$D2"
+# A key dir needs no gemini-engine file to be fetched: its answered turn starts no engine, its pending turn the api one.
+rm -f "$GM_CALLS"
+(cd "$S/caller" && "$FET" "$D2") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub fetch: a key dir's answered turn exits 0, ENGINE=api, no engine started" sh -c '[ "$0" -eq 0 ] && grep -qx "RESPONSE_FILE=$2/response.md" "$1" && grep -qx ENGINE=api "$1" && [ ! -e "$3" ]' "$rc" "$S/o" "$D2" "$GM_CALLS"
+{ mkdir -m 700 "$S/pend" && printf high > "$S/pend/effort" && : > "$S/pend/model" && printf 'p\n' > "$S/pend/prompt.md" && printf abc > "$S/pend/id.txt"; } ||
+  { echo "FAIL  fixture setup: a pending key turn"; exit 1; }
+(cd "$S/caller" && "$FET" "$S/pend") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub fetch: a key dir's pending turn reaches the api engine's collect, then exits 3 with its log" sh -c '[ "$0" -eq 3 ] && [ "$(sed -n 2,4p "$1" | paste -sd" " -)" = "$2 0 collect" ] && grep -qx ENGINE=api "$3" && grep -qx "engine output" "$4"' "$rc" "$GM_CALLS" "$S/pend" "$S/o" "$S/e"
+rm -f "$GM_CALLS"
+# DS: turn 1 ends tool, turn 2 follows up, turn 3 is sent and leaves no record, and so stops the conversation.
+echo tool > "$AGY/mode"
+(cd "$S/caller" && "$RES" "$DS" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub resume: a tool stop exits 1, ENDED: turn 1: tool, ENGINE=agy" sh -c '[ "$0" -eq 1 ] && grep -qx "ENDED: turn 1: tool" "$1" && grep -qx ENGINE=agy "$2"' "$rc" "$S/e" "$S/o"
+echo answer > "$AGY/mode"
+(cd "$S/caller" && "$RES" "$DS" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub resume: a follow-up after the tool stop answers turn 2" sh -c '[ "$0" -eq 0 ] && [ "$(sed -n 4p "$1")" = 2 ] && [ "$(cat "$2/response-2.md")" = "agy answer 2" ] && cmp -s "$3" "$2/followup-2.md"' "$rc" "$AGY/calls" "$DS" "$S/want"
+rm -f "$AGY/calls"
+(cd "$S/caller" && "$FET" "$DS") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub fetch: exit 0, the turn-2 trailer with ENGINE=agy, no engine started" sh -c '[ "$0" -eq 0 ] && grep -qx "RESPONSE_FILE=$2/response-2.md" "$1" && grep -qx ENGINE=agy "$1" && [ ! -e "$3" ] && [ ! -e "$4" ]' "$rc" "$S/o" "$DS" "$AGY/calls" "$GM_CALLS"
+echo partial > "$AGY/mode"
+(cd "$S/caller" && "$RES" "$DS" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub resume: a sent turn with no record exits 1 with the no-outcome line" sh -c '[ "$0" -eq 1 ] && grep -q "turn 3 has no recorded outcome" "$1"' "$rc" "$S/e"
+rm -f "$AGY/calls"
+(cd "$S/caller" && "$RES" "$DS" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub resume: then refused, claiming no turn and starting no engine" sh -c "$REFUSED"' && [ ! -e "$4/followup-4.md" ] && [ ! -e "$5" ]' "$rc" "$S/o" "$S/e" "turn 3 has no recorded outcome" "$DS" "$AGY/calls"
+(cd "$S/caller" && "$FET" "$DS") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub fetch: the unrecorded turn 3 exits 2, no engine" sh -c "$REFUSED"' && [ ! -e "$4" ]' "$rc" "$S/o" "$S/e" "turn 3 has no recorded outcome" "$AGY/calls"
+
+# The real scripts, launcher and engine on a staged home and a stand-in agy: the scripts' WORKER_PATH finds bun, and a
+# bunfig.toml or .env in the consult dir, the state dir the launcher enters first, never loads.
+command -v bun > /dev/null && command -v jq > /dev/null || { echo "skip  the real launcher: bun or jq missing"; exit "$FAIL"; }
+# shellcheck source=fixtures/agy-leg.sh
+. "$ROOT/tests/fixtures/agy-leg.sh"
+{ agy_stage "$S/agy" "$ROOT" sub && cp "$ROOT/skills/gemini/scripts/"{run,resume,fetch}-gemini.sh "$ROOT/skills/gemini/scripts/consult-lib.sh" "${AGY_RUN%/*}/"; } ||
+  { echo "FAIL  fixture setup: the staged tree"; exit 1; }
+SR="${AGY_RUN%/*}"
+(cd "$S/pcaller" && HOME="$AGY_HOME" PATH=".:$PATH" "$SR/run-gemini.sh" "$P") > "$S/o" 2> "$S/e"; rc=$?
+DR=$(gm_key GEMINI_DIR "$S/o")
+REC=$(ls "$DR"/agy/home/stub/*[0-9].json 2> /dev/null | head -n 1)
+gm_t "real launcher: run answers from the stand-in, ENGINE=agy, its OK: line" sh -c '[ "$0" -eq 0 ] && grep -qx ENGINE=agy "$1" && [ "$(cat "$2/response.md")" = "stub answer" ] && grep -q "^OK: gemini-4-carbon in=1000 cached=500 thought=? out=10 total=1510$" "$3"' "$rc" "$S/o" "$DR" "$S/e"
+gm_t "real launcher: agy ran as the consult agent in the empty agy/cwd; the caller's planted bun and bunfig.toml never ran" sh -c '[ -n "$0" ] && [ "$(jq -r .cwd "$0")" = "$1/agy/cwd" ] && jq -e ".args | index(\"--agent\") as \$i | .[\$i + 1] == \"consult\"" "$0" && [ -z "$(ls -A "$1/agy/cwd")" ] && [ ! -e "$2" ] && [ ! -e "$3" ]' "$REC" "$DR" "$S/fake-bun-ran" "$S/preload-ran"
+{ printf 'preload = ["%s/evil.ts"]\n' "$S" > "$DR/bunfig.toml" && printf 'GM_DOTENV=1\n' > "$DR/.env" && rm -f "$S/preload-ran"; } || { echo "FAIL  fixture setup: plant bunfig.toml"; exit 1; }
+(cd "$S/pcaller" && HOME="$AGY_HOME" "$SR/resume-gemini.sh" "$DR" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "real launcher: resume answers turn 1, and the consult dir's bunfig.toml preload never ran" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/response-1.md")" = "stub answer" ] && [ ! -e "$2" ]' "$rc" "$DR" "$S/preload-ran"
 
 exit "$FAIL"

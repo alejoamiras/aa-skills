@@ -1,10 +1,19 @@
 // A stand-in for agy, compiled per test run with `bun build --compile`: the pump's inode self-check needs a native
 // executable, and a script's exe is its interpreter. It speaks agy 1.5.15's stream-json shapes. stub.json in the home its
-// pinned binary sits in (<home>/bin/agy) picks its behaviour; it records its argv, environment names, session and every
+// pinned binary sits in (<home>/bin/agy) picks its behaviour; it records its argv, environment names, session, what its
+// HOME holds at the login's path (link, file or none), its custom agents' files (null for no agents dir) and every
 // message under $HOME/stub/, never the key's value.
-import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync, writeSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+// The piece a refresh adds to the login: letters only, so no 5-character run of a test's key canary occurs in it.
+export const REFRESHED = "LoginRefreshedPieceOscarPapa";
+// agy -p /usage on a real subscription login; a window not started is dated at the epoch.
+export const USAGE = [
+  "Gemini Models\tWeekly Limit Remaining\t99%\t2026-12-06T22:04:16Z", "Gemini Models\tFive Hour Limit Remaining\t99%\t2026-11-30T03:04:16Z",
+  "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z", "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z",
+].map((row) => `${row}\n`).join("");
 
 // Lines recorded from real runs (cwd and the tool list cut down), plus agy's documented error result. The last two are a
 // response that only calls a tool, so it has no text, and the step agy adds when a command it started finishes.
@@ -43,18 +52,22 @@ type Turn = { answer?: string; tools?: number; toolErrors?: number; stderr?: num
 // when false) instead of the init's; raw: a line as written;
 // err: a line on stderr; bytes: that many bytes, with no newline when newline is false; tick: a delta (a blank line
 // when blank) every tick ms, for that long or forever; wait: nothing until a file of that name is beside the stub's
-// records; hold: stdout stays open and nothing more is written.
+// records; hold: stdout stays open and nothing more is written; sh: a /bin/sh -c command run to its end, as one agy
+// started would be.
 type Item = {
   answer?: string; usage?: [number, number, number] | null; delta?: string; tool?: string; output?: string; state?: "ACTIVE" | "DONE"; write?: string;
   result?: string; response?: string; error?: string; denied?: string[]; conversation?: string | null | false; raw?: string; err?: string; bytes?: number;
-  newline?: boolean; sleep?: number; tick?: number; for?: number; blank?: boolean; wait?: string; hold?: boolean;
+  newline?: boolean; sleep?: number; tick?: number; for?: number; blank?: boolean; wait?: string; hold?: boolean; sh?: string;
 };
 // script is the one-shot stream after the user_input step, resume replaces it when argv carries --conversation; init
 // false sends no init event; resumeAs is the conversation id the init names when argv carries --conversation; onTerm is
-// a line written on stderr when TERM arrives, before exiting.
+// a line written on stderr when TERM arrives, before exiting; refresh replaces the script with a token refresh through
+// HOME's login path (inplace: written through the link; rename: a new file renamed over it) that adds REFRESHED, then
+// the login's pieces echoed on stderr, as the answer and as a denied action, the one text result.json keeps; usage
+// "login" answers -p /usage with agy's sign-in failure in place of USAGE.
 type Config = {
   mode?: string; child?: boolean | "cleared"; split?: boolean; delay?: number; tick?: number; turns?: Turn[]; script?: Item[]; resume?: Item[];
-  init?: false | { model?: string; mode?: string }; resumeAs?: string; onTerm?: string;
+  init?: false | { model?: string; mode?: string }; resumeAs?: string; onTerm?: string; refresh?: "inplace" | "rename"; usage?: "login";
 };
 
 function writeAll(fd: number, text: string) {
@@ -86,6 +99,18 @@ const usage3 = ([input, output, cached]: [number, number, number]) => ({
 });
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+// The login's text after the refresh, as read back through HOME.
+function refreshed(how: "inplace" | "rename"): string {
+  const leaf = join(process.env.HOME ?? "", ".gemini", "antigravity-cli", "antigravity-oauth-token");
+  const text = `${readFileSync(leaf, "utf8")}${REFRESHED}\n`;
+  if (how === "inplace") writeFileSync(leaf, text);
+  else {
+    writeFileSync(`${leaf}.new`, text, { mode: 0o600 });
+    renameSync(`${leaf}.new`, leaf);
+  }
+  return readFileSync(leaf, "utf8");
+}
+
 // init, one user event recorded, then the script; it exits when the script ends.
 async function oneShot(script: Item[], cfg: Config, put: (v: unknown) => void, at: (ext: string) => string) {
   const args = process.argv.slice(2);
@@ -106,6 +131,11 @@ async function oneShot(script: Item[], cfg: Config, put: (v: unknown) => void, a
   let s = 0;
   const sum: [number, number, number] = [0, 0, 0];
   put(step(s++, { state: "DONE", step_type: "user_input" }));
+  if (cfg.refresh) {
+    const echo = refreshed(cfg.refresh).split(/[^A-Za-z0-9._~+/=-]+/).filter((p) => p.length >= 16).join(" ");
+    writeAll(2, `${echo}\n`);
+    script = [{ answer: echo }, { result: "SUCCESS", response: echo, denied: [echo] }];
+  }
   for (const it of script) {
     if (it.answer !== undefined) {
       const u = it.usage === undefined ? ([1000, 10, 500] as [number, number, number]) : it.usage;
@@ -135,6 +165,7 @@ async function oneShot(script: Item[], cfg: Config, put: (v: unknown) => void, a
         else put(step(s, { state: "ACTIVE", step_type: "agent_response", text_delta: "." }));
       }
     } else if (it.hold) await new Promise(() => setInterval(() => {}, 1 << 30));
+    else if (it.sh !== undefined) execFileSync("/bin/sh", ["-c", it.sh], { stdio: "ignore" });
   }
   process.exit(0);
 }
@@ -160,15 +191,26 @@ function stub() {
   const script = cfg.child === "cleared" ? `/usr/bin/env -i /bin/sh -c "${loop}" & wait` : loop;
   const child = cfg.child || mode === "child" ? spawn("/bin/sh", ["-c", script], { detached: true, stdio: "ignore" }) : undefined;
   child?.unref();
-  const keyFile = readFileSync(join(owner, ".config", "gemini", ".env"), "utf8").trim().replace(/^GEMINI_API_KEY=/, "");
+  // Read only with a key in the environment, so a subscription run's FIFO in the key file's place stays unopened.
+  const keyFile = process.env.GEMINI_API_KEY === undefined ? "" : readFileSync(join(owner, ".config", "gemini", ".env"), "utf8").trim().replace(/^GEMINI_API_KEY=/, "");
+  const entry = lstatSync(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), { throwIfNoEntry: false });
+  const agentDir = join(home, ".gemini", "config", "agents");
+  const agents = existsSync(agentDir) ? Object.fromEntries(readdirSync(agentDir).map((n) => [n, readFileSync(join(agentDir, n), "utf8")])) : null;
   writeFileSync(at(".json"), JSON.stringify({
     pid: process.pid, sid: Number(f[3]), tty: Number(f[4]), start: f[19], child: child?.pid, args: process.argv.slice(2), cwd: process.cwd(), fds,
-    argv0, envNames: Object.keys(process.env).sort(), keyMatches: key !== "" && key === keyFile,
+    argv0, envNames: Object.keys(process.env).sort(), keyMatches: key !== "" && key === keyFile, agents,
+    login: entry?.isSymbolicLink() ? "link" : entry?.isFile() ? "file" : "none",
     env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "GEMINI_API_KEY")),
   }));
   const args = process.argv.slice(2);
   if (mode === "exit") process.exit(3);
-  if (args[0] === "models") process.exit(0);
+  if (args[0] === "-p" && args[1] === "/usage") {
+    if (cfg.usage === "login") writeAll(2, "error: authentication failed or timed out\n");
+    else writeAll(1, USAGE);
+    process.exit(cfg.usage === "login" ? 1 : 0);
+  }
+  // models, or an interactive start with no arguments (tui's or signin's), which the stub does not emulate.
+  if (args.length === 0 || args[0] === "models") process.exit(0);
   if (cfg.onTerm) {
     const line = cfg.onTerm;
     process.on("SIGTERM", () => {
@@ -177,7 +219,7 @@ function stub() {
     });
   }
   const shot = args.includes("--conversation") && cfg.resume ? cfg.resume : cfg.script;
-  if (shot) return void oneShot(shot, cfg, put, at);
+  if (shot || cfg.refresh) return void oneShot(shot ?? [], cfg, put, at);
   put({ event: "init", conversation_id: CONVERSATION, init: { model: args[args.indexOf("--model") + 1], cwd: process.cwd(), tools: ["run_command"], permission_mode: "always-proceed" } });
   let s = 0;
   let n = 0;
