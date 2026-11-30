@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test for the review leg's scripts (skills/gemini/scripts/run-agy.sh, resume-agy.sh and leg-lib.sh), staged by
 # tests/fixtures/agy-leg.sh in key mode and again on the subscription: the real launcher and scripts, the real run
-# in-process with a staged home, a stand-in agy compiled from tests/fixtures/agy-stub.ts, fixture repos and real git.
+# in-process with a staged home, a stand-in agy compiled from tests/fixtures/agy-stub.ts, a stand-in quota gate,
+# fixture repos and real git.
 # The engine's own cases live in tests/gemini-agy-run.test.ts. No real agy, key, login or network; everything lives
 # under ~/.cache, never /tmp.
 set -uo pipefail
@@ -259,13 +260,23 @@ else
   echo "skip  refuse resume: the linked result's target was never opened (this filesystem does not record reads)"
 fi
 
+gls_t "gate: no key-mode call ran the quota gate" test ! -e "$HOME/gate.log"
+
 # --- the subscription ---------------------------------------------------------------------------------------------------
 SUBGL="$SUBH/.cache/gemini-leg" SUBLOGIN="$SUBH/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
+GLOG="$SUBH/gate.log" GATE_OK='ok: week 90% left, 5h 90% left'
+# The stand-in gate's exit status, then its stdout.
+gls_gate() { printf '%s\n' "$@" > "$SUBH/gate"; }
+gls_glog() { if [ -f "$GLOG" ]; then wc -l < "$GLOG"; else echo 0; fi; }
+# The first word of each line written to the gate's log after its first $1 lines, repeats folded.
+gls_order() { tail -n +"$(($1 + 1))" "$GLOG" | cut -d' ' -f1 | uniq | paste -sd' ' -; }
 HOME="$SUBH" gls_call s0 "$SUBRUN" --check "$REPO"
-gls_t "--check: on the subscription exits 0, stdout empty, auth: subscription alone on stderr" sh -c '[ "$0" = 0 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "auth: subscription" ]' "$(gls_rc s0)" "$S/s0.out" "$S/s0.err"
-HOME="$SUBH" gls_call s1 "$SUBRUN" "$S/p.md" "$REPO" high open neon
+gls_t "--check: on the subscription exits 0, stdout empty, auth: subscription alone on stderr, the gate never run" sh -c '[ "$0" = 0 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "auth: subscription" ] && [ ! -e "$3" ]' "$(gls_rc s0)" "$S/s0.out" "$S/s0.err" "$GLOG"
+printf 'echo "$0" >> "%s"\n' "$S/bashenv.log" > "$S/bashenv"
+BASH_ENV="$S/bashenv" HOME="$SUBH" gls_call s1 "$SUBRUN" "$S/p.md" "$REPO" high open neon
 DS=$(gls_key s1 GEMINI_DIR)
 gls_t "run: on the subscription answers with no auth line, meta and result.json say subscription, the stub saw the link, none is left" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && ! grep -q "^auth: " "$2" && grep -qx auth=subscription "$3/meta" && [ "$(jq -r .auth "$3/result.json")" = subscription ] && [ "$(jq -r .login "$4")" = link ] && [ ! -e "$3/$5" ] && [ ! -L "$3/$5" ] && [ "$(stat -c "%F %a" "$6")" = "regular file 600" ]' "$(gls_rc s1)" "$S/s1.out" "$S/s1.err" "$DS" "$(gls_rec "$DS")" home/.gemini/antigravity-cli/antigravity-oauth-token "$SUBLOGIN"
+gls_t "gate: that call ran it once from /, with HOME, PATH and the WORKER_ values only; the caller's BASH_ENV ran in run-agy.sh, never there" sh -c '[ "$(cat "$0")" = "gemini-usage gate cwd=/ env=HOME,PATH,WORKER_LANG,WORKER_LOGNAME,WORKER_PATH,WORKER_SHELL,WORKER_TMPDIR,WORKER_USER" ] && grep -q "/run-agy\.sh$" "$1" && ! grep -q "/gemini-usage$" "$1"' "$GLOG" "$S/bashenv.log"
 HOME="$SUBH" gls_call s2 "$SUBRESUME" "" "$S/p2.md" "$DS"
 gls_t "resume: on the subscription answers turn 2 with the login linked again" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && [ "$(jq -r .auth "$2/result.2.json")" = subscription ] && [ "$(jq -r .login "$3")" = link ]' "$(gls_rc s2)" "$S/s2.out" "$DS" "$(gls_rec "$DS")"
 ln -s "$SUBLOGIN" "$S/lp.md"
@@ -294,5 +305,60 @@ done << 'EOF'
 the owner's file switched to key, with key mode set up|mkdir -p "$0/.gemini/antigravity-cli" "$0/.config/gemini" && echo '{"modelProvider":"gemini"}' > "$0/.gemini/antigravity-cli/settings.json" && echo GEMINI_API_KEY=unread > "$0/.config/gemini/.env" && chmod 600 "$0/.config/gemini/.env" && echo key > "$0/.agents/gemini-auth"|echo subscription > "$0/.agents/gemini-auth" && rm -- "$0/.gemini/antigravity-cli/settings.json" "$0/.config/gemini/.env"
 a meta with no auth line, which reads as key|sed -i "/^auth=/d" "$1/meta"|echo auth=subscription >> "$1/meta"
 EOF
+
+# --- the quota gate -------------------------------------------------------------------------------------------------------
+n=$(GL="$SUBGL" gls_runs) g=$(gls_glog)
+gls_gate 1 'stop: the 5h window is spent, back in 1h0m'
+HOME="$SUBH" gls_call gc "$SUBRUN" "$S/p.md" "$REPO" high open neon
+gls_t "gate: a stop: line on exit 1 is cap: exit 4, the record line alone, the stop line alone on stderr, no run dir" sh -c '[ "$0" = 4 ] && [ "$(cat "$1")" = "GEMINI: unavailable (cap)" ] && [ "$(cat "$2")" = "run-agy: stop: the 5h window is spent, back in 1h0m" ] && [ "$3" = "$4" ] && [ "$5" = "$(($6 + 1))" ]' "$(gls_rc gc)" "$S/gc.out" "$S/gc.err" "$n" "$(GL="$SUBGL" gls_runs)" "$(gls_glog)" "$g"
+# label|the gate's exit|its stdout|what stderr names|gate calls|a change before the call|its undo after it; each an
+# sh -c body with $0 the staged gate.
+while IFS='|' read -r label rc line want calls change undo; do
+  sh -c "$change" "${SUBRUN%/skills/*}/bin/gemini-usage"
+  gls_gate "$rc" "$line"
+  n=$(GL="$SUBGL" gls_runs) g=$(gls_glog)
+  HOME="$SUBH" gls_call go "$SUBRUN" "$S/p.md" "$REPO" high open neon
+  sh -c "$undo" "${SUBRUN%/skills/*}/bin/gemini-usage"
+  gls_t "gate: $label: exit 4 off-setup, one stderr line naming it, no run dir" sh -c '[ "$0" = 4 ] && [ "$(cat "$1")" = "GEMINI: unavailable (off-setup)" ] && [ "$(wc -l < "$2")" = 1 ] && grep -qF "$3" "$2" && [ "$4" = "$5" ] && [ "$6" = "$(($7 + $8))" ]' "$(gls_rc go)" "$S/go.out" "$S/go.err" "$want" "$n" "$(GL="$SUBGL" gls_runs)" "$(gls_glog)" "$g" "$calls"
+done << 'EOF'
+exit 1 without a stop: line|1|the 5h window is spent|no verdict (exit 1): the 5h window is spent|1|:|:
+exit 3|3|stop: no usable quota reading: the last quota probe timed out|run-agy: stop: no usable quota reading: the last quota probe timed out|1|:|:
+exit 0 without an ok: line|0|week 90% left, 5h 90% left|no verdict (exit 0): week 90%|1|:|:
+a link in the gate's place, never run|0|ok: week 90% left, 5h 90% left|not a regular executable file|0|mv "$0" "$0.real" && ln -s "$0.real" "$0"|rm "$0" && mv "$0.real" "$0"
+EOF
+gls_gate 0 "$GATE_OK"
+# A clean filter that runs in every fingerprint of this repo: it logs to the gate's log and, when gate.next exists,
+# makes it the gate's answer, as a window that resets while the fingerprint runs.
+FPR="$S/fpr"
+{ git init -q -b main "$FPR" && printf 'a\n' > "$FPR/a.txt" && echo 'a.txt filter=mark' > "$FPR/.gitattributes" && git -C "$FPR" add . &&
+  gls_commit "$FPR" init && touch -d '+1 minute' "$FPR/a.txt" &&
+  git -C "$FPR" config filter.mark.clean "echo fingerprint >> '$GLOG'; if [ -f '$SUBH/gate.next' ]; then mv -f '$SUBH/gate.next' '$SUBH/gate'; fi; cat"; } ||
+  echo "FAIL  fixture: the repo whose fingerprint marks the gate's log"
+g=$(gls_glog)
+HOME="$SUBH" gls_call f0 "$SUBRUN" "$S/p.md" "$FPR" high open neon
+DF=$(gls_key f0 GEMINI_DIR)
+gls_t "fixture: a call on that repo answers, its fingerprint logged before the gate ran" sh -c '[ "$0" = 0 ] && [ -d "$1" ] && [ "${2#fingerprint gemini-usage}" != "$2" ]' "$(gls_rc f0)" "$DF" "$(gls_order "$g")"
+printf '1\nstop: the week is spent, back in 2d0h\n' > "$SUBH/gate.next"
+n=$(GL="$SUBGL" gls_runs) g=$(gls_glog)
+HOME="$SUBH" gls_call fs "$SUBRUN" "$S/p.md" "$FPR" high open neon
+gls_t "gate: a window that resets during the fingerprint is judged after it: exit 4 cap, no run dir" sh -c '[ "$0" = 4 ] && [ "$(cat "$1")" = "GEMINI: unavailable (cap)" ] && [ "$2" = "fingerprint gemini-usage" ] && [ "$3" = "$4" ] && [ ! -e "$5" ]' "$(gls_rc fs)" "$S/fs.out" "$(gls_order "$g")" "$n" "$(GL="$SUBGL" gls_runs)" "$SUBH/gate.next"
+rm -f "$SUBH/gate.next" "$S/held"
+gls_gate 0 "$GATE_OK"
+# A resume queued behind a first turn that holds the lock, while its reading goes stale: the holder logs its release.
+setsid flock "$DF/lock" sh -c ': > "$0"; read -r _ < "$1"; echo released >> "$2"' "$S/held" "$S/release" "$GLOG" & HOLDER=$!
+for _ in $(seq 100); do [ -e "$S/held" ] && break; sleep 0.1; done
+before=$(gls_snap "$DF") g=$(gls_glog)
+HOME="$SUBH" "$SUBRESUME" "" "$S/p2.md" "$DF" < /dev/null > "$S/q.out" 2> "$S/q.err" & Q=$!
+for _ in $(seq 300); do { [ "$(readlink "/proc/$Q/fd/9" 2> /dev/null)" = "$DF/lock" ] || [ ! -e "/proc/$Q/fd/0" ]; } && break; sleep 0.1; done
+queued=$(gls_glog)
+gls_gate 1 'stop: the 5h window is spent, back in 4h59m'
+if [ -e "$S/held" ]; then echo go > "$S/release"; else kill -- "-$HOLDER" 2> /dev/null; fi
+wait "$HOLDER"
+HOLDER=""
+wait "$Q"
+echo "$?" > "$S/q.rc"
+gls_t "gate: a resume queued behind the lock is judged when it starts, after the lock and its fingerprint: exit 4 cap" sh -c '[ "$0" = 4 ] && [ "$(cat "$1")" = "GEMINI: unavailable (cap)" ] && [ "$2" = "$3" ] && [ "$4" = "released fingerprint gemini-usage" ]' "$(gls_rc q)" "$S/q.out" "$g" "$queued" "$(gls_order "$g")"
+gls_t "gate: the stopped resume leaves its run dir as it was" test "$before" = "$(gls_snap "$DF")"
+gls_gate 0 "$GATE_OK"
 
 exit "$FAIL"

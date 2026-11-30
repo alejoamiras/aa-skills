@@ -145,9 +145,10 @@ gl_off_checks() {
   done
   f=.agents/gemini-agy
   [[ -f ${HOME}/${f} && ! -L ${HOME}/${f} ]] || gl_unavailable off-setup "${f} in the home is not a regular file"
-  for c in jq flock timeout sha256sum; do
+  for c in jq flock sha256sum; do
     command -v "${c}" > /dev/null || gl_unavailable off-setup "${c} is missing"
   done
+  GL_TIMEOUT=$(type -P timeout) || gl_unavailable off-setup "timeout is missing"
   # The bun the engine's launcher will pick from the same PATH.
   bun=$(command -v bun) || gl_unavailable off-setup "no bun on PATH outside the repository"
   bun=$(realpath -e -- "${bun}") && ! gl_inside "${bun}" || gl_unavailable off-setup "bun resolves inside the repository"
@@ -161,6 +162,28 @@ gl_off_checks() {
   fi
   [[ ${1:-} == check ]] && printf 'auth: %s\n' "${GL_AUTH}" >&2
   return 0
+}
+
+# The subscription's quota gate: ok: on exit 0 goes on, a stop: line on exit 1 is cap, anything else is off-setup.
+# Callers run it after the fingerprint and, on a resume, under the run lock, so no reading ages before the launch. It
+# runs under env -i from /, so no caller's BASH_ENV, .env or bunfig.toml reaches it, and without fd 9, which a probe
+# left running would hold past the call.
+gl_quota() {
+  local gate out rc why
+  [[ ${GL_AUTH} == subscription ]] || return 0
+  gate="${GL_HERE%/*/*/*}/bin/gemini-usage"
+  [[ -f ${gate} && ! -L ${gate} && -x ${gate} ]] || gl_unavailable off-setup "the quota gate is not a regular executable file: ${gate}"
+  out=$(cd / && "${GL_TIMEOUT}" -k 10 140 "${GL_ENV_BIN}" -i "${GL_ENV[@]}" PATH="${PATH}" HOME="${HOME}" "${gate}" gate < /dev/null 9<&-)
+  rc=$?
+  out="${out%%$'\n'*}"
+  case "${rc}:${out}" in
+    0:ok:*) return 0 ;;
+    1:stop:*) gl_unavailable cap "${out}" ;;
+    3:stop:*) why="${out}" ;;
+    124:* | 137:*) why="the quota gate gave no verdict within 140 s" ;;
+    *) why="the quota gate gave no verdict (exit ${rc})${out:+: ${out}}" ;;
+  esac
+  gl_unavailable off-setup "${why}"
 }
 
 # --- run dirs -------------------------------------------------------------------------------------------------------

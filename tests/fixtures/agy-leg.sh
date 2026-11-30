@@ -7,6 +7,8 @@
 #   tree  the leg's scripts, lib/agy-repo.sh and the launcher, beside an engines/agy.ts that runs the repo's real run,
 #         consult, auth, usage and signin with that home. The real engine takes its home from the passwd entry, never
 #         from HOME, so calling the repo's own scripts with a stub HOME would still start the real agy with the real key.
+#         Its bin/gemini-usage is a stand-in quota gate: home/gate holds its exit status on the first line and its stdout
+#         after it (by default ok), and each call appends "gemini-usage <args> cwd=<dir> env=<names>" to home/gate.log.
 # Sets AGY_HOME, AGY_RUN and AGY_RESUME; fails, with nothing set, if any step fails. The stub records each spawn as
 # stub/<pid>.json in the run dir's private home, beside the message it read (<pid>.in.ndjson).
 AGY_CANARY=AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3
@@ -36,6 +38,13 @@ agy_stage() {
     cp -- "${root}/skills/gemini/scripts/run-agy.sh" "${root}/skills/gemini/scripts/resume-agy.sh" \
       "${root}/skills/gemini/scripts/leg-lib.sh" "${tree}/scripts/" &&
     cp -- "${root}/lib/agy-repo.sh" "${dir}/tree/lib/" || return 1
+  mkdir -p -- "${dir}/tree/bin" && printf '0\nok: week 90%% left, 5h 90%% left\n' > "${home}/gate" || return 1
+  # The names come from the exec-time environment, before bash adds its own.
+  { printf '#!/usr/bin/env bash\nh=%q\n' "${home}" && cat << 'EOF'; } > "${dir}/tree/bin/gemini-usage" && chmod 755 "${dir}/tree/bin/gemini-usage" || return 1
+printf 'gemini-usage %s cwd=%s env=%s\n' "$*" "$(pwd -P)" "$(tr '\0' '\n' < "/proc/$$/environ" | sed 's/=.*//' | sort | paste -sd, -)" >> "${h}/gate.log"
+{ IFS= read -r rc; cat; } < "${h}/gate"
+exit "${rc}"
+EOF
   { printf 'const HOME = %s;\nimport { auth, consult, LIMITS, pump, type RunDeps, run, usage } from %s;\n' "$(jq -n --arg v "${home}" '$v')" \
     "$(jq -n --arg v "${root}/skills/gemini/engines/agy.ts" '$v')" && cat << 'EOF'; } > "${tree}/engines/agy.ts" || return 1
 // The repo's real run, consult, auth, usage and signin with the staged home in place of the passwd home; every other

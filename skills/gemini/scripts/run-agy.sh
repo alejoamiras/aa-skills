@@ -9,8 +9,9 @@
 # output and cached reads), 100000 to 4000000, default 4000000: one figure for the call and its wrap-up, a trigger on
 # observed tokens, not a bound on dollars.
 # Exit: 0 answered · 1 sent, no answer · 2 usage, or a prompt that holds the key: one stderr line, no trailer · 4 nothing
-# sent (off, or the engine's setup checks): the record line only. --check stops after the off checks with 0 or 4, and
-# on 0 prints "auth: subscription|key" on stderr; a key-mode call that was sent prints "auth: key" there.
+# sent (off, the engine's setup checks, or on the subscription bin/gemini-usage gate: cap when it stops the call,
+# off-setup when it gives no verdict): the record line only. --check stops after the off checks with 0 or 4, never runs
+# the gate, and on 0 prints "auth: subscription|key" on stderr; a key-mode call that was sent prints "auth: key" there.
 # Stdout on 0 and 1: the record line, then GEMINI_DIR=, SESSION_ID=, RESPONSE_FILE= (empty when no answer was kept) and
 # LOG_FILE=. Record line: "GEMINI: answered (<model> <effort> rev=<sha7>[-dirty] in=<n> out=<n> cached=<n> tools=<n>
 # <m>m<s>s[ tree=changed| tree=unknown])" or "GEMINI: unavailable (<reason>[ in=<n> out=<n> cached=<n>][ tree=…])".
@@ -45,6 +46,7 @@ gl_off_checks
 
 gl_root make
 gl_begin
+gl_quota
 DIR=$(mktemp -d -- "${GL_ROOT}/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX") || gl_die 2 "cannot create a run dir under ${GL_ROOT}"
 # Created exclusively: the lock is never opened with truncation, here or by a resume.
 if ! (set -C && printf 'top=%s\ncommit=%s\ndirty=%s\nmodel=%s\nprofile=open\neffort=%s\nlimit=%s\nauth=%s\n' "${GL_TOP}" "${GL_START_HEAD:-unknown}" \

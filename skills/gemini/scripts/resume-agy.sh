@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The next turn of a review-leg conversation run-agy.sh started, in the recorded top level, in place, so a fix-loop
-# resume sees the fixed code. One call at a time per run dir: a second waits for the first.
+# resume sees the fixed code. One call at a time per run dir: a second waits for the first, and only then meets the
+# subscription's quota gate.
 #   resume-agy.sh <session-id|""> <prompt-file> <gemini-dir> [effort] [limit]
 # session-id: the SESSION_ID run-agy.sh printed, or "" for the one in <gemini-dir>/session_id; a mismatch is refused.
 # gemini-dir: the GEMINI_DIR it printed, a real dir of this user, mode 700, directly under ~/.cache/gemini-leg/.
@@ -62,6 +63,7 @@ LAST="${DIR}/result.json"
 [[ ${TRIP} == mode || ${TRIP} == model ]] && gl_die 2 "turn $((TURN - 1)) ended on the ${TRIP} tripwire, which bars a resume"
 
 gl_begin
+gl_quota
 gl_engine "${DIR}" "${TURN}" "${SID}"
 gl_refusal resume "${DIR}"
 gl_report "${DIR}" "${TURN}"
