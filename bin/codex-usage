@@ -708,37 +708,38 @@ cmd_home() {
 
 # One compact status-line segment. Reads cache only — never probes inline.
 cmd_statusline() {
-  local rows cur best_name best_wl best_wr best_cr best_un best_how age n=0
+  local rows cur age n=0
   local key name email plan wl wr rl rr cr un seen active note out=""
 
   rows=$(cached_rows) || return 0
   cur=$(current_account)
 
-  # Both halves of the segment come from ONE snapshot read: two reads could
-  # straddle a refresh and render a current/best pair that never coexisted.
-  # No candidate at all (every row failed or expired) still renders the
-  # current account, so an outage shows as "(stale)" rather than as nothing.
-  IFS=$'\t' read -r best_name best_wl best_wr best_cr best_un best_how < <(best_row <<< "${rows}") || best_name=""
-
-  local cur_wl="-" cur_wr="-" cur_rl="-" cur_cr="-" cur_un=false cur_note="" cur_seen=""
+  local cur_wl="-" cur_wr="-" cur_rl="-" cur_rr="-" cur_cr="-" cur_un=false cur_note="" cur_seen=""
   while IFS=$'\t' read -r key name email plan wl wr rl rr cr un seen active note; do
     [[ -z ${name} ]] && continue
     ((n++))
     [[ ${name} == "${cur}" ]] || continue
-    cur_wl="${wl}"; cur_wr="${wr}"; cur_rl="${rl}"; cur_cr="${cr}"; cur_un="${un}"; cur_note="${note}"; cur_seen="${seen}"
+    cur_wl="${wl}"; cur_wr="${wr}"; cur_rl="${rl}"; cur_rr="${rr}"; cur_cr="${cr}"; cur_un="${un}"; cur_note="${note}"; cur_seen="${seen}"
   done <<< "${rows}"
 
   out="${DIM}codex${RST}"
-  # With only the slot in play the name is noise; it matters once there is
-  # something to switch to.
+  # With only the slot in play the name is noise; with a roster it says which
+  # account consults run on.
   if ((n > 1)); then
     if [[ ${cur} == "${UNKNOWN}" ]]; then out="${out} ${DIM}unknown acct${RST}"; else out="${out} ${cur}"; fi
   fi
   if [[ -n ${cur_note} ]]; then
     out="${out} ${RED}${cur_note%% —*}${RST}"
   else
-    [[ ${cur_wl} != "-" ]] && out="${out} $(paint_left "${cur_wl}")"
-    [[ ${cur_wr} != "-" && ${cur_wl} != "?" ]] && out="${out} ${DIM}$(reset_when "${cur_wr}")${RST}"
+    # A spent 5h window blocks the account until it resets, unless a spent
+    # week outlasts it; then the week's own reset says when it is back.
+    if spent "${cur_rl}" && { ! spent "${cur_wl}" || { [[ ${cur_rr} =~ ^[0-9]+$ && ${cur_wr} =~ ^[0-9]+$ ]] && ((cur_rr > cur_wr)); }; }; then
+      out="${out} ${RED}5h spent${RST}"
+      [[ ${cur_rr} =~ ^[0-9]+$ ]] && out="${out}${DIM}, back $(reset_when "${cur_rr}")${RST}"
+    else
+      [[ ${cur_wl} != "-" ]] && out="${out} $(paint_left "${cur_wl}")"
+      [[ ${cur_wr} != "-" && ${cur_wl} != "?" ]] && out="${out} ${DIM}$(reset_when "${cur_wr}")${RST}"
+    fi
     # Credits are only drawn on once the subscription windows are spent, so a
     # zero balance is noise while there is headroom; a positive one is worth
     # knowing about either way.
@@ -746,26 +747,6 @@ cmd_statusline() {
       out="${out} ${GRN}∞${RST}"
     elif [[ ${cur_cr} =~ ^[0-9]+ ]] && { ((10#${cur_cr%.*} > 0)) || spent "${cur_wl}" || spent "${cur_rl}"; }; then
       out="${out} $(paint_credits "${cur_cr}" "${cur_un}")${DIM}cr${RST}"
-    fi
-  fi
-  if ((n > 1)) && [[ -n ${best_name} ]]; then
-    if [[ ${best_name} != "${cur}" ]]; then
-      out="${out} ${YEL}→${RST} ${best_name}"
-      if [[ ${best_how} == fallback ]]; then
-        # A fallback pick is not usable yet; quoting its headroom would read
-        # as "switch here now".
-        out="${out} ${DIM}back $(reset_when "${best_wr}")${RST}"
-      elif [[ ${best_un} == true ]]; then
-        out="${out} ${GRN}∞${RST}"
-      elif [[ ${best_wl} =~ ^[0-9]+$ ]] && ((best_wl > 0)); then
-        out="${out} $(paint_left "${best_wl}")"
-      else
-        out="${out} $(paint_credits "${best_cr}" "${best_un}")${DIM}cr${RST}"
-      fi
-    elif [[ ${best_how} == fallback ]]; then
-      out="${out} ${DIM}all spent, back $(reset_when "${best_wr}")${RST}"
-    else
-      out="${out} ${GRN}✓${RST}"
     fi
   fi
   # A snapshot this old means background refreshes are failing, not that usage

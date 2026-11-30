@@ -206,8 +206,11 @@ rm -rf "$CLAUDE_ACCOUNTS_ROOT/fresh"
 "$CU" refresh
 t "best: no premium anywhere picks the soonest reset" grep -qE '^zzz-soon \(no Fable left .* resets in 23h5[0-9]m\)$' <("$CU" best)
 t "best --exact: the reset as the CLI's date" grep -qE '^zzz-soon \(no Fable left .* resets [A-Z][a-z]{2} [0-9]{1,2}, [0-9]' <("$CU" best --exact)
-t "statusline: a spent pick says how long until it is back, --exact which day" sh -c 'export CLAUDE_CONFIG_DIR=$2/aaa-late
-  "$1" statusline | grep -qE "zzz-soon back 23h5[0-9]m" && "$1" --exact statusline | grep -qE "zzz-soon back [A-Z][a-z]{2} [0-9]{1,2}( |$)"' _ "$CU" "$CLAUDE_ACCOUNTS_ROOT"
+t "statusline: a spent account shows its own headroom and never the one to switch to" \
+  test "$(CLAUDE_CONFIG_DIR="$CLAUDE_ACCOUNTS_ROOT/aaa-late" "$CU" statusline)" = "aaa-late fable 0%"
+DD="$S/dead-root"; mkdir -p "$DD/gone"; ahead 2 > "$DD/gone/reset"; touch "$DD/gone/fail"
+t "statusline: with no usable account anywhere, still names the caller's" test \
+  "$(env CLAUDE_ACCOUNTS_ROOT="$DD" XDG_CACHE_HOME="$S/cache-dead" CLAUDE_CONFIG_DIR="$DD/gone" sh -c '"$1" refresh; "$1" statusline' _ "$CU")" = gone
 
 tn "add: lockfile-shaped name refused" "$CU" add evil.lock
 
@@ -516,7 +519,8 @@ t "no window: json says none, weeks as read, a window account present" sh -c 'gr
   grep -q "\"account\":\"lg-nw\".*\"session_window\":\"none\",.*\"week_left_pct\":50," "$1" && grep -q "\"account\":\"tk-win\".*\"session_left_pct\":100,\"session_window\":\"present\"" "$1"' _ "$S/nw.json"
 t "no window: a refusal naming no bucket spends the week, the session stays none" grep -q '"account":"tk-nwcut".*"session_window":"none".*"week_left_pct":0,' "$S/nw.json"
 t "no window: ranked on its weeks, 80/90 above 100/70/100" test "$(nw resolve best 2>/dev/null)" = tk-nw
-t "no window: the status line offers it with its Fable headroom" grep -q 'tk-win fable 100% → tk-nw 90%' <(CLAUDE_CONFIG_DIR="$RK/tk-win" nw statusline)
+t "no window: each account's status line shows its own Fable headroom and no other account" sh -c 'test "$1|$2" = "tk-nw fable 90%|tk-win fable 100%"' \
+  _ "$(CLAUDE_CONFIG_DIR="$RK/tk-nw" nw statusline)" "$(CLAUDE_CONFIG_DIR="$RK/tk-win" nw statusline)"
 nw > "$S/nw.table"; nw show tk-nw > "$S/nw.show"
 t "no window: the table cell reads none, and the legend says why" sh -c 'grep -qE "tk-nw +│[^│]*│ none +│" "$1" && grep -q "session none = no 5-hour window" "$1"' _ "$S/nw.table"
 t "no window: show says the plan has none" grep -qx 'Current session: none (no 5-hour window on this plan)' "$S/nw.show"
@@ -626,10 +630,19 @@ printf 'k\tcx-a\ta@x\tplus\t40\t%s\t90\t%s\t-\tfalse\t%s\t0\t-\n' "$(( $(date +%
 cx --json --cached > "$S/cx.json"; sleep 1
 t "json: every --json reply parses strictly" test ! -s "$S/badjson"
 t "codex cached json: snapshot rows, never a probe or a refresh" sh -c 'grep -q "\"account\":\"cx-a\".*\"week_left_pct\":40" "$1" && ! test -s "$2"' _ "$S/cx.json" "$S/cx.calls"
-# The same row with an empty note, which is what makes it usable, in a cache of its own.
-ds=${d/cache-cx/cache-cxs}; mkdir -p "$ds"; sed 's/-$//' "$d/snapshot.tsv" > "$ds/snapshot.tsv"
+# The same row with an empty note, which is what makes it usable, in a cache of its own, ranked below a better account.
+ds=${d/cache-cx/cache-cxs}; mkdir -p "$ds"
+{ printf 'k2\tcx-b\tb@x\tplus\t90\t%s\t90\t%s\t-\tfalse\t%s\t0\t\n' "$(( $(date +%s) + 86400 ))" "$(( $(date +%s) + 3600 ))" "$(date +%s)"
+  sed 's/-$//' "$d/snapshot.tsv"; } > "$ds/snapshot.tsv"
 cxs() { env PATH="$S/cxbin:$PATH" CODEX_ACCOUNT=cx-a CODEX_ACCOUNTS_ROOT="$S/cx-accounts" XDG_CACHE_HOME="$S/cache-cxs" CODEX_USAGE_TTL=99999 "$ROOT/bin/codex-usage" "$@"; }
-t "codex statusline: the week's reset as the time left, --exact as a wall time" sh -c 'grep -qE "40% 23h5[0-9]m" "$1" && grep -qE "40% ([A-Z][a-z]{2} [0-9]{1,2} )?[0-9]{1,2}(:[0-9]{2})?[ap]m" "$2"' _ <(cxs statusline) <(cxs statusline --exact)
+t "codex statusline: the consult account and its week's reset (--exact a wall time), never the better one" sh -c 'grep -qxE "codex cx-a 40% 23h5[0-9]m" "$1" &&
+  grep -qxE "codex cx-a 40% ([A-Z][a-z]{2} [0-9]{1,2} )?[0-9]{1,2}(:[0-9]{2})?[ap]m" "$2"' _ <(cxs statusline) <(cxs statusline --exact)
+# <week left> <week reset in> <5h left> <5h reset in>: the one account, no credits.
+cx5() { local n; n=$(date +%s); mkdir -p "${d/cache-cx/cache-cx5}"
+  printf 'k\tcx-a\ta@x\tplus\t%s\t%s\t%s\t%s\t-\tfalse\t%s\t0\t\n' "$1" $((n + $2)) "$3" $((n + $4)) "$n" > "${d/cache-cx/cache-cx5}/snapshot.tsv"
+  env PATH="$S/cxbin:$PATH" CODEX_ACCOUNT=cx-a CODEX_ACCOUNTS_ROOT="$S/cx-accounts" XDG_CACHE_HOME="$S/cache-cx5" CODEX_USAGE_TTL=99999 "$ROOT/bin/codex-usage" statusline; }
+t "codex statusline: a spent 5h window says when it is back, also past a spent week that resets first" sh -c 'test "$1|$2" = "codex 5h spent, back 1h30m|codex 5h spent, back 1h30m"' \
+  _ "$(cx5 40 86400 0 5430)" "$(cx5 0 1800 0 5430)"
 t "codex cached json: read with no codex CLI on PATH" sh -c 'env PATH="$1" CODEX_ACCOUNTS_ROOT="$2" XDG_CACHE_HOME="$3" "$4" --json --cached | grep -q "\"account\":\"cx-a\""' _ "$(without codex)" "$S/cx-accounts" "$S/cache-cx" "$ROOT/bin/codex-usage"
 
 # --- lib/usage.sh ---------------------------------------------------------------
