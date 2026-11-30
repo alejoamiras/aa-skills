@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Report the newest turn of a conversation in any state, collecting it if pending; submits nothing, so it never bills.
-# A subscription turn is never pending, so its report starts no engine.
+# The dir's recorded auth names its engine, never ~/.agents/gemini-engine. Only a pending key-mode turn starts one: a
+# subscription turn is never pending.
 # Usage: fetch-gemini.sh <gemini-dir>
 # Stdout is only the trailer (GEMINI_DIR, RESPONSE_FILE, LOG_FILE, ENGINE), also printed on stderr before the engine starts.
 # Exit: 0 answered; 1 ended; 2 usage, configuration or no recorded outcome, no trailer; 3 still pending: run it again later.
@@ -26,12 +27,7 @@ for r in effort model; do
 done
 
 gc_recorded "$GEMINI_DIR"
-if [[ $GC_RECORDED == key ]]; then
-  GC_AUTH=key
-  gc_engine
-else
-  GC_NAME=agy
-fi
+if [[ $GC_RECORDED == key ]]; then GC_NAME=api; else GC_NAME=agy; fi
 
 N=0
 for f in "$GEMINI_DIR"/followup-*.md; do
@@ -56,6 +52,7 @@ done
 
 if [[ ! -e "$RESPONSE_FILE" && ! -e "$ENDED" ]]; then
   [[ $GC_NAME == api && -e "$GEMINI_DIR/id$NS.txt" ]] || { echo "$NO_OUTCOME" >&2; exit 2; }
+  gc_api
   echo "$TRAILER" >&2
   "$GC_ENGINE" "$GEMINI_DIR" "$N" collect < /dev/null >> "$LOG_FILE" 2>&1 || true
 fi

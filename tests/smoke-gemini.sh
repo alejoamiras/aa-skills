@@ -83,6 +83,11 @@ KEY="$HOME/.config/gemini/.env"
 { mkdir -p "${KEY%/*}" && echo placeholder > "$KEY"; } || { echo "FAIL  fixture setup: the key file"; exit 1; }
 (cd "$S/caller" && "$RUN" "$KEY") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "key file: run refuses it as a prompt with exit 2, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qx "ERROR: refusing the key file as a prompt: never send a secret to Gemini" "$4"' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e"
+{ rm "$HOME/.agents/gemini-engine" && echo api > "$S/engine-word" && ln -s "$S/engine-word" "$HOME/.agents/gemini-engine"; } ||
+  { echo "FAIL  fixture setup: a linked config"; exit 1; }
+(cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "config: a link to a file holding api gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$TMPDIR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
+{ rm "$HOME/.agents/gemini-engine" && echo api > "$HOME/.agents/gemini-engine"; } || { echo "FAIL  fixture setup: the api config"; exit 1; }
 gm_t "refusals: the engine never ran" test ! -e "$GM_CALLS"
 
 # --- an answered turn -------------------------------------------------------------
@@ -315,6 +320,15 @@ gm_t "sub run: auth's note login exits 2 naming gemini-usage login, no dir" sh -
 gm_auth subscription 0
 (cd "$S/caller" && "$RES" "$D2" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "sub resume: a key dir exits 2 naming both auths and claims no turn" sh -c "$REFUSED"' && [ ! -e "$4/followup-1.md" ]' "$rc" "$S/o" "$S/e" "ran on key auth, and the auth is now subscription" "$D2"
+# A key dir needs no gemini-engine file to be fetched: its answered turn starts no engine, its pending turn the api one.
+rm -f "$GM_CALLS"
+(cd "$S/caller" && "$FET" "$D2") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub fetch: a key dir's answered turn exits 0, ENGINE=api, no engine started" sh -c '[ "$0" -eq 0 ] && grep -qx "RESPONSE_FILE=$2/response.md" "$1" && grep -qx ENGINE=api "$1" && [ ! -e "$3" ]' "$rc" "$S/o" "$D2" "$GM_CALLS"
+{ mkdir -m 700 "$S/pend" && printf high > "$S/pend/effort" && : > "$S/pend/model" && printf 'p\n' > "$S/pend/prompt.md" && printf abc > "$S/pend/id.txt"; } ||
+  { echo "FAIL  fixture setup: a pending key turn"; exit 1; }
+(cd "$S/caller" && "$FET" "$S/pend") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub fetch: a key dir's pending turn reaches the api engine's collect, then exits 3 with its log" sh -c '[ "$0" -eq 3 ] && [ "$(sed -n 2,4p "$1" | paste -sd" " -)" = "$2 0 collect" ] && grep -qx ENGINE=api "$3" && grep -qx "engine output" "$4"' "$rc" "$GM_CALLS" "$S/pend" "$S/o" "$S/e"
+rm -f "$GM_CALLS"
 # DS: turn 1 ends tool, turn 2 follows up, turn 3 is sent and leaves no record, and so stops the conversation.
 echo tool > "$AGY/mode"
 (cd "$S/caller" && "$RES" "$DS" "$P") > "$S/o" 2> "$S/e"; rc=$?

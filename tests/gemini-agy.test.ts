@@ -712,10 +712,13 @@ describe("on the subscription", () => {
   test("a worker runs agy in the subscription home with no key, the key file unopened; no turn line shows a piece of the login, and a message or typed line holding one is refused unsent", async () => {
     const home = makeHome();
     const s = subscribe(home);
-    const w = await start({ home, cfg: { turns: [{ answer: `one ${ACCESS}` }, { answer: `two ${NEWER}` }] } });
+    // REFRESH with each / written \/, as a JSON encoder may print it.
+    const esc = REFRESH.replaceAll("/", "\\/");
+    const w = await start({ home, cfg: { turns: [{ answer: `one ${ACCESS} ${esc}` }, { answer: `two ${NEWER}` }] } });
     await ready(w);
     send(w, `use ${REFRESH}`);
-    await until(() => entries(w).find((e) => e.src === "in"));
+    send(w, `use ${esc}`);
+    await until(() => entries(w).filter((e) => e.src === "in").length === 2);
     w.type(`typed ${ACCESS}`);
     send(w, "clean");
     await turns(w, 1);
@@ -725,12 +728,13 @@ describe("on the subscription", () => {
     const t = await turns(w, 2);
     const rec = records(home)[0];
     expect([rec.args, rec.cwd, rec.env.HOME, rec.envNames, rec.keyMatches, rec.login]).toEqual([FLAGS, realpathSync(w.repo.wt), s.sub, SUB_ENV, false, "file"]);
-    expect(t.map((x) => x.answer)).toEqual(["one [redacted]", "two [redacted]"]);
-    expect(entries(w).filter((e) => e.src === "in").map((e) => [e.text === null, e.refused])).toEqual([[true, "it holds a piece of the subscription login"], [false, undefined], [false, undefined]]);
+    expect(t.map((x) => x.answer)).toEqual(["one [redacted] [redacted]", "two [redacted]"]);
+    const refused = [true, "it holds a piece of the subscription login"];
+    expect(entries(w).filter((e) => e.src === "in").map((e) => [e.text === null, e.refused])).toEqual([refused, refused, [false, undefined], [false, undefined]]);
     expect(w.pane.some((l) => l.includes("that line holds a piece of the subscription login; nothing was sent"))).toBe(true);
     expect([gw(w, "queued").length, stubFile(home, ".in.ndjson").trim().split("\n").length]).toEqual([0, 2]);
     const seen = `${readFileSync(join(w.state, "log.ndjson"), "utf8")}\n${w.pane.join("\n")}`;
-    expect([seen.includes(ACCESS), seen.includes(REFRESH), await s.unopened()]).toEqual([false, false, true]);
+    expect([seen.includes(ACCESS), seen.includes(REFRESH.slice("1//".length)), await s.unopened()]).toEqual([false, false, true]);
     w.stop();
     await finished(w);
   }, 30_000);

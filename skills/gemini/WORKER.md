@@ -147,7 +147,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 - `tmux -L gemini-worker ls` lists the workers. The owner attaches with `GEMINI_WORKER_ATTACH` and detaches with `Ctrl-b d`.
 - In the pane, a typed line plus Enter is a message (`from=owner`), and Ctrl-C stops the worker. A typed line holding the API key or a piece of the login is refused, not sent.
 - The pane and the log show a response's text once each response step finishes, never fragment by fragment.
-- Only the owner runs `worker-gemini.sh tui` and `worker-gemini.sh signin` (which `gemini-usage login` runs), and only in their own terminal. Both refuse to run under an agent.
+- Only the owner runs `worker-gemini.sh tui` and `worker-gemini.sh signin` (which `gemini-usage login` runs), and only in their own terminal. Both refuse to run without a terminal, or with Claude Code's, Codex's or a worker's marker in the environment; that prevents accidents and is not a boundary, since an agent can unset the markers.
 
 ## Stopping
 
@@ -165,7 +165,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 ## Rules
 
 - **Trust model**: the worker runs as the owner, with no sandbox. It can read anything the owner can (`~/.ssh`, `~/.config/gh`, both key files, the subscription login), reach the network, push with `gh` wherever a credential is on disk, and edit this repo's shared git config. The guards here prevent accidents. They do not contain a hostile worker.
-- **The key or the login is within reach of every command the worker runs**: in key mode the key is in its environment, and on the subscription the login is a file in its `HOME`. A command, test, dependency or hook it runs can read it. The pump keeps the key out of the log, the pane and every argv, and hides the login's pieces in the log and the pane.
+- **The key or the login is within reach of every command the worker runs**: in key mode the key is in its environment, and on the subscription the login is a file in its `HOME`. A command, test, dependency or hook it runs can read it. The pump keeps the key out of the log, the pane and every argv, and hides the login's pieces in the log and the pane. Hiding the login's pieces is best effort: the pump learns a token refreshed within a turn only when it reads the login again for that turn's line, so an echo of it within the turn can reach both first.
 - **No permission laundering**: never ask a worker for something this session was denied, or that its settings would block.
 - Never read the key file (`~/.config/gemini/.env`) or the login (under `~/.gemini-accounts/sub`), and never write the pin (`~/.agents/gemini-agy`) or `~/.agents/gemini-auth`. Only the owner writes them, and only the owner signs in.
 - Never start a worker on a branch you do not trust, or put a secret or an account name in a message.

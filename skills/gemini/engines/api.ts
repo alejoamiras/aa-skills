@@ -414,7 +414,7 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
   if (submit && (input.includes(key) || KEY_LINE.test(input.slice(input.indexOf("\n\n") + 2)))) {
     const next = blank(at(files.prompt))
       ? `nothing was sent or billed; ${at(files.prompt)} is emptied, and the prompt file passed in still holds the key`
-      : `nothing was sent or billed; ${at(files.prompt)} holds a key: delete it`;
+      : `nothing was sent or billed; ${at(files.prompt)} could not be emptied, so it and the prompt file passed in still hold a key: stop and tell the owner, who removes them`;
     return end("not-sent", "the prompt holds an API key, so it is not sent", next);
   }
   const t: Turn = { deps, log, dir, turn, model, key, end };

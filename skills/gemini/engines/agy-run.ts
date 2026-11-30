@@ -20,7 +20,7 @@ const WRAP_TEXT = "Your budget is spent. Answer now from what you have already r
 export const OPEN_DENY = ["write_file(*)"];
 // command(*) and write_file(*) are shown to hold under the skip flag; read_file(*) is inferred from its path-scoped form.
 const WRAP_DENY = ["command(*)", "write_file(*)", "read_file(*)"];
-// Every action a deny rule can name; web search has none, so a consult also runs as an agent with no tools.
+// Every action a deny rule can name; web search has none, so a consult's agent also lists no tools.
 export const CONSULT_DENY = [...WRAP_DENY, "read_url(*)", "execute_url(*)", "mcp(*)"];
 // A tool-free call's only allowed steps; anything else may be a tool that ran. agy adds a system_message step of its own
 // when it resumes a conversation.

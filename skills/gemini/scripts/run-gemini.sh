@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start a Gemini consult. In key mode the api engine runs it and Google keeps the conversation for resume-gemini.sh; on
-# the subscription engines/agy runs it with no tools and keeps the conversation in the dir's agy/.
+# the subscription engines/agy runs it, offering no file, command, web or MCP tool, and keeps the conversation in the
+# dir's agy/.
 # Usage: run-gemini.sh <prompt-file> [cwd] [effort] [model]   (an empty argument takes its default)
 # Stdout is only the trailer (GEMINI_DIR, RESPONSE_FILE, LOG_FILE, ENGINE), also printed on stderr before the engine starts.
 # Exit: 0 answered; 1 ended, or no recorded outcome; 2 usage or configuration, no trailer; 3 pending: run fetch-gemini.sh

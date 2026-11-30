@@ -1,8 +1,6 @@
-// The gemini skill's agy engine, which alone reads the key for agy, or the subscription login to hide its pieces: a
-// worker's pump (one per worker, the process in its tmux pane, which owns agy's stdin and stdout, writes the log, and
-// enforces the optional token cap and the watchdog), the owner's tui and signin, the review leg's run and the
-// subscription consult, whose calls agy-run.ts makes, the auth the scripts resolve, and the quota report
-// bin/gemini-usage reads. Start it only through engines/agy.
+// The gemini skill's agy engine; start it only through engines/agy, which hands it a clean environment. It reads the key
+// only while ~/.agents/gemini-auth says key and passes it to agy in the environment alone; it reads the subscription
+// login only to hide the pieces it has read from what it writes.
 // Usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid>
 //        agy tui <state dir> [models | --conversation <uuid>]
 //        agy signin <state dir>
@@ -801,7 +799,8 @@ class Worker {
     return this.sink.line;
   }
 
-  // Passed JSON-escaped, so the redactor's flattening spares newlines; a key never needs escaping, so it still matches.
+  // Passed JSON-escaped, so the redactor's flattening spares newlines: the key needs no escaping, and hideLogin also
+  // registers a login piece's escaped forms, so each still matches.
   private scrubString(s: string): string {
     const v = parse(this.scrub(JSON.stringify(s)));
     return typeof v === "string" ? v : "[redacted]";
@@ -941,17 +940,21 @@ function makeHome(priv: string, auth: Auth) {
 }
 
 // Every piece of the login's text, and of a regular file agy left at the link's path (a refresh by rename), is hidden
-// raw and with each / written \/, the one JSON escape its alphabet allows. Each read is bounded, after its dirs pass.
+// raw, with each / written \/ (the one JSON escape its alphabet allows), and as the redaction helpers' JSON escaping
+// writes that form (\\/); pieces holds every form, so incoming text is checked against each. Each read is bounded,
+// after its dirs pass.
 function hideLogin(d: Deps, log: Log, pieces: Set<string>, link?: LoginLink) {
   const copy = link && copyAt(link);
   const texts = [readChecked(checkLogin(d), NEXT.login, loginRule(d.uid), LOGIN_MAX)];
   // agy picks a renamed file's mode; owned by this uid in a private dir is enough to read it.
   if (copy) texts.push(readChecked(copy, NEXT.login, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined), LOGIN_MAX));
   for (const piece of texts.flatMap(splitPieces)) {
-    if (pieces.has(piece)) continue;
-    pieces.add(piece);
-    log.hide(piece);
-    log.hide(piece.replaceAll("/", "\\/"));
+    const escaped = piece.replaceAll("/", "\\/");
+    for (const form of [piece, escaped, escaped.replaceAll("\\", "\\\\")]) {
+      if (pieces.has(form)) continue;
+      pieces.add(form);
+      log.hide(form);
+    }
   }
 }
 
@@ -971,8 +974,8 @@ function voice(d: Pick<Deps, "out">): Voice {
     return code;
   };
   const why = (e: unknown) => (e instanceof Refusal ? e.message : log.field(errText(e)));
-  // Passed JSON-escaped, so the redactor's flattening spares newlines; neither a key nor a login piece needs escaping,
-  // so each still matches.
+  // Passed JSON-escaped, so the redactor's flattening spares newlines: the key needs no escaping, and hideLogin also
+  // registers a login piece's escaped forms, so each still matches.
   const redact = (text: string) => {
     log.line(JSON.stringify(text));
     const v = parse(sink.line);
@@ -1031,7 +1034,11 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   const held = (what: string) => {
     say(`ERROR: the prompt holds ${what}: stop and tell the owner`);
     const input = l.input;
-    if (input) say(`NEXT: nothing was sent; ${blank(input) ? `${input} is emptied, and the prompt file passed in still holds it` : `${input} still holds it: delete it`}`);
+    if (!input) return 2;
+    const left = blank(input)
+      ? `${input} is emptied, and the prompt file passed in still holds it`
+      : `${input} could not be emptied, so it and the prompt file passed in still hold it: the owner removes them`;
+    say(`NEXT: nothing was sent; ${left}`);
     return 2;
   };
   try {
@@ -1329,7 +1336,11 @@ async function probe(d: Deps, c: Checked, cwd: string): Promise<Report> {
   const exe = p && p.state !== "Z" ? await exeOf(d, p.pid) : undefined;
   const pinned = exe !== undefined && exe.dev === c.bin.dev && exe.ino === c.bin.ino;
   if (p && exe) id = identity(p);
-  if (!pinned) stop(exe ? "pin" : "unchecked");
+  // Overrides a reason set while the check waited, so usage reads nothing this agy printed.
+  if (!pinned) {
+    r.end = exe ? "pin" : "unchecked";
+    settle();
+  }
   await ended;
   d.timers.clear(timer);
   if (!pinned) await drop(child, d.timers, lim.sweep);

@@ -625,6 +625,8 @@ describe("run", () => {
 // Letters, dots and slashes: CANARY holds a digit in every 5 characters, so leaks() never matches these.
 const ACCESS = "ya.LoginAccessPieceKiloLima";
 const REFRESH = "1//LoginRefreshPieceMikeNovember";
+// REFRESH past its slashes, in no other test text.
+const REFRESH_BODY = "LoginRefreshPieceMikeNovember";
 const LEAF = join(".gemini", "antigravity-cli", "antigravity-oauth-token");
 const SUB_ENV = ENV_NAMES.filter((n) => n !== "GEMINI_API_KEY");
 const gone = (p: string) => lstatSync(p, { throwIfNoEntry: false }) === undefined;
@@ -695,6 +697,14 @@ describe("run on the subscription", () => {
     const y = setup({ home });
     const p = await go(y, { auth: "subscription", prompt: `quoting ${REFRESH}` });
     expect([p.code, p.out, records(y).length, readdirSync(y.dir)]).toEqual([2, ["ERROR: the prompt holds a piece of the subscription login: stop and tell the owner"], 0, []]);
+    // The piece with each / written \/, as a JSON encoder may print it: hidden from every file, and refused in a prompt.
+    const esc = REFRESH.replaceAll("/", "\\/");
+    const e = setup({ home });
+    const er = await go(e, { auth: "subscription", cfg: { script: [{ answer: esc }, { err: esc }, { result: "SUCCESS", response: esc, denied: [esc] }] } });
+    const kept = walk(e.dir).filter((f) => readFileSync(f, "utf8").includes(REFRESH_BODY)).map((f) => relative(e.dir, f));
+    expect([er.code, er.response, kept]).toEqual([0, "[redacted]", []]);
+    const ep = await go(setup({ home }), { auth: "subscription", prompt: `quoting ${esc}` });
+    expect([ep.code, ep.out, ep.spawns]).toEqual([2, ["ERROR: the prompt holds a piece of the subscription login: stop and tell the owner"], 0]);
   }, 30_000);
 
   test("a turn's command that swaps a dir above the link for a link leaves the login, or another dir's link, in place; the run keeps its outcome, and the next turn is refused unspawned", async () => {

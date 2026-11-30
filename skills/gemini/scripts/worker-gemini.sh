@@ -491,8 +491,9 @@ gw_stop() {
 gw_owner_tty() {
   local v
   [[ -t 0 && -t 1 ]] || gw_die 2 "$1 runs only in the owner's own terminal"
-  # script(1) can fake a terminal, so an agent's environment refuses too.
-  for v in CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER; do
+  # script(1) can fake a terminal, so the markers Claude Code, Codex and a worker set refuse too. This prevents
+  # accidents and is not a boundary: an agent can unset them.
+  for v in CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID; do
     [[ -n ${!v+set} ]] && gw_die 2 "$1 runs only in the owner's own terminal, never under an agent (${v} is set)"
   done
 }

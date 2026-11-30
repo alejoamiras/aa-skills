@@ -32,7 +32,7 @@ gus_cleanup() {
 }
 trap gus_cleanup EXIT
 export HOME="$S/home" TMPDIR="$S/tmp" GUS_PLANTED=1
-unset CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER XDG_CACHE_HOME
+unset CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID XDG_CACHE_HOME
 
 { mkdir -p "$HOME/.local/bin" "$TMPDIR" "$T/bin" "$T/lib" "$E" "$T/skills/gemini/scripts" "${SNAP%/*}" "$S/darwin" &&
   cp "$ROOT/bin/gemini-usage" "$T/bin/" && cp "$ROOT/lib/usage.sh" "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$T/lib/" &&
@@ -260,7 +260,7 @@ gus_settle
 gus_t "statusline: the background refresh then writes the new reading" sh -c '[ "$(cut -f1,3,6 "$1")" = "$(printf "80\t90\t-")" ]' _ "$SNAP"
 
 # --- login ----------------------------------------------------------------------------------------------------------
-NOAGENT=(env -u CLAUDECODE -u CLAUDE_PID -u GEMINI_WORKER -u CREW_WORKER)
+NOAGENT=(env -u CLAUDECODE -u CLAUDE_PID -u GEMINI_WORKER -u CREW_WORKER -u CODEX_THREAD_ID)
 LOGIN="$HOME/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
 echo "$LOGIN" > "$E/login"
 gus_fresh
@@ -275,6 +275,12 @@ if command -v script > /dev/null && command -v tmux > /dev/null && command -v jq
   gus_t "login: the owner's run reaches signin through worker-gemini.sh, drops the snapshot and finds the login" sh -c '[ "$(cat "$1.rc")" = 0 ] &&
     [ "$(cut -d" " -f2- "$2")" = "signin $3" ] && [ ! -e "$4" ] && [ -f "$5" ] && grep -q "^signed in" "$1.out"' _ "$S/l3" "$E/calls" \
     "$HOME/.cache/gemini-worker/.tui" "$SNAP" "$LOGIN"
+  # A Codex session's own marker.
+  gus_fresh
+  gus_snap 87 +259000 99 +7980 -60 - > "$SNAP"
+  "${NOAGENT[@]}" CODEX_THREAD_ID=x script -qec "$GU login" /dev/null < /dev/null > "$S/l4.out" 2>&1; echo "$?" > "$S/l4.rc"
+  gus_t "login: under a terminal, CODEX_THREAD_ID alone exits 2, nothing started" sh -c '[ "$(cat "$1.rc")" = 2 ] && grep -q "CODEX_THREAD_ID is set" "$1.out" &&
+    [ "$0" = 0 ] && [ -e "$2" ]' "$(gus_calls)" "$S/l4" "$SNAP"
 else
   echo "skip  login under a terminal: script, tmux or jq not installed"
 fi

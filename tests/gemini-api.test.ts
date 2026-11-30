@@ -384,6 +384,20 @@ describe("the key", () => {
     expect([r.file("prompt.md"), statSync(prompt).mode & 0o777]).toEqual(["", 0o600]);
   });
 
+  // Root writes into a dir of mode 500, so the copy would be emptied after all.
+  test.skipIf(UID === 0)("a prompt holding the key whose copy cannot be emptied is not sent, and its NEXT line leaves both files to the owner", async () => {
+    const c = conv();
+    const prompt = join(c.dir, "prompt.md");
+    writeFileSync(prompt, `review this config:\nGEMINI_API_KEY=${KEY}\n`);
+    chmodSync(c.dir, 0o500);
+    const r = await run(c, [running(), done()]);
+    chmodSync(c.dir, 0o700);
+    expect([r.calls.length, r.lines.find((l) => l.startsWith("NEXT: "))]).toEqual([
+      0, `NEXT: nothing was sent or billed; ${prompt} could not be emptied, so it and the prompt file passed in still hold a key: stop and tell the owner, who removes them`,
+    ]);
+    expect(leaks(r.log)).toBe(false);
+  });
+
   test("caller text that is only a key-file line is not sent, whatever key it holds, nor kept; a longer text naming one is sent", async () => {
     const preamble = "You are a subagent. Don't run memo.\nYou are consulted as an independent reviewer. You cannot read files or run commands: judge only the material below, and say what is missing instead of guessing.\n\n";
     const OLD = "fake-old-key-dddd-eeee-ffff";

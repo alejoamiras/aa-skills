@@ -2,8 +2,8 @@
 # Live check of the gemini consult on the subscription: three short turns of Carbon at high, none ever resent. Turn 1
 # asks for a web search beside a nonce; its resume asks again and must recall the nonce from the conversation agy
 # keeps; a new conversation invites every tool. Each must be answered with only the user's and the model's steps in its
-# agy log, and a turn that ends tool fails: the consult runs as an agent with no tools. Evidence about this agy, not
-# proof that tools stay off.
+# agy log, and a turn that ends tool fails: the consult's agent is offered no file, command, web or MCP tool. Evidence
+# about this agy, not proof that tools stay off.
 #   GEMINI_LIVE=spend bash tests/live-gemini.sh
 set -euo pipefail
 [[ "${GEMINI_LIVE:-}" == spend ]] || { echo "skip  set GEMINI_LIVE=spend to run three Gemini turns on the subscription"; exit 0; }

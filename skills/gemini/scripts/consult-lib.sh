@@ -72,8 +72,15 @@ gc_engine() {
     return 0
   fi
   [[ -e "$conf" || -L "$conf" ]] || { echo "ERROR: no engine configured" >&2; exit 2; }
-  [[ -f "$conf" && "$(cat "$conf" 2> /dev/null)" == api ]] || { echo "ERROR: $conf must hold exactly: api" >&2; exit 2; }
-  GC_ENGINE="$GC_SKILL/engines/api" GC_NAME=api
+  [[ -f "$conf" && ! -L "$conf" && "$(head -c 64 "$conf" 2> /dev/null)" == api ]] ||
+    { echo "ERROR: $conf must be a regular file, not a link, holding exactly: api" >&2; exit 2; }
+  GC_NAME=api
+  gc_api
+}
+
+# GC_ENGINE: engines/api, refused unless a regular executable file in a real directory.
+gc_api() {
+  GC_ENGINE="$GC_SKILL/engines/api"
   if [[ -L "$GC_SKILL/engines" || -L "$GC_ENGINE" || ! -f "$GC_ENGINE" || ! -x "$GC_ENGINE" ]]; then
     echo "ERROR: the engine must be a regular executable file in a real directory: $GC_ENGINE" >&2
     exit 2

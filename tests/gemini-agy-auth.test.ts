@@ -2,10 +2,10 @@
 // report (engines/agy.ts usage), in-process, against temp homes holding a fake login and a fake key file, and a
 // stand-in agy compiled from tests/fixtures/agy-stub.ts: no real agy, login or key, no network.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync,
+  chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync,
   symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -145,8 +145,9 @@ describe("the quota report", () => {
     stubSha = createHash("sha256").update(readFileSync(stubBin)).digest("hex");
   }, 120_000);
 
-  // One probe of a home holding the pinned stub and the auth word key: usage ignores the word.
-  async function probe(change: (home: string) => void, stub: object = {}) {
+  // One probe of a home holding the pinned stub and the auth word key: usage ignores the word. as replaces the spawn.
+  type As = { spawn?: (home: string, args: string[], opts: SpawnOptions) => ChildProcess; limits?: Partial<typeof LIMITS> };
+  async function probe(change: (home: string) => void, stub: object = {}, as: As = {}) {
     const home = makeHome();
     // The stub reads stub.json two dirs above its own path.
     mkdirSync(join(home, "bin"));
@@ -159,10 +160,10 @@ describe("the quota report", () => {
     let spawns = 0;
     const code = await usage([], {
       home, uid: UID, now: () => Date.now(), timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
-      limits: { ...LIMITS, grace: 300 }, signals: () => {}, input: () => {}, out: (line) => out.push(line), env: { WORKER_PATH: "/usr/bin:/bin" },
+      limits: { ...LIMITS, grace: 300, ...as.limits }, signals: () => {}, input: () => {}, out: (line) => out.push(line), env: { WORKER_PATH: "/usr/bin:/bin" },
       spawn: (file, args, opts) => {
         spawns++;
-        return spawn(file, args, opts);
+        return as.spawn ? as.spawn(home, args, opts) : spawn(file, args, opts);
       },
     });
     const dir = join(subHome(home), "stub");
@@ -186,5 +187,23 @@ describe("the quota report", () => {
     expect([failed.code, failed.out, failed.spawns]).toEqual([3, ["note login"], 1]);
     expect([absent.code, absent.out, absent.spawns]).toEqual([3, ["note login"], 0]);
     expect([hooks.code, hooks.out.length, hooks.out[0]?.startsWith("ERROR: ") && hooks.out[0].includes("hooks.json exists"), hooks.out[1]?.startsWith("NEXT: "), hooks.spawns]).toEqual([4, 2, true, true, 0]);
+  }, 60_000);
+
+  test("a probe ended first by its bound or its limit still gets the exec check's verdict, and reads nothing an unchecked or unpinned agy printed", async () => {
+    // Still in bun's image, so the exec check waits it out: agy's sign-in failure, then a report past the bound.
+    const loud = `const fs = require("node:fs"); fs.writeSync(2, "error: authentication failed or timed out\\n"); fs.writeSync(1, "x".repeat(${70 * 1024})); setTimeout(() => {}, 5000);`;
+    const unchecked = await probe(() => {}, {}, { spawn: (_h, _a, opts) => spawn(process.execPath, ["-e", loud], { ...opts, argv0: process.execPath }) });
+    // A copy of the stub is another file than the pinned one; it is exec'd only after the probe limit has ended the probe.
+    const later = join(import.meta.dir, "fixtures", "exec-later.ts");
+    const copied = await probe((h) => {
+      copyFileSync(stubBin, join(h, "bin", "agy-copy"));
+      chmodSync(join(h, "bin", "agy-copy"), 0o755);
+    }, { usage: "login" }, {
+      limits: { probe: 100 },
+      spawn: (h, args, opts) => spawn(process.execPath, [later, "300", join(h, "bin", "agy-copy"), ...args], { ...opts, argv0: process.execPath }),
+    });
+    expect([unchecked.code, unchecked.out, copied.code, copied.out[0], copied.out[1]?.startsWith("NEXT: ")]).toEqual([
+      1, ["note error"], 4, "ERROR: agy did not run from the approved file", true,
+    ]);
   }, 60_000);
 });

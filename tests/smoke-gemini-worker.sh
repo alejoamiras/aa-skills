@@ -40,7 +40,7 @@ gws_cleanup() {
 trap gws_cleanup EXIT
 export GEMINI_WORKER_TMUX_SOCKET="$SOCK" HOME="$S/home" TMPDIR="$S/tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GWS_FIFO="$S/rc.fifo" CLAUDE_CODE_MESSAGING_TOKEN=director-secret
-unset TMUX CLAUDE_PID GEMINI_WORKER CREW_WORKER
+unset TMUX CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID
 CANARY=AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3
 # A subscription home with a fake login, staged from the start: key mode never looks there.
 SUBH="$HOME/.gemini-accounts/sub" LOGIN="$HOME/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
@@ -180,7 +180,7 @@ gws_t "refuse: an engine that is not executable: exit 2, one stderr line, no ses
 # --- two first calls at once ------------------------------------------------------------------------------------------
 # A mkdir that holds each create of the state root or .tui until the other call asks for the same dir, so both calls find
 # it missing before either makes it; a call left alone for 30 s marks the race missed and fails.
-NOAGENT=(env -u CLAUDECODE -u CLAUDE_PID -u GEMINI_WORKER -u CREW_WORKER)
+NOAGENT=(env -u CLAUDECODE -u CLAUDE_PID -u GEMINI_WORKER -u CREW_WORKER -u CODEX_THREAD_ID)
 { mkdir -p "$S/race-bin" "$S/race" && echo '{}' > "$HOME/stub.json"; } || { echo "FAIL  fixture setup: the racing mkdir"; exit 1; }
 cat > "$S/race-bin/mkdir" << EOF && chmod +x "$S/race-bin/mkdir" || { echo "FAIL  fixture setup: the racing mkdir"; exit 1; }
 #!/bin/sh
@@ -373,6 +373,9 @@ gws_t "tui: exit 2 without a terminal" sh -c '[ "$0" = 2 ] && grep -q "own termi
 gws_t "tui: under a terminal, a refused argument exits 2" sh -c '[ "$0" = 2 ] && grep -q "usage: worker-gemini.sh tui" "$1"' "$rc" "$S/t1"
 "${NOAGENT[@]}" CLAUDE_PID=$$ script -qec "$CLI tui models" /dev/null < /dev/null > "$S/t2" 2>&1; rc=$?
 gws_t "tui: under a terminal, CLAUDE_PID alone exits 2" sh -c '[ "$0" = 2 ] && grep -q "CLAUDE_PID is set" "$1"' "$rc" "$S/t2"
+# A Codex session's own marker.
+"${NOAGENT[@]}" CODEX_THREAD_ID=x script -qec "$CLI tui models" /dev/null < /dev/null > "$S/tc" 2>&1; rc=$?
+gws_t "tui: under a terminal, CODEX_THREAD_ID alone exits 2" sh -c '[ "$0" = 2 ] && grep -q "CODEX_THREAD_ID is set" "$1"' "$rc" "$S/tc"
 echo '{"child":true}' > "$HOME/stub.json"
 # .tui is reused: a bunfig.toml left there must never load into the pump. Its preload records the argv of whatever
 # loads it, and is shown to load when Bun starts in that dir on a file at .../engines/agy.ts.

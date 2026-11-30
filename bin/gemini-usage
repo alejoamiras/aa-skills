@@ -312,8 +312,9 @@ gu_login() {
   (($# == 0)) || gu_die 2 "usage: gemini-usage login"
   gu_linux
   [[ -t 0 && -t 1 ]] || gu_die 2 "login runs only in your own terminal"
-  # script(1) can fake a terminal, so an agent's environment refuses too.
-  for v in CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER; do
+  # script(1) can fake a terminal, so the markers Claude Code, Codex and a worker set refuse too. This prevents
+  # accidents and is not a boundary: an agent can unset them.
+  for v in CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID; do
     [[ -n ${!v+set} ]] && gu_die 2 "login runs only in your own terminal, never under an agent (${v} is set)"
   done
   # A Ctrl-C that agy handles must not end this run before the snapshot drop; no lock is held here.
