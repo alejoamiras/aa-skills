@@ -404,16 +404,16 @@ Until the audit dir lands, it is a finding's only record, and an unlanded worktr
    - **Issue**: `gh issue create --repo <owner/repo> --title "<title>" --body-file <file>`.
      - Add `--label` only for labels that already exist (`gh label list`); never create one.
      - The body uses blueprint's five sections:
-       - `## What happens`: the ELI5's first two paragraphs.
+       - `## What happens`: the ELI5's first two paragraphs, then the finding's Trace written as the path (initial conditions, actions, order, the invariant broken, the consequence), each step's location written as `## Where` writes an instance. `quality` writes its locations and coupling or dead-code evidence, with the change they make harder as the consequence. Label the path `demonstrated` at confidence `high`, where two families confirmed the trace in the source, and `plausible but unverified` below it.
        - `## Where`: each instance as a permalink at the audited commit, `https://github.com/<owner>/<repo>/blob/<sha>/<path>#L<a>-L<b>`. When that commit is not on GitHub, use `path:line @ <short sha>`. A location in uncommitted code (a dirty guest worktree) is marked `uncommitted, relative to <sha>`. Never link it as if that commit holds it.
        - `## Impact`: severity, confidence, found by.
        - `## Possible fix`.
        - `## Record`: `/harden <focus> <effort>`, run id, commit, fingerprint.
      - Never put a local path or the Artifact URL in the body; the Artifact is private to the owner.
-   - **Comment**: `gh issue comment <N> --repo <owner/repo> --body-file <file>`, with the same `## Where` and `## Record`.
+   - **Comment**: `gh issue comment <N> --repo <owner/repo> --body-file <file>`, with the labelled path from `## What happens`, which an issue filed earlier or by hand may lack, and the same `## Where` and `## Record`.
    - **Advisory**: `gh api -X POST "repos/<owner>/<repo>/security-advisories" --input <json>`. Fields:
      - `summary`: the title.
-     - `description`: the five sections. The full trace may go here, because the draft is private.
+     - `description`: the five sections, written as for an issue, so `## What happens` carries the full trace.
      - `severity`: `critical|high|medium|low`, from the CVSS band. Never set `cvss_vector_string` as well.
      - `cwe_ids`.
      - `vulnerabilities`: required even when nothing is published. Use the package's real ecosystem and name (`npm`, `pip`, `go`, `rust`, … per the API's list), or `[{"package":{"ecosystem":"other","name":"<repo>"}}]` when there is no package.
