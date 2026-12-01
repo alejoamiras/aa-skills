@@ -19,6 +19,9 @@
 #
 # Output: same structured trailer as run-kimi.sh (last 5 lines of stdout):
 #   KIMI_DIR= / SESSION_ID= / RESPONSE_FILE= / LOG_FILE= / FILES_CHANGED=
+# Exit codes are kimi's own, each with the trailer once kimi has run. The
+# script's own checks refuse with exit 2 and no trailer, and a failure before
+# kimi runs prints none either.
 #
 # WARNING: Do not run resume-kimi.sh in parallel against the same KIMI_DIR.
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
@@ -60,11 +63,12 @@ fi
 consult_sid KIMI "$SID" "$KIMI_DIR" '^[A-Za-z0-9._-]+$' 'a valid token'
 
 if [[ -z "$KIMI_DIR" ]]; then
-  KIMI_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kimi-XXXXXXXX")
   # What run-kimi.sh records, so a later "" resume has the id and runs in this
   # physical dir, wherever a link on the way points by then.
+  HERE=$(pwd -P 2> /dev/null) || { echo "ERROR: the current directory cannot be resolved (removed?); run from one that exists" >&2; exit 2; }
+  KIMI_DIR=$(consult_dir kimi)
   printf '%s' "$SID" > "$KIMI_DIR/session_id"
-  printf '%s' "$(pwd -P)" > "$KIMI_DIR/cwd"
+  printf '%s' "$HERE" > "$KIMI_DIR/cwd"
 elif [[ ! -d "$KIMI_DIR" ]]; then
   echo "ERROR: kimi dir does not exist: $KIMI_DIR" >&2
   exit 2

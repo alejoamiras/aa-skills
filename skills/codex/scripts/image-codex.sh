@@ -28,8 +28,9 @@
 #   IMAGE_FILES=<';'-separated absolute paths that exist on disk; empty on failure>
 #
 # Exit codes: 0 images saved; 3 codex reported image generation unavailable;
-# 4 codex finished but saved nothing; anything else is codex's own exit status,
-# with the trailer. The script's own checks refuse with exit 2 and no trailer.
+# 4 codex finished but saved nothing; anything else is codex's own exit status.
+# Once codex has run every exit ends with the trailer; the script's own checks
+# refuse with exit 2 and none, and a failure before codex runs prints none either.
 
 set -euo pipefail
 unset CDPATH   # `cd x && pwd -P` must print one path
@@ -66,7 +67,7 @@ done
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 
-CODEX_DIR=$(mktemp -d "${TMPDIR:-/tmp}/codex-img-XXXXXXXX")
+CODEX_DIR=$(consult_dir codex-img)
 RESPONSE_FILE="$CODEX_DIR/response.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
 SESSION_ID_FILE="$CODEX_DIR/session_id"

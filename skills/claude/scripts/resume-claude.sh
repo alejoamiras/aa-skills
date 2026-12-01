@@ -34,9 +34,9 @@
 #
 # Output: same structured trailer as run-claude.sh. Exit 1 if Claude reported an
 # error, produced malformed output, or answered under a DIFFERENT session id —
-# the trailer then carries the id Claude actually used; claude's own exit status,
-# 2 included, keeps the trailer. The script's own checks refuse with exit 2 and
-# no trailer.
+# the trailer then carries the id Claude actually used. Once claude has run every
+# exit, its own 2 included, ends with the trailer; the script's own checks refuse
+# with exit 2 and none, and a failure before claude runs prints none either.
 #
 # WARNING: Do not run resume-claude.sh in parallel against the same CLAUDE_DIR.
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
@@ -80,7 +80,7 @@ fi
 MODEL="fable"
 SANDBOX=""  # only ever read back from the records, never inherited
 if [[ -z "$CLAUDE_DIR" ]]; then
-  CLAUDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/claude-XXXXXXXX")
+  CLAUDE_DIR=$(consult_dir claude)
   printf '%s' "$SID" > "$CLAUDE_DIR/session_id"
 elif [[ ! -d "$CLAUDE_DIR" ]]; then
   echo "ERROR: claude dir does not exist: $CLAUDE_DIR" >&2

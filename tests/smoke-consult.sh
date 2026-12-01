@@ -276,6 +276,20 @@ for f in "codex/scripts/resume-codex.sh $U" "claude/scripts/resume-claude.sh $U"
   cs_t "${g##*/} refuses its first argument alone with its usage line alone" cs_usage "$g" "${f#* }"
 done
 
+# --- TMPDIR and the cwd ---------------------------------------------------------------
+cs_call TMPDIR="$S/tmp/" "$SK/claude/scripts/run-claude.sh" "$P" "$S/plain" > "$S/o" 2> "$S/e"; rc=$?
+cs_placed "$S/o" CLAUDE_DIR "claude run, TMPDIR with a trailing slash"
+cs_t "claude run: a TMPDIR that ends in a slash, as stock macOS sets it, gives trailer paths with no //" sh -c '[ "$0" -eq 0 ] &&
+  ! grep -q // "$1"' "$rc" "$S/o"
+mkdir "$S/-rel"
+(cd "$S" && cs_call TMPDIR=-rel "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/plain") > "$S/o" 2> "$S/e"; rc=$?
+cs_t "kimi run: a relative TMPDIR that starts with a dash holds the run's dir, named absolute" sh -c '[ "$0" -eq 0 ] &&
+  d=$(sed -n "s/^KIMI_DIR=//p" "$1") && [ "${d%/kimi-*}" = "$2" ] && [ -s "$d/response.md" ]' "$rc" "$S/o" "$S/-rel"
+n=$(ls "$S/tmp" | wc -l)
+mkdir "$S/gone" && (cd "$S/gone" && rmdir "$S/gone" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_gone "$P") > "$S/o" 2> "$S/e"; rc=$?
+cs_t "kimi resume: from a removed cwd, exit 2 saying so and nothing made under TMPDIR" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: the current directory cannot be resolved" "$2" && [ "$(ls "$3" | wc -l)" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$S/tmp" "$n"
+
 # --- CDPATH ------------------------------------------------------------------------
 # cs_cdpath: with CDPATH naming a dir that holds decoys of the same names, a relative cwd (run-claude.sh, run-kimi.sh),
 # out-dir (image-codex.sh) or claude-dir (resume-claude.sh) still names the caller's own.

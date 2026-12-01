@@ -54,8 +54,9 @@
 #
 # Exit codes: 0 = a well-formed successful result; 1 = Claude reported an error
 # or its output was not exactly one result object; anything else is claude's
-# own exit status, with the trailer. The script's own checks (bad arguments,
-# unresolvable account) refuse with exit 2 and no trailer.
+# own exit status. Once claude has run every exit ends with the trailer; the
+# script's own checks (bad arguments, unresolvable account) refuse with exit 2
+# and none, and a failure before claude runs prints none either.
 
 set -euo pipefail
 unset CDPATH   # `cd x && pwd -P` must print one path
@@ -139,7 +140,7 @@ elif [[ -n "${CLAUDE_ACCOUNT:-}" ]]; then
   echo "NOTE: claude-usage is not on PATH; using the ~/.claude login" >&2
 fi
 
-CLAUDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/claude-XXXXXXXX")
+CLAUDE_DIR=$(consult_dir claude)
 RESPONSE_FILE="$CLAUDE_DIR/response.md"
 LOG_FILE="$CLAUDE_DIR/log.json"
 SESSION_ID_FILE="$CLAUDE_DIR/session_id"

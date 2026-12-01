@@ -18,8 +18,8 @@
 # reports FILES_CHANGED in the trailer so silent writes get noticed.
 #
 # Output: human-readable progress on stderr; kimi's stderr (thinking/tool
-# progress + resume hint) goes to the log file. The last 5 lines of stdout
-# are guaranteed to be:
+# progress + resume hint) goes to the log file. Once kimi has run, the last 5
+# lines of stdout are guaranteed to be:
 #
 #   KIMI_DIR=<absolute path>
 #   SESSION_ID=<session_... or empty>
@@ -30,8 +30,9 @@
 # The caller (Claude) should read SESSION_ID and KIMI_DIR into the conversation
 # transcript so follow-up turns can resume the same session.
 #
-# Exit codes are kimi's own, with the trailer: 0 completed, 3 blocked, 6 paused,
-# else error. The script's own checks refuse with exit 2 and no trailer.
+# Exit codes are kimi's own: 0 completed, 3 blocked, 6 paused, else error. The
+# script's own checks refuse with exit 2 and no trailer, and a failure before
+# kimi runs prints none either.
 
 set -euo pipefail
 unset CDPATH   # `cd x && pwd -P` must print one path
@@ -70,7 +71,7 @@ if [[ $(( $(wc -c < "$PROMPT_FILE") + ${#CONSULT_MEMO} + 2 + ${#KIMI_PROMPT_FLAG
   exit 2
 fi
 
-KIMI_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kimi-XXXXXXXX")
+KIMI_DIR=$(consult_dir kimi)
 RESPONSE_FILE="$KIMI_DIR/response.md"
 LOG_FILE="$KIMI_DIR/log.txt"
 SESSION_ID_FILE="$KIMI_DIR/session_id"

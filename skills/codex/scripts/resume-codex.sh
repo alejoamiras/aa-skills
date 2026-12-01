@@ -24,8 +24,9 @@
 # a path, not a login — re-logging a roster home as someone else moves its
 # sessions with it.
 #
-# Output: same structured trailer as run-codex.sh, on the same terms: the
-# script's own checks refuse with exit 2 and none; codex's own 2 keeps it.
+# Output: same structured trailer as run-codex.sh, on the same terms: none on
+# the script's own exit-2 refusals or a failure before codex runs; once codex
+# has run, every exit, its own 2 included, ends with it.
 #
 # WARNING: Do not run resume-codex.sh in parallel against the same CODEX_DIR.
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
@@ -62,7 +63,7 @@ fi
 consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 
 if [[ -z "$CODEX_DIR" ]]; then
-  CODEX_DIR=$(mktemp -d "${TMPDIR:-/tmp}/codex-XXXXXXXX")
+  CODEX_DIR=$(consult_dir codex)
 elif [[ ! -d "$CODEX_DIR" ]]; then
   echo "ERROR: codex dir does not exist: $CODEX_DIR" >&2
   exit 2
