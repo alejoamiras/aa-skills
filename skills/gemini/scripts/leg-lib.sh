@@ -208,21 +208,24 @@ gl_cleanup() {
 # (under a tracked core.hooksPath, say) never makes it read the key file.
 gl_fp_plain() { [[ -f $1 && $(realpath -e -- "$1") == "$(realpath -s -- "$1")" ]]; }
 
-# One line per path: a plain file's mode and digest; for anything else the link's own target and the type, mode, size
-# and mtime of what it reaches, from stat(2), so a change behind a link still shows.
+# One line per path: a plain file's mode and digest; for anything else the link's own target and the type, mode, size,
+# mtime, ctime and inode of what it reaches, from stat(2), so a change behind a link still shows, one with its mtime
+# set back included.
 gl_fp_entry() {
   local m s
   if gl_fp_plain "$2"; then
     m=$(stat -c %a -- "$2") && s=$(gl_sha < "$2") || return 1
     printf '%s file %s %s\n' "$1" "${m}" "${s}"
   else
-    printf '%s other %s %s\n' "$1" "$(readlink -- "$2")" "$(stat -L -c '%F %a %s %.9Y' -- "$2" 2> /dev/null)"
+    printf '%s other %s %s\n' "$1" "$(readlink -- "$2")" "$(stat -L -c '%F %a %s %.9Y %.9Z %i' -- "$2" 2> /dev/null)"
   fi
 }
 
-# The child: HEAD on the first line at once, so a fingerprint killed later still names the commit, then dirty=0|1 and
-# the digest. Every git command reads the index copy $2: on git 2.43 a plain git diff rewrote the index after a
-# stat-only change, so a kill could otherwise leave the worktree's index.lock behind.
+# The child: HEAD on the first line at once, so a fingerprint killed later still names the commit, then dirty=0|1, the
+# worktree part's digest and the conf part's (config, info/exclude, hooks). The conf part is taken last, so a clean
+# filter that writes a hook during the diffs still shows. Every git command reads the index copy $2: on git 2.43 a
+# plain git diff rewrote the index after a stat-only change, so a kill could otherwise leave the worktree's index.lock
+# behind.
 gl_fp_child() {
   local gitdir common hooks index head ls staged unstaged untracked conf hk dirty=0
   cd -- "$1" || return 1
@@ -257,29 +260,42 @@ gl_fp_child() {
   } | gl_sha) || return 1
   [[ ${staged} == "${GL_EMPTY}" && ${unstaged} == "${GL_EMPTY}" && ${untracked} == "${GL_EMPTY}" ]] || dirty=1
   printf 'dirty=%s\n' "${dirty}"
-  printf '%s\n' "${head}" "${ls}" "${staged}" "${unstaged}" "${untracked}" "${conf}" "${hk}" | gl_sha
+  printf '%s\n' "${head}" "${ls}" "${staged}" "${unstaged}" "${untracked}" | gl_sha
+  printf '%s\n' "${conf}" "${hk}" | gl_sha
 }
 
-# GL_FP_HEAD (empty when unread), GL_FP_DIRTY (1 when unknown) and GL_FP_DIGEST (empty when the fingerprint did not
-# finish by its deadline). Any non-zero status, 137 from the KILL included, or partial output is unknown.
+# GL_FP_HEAD (empty when unread), GL_FP_DIRTY (1 when unknown), GL_FP_TREE and GL_FP_CONF (both empty when the
+# fingerprint did not finish by its deadline). Any non-zero status, 137 from the KILL included, or partial output
+# leaves both parts unknown.
 gl_fingerprint() {
   local out rc
   local -a l=()
-  GL_FP_HEAD="" GL_FP_DIRTY=1 GL_FP_DIGEST=""
+  GL_FP_HEAD="" GL_FP_DIRTY=1 GL_FP_TREE="" GL_FP_CONF=""
   GL_TEMP=$(mktemp -- "${GL_ROOT}/index.XXXXXXXX") || { GL_TEMP=""; return 0; }
   out=$(timeout -s KILL 10 "${BASH}" "${GL_LIB}" fingerprint "${GL_TOP}" "${GL_TEMP}" < /dev/null 2> /dev/null 9<&-)
   rc=$?
   gl_cleanup
   [[ -n ${out} ]] && mapfile -t l <<< "${out}"
   [[ ${l[0]:-} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && GL_FP_HEAD="${l[0]}"
-  if ((rc == 0 && ${#l[@]} == 3)) && [[ -n ${GL_FP_HEAD} && ${l[1]} =~ ^dirty=[01]$ && ${l[2]} =~ ^[0-9a-f]{64}$ ]]; then
-    GL_FP_DIRTY="${l[1]#dirty=}" GL_FP_DIGEST="${l[2]}"
+  if ((rc == 0 && ${#l[@]} == 4)) && [[ -n ${GL_FP_HEAD} && ${l[1]} =~ ^dirty=[01]$ && ${l[2]} =~ ^[0-9a-f]{64}$ &&
+    ${l[3]} =~ ^[0-9a-f]{64}$ ]]; then
+    GL_FP_DIRTY="${l[1]#dirty=}" GL_FP_TREE="${l[2]}" GL_FP_CONF="${l[3]}"
   fi
 }
 
 gl_begin() {
   gl_fingerprint
-  GL_START_HEAD="${GL_FP_HEAD}" GL_START_DIRTY="${GL_FP_DIRTY}" GL_START_DIGEST="${GL_FP_DIGEST}"
+  GL_START_HEAD="${GL_FP_HEAD}" GL_START_DIRTY="${GL_FP_DIRTY}" GL_START_TREE="${GL_FP_TREE}" GL_START_CONF="${GL_FP_CONF}"
+}
+
+# " <name>=unknown" when either fingerprint lacks the part ($2 at the start, $3 at the end), " <name>=changed" when
+# they differ, nothing when equal.
+gl_mark() {
+  if [[ -z $2 || -z $3 ]]; then
+    printf ' %s=unknown' "$1"
+  elif [[ $2 != "$3" ]]; then
+    printf ' %s=changed' "$1"
+  fi
 }
 
 # --- the call -------------------------------------------------------------------------------------------------------
@@ -313,15 +329,11 @@ gl_refusal() {
 # The record line and the trailer for turn $2 of run dir $1, after the closing fingerprint; exits 0 answered, else 1.
 # Only a sent call gets here, so a key-mode one says on stderr that it was the paid path.
 gl_report() {
-  local dir="$1" sfx="" v=() tree="" toks="" rev sid="" resp="" log="" rc=1
+  local dir="$1" sfx="" v=() marks toks="" rev sid="" resp="" log="" rc=1
   [[ ${GL_AUTH} == key ]] && printf 'auth: key\n' >&2
   (($2 > 1)) && sfx=".$2"
   gl_fingerprint
-  if [[ -z ${GL_START_DIGEST} || -z ${GL_FP_DIGEST} ]]; then
-    tree=" tree=unknown"
-  elif [[ ${GL_START_DIGEST} != "${GL_FP_DIGEST}" ]]; then
-    tree=" tree=changed"
-  fi
+  marks="$(gl_mark tree "${GL_START_TREE}" "${GL_FP_TREE}")$(gl_mark conf "${GL_START_CONF}" "${GL_FP_CONF}")"
   if [[ -f ${dir}/result${sfx}.json && ! -L ${dir}/result${sfx}.json ]]; then
     read -r -a v < <(jq -r '[.verdict, .reason, .in, .out, .cached, .tools, .seconds, .response] | map(tostring) | join(" ")' \
       "${dir}/result${sfx}.json" 2> /dev/null)
@@ -332,12 +344,12 @@ gl_report() {
   if ((GL_RC == 0)) && [[ ${v[0]:-} == answered && -n ${toks} && ${v[5]:-} =~ ^[0-9]+$ && ${v[6]:-} =~ ^[0-9]+$ &&
     ${v[7]:-} == "response${sfx}.md" && -s ${dir}/${v[7]} && ! -L ${dir}/${v[7]} ]]; then
     printf 'GEMINI: answered (%s %s rev=%s%s tools=%s %sm%ss%s)\n' "${GL_MODEL#gemini-4-}" "${GL_EFFORT}" "${rev:-unknown}" "${toks}" \
-      "${v[5]}" "$((v[6] / 60))" "$((v[6] % 60))" "${tree}"
+      "${v[5]}" "$((v[6] / 60))" "$((v[6] % 60))" "${marks}"
     resp="${dir}/${v[7]}" rc=0
   elif [[ ${v[0]:-} == unavailable && ${GL_REASONS} == *" ${v[1]:-} "* && -n ${toks} ]]; then
-    printf 'GEMINI: unavailable (%s%s%s)\n' "${v[1]}" "${toks}" "${tree}"
+    printf 'GEMINI: unavailable (%s%s%s)\n' "${v[1]}" "${toks}" "${marks}"
   else
-    printf 'GEMINI: unavailable (error%s)\n' "${tree}"
+    printf 'GEMINI: unavailable (error%s)\n' "${marks}"
   fi
   [[ -f ${dir}/session_id && ! -L ${dir}/session_id ]] && read -r sid < "${dir}/session_id"
   [[ ${sid} =~ ${GL_UUID} ]] || sid=""
