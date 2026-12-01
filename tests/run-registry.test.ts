@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import {
   chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync,
   symlinkSync, utimesSync, writeFileSync,
@@ -8,15 +8,25 @@ import * as os from "node:os";
 import { hostname, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
-const T = mkdtempSync(join(resolve(tmpdir()), "run-registry-"));
-// The client's home is the suite's directory, so one that lost its override falls back there, never to the host's
-// registry. Bun's homedir() ignores a HOME set at run time, hence the module; both are in place before the client loads.
+type Client = typeof import("../skills/my-stack/templates/run/registry.ts");
+let claim: Client["claim"];
+let release: Client["release"];
+let withLock: Client["withLock"];
+let T: string;
+let outer: string | undefined;
 const realOs = { ...os };
-mock.module("node:os", () => ({ ...realOs, homedir: () => T }));
-if ((await import("node:os")).homedir() !== T) throw new Error("the suite's home directory did not take");
-const outer = process.env.RUN_REGISTRY_DIR;
-process.env.RUN_REGISTRY_DIR = T;
-const { claim, release, withLock } = await import("../skills/my-stack/templates/run/registry.ts");
+// In a hook, not at load: a run whose name filter selects none of these tests skips both hooks, and must leave the
+// process, which later test files share, as it found it.
+beforeAll(async () => {
+  outer = process.env.RUN_REGISTRY_DIR;
+  T = mkdtempSync(join(resolve(tmpdir()), "run-registry-"));
+  // The client's home is the suite's directory, so one that lost its override falls back there, never to the host's
+  // registry. Bun's homedir() ignores a HOME set at run time, hence the module; both are in place before the client loads.
+  mock.module("node:os", () => ({ ...realOs, homedir: () => T }));
+  if ((await import("node:os")).homedir() !== T) throw new Error("the suite's home directory did not take");
+  process.env.RUN_REGISTRY_DIR = T;
+  ({ claim, release, withLock } = await import("../skills/my-stack/templates/run/registry.ts"));
+});
 afterAll(() => {
   mock.module("node:os", () => realOs);
   if (outer === undefined) delete process.env.RUN_REGISTRY_DIR;
