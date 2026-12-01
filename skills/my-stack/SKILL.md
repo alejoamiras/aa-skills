@@ -364,58 +364,14 @@ Any local service an agent starts — anvil, the Aztec sandbox (native as of v5,
 
 Two non-negotiable bans: **no hardcoded ports** on the run path, and **no by-name kills** (`pkill -f anvil`, `killall node`) — those murder other agents' processes and are the real reason a healthy run "looks broken".
 
-**`scripts/run/registry.ts`** — host-level run registry under `~/.agents`: a shared source-of-truth (`ports.md`, consultable by every agent) and a race-free allocator (atomic `mkdir` lock; dead-owner rows self-heal on every read):
+**`scripts/run/registry.ts`**: copy [`templates/run/registry.ts`](templates/run/registry.ts) unchanged. It is one client of the host's port registry, `~/.agents/ports.md`, which other repositories' clients write too, so the row format and the locks are a contract: a client that changes either on its own drops the others' rows or writes beside them.
 
-```ts
-import { mkdirSync, rmdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+- **Rows**: `| port | service | owner (run) | worktree | pid-hint | claimed |`. A line whose first cell is a number claims that port, whoever wrote it. A client copies every line it does not own byte for byte and drops only its own run's rows: `release(runId)` drops them all, and `claim` drops the ones a crashed earlier run left, whose pid-hint names no process.
+- **Writes** rename a complete copy over the file, since readers take no lock.
+- **Locks**, always in this order: an exclusive SQLite transaction on `ports.md.lock.db` (`bun:sqlite`, or `node:sqlite` under Node), which the kernel frees when its holder dies; then the `O_EXCL` file `ports.md.lock`; then the directory `ports.lock`. Clients of this protocol exclude each other by the first alone. The other two keep out older clients, which take one of them alone, and can go once none is left.
+- **A claim** takes the first port of its range that no line lists and nothing listens on.
 
-const DIR = join(homedir(), '.agents');
-const FILE = join(DIR, 'ports.md');           // the shared, human-readable source-of-truth
-const LOCK = join(DIR, 'ports.lock');          // atomic mkdir lock serializes all mutations
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-
-async function withLock<T>(fn: () => T): Promise<T> {
-  mkdirSync(DIR, { recursive: true });
-  for (let i = 0; i < 400; i++) {
-    try { mkdirSync(LOCK); } catch { await new Promise((r) => setTimeout(r, 25)); continue; }
-    try { return fn(); } finally { rmdirSync(LOCK); }
-  }
-  throw new Error('run-registry: lock timeout (stale ~/.agents/ports.lock? remove it)');
-}
-
-type Row = { runId: string; service: string; port: number; pid: number; worktree: string; started: string };
-
-function read(): Row[] {
-  if (!existsSync(FILE)) return [];
-  return readFileSync(FILE, 'utf8').split('\n')
-    .map((l) => l.split('|').map((c) => c.trim()))
-    .filter((c) => c.length >= 8 && /^\d+$/.test(c[3]))      // data rows only (skip header/separator)
-    .map((c) => ({ runId: c[1], service: c[2], port: Number(c[3]), pid: Number(c[4]), worktree: c[5], started: c[6] }));
-}
-
-function write(rows: Row[]): void {
-  const head = '| runId | service | port | pid | worktree | started |\n|---|---|---|---|---|---|\n';
-  writeFileSync(FILE, head + rows.map((r) => `| ${r.runId} | ${r.service} | ${r.port} | ${r.pid} | ${r.worktree} | ${r.started} |`).join('\n') + '\n');
-}
-
-// Reserve a free port for one service and record the owning run. ownerPid MUST be a long-lived
-// process (the agent.sh shell), not this short script — that's what liveness-reaping keys off.
-export const claim = (o: { runId: string; service: string; ownerPid: number; worktree: string; base: number; span: number }) =>
-  withLock(() => {
-    const rows = read().filter((r) => alive(r.pid));        // reap dead owners → ports free up
-    const taken = new Set(rows.map((r) => r.port));
-    let port = o.base;
-    while (taken.has(port)) if (++port >= o.base + o.span) throw new Error('run-registry: no free port in range');
-    rows.push({ runId: o.runId, service: o.service, port, pid: o.ownerPid, worktree: o.worktree, started: new Date().toISOString() });
-    write(rows);
-    return port;
-  });
-
-export const release = (runId: string) =>
-  withLock(() => write(read().filter((r) => r.runId !== runId && alive(r.pid))));
-```
+`RUN_REGISTRY_DIR` points the client at another directory. Every test of a client sets it, in the test's own process and in the environment it hands each child: a test that reaches `~/.agents` holds every other agent's lock.
 
 **`scripts/run/resolve-ports.ts`** — claim one port per service from the registry (RUN_ID + OWNER_PID come from `agent.sh`); still writes a run-local `ports.json` for the run's own processes to read:
 
