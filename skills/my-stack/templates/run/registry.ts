@@ -16,7 +16,7 @@ const HEADER =
   "| port | service | owner (run) | worktree | pid-hint | claimed |\n|---|---|---|---|---|---|\n";
 /** Older clients take a `ports.md.lock` this old for abandoned and delete it; a holder renews its own every third of it. */
 const STALE_MS = 15_000;
-/** The wait for each lock: longer than STALE_MS, so an abandoned one is reclaimed before a caller gives up. */
+/** Each lock gets a fresh wait, longer than the lease on `ports.md.lock`. */
 const WAIT_MS = STALE_MS + 5_000;
 /** A holder publishes its pid right after mkdir, so a `ports.lock` with none this long after its last change is abandoned. */
 const OWNER_GRACE_MS = 2_000;
@@ -57,14 +57,13 @@ function gone(pid: string): boolean {
   }
 }
 
-/** A file's identity and its last renewal. */
 const stamp = (s: { dev: bigint; ino: bigint; mtimeNs: bigint }) => `${s.dev}:${s.ino}:${s.mtimeNs}`;
 
 /**
- * Removes an abandoned `ports.md.lock`. One this protocol wrote on this host has no live holder, which would hold
- * the kernel lock; any other is abandoned once STALE_MS old. Only an older client can replace or renew it meanwhile,
- * so it is moved to a name only this call uses and deleted only if it is still the file judged, unrenewed (the open
- * descriptor keeps its inode from being reused). Any other file goes back, unless an acquirer took the name first.
+ * Removes an abandoned `ports.md.lock`: one this protocol wrote on this host, whose holder would hold the kernel
+ * lock, or any other once STALE_MS old. An older client can replace or renew it meanwhile, so it is moved to a name
+ * of this call's own and deleted only if it is still the file judged (the open descriptor pins its inode). Any
+ * other goes back, and stays aside if that fails for a reason other than an acquirer having taken the name.
  */
 function reclaimFile(lock: string, token: string): void {
   const aside = `${lock}.${token.replaceAll(":", "-")}.reclaim`;
@@ -234,26 +233,28 @@ function replace(file: string, next: string[]): void {
 
 const cells = (line: string) => line.split("|").map((c) => c.trim());
 const DIGITS = /^\d+$/;
+/** The fifth cell is a pid in this column order, and the worktree's path in the one the first version of this template wrote. */
+const current = (c: string[]) => PID.test(c[5] ?? "");
 
 /**
  * The ports a line reserves: its first cell, read as loosely as the other clients read it so that none they count is
- * missed, and its third where a pid follows it, the column order the first version of this template wrote.
+ * missed, and its third in a row of the first column order, where a pid follows the port.
  */
 const portsOf = (line: string): number[] => {
   const c = cells(line);
   const ports = [Number.parseInt(c[1] ?? "", 10)];
-  if (DIGITS.test(c[3] ?? "") && DIGITS.test(c[4] ?? "")) ports.push(Number(c[3]));
+  if (!current(c) && DIGITS.test(c[3] ?? "") && DIGITS.test(c[4] ?? "")) ports.push(Number(c[3]));
   return ports.filter(Number.isInteger);
 };
 
 /**
- * A row this client wrote for `runId`; nothing looser is ever dropped. The owner cell alone names the run (a run id
- * can equal another row's service), and the pid after the worktree tells the row from one in the first column
- * order, which holds a port where the owner goes and a path where the pid goes.
+ * A row this client wrote for `runId`, from the line's first character on; nothing looser is ever dropped. Only the
+ * owner cell is compared (a run id can equal another row's service), and only in this column order (it can equal the
+ * port a row of the first order holds there).
  */
 const owns = (line: string, runId: string): boolean => {
   const c = cells(line);
-  return c.length === 8 && c[0] === "" && c[7] === "" && DIGITS.test(c[1] ?? "") && c[3] === runId && PID.test(c[5] ?? "");
+  return line.startsWith("|") && c.length === 8 && c[7] === "" && DIGITS.test(c[1] ?? "") && c[3] === runId && current(c);
 };
 
 async function free(port: number): Promise<boolean> {

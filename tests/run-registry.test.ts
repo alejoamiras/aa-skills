@@ -44,36 +44,48 @@ function fresh() {
 const mine = (base: number, span = 20) => ({ runId: "mine", service: "anvil", ownerPid: process.pid, worktree: "/w/a", base, span });
 const child = (runtime: string, dir: string, ...args: string[]) => Bun.spawn([runtime, CHILD, dir, ...args], { stdout: "pipe", stderr: "inherit" });
 const QUIET = ["ports.md", "ports.md.lock.db"];
+/** A port nothing on this host listens on. */
+const unused = () =>
+  new Promise<number>((done) => {
+    const srv = createServer().listen(0, () => {
+      const { port } = srv.address() as AddressInfo;
+      srv.close(() => done(port));
+    });
+  });
 const old = new Date(Date.now() - 16_000);
 
 test("a claim and a release leave every line they did not write unchanged, and take no port a line reserves", async () => {
-  const { file, base } = fresh();
+  const { file } = fresh();
+  const b = (await unused()) - 6; // every port below the one the claim must land on is reserved by a line
   const theirs =
-    `${HEAD}| ${base} | fork-anvil | other-run | /home/owner/projects/example | ${DEAD} | 2026-11-27T15:31:27.118Z |\n` +
+    `${HEAD}| ${b} | fork-anvil | other-run | /home/owner/projects/example | ${DEAD} | 2026-11-27T15:31:27.118Z |\n` +
     // a row whose service is this run's id and whose owner only starts with it; a row of this run in all but its port cell
-    `|  ${base + 1} | mine|mine-2 | /home/owner/projects/sample | ${DEAD} | - |\nnot a row\n\n| ${base + 2}x | relay | mine | - | ${DEAD} | - |\n` +
-    // a note that is no row, though it names this run where a row names its owner; and a row in the first template's column order
-    `note | ${base + 3} | example | mine | scratch | ${DEAD}\n| old-run | relay | ${base + 4} | 1 | /w/old | t |\n` +
-    // an owner that starts with a port number reserves none; a row in the first order whose run id is a number
-    `| ${base + 5} | relay | ${base + 6}c7f | /w/b | ${DEAD} | t |\n| 12345 | relay | ${base + 7} | 1 | /w/old | t |\n`;
+    `|  ${b + 1} | mine|mine-2 | /home/owner/projects/sample | ${DEAD} | - |\nnot a row\n\n| ${b + 2}x | relay | mine | - | ${DEAD} | - |\n` +
+    // rows of this run but for a missing last pipe and for an indent; a row in the first template's column order
+    `| ${b + 3} | example | mine | scratch | ${DEAD}\n    | ${b + 4} | relay | mine | /w/a | ${DEAD} | t |\n| old-run | relay | ${b + 5} | 1 | /w/old | t |\n` +
+    // owners that start with, or are, the number of the one free port; a row in the first order whose run id is a number
+    `| ${b + 7} | relay | ${b + 6}c7f | /w/b | ${DEAD} | t |\n| ${b + 8} | relay | ${b + 6} | 42 | ${DEAD} | t |\n| 12345 | relay | ${b + 9} | 1 | /w/old | t |\n`;
   writeFileSync(file, theirs);
-  const port = await claim(mine(base));
-  expect(port).toBe(base + 6);
+  const port = await claim(mine(b, 7));
+  expect(port).toBe(b + 6);
   const text = readFileSync(file, "utf8");
   expect(text.slice(0, theirs.length)).toBe(theirs);
   expect(text.slice(theirs.length)).toMatch(new RegExp(`^\\| ${port} \\| anvil \\| mine \\| /w/a \\| ${process.pid} \\| \\S+Z \\|\\n$`));
+  await release("mine");
+  await release(String(b + 9)); // the port a row in the first order holds where a row now names its owner
+  expect(readFileSync(file, "utf8")).toBe(theirs);
+});
+
+test("a claim refuses what would break the table or what it could not check, and reads its options once", async () => {
+  const { file, base } = fresh();
   const bads: object[] = [{ runId: "a|b" }, { runId: 23_100 }, { service: " anvil" }, { span: 0 }, { base: 0 }, { base: 65_530 }, { ownerPid: 0 }, { ownerPid: "7" }];
-  for (const bad of bads)
-    await expect(claim({ ...mine(base), ...bad })).rejects.toThrow(/cannot be a table cell|invalid/);
-  expect(readFileSync(file, "utf8")).toBe(text);
+  for (const bad of bads) await expect(claim({ ...mine(base), ...bad })).rejects.toThrow(/cannot be a table cell|invalid/);
+  expect(existsSync(file)).toBe(false);
   const changing = mine(base);
   const landing = claim(changing);
   changing.service = "a|b";
   await landing;
   expect(readFileSync(file, "utf8")).not.toContain("a|b");
-  await release("mine");
-  await release(String(base + 7)); // the port a row in the first order holds where a row now names its owner
-  expect(readFileSync(file, "utf8")).toBe(theirs);
 });
 
 test("a run's next claim drops its rows whose owner process is gone, and keeps a live owner's", async () => {
@@ -214,7 +226,7 @@ test.each(RUNTIMES)("a %s holder whose work never settles exits once nothing els
   const { dir } = fresh();
   const holder = child(runtime, dir, "idle", join(dir, "ready"));
   try {
-    expect(await Promise.race([holder.exited.then(() => "exited"), sleep(5000).then(() => "alive")])).toBe("exited");
+    expect(await Promise.race([holder.exited, sleep(5000).then(() => "alive")])).toBe(0);
   } finally {
     holder.kill("SIGKILL");
   }
