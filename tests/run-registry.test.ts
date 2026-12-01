@@ -14,12 +14,16 @@ let release: Client["release"];
 let withLock: Client["withLock"];
 let T: string;
 let outer: string | undefined;
+/** The pid of a process that has exited and been reaped. */
+let DEAD: number;
 const realOs = { ...os };
-// In a hook, not at load: a run whose name filter selects none of these tests skips both hooks, and must leave the
-// process, which later test files share, as it found it.
+// Name filters can skip both hooks, so discovery must leave shared fixture state alone.
 beforeAll(async () => {
   outer = process.env.RUN_REGISTRY_DIR;
   T = mkdtempSync(join(resolve(tmpdir()), "run-registry-"));
+  const reaped = Bun.spawn(["true"]);
+  await reaped.exited;
+  DEAD = reaped.pid;
   // The client's home is the suite's directory, so one that lost its override falls back there, never to the host's
   // registry. Bun's homedir() ignores a HOME set at run time, hence the module; both are in place before the client loads.
   mock.module("node:os", () => ({ ...realOs, homedir: () => T }));
@@ -28,6 +32,7 @@ beforeAll(async () => {
   ({ claim, release, withLock } = await import("../skills/my-stack/templates/run/registry.ts"));
 });
 afterAll(() => {
+  if (T === undefined) return; // setup failed before it changed anything
   mock.module("node:os", () => realOs);
   if (outer === undefined) delete process.env.RUN_REGISTRY_DIR;
   else process.env.RUN_REGISTRY_DIR = outer;
@@ -37,9 +42,6 @@ const CHILD = join(import.meta.dir, "fixtures", "run-registry-child.mjs");
 const HEAD =
   "# Ports registry — who is RUNNING what, where (atomic-locked)\n| port | service | owner (run) | worktree | pid-hint | claimed |\n|---|---|---|---|---|---|\n";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const reaped = Bun.spawn(["true"]);
-await reaped.exited;
-const DEAD = reaped.pid;
 /** Node joins the multi-process tests only where it has node:sqlite and runs TypeScript as is. */
 const NODE = (() => {
   try {
