@@ -57,24 +57,6 @@ if [[ ! -e "$RESPONSE_FILE" && ! -e "$ENDED" ]]; then
   "$GC_ENGINE" "$GEMINI_DIR" "$N" collect < /dev/null >> "$LOG_FILE" 2>&1 || true
 fi
 
-if [[ -e "$RESPONSE_FILE" ]]; then
-  grep '^OK: ' "$LOG_FILE" 2> /dev/null | tail -n 1 >&2 || true
-  RC=0
-elif [[ -e "$ENDED" ]]; then
-  WORD=""
-  [[ -f "$ENDED" ]] && WORD="$(head -c 64 "$ENDED" | tr -cd 'a-z_-')"
-  echo "ENDED: turn $N: ${WORD:-unknown}" >&2
-  tail -n 20 "$LOG_FILE" >&2 2> /dev/null || true
-  RC=1
-elif [[ -e "$GEMINI_DIR/id$NS.txt" ]]; then
-  echo "PENDING: run fetch-gemini.sh $GEMINI_DIR" >&2
-  echo "The answer is not collected yet; sending the prompt again would be billed twice." >&2
-  tail -n 20 "$LOG_FILE" >&2 2> /dev/null || true
-  RC=3
-else
-  echo "$NO_OUTCOME" >&2
-  tail -n 20 "$LOG_FILE" >&2 2> /dev/null || true
-  RC=1
-fi
+gc_outcome "$GEMINI_DIR" "$N" "$RESPONSE_FILE" "$ENDED" "$GEMINI_DIR/id$NS.txt" "$LOG_FILE" "$NO_OUTCOME"
 echo "$TRAILER"
-exit "$RC"
+exit "$GC_RC"

@@ -31,6 +31,16 @@
 # 4 codex finished but saved nothing; anything else is codex's own exit status.
 
 set -euo pipefail
+# install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir. A skill dir
+# copied out of the clone would reach whatever sits three levels up, so only a regular file of this user's is sourced.
+CONSULT_LIB="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
+if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/consult.sh" || ! -r "$CONSULT_LIB/consult.sh" ||
+  ! -O "$CONSULT_LIB/consult.sh" ]]; then
+  echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
+  exit 2
+fi
+# shellcheck source=SCRIPTDIR/../../../lib/consult.sh
+. "$CONSULT_LIB/consult.sh"
 
 PROMPT_FILE="${1:?prompt file required}"
 OUT_DIR="${2:?output directory required}"
@@ -53,8 +63,6 @@ done
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 
-# Reviewers and workers never touch the shared memory; the owner's AGENTS.md tells sessions to.
-MEMO_PREAMBLE="You are a subagent. Don't run memo."
 CODEX_DIR=$(mktemp -d -t codex-img-XXXXXXXX)
 RESPONSE_FILE="$CODEX_DIR/response.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
@@ -64,7 +72,7 @@ FULL_PROMPT="$CODEX_DIR/prompt.md"
 # The preamble pins codex to the built-in tool and to the sandboxed cwd, and
 # fixes the reply format the trailer is parsed from.
 {
-  echo "$MEMO_PREAMBLE"
+  echo "$CONSULT_MEMO"
   cat <<'EOF'
 You are producing raster image assets. Use ONLY your built-in image generation tool (the `image_gen` capability, i.e. the $imagegen skill's default built-in mode). Never draw with code (no SVG, HTML/CSS, canvas, PIL, ImageMagick), never call an external API, and never use the CLI fallback script.
 
@@ -138,10 +146,7 @@ if [[ $EXIT -eq 0 && -z "$IMAGE_FILES" ]]; then
   EXIT=4
 fi
 
-echo "CODEX_DIR=$CODEX_DIR"
-echo "SESSION_ID=$SID"
-echo "RESPONSE_FILE=$RESPONSE_FILE"
-echo "LOG_FILE=$LOG_FILE"
+consult_trailer CODEX "$CODEX_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"
 echo "OUT_DIR=$OUT_DIR"
 echo "IMAGE_FILES=$IMAGE_FILES"
 

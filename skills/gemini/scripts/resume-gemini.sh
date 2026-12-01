@@ -89,24 +89,7 @@ echo "$TRAILER" >&2
 # The outcome is read from the turn's files, never from the engine's status.
 gc_turn "$GEMINI_DIR" "$N" >> "$LOG_FILE" 2>&1 || true
 
-if [[ -e "$RESPONSE_FILE" ]]; then
-  grep '^OK: ' "$LOG_FILE" 2> /dev/null | tail -n 1 >&2 || true
-  RC=0
-elif [[ -e "$GEMINI_DIR/ended-$N.txt" ]]; then
-  WORD=""
-  [[ -f "$GEMINI_DIR/ended-$N.txt" ]] && WORD="$(head -c 64 "$GEMINI_DIR/ended-$N.txt" | tr -cd 'a-z_-')"
-  echo "ENDED: turn $N: ${WORD:-unknown}" >&2
-  tail -n 20 "$LOG_FILE" >&2 2> /dev/null || true
-  RC=1
-elif [[ -e "$GEMINI_DIR/id-$N.txt" ]]; then
-  echo "PENDING: run fetch-gemini.sh $GEMINI_DIR" >&2
-  echo "The answer is not collected yet; sending the prompt again would be billed twice." >&2
-  tail -n 20 "$LOG_FILE" >&2 2> /dev/null || true
-  RC=3
-else
-  echo "ERROR: turn $N has no recorded outcome: another call may still be submitting it, or it was cut and may have been billed with no id to collect. Wait for that call, or start a new conversation with run-gemini.sh" >&2
-  tail -n 20 "$LOG_FILE" >&2 2> /dev/null || true
-  RC=1
-fi
+gc_outcome "$GEMINI_DIR" "$N" "$RESPONSE_FILE" "$GEMINI_DIR/ended-$N.txt" "$GEMINI_DIR/id-$N.txt" "$LOG_FILE" \
+  "ERROR: turn $N has no recorded outcome: another call may still be submitting it, or it was cut and may have been billed with no id to collect. Wait for that call, or start a new conversation with run-gemini.sh"
 echo "$TRAILER"
-exit "$RC"
+exit "$GC_RC"
