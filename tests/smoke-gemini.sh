@@ -68,7 +68,7 @@ gm_t "config: 'stub' gives exit 2, no stdout, no dir, and names the file" sh -c 
 echo api > "$HOME/.agents/gemini-engine" || { echo "FAIL  fixture setup: the api config"; exit 1; }
 # label:the one stderr line's first word or reason:arguments
 for c in "zero arguments:usage:" "five arguments:usage:$P . high gemini-x extra" "a shifted call (p.md low):cwd:$P low" \
-  "effort max:effort:$P . max" "model A/b:model:$P . high A/b"; do
+  "effort max:effort:$P . max" "xhigh on the default model:effort:$P . xhigh" "model A/b:model:$P . high A/b"; do
   args="${c#*:}"
   # shellcheck disable=SC2086 # the case's words are its arguments
   (cd "$S/caller" && "$RUN" ${args#*:}) > "$S/o" 2> "$S/e"; rc=$?
@@ -112,6 +112,8 @@ gm_t "run: the only records are effort (high by default) and model (empty by def
 D=$(gm_key GEMINI_DIR "$S/o")
 gm_t "run: a relative TMPDIR still gives an absolute dir and argv" sh -c '[ "$0" -eq 0 ] && case $1 in "$2"/gemini-*) ;; *) exit 1 ;; esac && [ "$(sed -n 2p "$3")" = "$1" ]' "$rc" "$D" "$S/caller/rel" "$GM_CALLS"
 gm_t "run: explicit effort and model are recorded" sh -c '[ "$(cat "$0/effort")" = low ] && [ "$(cat "$0/model")" = gemini-4-carbon ]' "$D"
+(cd "$S/caller" && "$RUN" "$P" "" xhigh gemini-4-hydrogen) > "$S/o" 2> "$S/e"; rc=$?
+gm_t "run: xhigh on gemini-4-hydrogen reaches the engine, recorded" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/effort")" = xhigh ] && [ "$(cat "$1/model")" = gemini-4-hydrogen ]' "$rc" "$(gm_key GEMINI_DIR "$S/o")"
 
 # --- turns that end without an answer ------------------------------------------------
 cat > "$ENG" << 'STUB' || { echo "FAIL  fixture setup: write the stub"; exit 1; }
@@ -367,5 +369,9 @@ gm_t "real launcher: agy ran as the consult agent in the empty agy/cwd; the call
 { printf 'preload = ["%s/evil.ts"]\n' "$S" > "$DR/bunfig.toml" && printf 'GM_DOTENV=1\n' > "$DR/.env" && rm -f "$S/preload-ran"; } || { echo "FAIL  fixture setup: plant bunfig.toml"; exit 1; }
 (cd "$S/pcaller" && HOME="$AGY_HOME" "$SR/resume-gemini.sh" "$DR" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "real launcher: resume answers turn 1, and the consult dir's bunfig.toml preload never ran" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/response-1.md")" = "stub answer" ] && [ ! -e "$2" ]' "$rc" "$DR" "$S/preload-ran"
+(cd "$S/pcaller" && HOME="$AGY_HOME" "$SR/run-gemini.sh" "$P" "" xhigh gemini-4-neon) > "$S/o" 2> "$S/e"; rc=$?
+DX=$(gm_key GEMINI_DIR "$S/o")
+(cd "$S/pcaller" && HOME="$AGY_HOME" "$SR/resume-gemini.sh" "$DX" "$P") > /dev/null 2>&1; rc2=$?
+gm_t "real launcher: xhigh on gemini-4-neon reaches agy as --model gemini-4-neon --effort xhigh, at turn 0 and on its resume" sh -c '[ "$0" -eq 0 ] && [ "$1" -eq 0 ] && [ "$(ls "$2"/agy/home/stub/*[0-9].json | wc -l)" -eq 2 ] && for r in "$2"/agy/home/stub/*[0-9].json; do jq -e "(.args | index(\"--model\")) as \$m | (.args | index(\"--effort\")) as \$e | .args[\$m + 1] == \"gemini-4-neon\" and .args[\$e + 1] == \"xhigh\"" "$r" || exit 1; done' "$rc" "$rc2" "$DX"
 
 exit "$FAIL"

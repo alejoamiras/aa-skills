@@ -20,7 +20,11 @@ const MODEL = /^[a-z0-9][a-z0-9.-]*$/;
 // JSON, percent and form encoding all leave these characters as they are, so an echoed key stays a literal match for
 // the redactor.
 const KEY_LINE = /^GEMINI_API_KEY=([A-Za-z0-9._-]+)\n?$/;
-const EFFORTS = ["low", "medium", "high"];
+// Every model takes these; Google gives xhigh to XHIGH alone, which the API and agy name alike.
+export const EFFORTS = ["low", "medium", "high"];
+const XHIGH = ["gemini-4-neon", "gemini-4-hydrogen"];
+export const EFFORT_RULE = `low, medium or high, or xhigh on ${XHIGH.join(" or ")}`;
+export const takes = (model: string, effort: string) => EFFORTS.includes(effort) || (effort === "xhigh" && XHIGH.includes(model));
 const STATUSES = new Set(["in_progress", "completed", "failed", "cancelled", "incomplete", "requires_action", "requires_continuation"]);
 // GET returns this turn's user_input too; any other step type (a tool call or result) withholds the answer.
 const STEPS = new Set(["user_input", "thought", "model_output"]);
@@ -390,8 +394,8 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
   try {
     effort = readOwned(at("effort"), deps.uid);
     model = readOwned(at("model"), deps.uid) || DEFAULT_MODEL;
-    if (!EFFORTS.includes(effort)) return refuse(`${at("effort")} must hold low, medium or high`);
     if (!MODEL.test(model)) return refuse(`${at("model")} must hold a model ID such as ${DEFAULT_MODEL}`);
+    if (!takes(model, effort)) return refuse(`${at("effort")} must hold an effort ${model} takes: ${EFFORT_RULE}`);
     log.line(`model: ${model}`);
     if (submit) {
       const taken = [files.id, files.response, files.ended].find((name) => exists(at(name)));

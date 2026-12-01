@@ -1,7 +1,19 @@
 # shellcheck shell=bash
 # The consult scripts' shared steps, sourced by run-gemini.sh, resume-gemini.sh and fetch-gemini.sh once they set
 # GC_SKILL, the skill's physical dir: the secret check on a prompt, the auth the agy engine resolves, the engine a turn
-# runs on and the auth a consult dir records. Bash 3.2 syntax: a key-mode consult runs on stock macOS too.
+# runs on and the auth a consult dir records. Bash 3.2 syntax: a key-mode consult runs on stock macOS too. The review
+# leg's leg-lib.sh sources it for gc_effort alone.
+
+# Exits 2 unless model $1 takes effort $2. Every model takes low, medium and high; Google gives xhigh to these two
+# alone, which the API and agy name alike. engines/api.ts holds the same rule for the engines.
+gc_effort() {
+  case "$2" in
+    low | medium | high) return 0 ;;
+    xhigh) case "$1" in gemini-4-neon | gemini-4-hydrogen) return 0 ;; esac ;;
+  esac
+  echo "ERROR: the effort must be low, medium or high, or xhigh on gemini-4-neon or gemini-4-hydrogen; got $2 on $1" >&2
+  exit 2
+}
 
 # By identity, so a link or a hard link to the key file or the login is refused too; $2, if given, is the error line.
 gc_secret() {

@@ -138,7 +138,7 @@ function started(x: Ctx): number[] {
 // that child lacks the marker and stays in the engine's session, as one caught before its setsid and exec looks.
 type Opts = {
   cfg?: object; prompt?: string; turn?: number; conversation?: string; hand?: Hand; whole?: boolean; late?: Record<number, number>; hidden?: boolean;
-  auth?: "key" | "subscription";
+  auth?: "key" | "subscription"; model?: string; effort?: string;
 };
 // One engine run. After it: no run-dir file holds a piece of the canary, and nothing a stub started is left.
 async function go(x: Ctx, o: Opts = {}) {
@@ -166,7 +166,7 @@ async function go(x: Ctx, o: Opts = {}) {
     signals: () => {}, input: () => {},
     out: (line) => out.push(line), env: WORKER_ENV, stdin: async () => Buffer.from(o.prompt ?? "Review the repository."), clock: o.hand?.clock ?? (() => performance.now()),
   };
-  const code = await run([x.dir, x.top, "gemini-4-neon", "high", "100000", String(turn), o.auth ?? "key", ...(turn > 1 ? [o.conversation ?? CONVERSATION] : [])], deps);
+  const code = await run([x.dir, x.top, o.model ?? "gemini-4-neon", o.effort ?? "high", "100000", String(turn), o.auth ?? "key", ...(turn > 1 ? [o.conversation ?? CONVERSATION] : [])], deps);
   if (o.hand) o.hand.over = true;
   const holds = o.whole ? (text: string) => text.includes(CANARY) : leaks;
   for (const f of walk(x.dir)) expect([relative(x.dir, f), holds(readFileSync(f, "latin1"))]).toEqual([relative(x.dir, f), false]);
@@ -294,6 +294,17 @@ describe("run", () => {
     const files = ["prompt.md", "response.md", "log.ndjson", "stderr.txt", "result.json", "session_id", "home/.gemini/antigravity-cli/settings.json"];
     expect(files.map(mode)).toEqual(files.map(() => "600"));
     expect(["home", "home/tmp", "home/.gemini", "home/.gemini/antigravity-cli"].map(mode)).toEqual(["700", "700", "700", "700"]);
+  }, 30_000);
+
+  test("xhigh runs on Neon, named back with its suffix; on Carbon it is refused before anything is written or spawned", async () => {
+    const x = setup();
+    const r = await go(x, { effort: "xhigh", cfg: { init: { model: "gemini-4-neon-xhigh" }, script: FINE } });
+    expect([r.code, r.response, records(x)[0]?.args]).toEqual([0, "fine", [...FLAGS.map((f) => (f === "high" ? "xhigh" : f)), OPEN]]);
+    const y = setup();
+    const c = await go(y, { model: "gemini-4-carbon", effort: "xhigh" });
+    expect([c.code, c.out[0], c.spawns, readdirSync(y.dir)]).toEqual([
+      2, "ERROR: the effort must be one gemini-4-carbon takes: low, medium or high, or xhigh on gemini-4-neon or gemini-4-hydrogen", 0, [],
+    ]);
   }, 30_000);
 
   test("a tripwire, or an init or a line the engine cannot trust, withholds the answer, also after the result, and leaves nothing running", async () => {
@@ -759,10 +770,10 @@ describe("consult on the subscription", () => {
   const OK = "OK: gemini-4-carbon in=1000 cached=500 thought=? out=10 total=1510";
 
   // A consult dir as run-gemini.sh leaves it on the subscription, with x naming its agy/ for the run helpers.
-  function consultDir(home: Home) {
+  function consultDir(home: Home, effort = "high", model = "") {
     const dir = join(root, `consult${++seq}`);
     mkdirSync(dir, { mode: 0o700 });
-    for (const [name, text] of [["effort", "high"], ["model", ""], ["auth", "subscription"], ["prompt.md", "Judge this.\n"]]) writeFileSync(join(dir, name), text);
+    for (const [name, text] of [["effort", effort], ["model", model], ["auth", "subscription"], ["prompt.md", "Judge this.\n"]]) writeFileSync(join(dir, name), text);
     const x: Ctx = { home, top: join(dir, "agy", "cwd"), dir: join(dir, "agy") };
     return { dir, x };
   }
@@ -813,6 +824,20 @@ describe("consult on the subscription", () => {
     const wrapped = await turn(w, 0, { cfg: { script: [{ answer: "a", usage: [4_100_000, 0, 0] }, { hold: true }], resume: FINE } });
     expect([wrapped.code, wrapped.response, records(w.x)[1]?.args]).toEqual([0, "fine", [...CARBON, "--conversation", CONVERSATION]]);
     expect([readdirSync(c.x.top), gone(join(c.x.dir, "home", LEAF)), private600(s.login), await s.unopened()]).toEqual([[], true, true, true]);
+  }, 30_000);
+
+  test("a recorded xhigh runs on Neon, at turn 0 and on the follow-up that re-reads it; on the default model the turn ends not-sent unspawned", async () => {
+    const home = makeHome();
+    subscribe(home);
+    const n = consultDir(home, "xhigh", "gemini-4-neon");
+    const codes = [(await turn(n, 0)).code, (await turn(n, 1)).code];
+    const NEON = [...FLAGS.map((f) => (f === "high" ? "xhigh" : f)), DENY, "--agent", "consult"];
+    expect([codes, records(n.x).map((r) => r.args)]).toEqual([[0, 0], [NEON, [...NEON, "--conversation", CONVERSATION]]]);
+    const d = consultDir(home, "xhigh");
+    const r = await turn(d, 0);
+    expect([r.code, r.spawns, r.ended, r.out[0]]).toEqual([
+      2, 0, "not-sent\n", `ERROR: ${join(d.dir, "effort")} must hold an effort gemini-4-carbon takes: low, medium or high, or xhigh on gemini-4-neon or gemini-4-hydrogen`,
+    ]);
   }, 30_000);
 
   test("any step but the user's input, a model response or agy's system message, or any other event, ends the turn tool with no answer published", async () => {

@@ -36,7 +36,7 @@ agy_stage() {
   chmod 600 "${home}/.agents/gemini-agy" "${home}/.agents/gemini-auth" || return 1
   cp -- "${root}/skills/gemini/engines/agy" "${tree}/engines/agy" &&
     cp -- "${root}/skills/gemini/scripts/run-agy.sh" "${root}/skills/gemini/scripts/resume-agy.sh" \
-      "${root}/skills/gemini/scripts/leg-lib.sh" "${tree}/scripts/" &&
+      "${root}/skills/gemini/scripts/leg-lib.sh" "${root}/skills/gemini/scripts/consult-lib.sh" "${tree}/scripts/" &&
     cp -- "${root}/lib/agy-repo.sh" "${dir}/tree/lib/" || return 1
   mkdir -p -- "${dir}/tree/bin" && printf '0\nok: week 90%% left, 5h 90%% left\n' > "${home}/gate" || return 1
   # The names come from the exec-time environment, before bash adds its own.

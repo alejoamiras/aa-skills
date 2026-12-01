@@ -197,6 +197,11 @@ gls_call r1b "$RESUME" "" "$S/p2.md" "$D1"
 R1B=$(gls_rec "$D1")
 gls_t "resume: exit 0, the recorded effort, the turn-2 files in the trailer" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon medium rev=$3 " && grep -qx "RESPONSE_FILE=$2/response.2.md" "$1" && grep -qx "LOG_FILE=$2/log.2.ndjson" "$1" && [ -f "$2/prompt.2.md" ] && [ -f "$2/result.2.json" ] && [ -f "$2/response.md" ]' "$(gls_rc r1b)" "$S/r1b.out" "$D1" "$SHA7"
 gls_t "resume: the stub resumed the conversation in the recorded top level, at the recorded effort" sh -c '[ "$0" != "$1" ] && [ "$(jq -r .cwd "$0")" = "$2" ] && jq -e "(.args | index(\"--conversation\")) as \$i | \$i != null and .args[\$i + 1] == \"8766c9db-47ac-4645-97cc-bd1cbe524c30\" and .args[(.args | index(\"--effort\")) + 1] == \"medium\"" "$0"' "$R1B" "$R1" "$REPO"
+gls_stub "$ANSWER"
+gls_call xh "$RUN" "$S/p.md" "$REPO" xhigh open neon
+DX=$(gls_key xh GEMINI_DIR)
+gls_call xr "$RESUME" "" "$S/p2.md" "$DX"
+gls_t "xhigh: a neon run and its resume at the recorded effort answer, agy given --effort xhigh both times" sh -c '[ "$0" = 0 ] && [ "$1" = 0 ] && head -n 1 "$2" | grep -q "^GEMINI: answered (neon xhigh " && head -n 1 "$3" | grep -q "^GEMINI: answered (neon xhigh " && grep -qx effort=xhigh "$4/meta" && [ "$(jq -r "(.args | index(\"--effort\")) as \$i | .args[\$i + 1]" "$4"/home/stub/*[0-9].json | paste -sd, -)" = xhigh,xhigh ]' "$(gls_rc xh)" "$(gls_rc xr)" "$S/xh.out" "$S/xr.out" "$DX"
 gls_stub '{"script":[{"answer":"looking"},{"tool":"schedule","state":"ACTIVE"},{"hold":true}]}'
 gls_call sc "$RUN" "$S/p.md" "$REPO" high open neon
 D3=$(gls_key sc GEMINI_DIR)
@@ -241,6 +246,8 @@ gls_t "refuse: the key file as the prompt: exit 2, one stderr line, no run dir" 
 printf 'a\0b\n' > "$S/np.md"
 gls_call k3 "$RUN" "$S/np.md" "$REPO" high open neon
 gls_t "refuse: a prompt not read whole (a NUL byte): exit 2, one stderr line, no run dir" sh -c '[ "$0" = 2 ] && [ ! -s "$1" ] && [ "$(wc -l < "$2")" = 1 ] && [ "$3" = "$4" ]' "$(gls_rc k3)" "$S/k3.out" "$S/k3.err" "$n" "$(gls_runs)"
+gls_call xc "$RUN" "$S/p.md" "$REPO" xhigh open carbon
+gls_t "refuse: xhigh on carbon: exit 2, one stderr line naming the models that take it, no run dir" sh -c '[ "$0" = 2 ] && [ ! -s "$1" ] && [ "$(wc -l < "$2")" = 1 ] && grep -q "xhigh on gemini-4-neon or gemini-4-hydrogen" "$2" && [ "$3" = "$4" ]' "$(gls_rc xc)" "$S/xc.out" "$S/xc.err" "$n" "$(gls_runs)"
 printf 'path=%s\nsha256=%064d\nversion=1.5.15-stub\n' "$HOME/bin/agy" 0 > "$HOME/.agents/gemini-agy"
 gls_call e4 "$RUN" "$S/p.md" "$REPO" high open neon
 gls_t "refuse: an engine setup refusal on a fresh run: exit 4 off-setup, no trailer, no run dir" sh -c '[ "$0" = 4 ] && [ "$(cat "$1")" = "GEMINI: unavailable (off-setup)" ] && [ "$2" = "$3" ]' "$(gls_rc e4)" "$S/e4.out" "$n" "$(gls_runs)"
