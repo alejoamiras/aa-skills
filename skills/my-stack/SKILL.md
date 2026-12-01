@@ -366,12 +366,13 @@ Two non-negotiable bans: **no hardcoded ports** on the run path, and **no by-nam
 
 **`scripts/run/registry.ts`**: copy [`templates/run/registry.ts`](templates/run/registry.ts) unchanged. It is one client of the host's port registry, `~/.agents/ports.md`, which other repositories' clients write too, so the row format and the locks are a contract: a client that changes either on its own drops the others' rows or writes beside them.
 
-- **Rows**: `| port | service | owner (run) | worktree | pid-hint | claimed |`. A line whose first cell is a number claims that port, whoever wrote it. A client copies every line it does not own byte for byte and drops only its own run's rows: `release(runId)` drops them all, and `claim` drops the ones a crashed earlier run left, whose pid-hint names no process.
+- **Rows**: `| port | service | owner (run) | worktree | pid-hint | claimed |`. A line whose first cell is a number reserves that port, whoever wrote it; so does a number in its third cell, where the first version of this template wrote the port. A client leaves every line it does not own unchanged and drops only complete rows of its own run: `release(runId)` drops them all, and `claim` drops the ones a crashed earlier run left, whose pid-hint names no process.
 - **Writes** rename a complete copy over the file, since readers take no lock.
-- **Locks**, always in this order: an exclusive SQLite transaction on `ports.md.lock.db` (`bun:sqlite`, or `node:sqlite` under Node), which the kernel frees when its holder dies; then the `O_EXCL` file `ports.md.lock`; then the directory `ports.lock`. Clients of this protocol exclude each other by the first alone. The other two keep out older clients, which take one of them alone, and can go once none is left.
-- **A claim** takes the first port of its range that no line lists and nothing listens on.
+- **Locks**, always in this order: an exclusive SQLite transaction on `ports.md.lock.db` (`bun:sqlite`, or `node:sqlite` under Node), which the kernel frees when its holder dies; then the `O_EXCL` file `ports.md.lock`; then the directory `ports.lock`. Clients of this protocol exclude each other by the first alone. The other two keep out older clients, which take one of them alone. Either can still be split by such a client breaking it at the same instant as another, which only moving every client to the first lock ends; then both can go.
+- **A claim** takes the first port of its range that no line reserves and nothing listens on (TCP, either loopback address).
+- **One run per worktree at a time**: `agent.sh` derives the run id from the worktree, so a second run started there would lose its rows to the first one's teardown.
 
-`RUN_REGISTRY_DIR` points the client at another directory. Every test of a client sets it, in the test's own process and in the environment it hands each child: a test that reaches `~/.agents` holds every other agent's lock.
+`RUN_REGISTRY_DIR` points the client at another directory. Every test of a client sets it, in the test's own process and explicitly in each child it starts (Bun hands a child its parent's startup environment, not one set at run time): a test that reaches `~/.agents` holds every other agent's lock.
 
 **`scripts/run/resolve-ports.ts`** — claim one port per service from the registry (RUN_ID + OWNER_PID come from `agent.sh`); still writes a run-local `ports.json` for the run's own processes to read:
 

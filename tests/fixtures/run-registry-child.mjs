@@ -1,12 +1,15 @@
 // A registry client in a process of its own, under whichever runtime starts it.
-//   claim <runId> <base> <span> <count>   claims <count> ports and prints them as JSON
-//   hold <ready-file>                     takes the locks, creates <ready-file>, and stays inside until killed
+//   <dir> claim <runId> <base> <span> <count>   claims <count> ports and prints them as JSON
+//   <dir> hold <ready-file>                     takes the locks, creates <ready-file>, and stays inside until killed
+// The registry directory is an argument, never inherited: Bun.spawn hands a child its parent's startup environment,
+// so one set at run time would be missing and the child would reach the host's own registry.
 import { writeFileSync } from "node:fs";
-import { claim, withLock } from "../../skills/my-stack/templates/run/registry.ts";
 
-// Bun.spawn hands a child its parent's startup environment unless given one, so a missing override means the host's registry.
-if (!process.env.RUN_REGISTRY_DIR) throw new Error("run-registry-child: RUN_REGISTRY_DIR is not set");
-const [mode, ...a] = process.argv.slice(2);
+const [dir, mode, ...a] = process.argv.slice(2);
+if (!dir) throw new Error("run-registry-child: no registry directory given");
+process.env.RUN_REGISTRY_DIR = dir;
+const { claim, withLock } = await import("../../skills/my-stack/templates/run/registry.ts");
+
 if (mode === "claim") {
   const ports = [];
   for (let i = 0; i < Number(a[3]); i++)

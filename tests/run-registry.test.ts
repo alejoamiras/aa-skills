@@ -1,5 +1,4 @@
 import { afterAll, expect, test } from "bun:test";
-import { once } from "node:events";
 import {
   chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync,
   symlinkSync, utimesSync, writeFileSync,
@@ -10,21 +9,25 @@ import { join } from "node:path";
 import { claim, release, withLock } from "../skills/my-stack/templates/run/registry.ts";
 
 const T = mkdtempSync(join(tmpdir(), "run-registry-"));
-// Before anything can call the client: without it a call would reach the host's own registry.
+// Set before anything can call the client: without it a call reaches the host's own registry.
+const outer = process.env.RUN_REGISTRY_DIR;
 process.env.RUN_REGISTRY_DIR = T;
-afterAll(() => rmSync(T, { recursive: true, force: true }));
+afterAll(() => {
+  if (outer === undefined) delete process.env.RUN_REGISTRY_DIR;
+  else process.env.RUN_REGISTRY_DIR = outer;
+  rmSync(T, { recursive: true, force: true });
+});
 const CHILD = join(import.meta.dir, "fixtures", "run-registry-child.mjs");
 const HEAD =
   "# Ports registry — who is RUNNING what, where (atomic-locked)\n| port | service | owner (run) | worktree | pid-hint | claimed |\n|---|---|---|---|---|---|\n";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const reaped = Bun.spawn(["true"]);
 await reaped.exited;
-/** A pid that names no process. */
 const DEAD = reaped.pid;
 /** Node joins the multi-process tests only where it has node:sqlite and runs TypeScript as is. */
 const NODE = (() => {
   try {
-    return Bun.spawnSync(["node", "-e", "require('node:sqlite'); process.exit(process.features.typescript ? 0 : 1)"]).exitCode === 0;
+    return Bun.spawnSync(["node", "-e", "require('node:sqlite'); process.exit(+!process.features.typescript)"]).exitCode === 0;
   } catch {
     return false;
   }
@@ -32,7 +35,6 @@ const NODE = (() => {
 const RUNTIMES = NODE ? ["bun", "node"] : ["bun"];
 
 let seq = 0;
-/** A registry directory and a port window of its own for each test. */
 function fresh() {
   const dir = join(T, `r${++seq}`);
   mkdirSync(dir);
@@ -40,23 +42,31 @@ function fresh() {
   return { dir, file: join(dir, "ports.md"), base: 23_000 + seq * 100 };
 }
 const mine = (base: number, span = 20) => ({ runId: "mine", service: "anvil", ownerPid: process.pid, worktree: "/w/a", base, span });
-/** A client in a process of its own. The environment is passed, never inherited: Bun gives a child the startup one. */
-const child = (runtime: string, dir: string, ...args: string[]) =>
-  Bun.spawn([runtime, CHILD, ...args], { env: { ...process.env, RUN_REGISTRY_DIR: dir }, stdout: "pipe", stderr: "inherit" });
+const child = (runtime: string, dir: string, ...args: string[]) => Bun.spawn([runtime, CHILD, dir, ...args], { stdout: "pipe", stderr: "inherit" });
 const QUIET = ["ports.md", "ports.md.lock.db"];
+const old = new Date(Date.now() - 16_000);
 
-test("a claim and a release keep every line they did not write, byte for byte, and take no port a line lists", async () => {
+test("a claim and a release leave every line they did not write unchanged, and take no port a line reserves", async () => {
   const { file, base } = fresh();
   const theirs =
     `${HEAD}| ${base} | fork-anvil | other-run | /home/owner/projects/example | ${DEAD} | 2026-11-27T15:31:27.118Z |\n` +
-    `|  ${base + 1} | relay|mine-2 | /home/owner/projects/sample | none | - |\nnot a row\n\n| ${base + 2}x | mine | third | - | - | - |\n`;
+    `|  ${base + 1} | relay|mine-2 | /home/owner/projects/sample | none | - |\nnot a row\n\n| ${base + 2}x | mine | third | - | - | - |\n` +
+    // a note that is no row, though it names this run where a row names its owner; and a row in the first template's column order
+    `note | ${base + 3} | example | mine | scratch\n| old-run | relay | ${base + 4} | 1 | /w/old | t |\n`;
   writeFileSync(file, theirs);
   const port = await claim(mine(base));
-  expect(port).toBeGreaterThan(base + 2);
+  expect(port).toBeGreaterThan(base + 4);
   const text = readFileSync(file, "utf8");
   expect(text.slice(0, theirs.length)).toBe(theirs);
   expect(text.slice(theirs.length)).toMatch(new RegExp(`^\\| ${port} \\| anvil \\| mine \\| /w/a \\| ${process.pid} \\| \\S+Z \\|\\n$`));
-  await expect(claim({ ...mine(base), runId: "a|b" })).rejects.toThrow("cannot be a table cell");
+  for (const bad of [{ runId: "a|b" }, { service: " anvil" }, { span: 0 }, { base: 0 }, { base: 65_530 }, { ownerPid: 0 }])
+    await expect(claim({ ...mine(base), ...bad })).rejects.toThrow(/cannot be a table cell|invalid/);
+  expect(readFileSync(file, "utf8")).toBe(text);
+  const changing = mine(base);
+  const landing = claim(changing);
+  changing.service = "a|b";
+  await landing;
+  expect(readFileSync(file, "utf8")).not.toContain("a|b");
   await release("mine");
   expect(readFileSync(file, "utf8")).toBe(theirs);
 });
@@ -70,15 +80,18 @@ test("a run's next claim drops its rows whose owner process is gone, and keeps a
   expect(readFileSync(file, "utf8").split("\n").slice(3)).toEqual([live, expect.stringContaining(`| ${port} | anvil | mine |`), ""]);
 });
 
-test("a claim passes over a port something listens on, and a claim that fails writes nothing", async () => {
-  const { file } = fresh();
-  const srv = createServer().listen(0, "127.0.0.1");
-  await once(srv, "listening");
-  try {
-    await expect(claim(mine((srv.address() as AddressInfo).port, 1))).rejects.toThrow("no free port");
-    expect(existsSync(file)).toBe(false);
-  } finally {
-    srv.close();
+test("a claim passes over a port something listens on, on either loopback address, and a claim that fails writes nothing", async () => {
+  for (const host of ["127.0.0.1", "::1"]) {
+    const { file } = fresh();
+    const srv = createServer();
+    const up = await new Promise<boolean>((done) => srv.once("listening", () => done(true)).once("error", () => done(false)).listen(0, host));
+    if (!up) continue; // no IPv6 loopback on this machine
+    try {
+      await expect(claim(mine((srv.address() as AddressInfo).port, 1))).rejects.toThrow("no free port");
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      srv.close();
+    }
   }
 });
 
@@ -100,10 +113,11 @@ test("claims from many processes at once all land, each on a port of its own", a
   expect(listed.sort()).toEqual(ports.sort());
 }, 60_000);
 
-test("an older client's lock, file or directory, keeps a claim out until it is released", async () => {
+test("an older client's lock keeps a claim out until it is released: its file, its directory, a directory whose owner cannot be read", async () => {
   const holds: ((dir: string) => void)[] = [
     (dir) => writeFileSync(join(dir, "ports.md.lock"), "k1:another-host:1:00"),
     (dir) => (mkdirSync(join(dir, "ports.lock")), writeFileSync(join(dir, "ports.lock", "owner"), String(process.ppid))),
+    (dir) => (mkdirSync(join(dir, "ports.lock", "owner"), { recursive: true }), utimesSync(join(dir, "ports.lock"), old, old)),
   ];
   for (const hold of holds) {
     const { dir, file, base } = fresh();
@@ -120,21 +134,21 @@ test("an older client's lock, file or directory, keeps a claim out until it is r
 });
 
 test("an abandoned lock is reclaimed: a stale file and this protocol's own leftover at once, a directory once its owner is dead or stays empty", async () => {
-  const old = new Date(Date.now() - 16_000);
-  const left: [string, (dir: string) => void, number][] = [
-    ["stale file", (d) => (writeFileSync(join(d, "ports.md.lock"), ""), utimesSync(join(d, "ports.md.lock"), old, old)), 0],
-    ["own leftover", (d) => writeFileSync(join(d, "ports.md.lock"), `k1:${encodeURIComponent(hostname())}:${DEAD}:00`), 0],
-    ["dead owner", (d) => (mkdirSync(join(d, "ports.lock")), writeFileSync(join(d, "ports.lock", "owner"), String(DEAD))), 0],
+  const left: [string, (dir: string) => void][] = [
+    ["stale file", (d) => (writeFileSync(join(d, "ports.md.lock"), ""), utimesSync(join(d, "ports.md.lock"), old, old))],
+    ["own leftover", (d) => writeFileSync(join(d, "ports.md.lock"), `k1:${encodeURIComponent(hostname())}:${DEAD}:00`)],
+    ["dead owner", (d) => (mkdirSync(join(d, "ports.lock")), writeFileSync(join(d, "ports.lock", "owner"), String(DEAD)))],
     // No pid yet may be a live holder between creating the directory and writing its owner: it gets the grace first.
-    ["empty owner", (d) => (mkdirSync(join(d, "ports.lock")), writeFileSync(join(d, "ports.lock", "owner"), "")), 1500],
+    ["empty owner", (d) => (mkdirSync(join(d, "ports.lock")), writeFileSync(join(d, "ports.lock", "owner"), ""))],
   ];
-  for (const [name, leave, atLeast] of left) {
+  for (const [name, leave] of left) {
     const { dir, base } = fresh();
     leave(dir);
-    const t0 = Date.now();
+    const grace = name === "empty owner" ? 2000 : 0;
+    const born = grace ? statSync(join(dir, "ports.lock")).mtimeMs : Date.now();
     await claim(mine(base));
-    const took = Date.now() - t0;
-    expect([name, took >= atLeast, took < atLeast + 5000]).toEqual([name, true, true]);
+    const after = Date.now() - born;
+    expect([name, after >= grace, after < grace + 5000]).toEqual([name, true, true]);
     expect(readdirSync(dir).sort()).toEqual(QUIET);
   }
 }, 60_000);
@@ -147,7 +161,10 @@ test.each(RUNTIMES)("a %s holder shuts a claim out by the kernel lock alone, and
     let landed = false;
     let claimed: Promise<boolean>;
     try {
-      while (!existsSync(ready)) await sleep(20);
+      while (!existsSync(ready)) {
+        if (holder.exitCode !== null) throw new Error(`the ${runtime} holder exited before it held the lock`);
+        await sleep(20);
+      }
       rmSync(ready);
       expect(readdirSync(dir).sort()).toEqual(["ports.lock", "ports.md.lock", "ports.md.lock.db"]);
       if (kernelOnly) {
@@ -168,6 +185,16 @@ test.each(RUNTIMES)("a %s holder shuts a claim out by the kernel lock alone, and
   }
 }, 60_000);
 
+test("a holder renews its lock file, which an older client would take for abandoned once old", async () => {
+  const { dir } = fresh();
+  const lock = join(dir, "ports.md.lock");
+  await withLock(async () => {
+    utimesSync(lock, old, old);
+    for (const t0 = Date.now(); Date.now() - statSync(lock).mtimeMs > 5000; await sleep(100))
+      if (Date.now() - t0 > 12_000) throw new Error("the lock file was not renewed within 12 s");
+  });
+}, 30_000);
+
 test("a lock an older client took after breaking the holder's is still there when the holder leaves", async () => {
   const { dir } = fresh();
   await withLock(() => {
@@ -186,11 +213,13 @@ test("the registry is replaced whole, never rewritten in place: an open reader k
   chmodSync(real, 0o640);
   symlinkSync("real.md", file);
   const reader = openSync(file, "r");
+  const umask = process.umask(0o077);
   try {
     await claim(mine(base));
     expect(fstatSync(reader).ino).not.toBe(statSync(real).ino);
     expect(readFileSync(reader, "utf8")).toBe(HEAD);
   } finally {
+    process.umask(umask);
     closeSync(reader);
   }
   expect([lstatSync(file).isSymbolicLink(), statSync(real).mode & 0o7777]).toEqual([true, 0o640]);
