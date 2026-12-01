@@ -580,6 +580,60 @@ describe("worker", () => {
     expect(records(w.home)[0].child).toBeGreaterThan(0);
   }, 30_000);
 
+  // Bun drops a child's unread stderr once its exit is seen, so this spawn returns at once, as the real one does; the
+  // child stays in Bun's own image, which the self-check never confirms, and exits while it polls. The login gains a
+  // piece after the pump read it and before the spawn, as a refresh would, and the child prints that piece.
+  test("agy that exits before its self-check has its stderr logged before the gone line, with a piece the login gained since the spawn hidden", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const code = `process.stderr.write("cannot start ${NEWER}\\n"); setTimeout(() => process.exit(3), 300)`;
+    const w = await start({
+      home,
+      spawn: (_file, _args, opts) => {
+        appendFileSync(s.login, `${NEWER}\n`);
+        return spawn(process.execPath, ["-e", code], { ...opts, argv0: process.execPath });
+      },
+    });
+    const f = await finished(w);
+    const err = entries(w).filter((e) => e.src === "err").map((e) => e.ev);
+    const seen = `${readFileSync(join(w.state, "log.ndjson"), "utf8")}\n${w.pane.join("\n")}`;
+    expect([f.code, f.gone.reason, err, seen.includes(NEWER), await s.unopened()]).toEqual([
+      4, "agy could not be checked: it exited, or had not started after 2 seconds", ["cannot start [redacted]"], false, true,
+    ]);
+  }, 30_000);
+
+  test("a sweep that runs out of time logs the pids it left, after the gone line", async () => {
+    const w = await start({ cfg: { child: true }, limits: { sweep: 200 } });
+    await ready(w);
+    const rec = await until(() => records(w.home)[0]);
+    w.stop();
+    expect(await w.done).toBe(0);
+    // The grace (300 ms) outlasts the sweep, so the child, which ignores TERM, is never sent KILL.
+    const alive = leftovers(rec.env.GEMINI_WORKER_ID, [rec.child]);
+    for (const pid of alive) process.kill(pid, "SIGKILL");
+    const es = entries(w);
+    expect([alive.includes(rec.child), es.at(-2)?.type, es.at(-1)?.type, es.at(-1)?.pids?.includes(rec.child)]).toEqual([true, "gone", "left", true]);
+  }, 30_000);
+
+  test("a directory in the inbox named like a message is refused once: removed when empty, else left in place; the worker goes on", async () => {
+    const w = await start();
+    await ready(w);
+    const empty = join(w.state, "inbox", "1.000000-1");
+    const full = join(w.state, "inbox", "1.000000-2");
+    mkdirSync(empty);
+    mkdirSync(join(full, "sub"), { recursive: true });
+    await until(() => entries(w).filter((e) => e.src === "in").length >= 2);
+    send(w, "clean");
+    await until(() => gw(w, "turn")[0] ?? gw(w, "gone")[0]);
+    // Many dispatches at a 20 ms poll: a directory left in place must not be refused again.
+    await Bun.sleep(300);
+    const ins = entries(w).filter((e) => e.src === "in");
+    const refused = ins.map((e) => e.refused?.endsWith("is not a regular file") ?? false);
+    expect([gw(w, "turn").length, refused, existsSync(empty), existsSync(join(full, "sub"))]).toEqual([1, [true, true, false], false, true]);
+    w.stop();
+    await finished(w);
+  }, 30_000);
+
   // A bun child that execs the stub only after 4 s, without the marker and in the pump's own session: a child caught
   // before its setsid and exec looks so to the sweep.
   const unmarked = (home: Home, args: string[], opts: SpawnOptions) => {
@@ -655,6 +709,13 @@ describe("worker", () => {
     renameSync(`${changed.bin}.new`, changed.bin);
     const refused = await tui(changed, ["models"]);
     expect([refused.code, refused.ran.length, refused.pane.some((l) => l.includes(`the approved one is ${stubSha}`))]).toEqual([2, 0, true]);
+    // The approved bytes without the exec bit: the spawn fails with an error event.
+    const noexec = makeHome();
+    unlinkSync(noexec.bin);
+    copyFileSync(stubBin, noexec.bin);
+    chmodSync(noexec.bin, 0o644);
+    const failed = await tui(noexec, ["models"]);
+    expect([failed.code, failed.ran.length, failed.pane.some((l) => l.startsWith("ERROR: agy could not be checked"))]).toEqual([4, 0, true]);
     for (const args of [["--dangerously-skip-permissions"], ["--conversation", "not-a-uuid"], ["models", "extra"]]) {
       const bad = makeHome();
       const r = await tui(bad, args);
@@ -737,6 +798,26 @@ describe("on the subscription", () => {
     expect([seen.includes(ACCESS), seen.includes(REFRESH.slice("1//".length)), await s.unopened()]).toEqual([false, false, true]);
     w.stop();
     await finished(w);
+  }, 30_000);
+
+  // The child prints the piece, then execs the pinned stub 300 ms later, so the line is read before the self-check passes.
+  test("stderr from before agy's self-check is written once it passes, with a piece the login gained since the spawn hidden", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const w = await start({
+      home,
+      spawn: (_file, args, opts) => {
+        appendFileSync(s.login, `${NEWER}\n`);
+        const env = { ...opts.env, EXEC_LATER_SAY: `early ${NEWER}` };
+        return spawn(process.execPath, [join(import.meta.dir, "fixtures", "exec-later.ts"), "300", home.bin, ...args], { ...opts, argv0: process.execPath, env });
+      },
+    });
+    await ready(w);
+    w.stop();
+    await finished(w);
+    const err = entries(w).filter((e) => e.src === "err").map((e) => e.ev);
+    const seen = `${readFileSync(join(w.state, "log.ndjson"), "utf8")}\n${w.pane.join("\n")}`;
+    expect([err, seen.includes(NEWER), await s.unopened()]).toEqual([["early [redacted]"], false, true]);
   }, 30_000);
 
   test("a hooks.json or an MCP server in the subscription home refuses a worker's start before agy runs", async () => {

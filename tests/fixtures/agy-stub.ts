@@ -229,6 +229,8 @@ function stub() {
     const t = cfg.turns?.[n] ?? {};
     n++;
     appendFileSync(at(".order"), `in ${n}\n`);
+    // A turn whose first step has not come yet.
+    if (mode === "mute") return new Promise<void>(() => {});
     put(step(s++, { state: "DONE", step_type: "user_input" }));
     if (mode === "eof") process.exit(0);
     if (mode === "error-second" && n === 2) {

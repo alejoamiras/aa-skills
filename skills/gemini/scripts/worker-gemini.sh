@@ -11,10 +11,13 @@
 #       exit 0 queued · 1 the worker is gone · 2 usage, another director's worker, the key file or the login, or 20
 #       messages already queued
 #   worker-gemini.sh wait <slug> <seen> [--timeout <s>]
-#       every turn after <seen>; exit 0 new turns · 1 gone · 3 nothing new: busy at the timeout (wait again, never
-#       resend) or idle with an empty queue · 2 usage
+#       every turn after <seen>; exit 0 new turns · 1 gone, once its session has closed or the timeout passes · 3
+#       nothing new: busy at the timeout (wait again, never resend) or idle with an empty queue · 2 usage or another
+#       director's worker
 #   worker-gemini.sh stop <slug> [--force]
-#       exit 0 stopped or already gone · 1 something agy started outlived KILL · 2 usage or refused
+#       exit 0 stopped or already gone · 1 something agy started outlived KILL · 2 usage or refused. It scans afresh by
+#       the marker, not from the pids of a log's left line (the pump's last scan), so a process that cleared its
+#       environment after its marked leader died can outlive both
 #   worker-gemini.sh tui [models | --conversation <uuid>]
 #       the owner's own terminal only: the pinned agy, interactive, without the permission flag, in the home the
 #       worker uses (the subscription home, or in key mode the default one)
@@ -61,9 +64,10 @@ STRIP=(tr -d '\000-\010\013-\037\177')
 
 # Every unseen turn from a worker's log, as NUL-ended records: "<turns> <idle|busy> <total> <cap|none> <gone 0|1>",
 # then per turn its line, its paths and its answer (or, for an unread answer, the 20 log lines before it), then the
-# gone line if any. Busy: a dispatched message after the last turn line, or an agy step after it whose index is missing
-# or above every index logged before that line. NULs are dropped, since they would end a record; newlines in the turn
-# and gone lines become spaces, so worker text cannot forge either.
+# gone line if any. Busy: a dispatched message after the last turn line (an in line cut to fit holds one, since only a
+# message's text makes it that long), or an agy step after it whose index is missing or above every index logged before
+# that line. NULs are dropped, since they would end a record; newlines in the turn and gone lines become spaces, so
+# worker text cannot forge either.
 GW_WAIT_JQ='
 [inputs] as $raw
 | [$raw[] | (try fromjson catch null) | if type == "object" then . else {} end] as $e
@@ -73,7 +77,7 @@ GW_WAIT_JQ='
 | (if ($ti | length) > 0 then $ti[-1] else ($ri // -1) end) as $after
 | def steps: .[] | select(.src == "agy" and (.ev | type) == "object" and .ev.event == "step_update") | .ev.step_update | objects;
   (if ($ti | length) > 0 then [$e[:$ti[-1]] | steps | .step_index | numbers] | max // -1 else -1 end) as $settled
-| ([$e[($after + 1):][] | select(.src == "in" and .text != null)] | length > 0
+| ([$e[($after + 1):][] | select(.src == "in" and (.text != null or .cut == true))] | length > 0
     or ([$e[($after + 1):] | steps | select((.step_index | type) != "number" or .step_index > $settled)] | length > 0)) as $busy
 | (if ($ti | length) > 0 then $e[$ti[-1]] elif $ri != null then $e[$ri] else {} end) as $last
 | ("\($ti | length) \(if $busy then "busy" else "idle" end) \($last.total // 0) \($last.cap // "none") \(if $gone then 1 else 0 end)",
@@ -93,11 +97,12 @@ gw_tmux() {
 gw_valid_slug() { [[ $1 =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]; }
 
 # /proc/<pid>/stat from its third field on, into GW_STAT (state, ppid, pgrp, session ... start at index 19); the
-# command name before them may hold spaces and parentheses.
+# command name before them may hold spaces, parentheses and newlines, so the file is read whole.
 gw_stat() {
-  local s
+  local s=""
   GW_STAT=()
-  read -r s 2> /dev/null < "/proc/$1/stat" || return 1
+  IFS= read -r -d '' s 2> /dev/null < "/proc/$1/stat"
+  [[ -n ${s} ]] || return 1
   read -r -a GW_STAT <<< "${s##*) }"
 }
 
@@ -127,7 +132,8 @@ gw_turns() {
 gw_queued() {
   local f n=0
   for f in "$1"/inbox/*; do
-    [[ ${f##*/} =~ ${INBOX_NAME} ]] && n=$((n + 1))
+    # Regular files only: the pump dispatches nothing else, and skips an entry it could not remove.
+    [[ ${f##*/} =~ ${INBOX_NAME} && -f ${f} && ! -L ${f} ]] && n=$((n + 1))
   done
   echo "${n}"
 }
@@ -381,7 +387,7 @@ gw_send() {
       gw_die 2 "refusing the subscription login as a message: never send a secret to a worker"
   done
   [[ -f ${file} && -r ${file} ]] || gw_die 2 "not a readable regular file: ${file}"
-  (($(stat -c %s -- "${file}") <= MESSAGE_MAX)) || gw_die 2 "over 256 KiB: ${file}"
+  (($(stat -L -c %s -- "${file}") <= MESSAGE_MAX)) || gw_die 2 "over 256 KiB: ${file}"
   [[ ${CLAUDE_PID:-} =~ ^[1-9][0-9]*$ ]] || gw_die 2 "send runs only from a Claude Code director (CLAUDE_PID)"
   dir="${STATE_ROOT}/${slug}"
   [[ -d ${dir} && ! -L ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
@@ -401,7 +407,7 @@ gw_send() {
 
 # --- wait -----------------------------------------------------------------------------------------------------------
 gw_wait() {
-  local slug="${1:-}" seen="${2:-}" timeout=600 dir log deadline queued alive count state total cap gone i n now last=""
+  local slug="${1:-}" seen="${2:-}" timeout=600 dir log owner deadline queued alive count state total cap gone i n now last=""
   local -a rec
   (($# == 2)) || { (($# == 4)) && [[ $3 == --timeout ]] && timeout="$4"; } ||
     gw_die 2 "usage: worker-gemini.sh wait <slug> <seen> [--timeout <s>]"
@@ -419,6 +425,9 @@ gw_wait() {
     queued=$(gw_queued "${dir}")
     alive=0
     gw_tmux has-session -t "=gemini-${slug}" 2> /dev/null && alive=1
+    # At every poll: between two, the worker can end and another director start one of the same name.
+    owner=$(gw_owner "${slug}")
+    [[ -z ${owner} || ${owner} == "${CLAUDE_PID:-}" ]] || gw_die 2 "gemini-${slug} belongs to another director (pid ${owner})"
     # The log only grows, so an unchanged size, queue and session leave the last parse current.
     now="${queued} ${alive} $(stat -c %s -- "${log}")"
     if [[ ${now} != "${last}" ]]; then
@@ -427,6 +436,11 @@ gw_wait() {
       read -r count state total cap gone <<< "${rec[0]}"
       ((gone || !alive)) && state=gone
       last="${now}"
+    fi
+    # The pump logs gone before its teardown, so what agy started may run until its session closes.
+    if ((gone && alive && SECONDS < deadline)); then
+      sleep 1
+      continue
     fi
     [[ ${state} == gone ]] || ((count > seen)) || [[ ${state} == idle && ${queued} == 0 ]] || ((SECONDS >= deadline)) && break
     sleep 1
@@ -498,13 +512,16 @@ gw_owner_tty() {
   done
 }
 
-# The engine's interactive command $1, with the rest of its arguments, in the reused .tui dir.
+# The engine's interactive command $1, with the rest of its arguments, in the reused .tui dir: agy's working dir,
+# checked as start checks a worktree.
 gw_owner_agy() {
-  local state="${STATE_ROOT}/.tui"
+  local state="${STATE_ROOT}/.tui" why
   gw_check_engine
   gw_wenv
   gw_root
   mkdir -m 700 -- "${state}" 2> /dev/null || [[ -d ${state} ]] || gw_die 2 "cannot create ${state}"
+  [[ -d ${state} && ! -L ${state} && -O ${state} ]] || gw_die 2 "${state} must be a real dir of this user"
+  why=$(agy_repo_runs_code "${state}") && gw_die 2 "${why}: review and remove it"
   exec "${ENV_BIN}" -i "${GW_ENV[@]}" "${ENGINE}" "$1" "${state}" "${@:2}"
 }
 

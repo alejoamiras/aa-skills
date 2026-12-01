@@ -71,7 +71,7 @@ On the subscription the worker runs on the login `gemini-usage login` made, with
    ```
 
    Its three lines are `path=` (the binary's real path), `sha256=` (its hash) and `version=` (its `--version`). The worker hashes the binary at every start, runs exactly the file it hashed, and refuses any other. After every `agy` update, check the new binary, then rewrite the pin. After a re-pin, check by hand that the review leg's edit tools are still refused; nothing enforces it.
-6. In your own terminal, never inside Claude Code, run `~/.claude/skills/gemini/scripts/worker-gemini.sh tui`. It starts the pinned `agy` interactively without the permission flag, in key mode with the key in your default home and on the subscription in the subscription home, and refuses to run where it sees an agent's environment (a guard against accidents, not a boundary). When `agy` exits, `tui` ends whatever it left running.
+6. In your own terminal, never inside Claude Code, run `~/.claude/skills/gemini/scripts/worker-gemini.sh tui`. It starts the pinned `agy` interactively without the permission flag, in key mode with the key in your default home and on the subscription in the subscription home, and refuses to run where it sees an agent's environment (a guard against accidents, not a boundary). It runs `agy` in `~/.cache/gemini-worker/.tui` and refuses that dir when it is a link or holds `.agents/hooks.json` or `.agents/mcp_config.json`, which `agy` would run, as `start` refuses them in a worktree. When `agy` exits, `tui` ends whatever it left running.
    - Pick a colour scheme.
    - On "Terms of Service & Data Use", untick the data-collection box before Done: pressing Done accepts the terms.
    - Answer the folder-trust prompt.

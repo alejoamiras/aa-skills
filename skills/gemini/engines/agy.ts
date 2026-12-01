@@ -12,7 +12,7 @@ import { type ChildProcess, execFile, type SpawnOptions, spawn } from "node:chil
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, type Stats,
-  statSync, unlinkSync, writeFileSync, writeSync,
+  rmdirSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -153,9 +153,10 @@ function targets(uid: number, entry: string, kept: Map<number, string>, agy?: Id
   return out.map((p) => p.pid);
 }
 
-// TERM, then KILL after the grace, rescanning until nothing is left or the sweep time is up. agy leads its own session,
-// but each command it runs leads another, so the marker in agy's environment finds those and their sessions.
-async function sweep(d: Deps, lim: Limits, entry: string, agy?: Identity) {
+// TERM, then KILL after the grace, rescanning until nothing is left or the sweep time is up; returns what is left then.
+// agy leads its own session, but each command it runs leads another, so the marker in agy's environment finds those
+// and their sessions.
+async function sweep(d: Deps, lim: Limits, entry: string, agy?: Identity): Promise<number[]> {
   // Kept across scans: TERM can kill a session's marked leader while a child that cleared its environment lives on.
   const kept = new Map<number, string>();
   const start = d.now();
@@ -163,7 +164,7 @@ async function sweep(d: Deps, lim: Limits, entry: string, agy?: Identity) {
   for (;;) {
     const left = targets(d.uid, entry, kept, agy);
     const elapsed = d.now() - start;
-    if (!left.length || elapsed >= lim.sweep) return;
+    if (!left.length || elapsed >= lim.sweep) return left;
     const kill = elapsed >= lim.grace;
     if (kill || !termed) {
       for (const pid of left) attempt(() => process.kill(pid, kill ? "SIGKILL" : "SIGTERM"), false);
@@ -405,6 +406,9 @@ class Worker {
   private child?: ChildProcess;
   // Set once agy's exec is seen to be the pinned file.
   private confirmed = false;
+  // agy's stderr until then, up to TEXT_MAX bytes: written once confirmed or at an exit before it; null once written or
+  // dropped.
+  private errKept: { lines: string[]; bytes: number } | null = { lines: [], bytes: 0 };
   private id?: Identity;
   private key: string | null = null;
   // On the subscription: the login is read again before each turn line, since a refresh can add pieces.
@@ -430,6 +434,10 @@ class Worker {
   private gitConfig?: string;
   private lastTyped = 0;
   private timer: unknown;
+  // Log and pane lines kept for one log write, from a turn line to the gone line it causes.
+  private held: [string, string][] | null = null;
+  // Inbox names that could not be removed: refused once, then skipped.
+  private readonly stuck = new Set<string>();
   private chain: Promise<void> = Promise.resolve();
   private starting: Promise<void> = Promise.resolve();
   private ended = false;
@@ -511,16 +519,27 @@ class Worker {
     this.child = child;
     // A spawn failure leaves no process, which the checks below report.
     child.on("error", () => {});
+    // Read from the spawn on, as Bun drops a child's unread stderr once it sees the exit: an agy that exits at once says
+    // why there, and its refusal sends the director to those lines.
+    const errEnd = this.readErr(child);
     if (this.ended) return;
     const p = child.pid === undefined ? undefined : procStat(child.pid);
-    if (!p || p.state === "Z") throw new Refusal(UNCHECKED, NEXT.early, 4);
+    if (!p || p.state === "Z") throw await this.early(errEnd);
     this.id = { pid: p.pid, sid: p.sid, start: p.start };
     this.write("gw", { type: "spawned", ...this.id, marker: this.marker });
     const exe = await exeOf(this.d, p.pid);
-    if (!exe) throw new Refusal(UNCHECKED, NEXT.early, 4);
+    if (!exe) {
+      const q = procStat(p.pid);
+      // Still alive in this process's image, it is refused at once and its stderr dropped.
+      throw await this.early(q && q.state !== "Z" && q.start === p.start ? null : errEnd);
+    }
     this.id = identity(p);
-    if (exe.dev !== c.bin.dev || exe.ino !== c.bin.ino) throw new Refusal("agy did not run from the approved file", NEXT.pin);
+    if (exe.dev !== c.bin.dev || exe.ino !== c.bin.ino) {
+      this.errKept = null;
+      throw new Refusal("agy did not run from the approved file", NEXT.pin);
+    }
     this.confirmed = true;
+    this.releaseErr();
     this.wire(child);
     this.lastOutput = this.directorChecked = this.d.now();
     this.snap = (await this.snapshot()) ?? undefined;
@@ -539,15 +558,60 @@ class Worker {
       this.chain = this.chain.then(() => this.end(this.busy() ? "agy exited without a result" : "agy exited", NEXT.review, 1));
     };
     if (child.stdout) lines(child.stdout, (buf, over, size) => this.guard(() => this.onOut(buf, over, size)), ended);
-    if (child.stderr) {
-      lines(child.stderr, (buf) =>
+  }
+
+  // Resolves at the stream's end. Lines are kept, not written, until agy is confirmed; after a pin mismatch, dropped.
+  private readErr(child: ChildProcess): Promise<void> {
+    return new Promise((done) => {
+      if (!child.stderr) return done();
+      const each = (buf: Buffer) =>
         this.guard(() => {
           this.lastOutput = this.d.now();
-          this.count.stderr++;
-          this.write("err", { ev: buf.toString("utf8") });
-        }),
-      );
+          const text = buf.toString("utf8");
+          const k = this.errKept;
+          if (k) {
+            k.bytes += buf.length + 1;
+            if (k.bytes <= TEXT_MAX) k.lines.push(text);
+          } else if (this.confirmed) this.errLine(text);
+        });
+      lines(child.stderr, each, done);
+    });
+  }
+
+  private errLine(text: string) {
+    this.count.stderr++;
+    this.write("err", { ev: text });
+  }
+
+  // With the login's pieces read again first, as a refresh since the spawn can add pieces; if that read fails, the
+  // lines are dropped.
+  private releaseErr() {
+    const k = this.errKept;
+    this.errKept = null;
+    if (!k?.bytes || this.ended) return;
+    const read = attempt(() => {
+      if (this.login) hideLogin(this.d, this.log, this.pieces);
+      return true;
+    }, false);
+    if (!read) return;
+    for (const text of k.lines) this.errLine(text);
+    if (k.bytes > TEXT_MAX) this.errLine(`[${k.bytes} bytes of stderr in all, the rest not kept]`);
+  }
+
+  // Waits up to EXEC_WAIT for an exited agy's stderr to end, so its lines are written before the gone line; with no
+  // stream to wait for, they are dropped.
+  private async early(errEnd: Promise<void> | null): Promise<Refusal> {
+    if (errEnd) {
+      let timer: unknown;
+      const bound = new Promise<void>((done) => {
+        timer = this.d.timers.set(done, EXEC_WAIT);
+      });
+      await Promise.race([errEnd, bound]);
+      this.d.timers.clear(timer);
+      this.releaseErr();
     }
+    this.errKept = null;
+    return new Refusal(UNCHECKED, NEXT.early, 4);
   }
 
   private onOut(buf: Buffer, over: boolean, size: number) {
@@ -617,6 +681,12 @@ class Worker {
     if (snap) this.snap = snap;
     const paths = snap ? [...snap.files].filter(([p, sig]) => prev?.files.get(p) !== sig).map(([p]) => p) : null;
     if (this.login) hideLogin(this.d, this.log, this.pieces);
+    const cap = this.a.cap;
+    // num_turns 0 is agy's session-ending error, whose zero usage is no reading; agy exits next.
+    const ending = cap === null ? null : tokens === null && r.turns !== 0 ? "usage unreadable" : this.total >= cap ? "cap" : null;
+    // The turn and the gone line it causes reach the log in one write, so wait never reads the turn as the worker's last
+    // word while it ends.
+    if (ending) this.held = [];
     this.write("gw", {
       type: "turn", n: ++this.turns, from, status: r.status, tokens, total: this.total, cap: this.a.cap, tools: counts.tools,
       tool_errors: counts.toolErrors, stderr: counts.stderr, changed: paths?.length ?? null,
@@ -627,9 +697,7 @@ class Worker {
       answer: r.answer === null ? null : tail(this.scrubString(r.answer), ANSWER_MAX),
     });
     this.settling = false;
-    // num_turns 0 is agy's session-ending error, whose zero usage is no reading; agy exits next.
-    if (this.a.cap !== null && tokens === null && r.turns !== 0) return this.end("usage unreadable", NEXT.unreadable, 1);
-    if (this.a.cap !== null && this.total >= this.a.cap) return this.end("cap", NEXT.cap, 1);
+    if (ending) return this.end(ending, ending === "cap" ? NEXT.cap : NEXT.unreadable, 1);
     this.dispatch();
   }
 
@@ -664,7 +732,7 @@ class Worker {
 
   private queue(): string[] {
     return readdirSync(this.inbox)
-      .filter((n) => INBOX_NAME.test(n))
+      .filter((n) => INBOX_NAME.test(n) && !this.stuck.has(n))
       .sort();
   }
 
@@ -685,7 +753,13 @@ class Worker {
         refused = errText(e);
       }
       this.write("in", { from, name, text, ...(refused === undefined ? {} : { refused }) });
-      if (lstatSync(path, { throwIfNoEntry: false })) unlinkSync(path);
+      // Never recursive, as the inbox may have become a link: a directory goes only when empty.
+      try {
+        const st = lstatSync(path, { throwIfNoEntry: false });
+        if (st) (st.isDirectory() ? rmdirSync : unlinkSync)(path);
+      } catch {
+        this.stuck.add(name);
+      }
       if (text === null) continue;
       // num_turns counts agy's turns, those no message asked for included.
       this.inFlight = { n: this.prevTurns + 1, from };
@@ -757,6 +831,15 @@ class Worker {
     attempt(() => this.flushTexts(), undefined);
     // An unwritable log must not stop the teardown.
     attempt(() => this.write("gw", { type: "gone", reason, next, code, dropped }), undefined);
+    const held = this.held;
+    this.held = null;
+    if (held) {
+      // The log first: a pane that blocks must not hold these lines back from wait.
+      attempt(() => writeSync(this.logFd, held.map(([line]) => line).join("")), undefined);
+      attempt(() => {
+        for (const [, pane] of held) this.d.out(pane);
+      }, undefined);
+    }
     void (async () => {
       await this.starting.catch(() => {});
       if (this.child) await this.teardown();
@@ -768,7 +851,8 @@ class Worker {
   private async teardown() {
     attempt(() => this.child?.stdin?.end(), undefined);
     if (this.child && !this.confirmed) await drop(this.child, this.d.timers, this.lim.sweep);
-    await sweep(this.d, this.lim, `GEMINI_WORKER_ID=${this.marker}`, this.id);
+    const left = await sweep(this.d, this.lim, `GEMINI_WORKER_ID=${this.marker}`, this.id);
+    if (left.length) attempt(() => this.write("gw", { type: "left", pids: left }), undefined);
   }
 
   // Never written fragment by fragment: a key split across deltas would pass the redactor piece by piece.
@@ -814,8 +898,11 @@ class Worker {
   private write(src: "agy" | "err" | "in" | "gw", body: Json) {
     const clean = this.scrubDeep(body) as Json;
     const t = new Date(this.d.now()).toISOString();
-    writeSync(this.logFd, `${fit(t, src, clean)}\n`);
-    this.d.out(this.scrub(`${t.slice(11, 19)} ${src} ${paneText(src, clean)}`));
+    const line = `${fit(t, src, clean)}\n`;
+    const pane = this.scrub(`${t.slice(11, 19)} ${src} ${paneText(src, clean)}`);
+    if (this.held) return void this.held.push([line, pane]);
+    writeSync(this.logFd, line);
+    this.d.out(pane);
   }
 }
 
@@ -859,6 +946,8 @@ async function tui(argv: string[], d: Deps, signin = false): Promise<number> {
     closeSync(c.bin.fd);
   }
   child = proc;
+  // A spawn failure leaves no process, which the check below reports.
+  proc.on("error", () => {});
   const exited = new Promise<number>((done) => proc.on("close", (code) => done(code ?? 1)));
   const exe = await exeOf(d, proc.pid);
   let code: number;
@@ -1085,7 +1174,7 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
       if (link) hideLogin(d, log, pieces, link);
     };
     return await call({
-      ...l, agent: l.agent?.name, home: d.home, spawn: start, sweep: () => sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id), redact: v.redact, refresh, clock: d.clock, now: d.now,
+      ...l, agent: l.agent?.name, home: d.home, spawn: start, sweep: () => sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id).then(() => {}), redact: v.redact, refresh, clock: d.clock, now: d.now,
       poll: lim.poll, timers: d.timers, signals: d.signals,
     });
   } catch (e) {
