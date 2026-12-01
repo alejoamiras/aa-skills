@@ -28,7 +28,6 @@ fi
 for r in effort model; do
   [[ -f "$GEMINI_DIR/$r" && ! -L "$GEMINI_DIR/$r" ]] || { echo "ERROR: $GEMINI_DIR/$r must be a regular file, not a symlink" >&2; exit 2; }
 done
-gc_recorded_effort "$GEMINI_DIR"
 
 gc_recorded "$GEMINI_DIR"
 gc_env

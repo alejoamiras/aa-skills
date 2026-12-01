@@ -52,8 +52,6 @@ done
 
 if [[ ! -e "$RESPONSE_FILE" && ! -e "$ENDED" ]]; then
   [[ $GC_NAME == api && -e "$GEMINI_DIR/id$NS.txt" ]] || { echo "$NO_OUTCOME" >&2; exit 2; }
-  # Only before the engine starts: reporting a turn already decided needs no effort.
-  gc_recorded_effort "$GEMINI_DIR"
   gc_api
   echo "$TRAILER" >&2
   "$GC_ENGINE" "$GEMINI_DIR" "$N" collect < /dev/null >> "$LOG_FILE" 2>&1 || true

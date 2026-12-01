@@ -252,10 +252,6 @@ a symlinked dir given with a trailing slash|not a conversation dir|ln -s "$0" "$
 a dir with mode 750|not a conversation dir|chmod 750 "$0" && echo "$0" > "$1/target"|chmod 700 "$0"
 a symlinked effort record|effort must be a regular file|mv "$0/effort" "$0/effort.real" && ln -s effort.real "$0/effort" && echo "$0" > "$1/target"|rm "$0/effort" && mv "$0/effort.real" "$0/effort"
 CASES
-printf xhigh > "$D2/effort" || { echo "FAIL  fixture setup: a recorded xhigh on the default model"; exit 1; }
-(cd "$S/caller" && "$RES" "$D2" "$P") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "resume: refuses a recorded xhigh on the default model, claiming no turn" sh -c "$REFUSED"' && [ ! -e "$4/followup-1.md" ]' "$rc" "$S/o" "$S/e" "got xhigh on gemini-4-carbon" "$D2"
-printf high > "$D2/effort" || { echo "FAIL  fixture setup: restore the effort"; exit 1; }
 gm_t "refusals: no engine ran and no turn was claimed" sh -c '[ ! -e "$0" ] && [ ! -e "$1/followup-1.md" ]' "$GM_CALLS" "$D2"
 (cd "$S/caller" && "$RES" "$D3" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "turn 0 pending: resume gives the fetch line" sh -c "$REFUSED" "$rc" "$S/o" "$S/e" "run fetch-gemini.sh $D3"
