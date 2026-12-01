@@ -26,7 +26,7 @@ Blueprint's ceremony is the plan's rigor, NOT agent headcount. Subagent fan-out 
 |---|---|---|
 | Recon agents (0.4) | **1–3 total** (1 batched reuse sweep + 0–2 subsystem mappers) | User says "wide recon" / the repo is a large unfamiliar monorepo |
 | `/code-review` | **OFF** — not run; the codex fix loop is the review (see Post-implementation) | User opts in at the Phase 0 question (then `low`/`medium` sized to the diff; `high`/`max` only on an explicit ask) |
-| Foreign-reviewer effort (every `/codex` — or `/claude` — call in this skill, and every Gemini call) | **`high`** (the Phase 0 `codex_model` via `/codex`; the Phase 0 `claude_model` via `/claude`; the Phase 0 `gemini_model` via `run-agy.sh`) | User asks for `xhigh`/`max` for the run — `xhigh` roughly doubles wall-clock per round on Astra for marginal review gain. Gemini stays at `high`: its scripts accept nothing higher |
+| Foreign-reviewer effort (every `/codex` — or `/claude` — call in this skill, and every Gemini call) | **`high`** (the Phase 0 `codex_model` via `/codex`; the Phase 0 `claude_model` via `/claude`; the Phase 0 `gemini_model` via `run-agy.sh`) | User asks for `xhigh`/`max` for the run — `xhigh` roughly doubles wall-clock per round on Astra for marginal review gain. Gemini stays at `high`, Neon included, though its scripts take `xhigh` there |
 | Parallel lanes | **Off**; the plan only assesses them | The owner approves the plan's lanes at the approval gate; at most 3 |
 | Codex and Gemini fix-loop rounds | Until clean, hard stop at 3 | Never — 3 rounds is a scope smell, surface instead |
 | Recon cross-model check | Off | User asks; then ONE codex pass at `gpt-5.6-terra` (cheap tier) re-testing the absence claims |

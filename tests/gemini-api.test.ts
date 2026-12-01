@@ -175,6 +175,27 @@ describe("submit", () => {
     expect(turn && r.log.includes("int-parent-7")).toBeFalsy();
   });
 
+  test.each([
+    ["the default model, Carbon, refuses it unsent", "", 0, false],
+    ["Hydrogen sends it", "gemini-4-hydrogen", 0, true],
+    ["Neon sends it on a follow-up, which re-reads the record", "gemini-4-neon", 1, true],
+  ])("xhigh: %s", async (_, model, turn, sent) => {
+    const c = conv({ effort: "xhigh", model });
+    if (turn) {
+      writeFileSync(join(c.dir, "id.txt"), "int-turn0");
+      writeFileSync(join(c.dir, "response.md"), "a0");
+      writeFileSync(join(c.dir, "followup-1.md"), "f1");
+    }
+    const r = await run(c, [running(), done({ model: model || "gemini-4-carbon" })], { turn });
+    if (sent) {
+      expect([r.code, JSON.parse(r.calls[0].init.body as string).generation_config.thinking_level]).toEqual([0, "xhigh"]);
+    } else {
+      expect([r.code, r.calls.length, r.file("ended.txt"), r.lines[0]]).toEqual([
+        1, 0, "not-sent\n", `ERROR: ${join(c.dir, "effort")} must hold an effort gemini-4-carbon takes: low, medium or high, or xhigh on gemini-4-neon or gemini-4-hydrogen`,
+      ]);
+    }
+  });
+
   test("a non-JSON body is logged as one escaped line", async () => {
     const r = await run(conv(), [new Response("<html>\n<b>busy</b>\n</html>", { status: 200, headers: { "content-type": "text/html" } })]);
     const bodies = r.lines.filter((l) => l.startsWith("body: "));

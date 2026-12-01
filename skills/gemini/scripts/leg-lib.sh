@@ -56,8 +56,10 @@ gl_prompt() {
   exec {fd}<&-
 }
 
+# After GL_MODEL.
 gl_effort() {
-  case "$1" in low | medium | high) GL_EFFORT="$1" ;; *) gl_die 2 "the effort must be low, medium or high, got: $1" ;; esac
+  gc_effort "${GL_MODEL}" "$1"
+  GL_EFFORT="$1"
 }
 
 gl_limit() {
@@ -375,6 +377,8 @@ GL_HERE="$(cd -P -- "${GL_LIB%/*}" && pwd -P)" || exit 2
 GL_LIB="${GL_HERE}/${GL_LIB##*/}"
 # shellcheck source=SCRIPTDIR/../../../lib/agy-repo.sh
 . "${GL_HERE}/../../../lib/agy-repo.sh" || exit 2
+# shellcheck source=SCRIPTDIR/consult-lib.sh
+. "${GL_HERE}/consult-lib.sh" || exit 2
 # A caller inside a git hook exports these, and each would point the checks at another repository.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_NAMESPACE
 export LC_ALL=C

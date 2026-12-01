@@ -24,11 +24,8 @@ GC_SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 gc_open "$PROMPT_FILE"
 # Checked, never entered or recorded: it catches a shifted call such as `run-gemini.sh p.md low`.
 [[ -d "$CWD" ]] || { echo "ERROR: cwd is not a directory: $CWD" >&2; exit 2; }
-case "$EFFORT" in
-  low | medium | high) ;;
-  *) echo "ERROR: effort must be low, medium or high, got: $EFFORT" >&2; exit 2 ;;
-esac
 [[ -z "$MODEL" || "$MODEL" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { echo "ERROR: model must match ^[a-z0-9][a-z0-9.-]*\$, got: $MODEL" >&2; exit 2; }
+gc_effort "$MODEL" "$EFFORT"
 
 gc_env
 gc_auth

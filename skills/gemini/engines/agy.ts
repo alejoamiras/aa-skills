@@ -17,7 +17,7 @@ import {
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { type Auth, blank, Log, publish, readKey, selectedAuth, Unselected } from "./api.ts";
+import { type Auth, blank, EFFORT_RULE, EFFORTS, Log, publish, readKey, selectedAuth, takes, Unselected } from "./api.ts";
 import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
 import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
 import {
@@ -36,7 +36,6 @@ const PREAMBLE = [
   "- End each answer with the paths you changed, the commands you ran and what is left.",
 ].join("\n");
 const MODEL = /^[a-z0-9][a-z0-9.-]*$/;
-const EFFORTS = ["low", "medium", "high"];
 const PIN = /^path=(\/[^\n]*)\nsha256=([0-9a-f]{64})\nversion=([^\n]+)\n?$/;
 // send names a message $EPOCHREALTIME-$$, which sorts in send order, and a typed line takes the suffix -owner; any other
 // name, a sender's temp file included, is not a message.
@@ -899,7 +898,7 @@ function parseRun(argv: string[], uid: number): RunArgs | string {
   if (!st?.isDirectory() || st.uid !== uid || st.mode & 0o077) return `${dir} must be a directory of uid ${uid} with mode 700`;
   if (!statSync(top, { throwIfNoEntry: false })?.isDirectory()) return `${top} is not a directory`;
   if (!RUN_MODELS.includes(model)) return `the model must be ${RUN_MODELS.join(" or ")}`;
-  if (!EFFORTS.includes(effort)) return "the effort must be low, medium or high";
+  if (!takes(model, effort)) return `the effort must be one ${model} takes: ${EFFORT_RULE}`;
   if (!/^[1-9][0-9]{5,6}$/.test(limit) || Number(limit) > 4_000_000) return "the limit must be 100000 to 4000000 tokens";
   if (!/^[1-9][0-9]{0,3}$/.test(turn)) return "the turn must be a whole number from 1";
   if (auth !== "key" && auth !== "subscription") return "the auth must be key or subscription";
@@ -1177,8 +1176,8 @@ function consultCall(a: ConsultArgs, prompt: string, d: RunDeps): Launch {
   const read = (name: string, max: number) => readChecked(join(a.dir, name), NEXT.consult, own, max);
   const effort = read("effort", 16);
   const model = read("model", 64) || CONSULT_MODEL;
-  if (!EFFORTS.includes(effort)) throw new Refusal(`${join(a.dir, "effort")} must hold low, medium or high`, NEXT.consult);
   if (!RUN_MODELS.includes(model)) throw new Refusal(`${join(a.dir, "model")} must be empty or hold ${RUN_MODELS.join(" or ")}`, NEXT.consult);
+  if (!takes(model, effort)) throw new Refusal(`${join(a.dir, "effort")} must hold an effort ${model} takes: ${EFFORT_RULE}`, NEXT.consult);
   const text = read(prompt, PROMPT_MAX);
   const dir = join(a.dir, "agy");
   const top = join(dir, "cwd");

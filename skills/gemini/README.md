@@ -4,7 +4,7 @@ Second-opinion consults from Google's Gemini (`gemini-4-carbon` by default), usa
 
 Three scripts, the same shape as the other consult skills:
 
-- `scripts/run-gemini.sh <prompt-file> [cwd] [effort] [model]` starts a conversation.
+- `scripts/run-gemini.sh <prompt-file> [cwd] [effort] [model]` starts a conversation. The effort is `low`, `medium` or `high` (the default) on any model, or `xhigh` on `gemini-4-neon` and `gemini-4-hydrogen` alone. Hydrogen is reachable in key mode only, so on the subscription and on the review leg `xhigh` means Neon.
 - `scripts/resume-gemini.sh <gemini-dir> <prompt-file>` sends a follow-up.
 - `scripts/fetch-gemini.sh <gemini-dir>` collects or reports the newest turn without submitting anything.
 

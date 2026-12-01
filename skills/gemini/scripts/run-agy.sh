@@ -5,9 +5,9 @@
 #   run-agy.sh <prompt-file> <cwd> <effort> <profile> <model> [limit]
 #   run-agy.sh --check <cwd>
 # prompt-file: a regular file of at most 1 MiB, never the key file or the login. cwd: inside a git work tree; Gemini
-# works in its top level. effort: low|medium|high. profile: open. model: neon|carbon. limit: counted tokens (input,
-# output and cached reads), 100000 to 4000000, default 4000000: one figure for the call and its wrap-up, a trigger on
-# observed tokens, not a bound on dollars.
+# works in its top level. effort: low|medium|high, or xhigh on neon. profile: open. model: neon|carbon. limit: counted
+# tokens (input, output and cached reads), 100000 to 4000000, default 4000000: one figure for the call and its wrap-up,
+# a trigger on observed tokens, not a bound on dollars.
 # Exit: 0 answered · 1 sent, no answer · 2 usage, or a prompt that holds the key: one stderr line, no trailer · 4 nothing
 # sent (off, the engine's setup checks, or on the subscription bin/gemini-usage gate: cap when it stops the call,
 # off-setup when it gives no verdict): the record line only. --check stops after the off checks with 0 or 4, never runs
@@ -38,9 +38,9 @@ fi
 (($# == 5 || $# == 6)) || gl_die 2 "usage: run-agy.sh <prompt-file> <cwd> <effort> <profile> <model> [limit] | --check <cwd>"
 gl_prompt "$1"
 gl_top "$2"
-gl_effort "$3"
 [[ $4 == open ]] || gl_die 2 "the profile must be open, got: $4"
 case "$5" in neon | carbon) GL_MODEL="gemini-4-$5" ;; *) gl_die 2 "the model must be neon or carbon, got: $5" ;; esac
+gl_effort "$3"
 gl_limit "${6:-4000000}"
 gl_env
 gl_engine_check

@@ -5,7 +5,8 @@
 #   resume-agy.sh <session-id|""> <prompt-file> <gemini-dir> [effort] [limit]
 # session-id: the SESSION_ID run-agy.sh printed, or "" for the one in <gemini-dir>/session_id; a mismatch is refused.
 # gemini-dir: the GEMINI_DIR it printed, a real dir of this user, mode 700, directly under ~/.cache/gemini-leg/.
-# effort: default the recorded one. limit: counted tokens, 100000 to 4000000, default 2000000.
+# effort: default the recorded one, checked against the recorded model. limit: counted tokens, 100000 to 4000000,
+# default 2000000.
 # Exit, record line and trailer as run-agy.sh, with this turn's numbered files (response.<n>.md, log.<n>.ndjson); a
 # resume that exits 2 or 4 leaves the run dir as it was. A last turn that ended on the mode or model tripwire bars it,
 # and so does an auth other than the one meta records (none recorded is key).
