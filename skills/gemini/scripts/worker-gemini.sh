@@ -15,7 +15,9 @@
 #       nothing new: busy at the timeout (wait again, never resend) or idle with an empty queue · 2 usage or another
 #       director's worker
 #   worker-gemini.sh stop <slug> [--force]
-#       exit 0 stopped or already gone · 1 something agy started outlived KILL · 2 usage or refused
+#       exit 0 stopped or already gone · 1 something agy started outlived KILL · 2 usage or refused. It scans afresh by
+#       the marker, not from the pids of a log's left line (the pump's last scan), so a process that cleared its
+#       environment after its marked leader died can outlive both
 #   worker-gemini.sh tui [models | --conversation <uuid>]
 #       the owner's own terminal only: the pinned agy, interactive, without the permission flag, in the home the
 #       worker uses (the subscription home, or in key mode the default one)
@@ -415,8 +417,6 @@ gw_wait() {
   dir="${STATE_ROOT}/${slug}"
   log="${dir}/log.ndjson"
   [[ -d ${dir} && ! -L ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
-  owner=$(gw_owner "${slug}")
-  [[ -z ${owner} || ${owner} == "${CLAUDE_PID:-}" ]] || gw_die 2 "gemini-${slug} belongs to another director (pid ${owner})"
   [[ -f ${log} ]] || log=/dev/null
   deadline=$((SECONDS + timeout))
   for (( ; ; )); do
@@ -424,6 +424,9 @@ gw_wait() {
     queued=$(gw_queued "${dir}")
     alive=0
     gw_tmux has-session -t "=gemini-${slug}" 2> /dev/null && alive=1
+    # At every poll: between two, the worker can end and another director start one of the same name.
+    owner=$(gw_owner "${slug}")
+    [[ -z ${owner} || ${owner} == "${CLAUDE_PID:-}" ]] || gw_die 2 "gemini-${slug} belongs to another director (pid ${owner})"
     # The log only grows, so an unchanged size, queue and session leave the last parse current.
     now="${queued} ${alive} $(stat -c %s -- "${log}")"
     if [[ ${now} != "${last}" ]]; then

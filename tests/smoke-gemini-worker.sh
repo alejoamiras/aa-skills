@@ -90,7 +90,7 @@ const deps: Deps = {
   },
   // With slow-pane in the home, a turn line is slow to reach the pane, as on a loaded tmux; the log is written first.
   out: (line) => {
-    if (/ gw type=turn /.test(line) && existsSync(\`\${home}/slow-pane\`)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+    if (/ gw type=turn /.test(line) && existsSync(\`\${home}/slow-pane\`)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
     try {
       writeSync(1, \`\${line}\n\`);
     } catch {}
@@ -318,6 +318,18 @@ read -r -t 60 rc <> "$GWS_FIFO"
 CLAUDE_PID=$D9 "$CLI" send big "$S/mbig" > /dev/null
 CLAUDE_PID=$D9 "$CLI" wait big 0 --timeout 3 > "$S/bw"; rc=$?
 gws_t "wait: a 100 KB message, logged cut, is a running turn: busy at the timeout, never idle" sh -c '[ "$0" = 3 ] && grep -qx GEMINI_WORKER_STATE=busy "$1" && jq -enR "[inputs | fromjson? | select(.src == \"in\" and .cut == true)] | length == 1" "$2"' "$rc" "$S/bw" "$SR/big/log.ndjson"
+# Once wait sleeps between polls, another director's worker takes the name: its tagged session in one tmux command,
+# then a state dir whose log holds a turn.
+CLAUDE_PID=$D9 "$CLI" wait big 0 --timeout 30 > "$S/bw2" 2> "$S/be2" & WP=$!
+for _ in $(seq 100); do pgrep -P "$WP" -x sleep > /dev/null && break; sleep 0.1; done
+tmux -L "$SOCK" kill-session -t =gemini-big \; new-session -d -s gemini-big sleep 600 \; set-option @gemini_owner 1
+{ mv -T -- "$SR/big" "$SR/big.0" && mkdir -m 700 "$SR/big" "$SR/big/inbox" &&
+  printf '%s\n' '{"src":"gw","type":"ready","director":{"pid":1}}' '{"src":"gw","type":"turn","n":1,"answer":"not yours"}' > "$SR/big/log.ndjson"; } ||
+  echo "FAIL  fixture: replace big's state dir"
+wait "$WP"; rc=$?
+gws_t "wait: a worker replaced by another director's between two polls exits 2 and shows none of it" sh -c '[ "$0" = 2 ] && grep -q "another director" "$1" && ! grep -q "not yours" "$2"' "$rc" "$S/be2" "$S/bw2"
+tmux -L "$SOCK" kill-session -t =gemini-big
+{ rm -rf -- "$SR/big" && mv -T -- "$SR/big.0" "$SR/big"; } || echo "FAIL  fixture: restore big's state dir"
 CLAUDE_PID=$D9 "$CLI" stop big > /dev/null || echo "FAIL  stop big"
 
 # --- a cap, with a stub that prints the key -----------------------------------------------------------------------------
@@ -333,6 +345,9 @@ CLAUDE_PID=$D4 "$CLI" wait cap 0 --timeout 30 > "$S/c1"; rc=$?
 gws_t "cap: wait carries the cap, and the key in an answer reads as redacted" sh -c '[ "$0" = 0 ] && grep -qx "GEMINI_WORKER_TOKENS=1510/2000" "$1" && grep -qx "| answer 1 \[redacted\]" "$1"' "$rc" "$S/c1"
 gws_t "pane: after the stub printed the key, whole and split across events, the pane checks hold no piece of it" sh -c "$CANARY_CHECK" "$S/frags" "$SOCK" gemini-cap
 CLAUDE_PID=$D4 "$CLI" send cap "$S/m2" > /dev/null
+for _ in $(seq 300); do grep -q '"type":"turn","n":2' "$SR/cap/log.ndjson" && break; sleep 0.1; done
+tmux -L "$SOCK" capture-pane -p -J -S - -t =gemini-cap: > "$S/cpane"
+gws_t "cap: the crossing turn and its gone line reach the log while the pane still holds them back" sh -c 'grep -q "\"type\":\"gone\"" "$0" && grep -q "type=turn n=1" "$1" && ! grep -q "type=turn n=2" "$1"' "$SR/cap/log.ndjson" "$S/cpane"
 CLAUDE_PID=$D4 "$CLI" wait cap 1 --timeout 30 > "$S/c2"; rc=$?
 tmux -L "$SOCK" has-session -t =gemini-cap 2> /dev/null; live=$?
 rm -f "$HOME/slow-pane"

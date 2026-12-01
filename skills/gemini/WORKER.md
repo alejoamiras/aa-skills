@@ -157,7 +157,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 
 - It ends the tmux session and every process the worker started, found by the worker's marker. It sends TERM, then KILL after 5 s, and takes up to about 10 s.
 - It works from the log after the pump is gone. Once `agy` itself has died, it finds what is left by the marker alone, so a process in `agy`'s own session that cleared its environment and outlived `agy` is missed.
-- When the worker ends on its own, the pump runs the same teardown. If something outlives it, the log's last line is `left` with those pids, after the `gone` line; `stop` tries again.
+- When the worker ends on its own, the pump runs the same teardown. If something outlives it, the log's last line is `left`, after the `gone` line: the pids of the pump's last scan. `stop` then sweeps again, scanning afresh by the marker, so a process that cleared its environment after its marked leader died can outlive both.
 - **0**: stopped, or already gone. **1**: something outlived KILL; its pids are printed, so tell the owner. **2**: usage, or another director's worker.
 - `--force` stops another director's worker. Use it only when the owner asks.
 - **Stop your workers before this session ends.**

@@ -12,7 +12,7 @@ import { type ChildProcess, execFile, type SpawnOptions, spawn } from "node:chil
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, type Stats,
-  statSync, writeFileSync, writeSync,
+  rmdirSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -406,6 +406,9 @@ class Worker {
   private child?: ChildProcess;
   // Set once agy's exec is seen to be the pinned file.
   private confirmed = false;
+  // agy's stderr until then, up to TEXT_MAX bytes: written once confirmed, or at an early exit after the login is read
+  // again; null once written or dropped.
+  private errKept: { lines: string[]; bytes: number } | null = { lines: [], bytes: 0 };
   private id?: Identity;
   private key: string | null = null;
   // On the subscription: the login is read again before each turn line, since a refresh can add pieces.
@@ -431,8 +434,10 @@ class Worker {
   private gitConfig?: string;
   private lastTyped = 0;
   private timer: unknown;
-  // Log lines kept for one write, from a turn line to the gone line it causes.
-  private held: string[] | null = null;
+  // Log and pane lines kept for one log write, from a turn line to the gone line it causes.
+  private held: [string, string][] | null = null;
+  // Inbox names that could not be removed: refused once, then skipped.
+  private readonly stuck = new Set<string>();
   private chain: Promise<void> = Promise.resolve();
   private starting: Promise<void> = Promise.resolve();
   private ended = false;
@@ -525,8 +530,12 @@ class Worker {
     const exe = await exeOf(this.d, p.pid);
     if (!exe) throw await this.early(errEnd);
     this.id = identity(p);
-    if (exe.dev !== c.bin.dev || exe.ino !== c.bin.ino) throw new Refusal("agy did not run from the approved file", NEXT.pin);
+    if (exe.dev !== c.bin.dev || exe.ino !== c.bin.ino) {
+      this.errKept = null;
+      throw new Refusal("agy did not run from the approved file", NEXT.pin);
+    }
     this.confirmed = true;
+    this.releaseErr();
     this.wire(child);
     this.lastOutput = this.directorChecked = this.d.now();
     this.snap = (await this.snapshot()) ?? undefined;
@@ -547,21 +556,39 @@ class Worker {
     if (child.stdout) lines(child.stdout, (buf, over, size) => this.guard(() => this.onOut(buf, over, size)), ended);
   }
 
-  // Resolves at the stream's end.
+  // Resolves at the stream's end. Lines are kept, not written, until agy is confirmed; after a pin mismatch, dropped.
   private readErr(child: ChildProcess): Promise<void> {
     return new Promise((done) => {
       if (!child.stderr) return done();
       const each = (buf: Buffer) =>
         this.guard(() => {
           this.lastOutput = this.d.now();
-          this.count.stderr++;
-          this.write("err", { ev: buf.toString("utf8") });
+          const text = buf.toString("utf8");
+          const k = this.errKept;
+          if (k) {
+            k.bytes += buf.length;
+            if (k.bytes <= TEXT_MAX) k.lines.push(text);
+          } else if (this.confirmed) this.errLine(text);
         });
       lines(child.stderr, each, done);
     });
   }
 
-  // Waits up to EXEC_WAIT for agy's stderr to end, so its lines are logged before the gone line.
+  private errLine(text: string) {
+    this.count.stderr++;
+    this.write("err", { ev: text });
+  }
+
+  private releaseErr() {
+    const k = this.errKept;
+    this.errKept = null;
+    if (!k || this.ended) return;
+    for (const text of k.lines) this.errLine(text);
+    if (k.bytes > TEXT_MAX) this.errLine(`[${k.bytes} bytes of stderr in all, the rest not kept]`);
+  }
+
+  // Waits up to EXEC_WAIT for agy's stderr to end, then writes it before the gone line with the login's pieces read
+  // again, as a refresh since the spawn can add pieces; if that read fails, the lines are dropped.
   private async early(errEnd: Promise<void>): Promise<Refusal> {
     let timer: unknown;
     const bound = new Promise<void>((done) => {
@@ -569,6 +596,12 @@ class Worker {
     });
     await Promise.race([errEnd, bound]);
     this.d.timers.clear(timer);
+    const read = attempt(() => {
+      if (this.login) hideLogin(this.d, this.log, this.pieces);
+      return true;
+    }, false);
+    if (read) this.releaseErr();
+    this.errKept = null;
     return new Refusal(UNCHECKED, NEXT.early, 4);
   }
 
@@ -690,7 +723,7 @@ class Worker {
 
   private queue(): string[] {
     return readdirSync(this.inbox)
-      .filter((n) => INBOX_NAME.test(n))
+      .filter((n) => INBOX_NAME.test(n) && !this.stuck.has(n))
       .sort();
   }
 
@@ -711,8 +744,13 @@ class Worker {
         refused = errText(e);
       }
       this.write("in", { from, name, text, ...(refused === undefined ? {} : { refused }) });
-      // Whatever holds the name goes, a directory included: one left would be refused again at every dispatch.
-      rmSync(path, { recursive: true, force: true });
+      // Never recursive, as the inbox may have become a link: a directory goes only when empty.
+      const st = lstatSync(path, { throwIfNoEntry: false });
+      try {
+        if (st) (st.isDirectory() ? rmdirSync : unlinkSync)(path);
+      } catch {
+        this.stuck.add(name);
+      }
       if (text === null) continue;
       // num_turns counts agy's turns, those no message asked for included.
       this.inFlight = { n: this.prevTurns + 1, from };
@@ -786,7 +824,13 @@ class Worker {
     attempt(() => this.write("gw", { type: "gone", reason, next, code, dropped }), undefined);
     const held = this.held;
     this.held = null;
-    if (held) attempt(() => writeSync(this.logFd, held.join("")), undefined);
+    if (held) {
+      // The log first: a pane that blocks must not hold these lines back from wait.
+      attempt(() => writeSync(this.logFd, held.map(([line]) => line).join("")), undefined);
+      attempt(() => {
+        for (const [, pane] of held) this.d.out(pane);
+      }, undefined);
+    }
     void (async () => {
       await this.starting.catch(() => {});
       if (this.child) await this.teardown();
@@ -846,9 +890,10 @@ class Worker {
     const clean = this.scrubDeep(body) as Json;
     const t = new Date(this.d.now()).toISOString();
     const line = `${fit(t, src, clean)}\n`;
-    if (this.held) this.held.push(line);
-    else writeSync(this.logFd, line);
-    this.d.out(this.scrub(`${t.slice(11, 19)} ${src} ${paneText(src, clean)}`));
+    const pane = this.scrub(`${t.slice(11, 19)} ${src} ${paneText(src, clean)}`);
+    if (this.held) return void this.held.push([line, pane]);
+    writeSync(this.logFd, line);
+    this.d.out(pane);
   }
 }
 

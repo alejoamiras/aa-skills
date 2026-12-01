@@ -581,13 +581,25 @@ describe("worker", () => {
   }, 30_000);
 
   // Bun drops a child's unread stderr once its exit is seen, so this spawn returns at once, as the real one does; the
-  // child stays in Bun's own image, which the self-check never confirms, and exits while it polls.
-  test("agy that says why on stderr and exits before its self-check has that line logged before the gone line", async () => {
-    const code = 'process.stderr.write("cannot start\\n"); setTimeout(() => process.exit(3), 300)';
-    const w = await start({ spawn: (_file, _args, opts) => spawn(process.execPath, ["-e", code], { ...opts, argv0: process.execPath }) });
+  // child stays in Bun's own image, which the self-check never confirms, and exits while it polls. The login gains a
+  // piece after the pump read it and before the spawn, as a refresh would, and the child prints that piece.
+  test("agy that exits before its self-check has its stderr logged before the gone line, with a piece the login gained since the spawn hidden", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const code = `process.stderr.write("cannot start ${NEWER}\\n"); setTimeout(() => process.exit(3), 300)`;
+    const w = await start({
+      home,
+      spawn: (_file, _args, opts) => {
+        appendFileSync(s.login, `${NEWER}\n`);
+        return spawn(process.execPath, ["-e", code], { ...opts, argv0: process.execPath });
+      },
+    });
     const f = await finished(w);
     const err = entries(w).filter((e) => e.src === "err").map((e) => e.ev);
-    expect([f.code, f.gone.reason, err]).toEqual([4, "agy could not be checked: it exited, or had not started after 2 seconds", ["cannot start"]]);
+    const seen = `${readFileSync(join(w.state, "log.ndjson"), "utf8")}\n${w.pane.join("\n")}`;
+    expect([f.code, f.gone.reason, err, seen.includes(NEWER), await s.unopened()]).toEqual([
+      4, "agy could not be checked: it exited, or had not started after 2 seconds", ["cannot start [redacted]"], false, true,
+    ]);
   }, 30_000);
 
   test("a sweep that runs out of time logs the pids it left, after the gone line", async () => {
@@ -603,16 +615,21 @@ describe("worker", () => {
     expect([alive.includes(rec.child), es.at(-2)?.type, es.at(-1)?.type, es.at(-1)?.pids?.includes(rec.child)]).toEqual([true, "gone", "left", true]);
   }, 30_000);
 
-  test("a directory in the inbox named like a message is refused and removed, and the worker goes on", async () => {
+  test("a directory in the inbox named like a message is refused once: removed when empty, else left in place; the worker goes on", async () => {
     const w = await start();
     await ready(w);
-    const dir = join(w.state, "inbox", "1.000000-1");
-    mkdirSync(join(dir, "sub"), { recursive: true });
-    await until(() => entries(w).find((e) => e.src === "in"));
+    const empty = join(w.state, "inbox", "1.000000-1");
+    const full = join(w.state, "inbox", "1.000000-2");
+    mkdirSync(empty);
+    mkdirSync(join(full, "sub"), { recursive: true });
+    await until(() => entries(w).filter((e) => e.src === "in").length >= 2);
     send(w, "clean");
     await until(() => gw(w, "turn")[0] ?? gw(w, "gone")[0]);
-    const refused = entries(w).find((e) => e.src === "in")?.refused ?? "";
-    expect([gw(w, "turn").length, refused.endsWith("is not a regular file"), existsSync(dir)]).toEqual([1, true, false]);
+    // Many dispatches at a 20 ms poll: a directory left in place must not be refused again.
+    await Bun.sleep(300);
+    const ins = entries(w).filter((e) => e.src === "in");
+    const refused = ins.map((e) => e.refused?.endsWith("is not a regular file") ?? false);
+    expect([gw(w, "turn").length, refused, existsSync(empty), existsSync(join(full, "sub"))]).toEqual([1, [true, true, false], false, true]);
     w.stop();
     await finished(w);
   }, 30_000);
