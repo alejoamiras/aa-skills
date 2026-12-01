@@ -14,7 +14,8 @@
 # the gate, and on 0 prints "auth: subscription|key" on stderr; a key-mode call that was sent prints "auth: key" there.
 # Stdout on 0 and 1: the record line, then GEMINI_DIR=, SESSION_ID=, RESPONSE_FILE= (empty when no answer was kept) and
 # LOG_FILE=. Record line: "GEMINI: answered (<model> <effort> rev=<sha7>[-dirty] in=<n> out=<n> cached=<n> tools=<n>
-# <m>m<s>s[ tree=changed| tree=unknown])" or "GEMINI: unavailable (<reason>[ in=<n> out=<n> cached=<n>][ tree=…])".
+# <m>m<s>s[ tree=changed| tree=unknown][ git=changed| git=unknown])" or "GEMINI: unavailable (<reason>[ in=<n> out=<n>
+# cached=<n>][ tree=…][ git=…])": tree= for the worktree's content, git= for the git config, info/exclude and hooks.
 # The run dir, ~/.cache/gemini-leg/<UTC stamp>-<random>/, is kept on 0 and 1 and removed on 2 and 4.
 set -uo pipefail
 unset CDPATH
