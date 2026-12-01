@@ -279,6 +279,10 @@ a marker that appeared since the run|$D1|$D1|4|GEMINI: unavailable (off-marker)|
 an engine refusal (hooks.json in the private home)|$D1|$D1|2|||echo '{}' > "\$0/home/.gemini/config/hooks.json"|rm "\$0/home/.gemini/config/hooks.json"
 an engine setup refusal (the pin's hash)|$D1|$D1|4|GEMINI: unavailable (off-setup)||sed -i 's/^sha256=.*/sha256=$(printf '%064d' 0)/' "\$2/.agents/gemini-agy"|cp "\$1" "\$2/.agents/gemini-agy"
 EOF
+sed -i 's/^model=.*/model=gemini-4-carbon/' "$D1/meta" && before=$(gls_snap "$D1")
+gls_call xo "$RESUME" "" "$S/p2.md" "$D1" xhigh
+gls_t "refuse resume: xhigh given for a carbon run: exit 2, one stderr line naming the models that take it, every entry unchanged" sh -c '[ "$0" = 2 ] && [ ! -s "$1" ] && [ "$(wc -l < "$2")" = 1 ] && grep -q "xhigh on gemini-4-neon or gemini-4-hydrogen" "$2" && [ "$3" = "$4" ]' "$(gls_rc xo)" "$S/xo.out" "$S/xo.err" "$before" "$(gls_snap "$D1")"
+sed -i 's/^model=.*/model=gemini-4-neon/' "$D1/meta"
 # The engine refuses that link too, without following it, so only the target's access time shows the resume's own
 # check: a read of the target, a result with no tripwire, would have moved it.
 if [ -n "$READS" ]; then
