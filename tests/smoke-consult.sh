@@ -104,7 +104,7 @@ cs_consult() {
   [ "$k" = kimi ] && KEYS="$KEYS FILES_CHANGED"
   cs_call "$x/run-$k.sh" "$P" "$2" > "$S/o" 2> "$S/e"; rc=$?
   D=$(cs_key "${KEYS%% *}" "$S/o") ID=$(cs_key SESSION_ID "$S/o")
-  case $D in */..*) false ;; "$S/tmp/"?*) [ -d "$D" ] ;; *) false ;; esac ||
+  case $D in */..*) false ;; "$S/tmp/"?*) [ -d "$D" ] && [ ! -L "$D" ] ;; *) false ;; esac ||
     { echo "FAIL  $k run: its trailer names no dir under the fixture's TMPDIR; $k's checks that need one are skipped"; FAIL=1; return 1; }
   cs_t "$k run: exit 0, the trailer last, response.md and $3 in a new dir" cs_turn "$S/o" "$rc" "$KEYS" "$D" "$ID" response.md "$3" "$k answer"
   cs_t "$k run: a session id, and exactly the run's files" sh -c '[ -n "$0" ] && [ "$(ls "$1" | tr "\n" " ")" = "$2 " ]' "$ID" "$D" "$5"
@@ -159,7 +159,8 @@ cs_no_lib() {
     rm -f "$S/calls/"*
     cs_call "$1/skills/$f" "$P" "$S/plain" > "$S/o" 2> "$S/e"; rc=$?
     [ "$rc" -eq 2 ] && [ ! -s "$S/o" ] && [ -z "$(ls "$S/calls")" ] && [ "$(wc -l < "$S/e")" -eq 1 ] &&
-      grep -qx "ERROR: lib/consult.sh is missing, a symlink or not yours: these scripts run from a clone of the repository" "$S/e" || return 1
+      grep -qx "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" "$S/e" ||
+      return 1
   done
 }
 
@@ -220,5 +221,15 @@ cs_t "kimi run: a write in the cwd is reported as FILES_CHANGED=DETECTED" sh -c 
 cs_t "library: in a copied tree with no lib/consult.sh, each script refuses alone" cs_no_lib "$S/copy"
 { mkdir "$S/copy/lib" && ln -s "$ROOT/lib/consult.sh" "$S/copy/lib/consult.sh"; } || { echo "FAIL  fixture setup: a linked library"; exit 1; }
 cs_t "library: a lib/consult.sh that is a symlink is refused the same way" cs_no_lib "$S/copy"
+{ rm "$S/copy/lib/consult.sh" && mkdir "$S/copy/lib/consult.sh"; } || { echo "FAIL  fixture setup: a library that is a dir"; exit 1; }
+cs_t "library: a lib/consult.sh that is a directory is refused the same way" cs_no_lib "$S/copy"
+{ rmdir "$S/copy/lib/consult.sh" && cp "$ROOT/lib/consult.sh" "$S/copy/lib/" && chmod 000 "$S/copy/lib/consult.sh"; } ||
+  { echo "FAIL  fixture setup: an unreadable library"; exit 1; }
+# uid 0 reads a mode 000 file, so only another uid can show the refusal.
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip  library: an unreadable lib/consult.sh (running as uid 0)"
+else
+  cs_t "library: an unreadable lib/consult.sh is refused the same way" cs_no_lib "$S/copy"
+fi
 
 exit "$FAIL"
