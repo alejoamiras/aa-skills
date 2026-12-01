@@ -31,10 +31,15 @@
 # 4 codex finished but saved nothing; anything else is codex's own exit status.
 
 set -euo pipefail
-# install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir.
-CONSULT_HERE="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
+# install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir. A skill dir
+# copied out of the clone would reach whatever sits three levels up, so only a regular file of this user's is sourced.
+CONSULT_LIB="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." 2> /dev/null && pwd -P)/lib/consult.sh" || CONSULT_LIB=""
+if [[ ! -f "$CONSULT_LIB" || -L "$CONSULT_LIB" || ! -O "$CONSULT_LIB" ]]; then
+  echo "ERROR: lib/consult.sh is missing, a symlink or not yours: these scripts run from a clone of the repository" >&2
+  exit 2
+fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
-. "$CONSULT_HERE/../../../lib/consult.sh" || { echo "ERROR: cannot load lib/consult.sh from $CONSULT_HERE/../../.." >&2; exit 2; }
+. "$CONSULT_LIB"
 
 PROMPT_FILE="${1:?prompt file required}"
 OUT_DIR="${2:?output directory required}"
