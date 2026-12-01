@@ -34,10 +34,10 @@ List what you find before changing anything.
 Don't let each repo reinvent allocation, the row format or the locks: other repositories' clients write the same file, so all three are a contract. Use the client in `my-stack` (`templates/run/registry.ts`) unchanged:
 
 - **`~/.agents/ports.md`** — a readable table any agent can consult: `| port | service | owner (run) | worktree | pid-hint | claimed |`. This is the "who is running what, and where" source-of-truth. A line whose first cell is a number claims that port, whoever wrote it.
-- **All mutations under the registry's locks**, in one order: a kernel lock (an exclusive SQLite transaction on `ports.md.lock.db`, freed when its holder dies), then `ports.md.lock` and `ports.lock`, which older clients take alone. The file is replaced by rename, never rewritten in place.
-- **`claim(service)`**: lock → drop this run's rows whose owner `pid` is dead (`kill -0` says no such process) → pick a free port (per-worktree base range, skipping every port a line lists and every port something listens on) → reserve the row → unlock → start the service → health-check (re-claim if a residual race lost the bind).
+- **All mutations under the registry's locks**, in one order: a kernel lock (an exclusive SQLite transaction on `ports.md.lock.db`, freed when its holder dies), then `ports.md.lock` and `ports.lock`, which older clients take alone. Until every client takes the kernel lock, either of those can still be split by an older client breaking it at the same instant as another. The file is replaced by rename, never rewritten in place.
+- **`claim(service)`**: lock → pick a free port (per-worktree base range, skipping every port a line lists and every port something listens on over TCP on a loopback address) → reserve the row, dropping this run's rows whose owner `pid` is dead (`kill -0` says no such process) → unlock → start the service → health-check (re-claim if a residual race lost the bind).
 - **`release(runId)`**: lock → drop this run's rows. Called on teardown.
-- **Never another owner's rows**: a client leaves every line it does not own unchanged. A crashed run's rows go at that worktree's next claim.
+- **Never another owner's rows**: a client leaves every line it does not own unchanged. A crashed run's rows go when a claim under the same run id next succeeds.
 
 This closes the TOCTOU hole in the naive `bind(0) → close → start-later` pattern, and gives cross-agent **visibility** a per-worktree lockfile can't. `--port 0` self-binding is a fine optimization where a service supports it (anvil takes `--port`, but not every tool treats `0` as ephemeral), so the registry is the baseline, not `--port 0`.
 
@@ -60,7 +60,7 @@ Bake `Cross-Origin-Opener-Policy: same-origin` + `Cross-Origin-Embedder-Policy: 
 ## Step 4 — Verify it actually parallelizes
 
 - Start two runs at once, in two worktrees (the template's run id is the worktree's, so one run per worktree). Both must come up on **distinct** ports, both must appear as rows in `~/.agents/ports.md`, and neither may kill the other.
-- Kill one run mid-flight (`kill -9` its supervisor). The other must be unaffected; the dead run's rows must go at that worktree's next claim.
+- Kill one run mid-flight (`kill -9` its supervisor). The other must be unaffected; the dead run's rows must go when that worktree's next claim succeeds.
 - Grep confirms **zero** hardcoded ports and **zero** by-name/by-port kills remain on the run path.
 
 ## Discipline (the bans — enforce these)

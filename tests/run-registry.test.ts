@@ -50,16 +50,20 @@ test("a claim and a release leave every line they did not write unchanged, and t
   const { file, base } = fresh();
   const theirs =
     `${HEAD}| ${base} | fork-anvil | other-run | /home/owner/projects/example | ${DEAD} | 2026-11-27T15:31:27.118Z |\n` +
-    `|  ${base + 1} | relay|mine-2 | /home/owner/projects/sample | none | - |\nnot a row\n\n| ${base + 2}x | mine | third | - | - | - |\n` +
+    // a row whose service is this run's id and whose owner only starts with it; a row of this run in all but its port cell
+    `|  ${base + 1} | mine|mine-2 | /home/owner/projects/sample | ${DEAD} | - |\nnot a row\n\n| ${base + 2}x | relay | mine | - | ${DEAD} | - |\n` +
     // a note that is no row, though it names this run where a row names its owner; and a row in the first template's column order
-    `note | ${base + 3} | example | mine | scratch\n| old-run | relay | ${base + 4} | 1 | /w/old | t |\n`;
+    `note | ${base + 3} | example | mine | scratch | ${DEAD}\n| old-run | relay | ${base + 4} | 1 | /w/old | t |\n` +
+    // an owner that starts with a port number reserves none; a row in the first order whose run id is a number
+    `| ${base + 5} | relay | ${base + 6}c7f | /w/b | ${DEAD} | t |\n| 12345 | relay | ${base + 7} | 1 | /w/old | t |\n`;
   writeFileSync(file, theirs);
   const port = await claim(mine(base));
-  expect(port).toBeGreaterThan(base + 4);
+  expect(port).toBe(base + 6);
   const text = readFileSync(file, "utf8");
   expect(text.slice(0, theirs.length)).toBe(theirs);
   expect(text.slice(theirs.length)).toMatch(new RegExp(`^\\| ${port} \\| anvil \\| mine \\| /w/a \\| ${process.pid} \\| \\S+Z \\|\\n$`));
-  for (const bad of [{ runId: "a|b" }, { service: " anvil" }, { span: 0 }, { base: 0 }, { base: 65_530 }, { ownerPid: 0 }])
+  const bads: object[] = [{ runId: "a|b" }, { runId: 23_100 }, { service: " anvil" }, { span: 0 }, { base: 0 }, { base: 65_530 }, { ownerPid: 0 }, { ownerPid: "7" }];
+  for (const bad of bads)
     await expect(claim({ ...mine(base), ...bad })).rejects.toThrow(/cannot be a table cell|invalid/);
   expect(readFileSync(file, "utf8")).toBe(text);
   const changing = mine(base);
@@ -68,6 +72,7 @@ test("a claim and a release leave every line they did not write unchanged, and t
   await landing;
   expect(readFileSync(file, "utf8")).not.toContain("a|b");
   await release("mine");
+  await release(String(base + 7)); // the port a row in the first order holds where a row now names its owner
   expect(readFileSync(file, "utf8")).toBe(theirs);
 });
 
@@ -84,8 +89,11 @@ test("a claim passes over a port something listens on, on either loopback addres
   for (const host of ["127.0.0.1", "::1"]) {
     const { file } = fresh();
     const srv = createServer();
-    const up = await new Promise<boolean>((done) => srv.once("listening", () => done(true)).once("error", () => done(false)).listen(0, host));
-    if (!up) continue; // no IPv6 loopback on this machine
+    const failed = await new Promise<string | undefined>((done) =>
+      srv.once("listening", () => done(undefined)).once("error", (e: Error & { code?: string }) => done(e.code ?? e.message)).listen(0, host),
+    );
+    if (host === "::1" && (failed === "EAFNOSUPPORT" || failed === "EADDRNOTAVAIL")) continue; // no IPv6 loopback on this machine
+    expect(failed).toBeUndefined();
     try {
       await expect(claim(mine((srv.address() as AddressInfo).port, 1))).rejects.toThrow("no free port");
       expect(existsSync(file)).toBe(false);
@@ -185,15 +193,33 @@ test.each(RUNTIMES)("a %s holder shuts a claim out by the kernel lock alone, and
   }
 }, 60_000);
 
-test("a holder renews its lock file, which an older client would take for abandoned once old", async () => {
-  const { dir } = fresh();
+test("a holder renews its lock file from the moment it has it, which an older client would take for abandoned once old", async () => {
+  const { dir, base } = fresh();
   const lock = join(dir, "ports.md.lock");
-  await withLock(async () => {
+  mkdirSync(join(dir, "ports.lock"));
+  writeFileSync(join(dir, "ports.lock", "owner"), String(process.ppid));
+  const claimed = claim(mine(base)); // has the file, and waits for the directory an older client holds
+  try {
+    while (!existsSync(lock)) await sleep(20);
     utimesSync(lock, old, old);
     for (const t0 = Date.now(); Date.now() - statSync(lock).mtimeMs > 5000; await sleep(100))
       if (Date.now() - t0 > 12_000) throw new Error("the lock file was not renewed within 12 s");
-  });
+  } finally {
+    rmSync(join(dir, "ports.lock"), { recursive: true });
+  }
+  await claimed;
 }, 30_000);
+
+test.each(RUNTIMES)("a %s holder whose work never settles exits once nothing else is pending, rather than hold the locks for good", async (runtime) => {
+  const { dir } = fresh();
+  const holder = child(runtime, dir, "idle", join(dir, "ready"));
+  try {
+    expect(await Promise.race([holder.exited.then(() => "exited"), sleep(5000).then(() => "alive")])).toBe("exited");
+  } finally {
+    holder.kill("SIGKILL");
+  }
+  expect(readdirSync(dir).sort()).toEqual(["ports.lock", "ports.md.lock", "ports.md.lock.db", "ready"]);
+});
 
 test("a lock an older client took after breaking the holder's is still there when the holder leaves", async () => {
   const { dir } = fresh();
