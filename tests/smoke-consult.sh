@@ -104,7 +104,7 @@ cs_consult() {
   [ "$k" = kimi ] && KEYS="$KEYS FILES_CHANGED"
   cs_call "$x/run-$k.sh" "$P" "$2" > "$S/o" 2> "$S/e"; rc=$?
   D=$(cs_key "${KEYS%% *}" "$S/o") ID=$(cs_key SESSION_ID "$S/o")
-  case $D in */..*) false ;; "$S/tmp/"?*) [ -d "$D" ] && [ ! -L "$D" ] ;; *) false ;; esac ||
+  [[ $D == "$S/tmp/"?* && $(cd "$D" 2> /dev/null && pwd -P) == "$D" ]] ||
     { echo "FAIL  $k run: its trailer names no dir under the fixture's TMPDIR; $k's checks that need one are skipped"; FAIL=1; return 1; }
   cs_t "$k run: exit 0, the trailer last, response.md and $3 in a new dir" cs_turn "$S/o" "$rc" "$KEYS" "$D" "$ID" response.md "$3" "$k answer"
   cs_t "$k run: a session id, and exactly the run's files" sh -c '[ -n "$0" ] && [ "$(ls "$1" | tr "\n" " ")" = "$2 " ]' "$ID" "$D" "$5"
