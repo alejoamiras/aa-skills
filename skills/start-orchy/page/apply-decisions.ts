@@ -16,9 +16,6 @@ const APPLY = args.includes("--apply"), FORCE = args.includes("--force");
 if (args.includes("--page")) { console.error("--page is gone: the block below the marker is rewritten whole, so a partial apply would drop other pages' decisions"); process.exit(2); }
 const answersPath = opt("--answers"); if (!answersPath) throw new Error("--answers <dir|json> required");
 const D = JSON.parse(readFileSync(join(O, "decisions.json"), "utf8"));
-// a new program's file holds only its site block: a collection it lacks is empty
-for (const k of ["pages", "records", "charter", "no_ask"]) D[k] ??= [];
-D.holds ??= {}; D.holds.merge_holds ??= [];
 const S = D.site ?? {};
 if (!/^[\w.-]+\/[\w.-]+$/.test(S.repo ?? "") || !S.collection) { console.error(`${join(O, "decisions.json")} needs "site": {"repo": "owner/name", "collection": ...}`); process.exit(2); }
 const REPO: string = S.repo, COLL: string = S.collection, PROGRAM: string = S.program ?? S.collection;
@@ -63,10 +60,10 @@ const authored: [string, unknown][] = [
   ]),
   ...(L.unassigned ?? []).map((x: any) => [`unassigned.${x.issue}.reason`, x.reason]),
   ...D.pages.map((q: any) => [`pages.${q.no}.name`, q.name]),
-  ...D.charter.flatMap((c: any) => [...(c.options ?? []).map((o: any) => [`charter.${c.id}.options.${o.id}`, o.text]), ...Object.entries(c.writes_back ?? {}).map(([k, t]) => [`charter.${c.id}.writes_back.${k}`, t])]),
+  ...(D.charter ?? []).flatMap((c: any) => [...(c.options ?? []).map((o: any) => [`charter.${c.id}.options.${o.id}`, o.text]), ...Object.entries(c.writes_back ?? {}).map(([k, t]) => [`charter.${c.id}.writes_back.${k}`, t])]),
   ...D.records.flatMap((r: any) => [[`records.${r.id}.title`, r.title], [`records.${r.id}.hold`, r.hold], ...Object.entries(r.writes_back ?? {}).filter(([k]) => k !== "options").map(([k, t]) => [`records.${r.id}.writes_back.${k}`, t]), ...Object.entries(r.writes_back?.options ?? {}).map(([k, t]) => [`records.${r.id}.writes_back.options.${k}`, t])]),
   ...D.holds.merge_holds.map((h: any, i: number) => [`holds.merge_holds.${i}.id`, h.id]),
-  ...D.no_ask.flatMap((x: any) => [[`no_ask.${x.issue}.decision`, x.decision], [`no_ask.${x.issue}.rule`, x.rule]]),
+  ...(D.no_ask ?? []).flatMap((x: any) => [[`no_ask.${x.issue}.decision`, x.decision], [`no_ask.${x.issue}.rule`, x.rule]]),
 ];
 const notText = authored.filter(([, v]) => v != null && typeof v !== "string").map(([k]) => k);
 if (notText.length) { console.error(`refused: these must be strings: ${notText.join(", ")}`); process.exit(2); }
@@ -156,7 +153,7 @@ const pagesToWrite = D.pages.filter((p: any) => signoffs[p.no]).filter((p: any) 
   if (s.except && !s.except_resolved) {
     heldPages.push(p.no); manual.push(`page ${p.no} HELD by its except note (set except_resolved on signoff-P${p.no} once settled): ${s.except}`);
     for (const r of D.records.filter((r: any) => r.page_no === p.no)) for (const n of r.issue) heldIssues.add(n);
-    if (p.no === 0) { for (const c of D.charter) for (const n of c.applies_to ?? []) heldIssues.add(n); for (const x of D.no_ask) heldIssues.add(x.issue); }
+    if (p.no === 0) { for (const c of D.charter) for (const n of c.applies_to ?? []) heldIssues.add(n); for (const x of D.no_ask ?? []) heldIssues.add(x.issue); }
     return false;
   }
   return true;

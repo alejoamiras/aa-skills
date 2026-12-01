@@ -5,7 +5,12 @@ if len(sys.argv) != 2: sys.exit("usage: python3 -I add-page.py <spec.json>")
 O = f"{H}/page"; SD = f"{O}/shots"; DP = f"{O}/decisions.json"; MP = f"{SD}/manifest.json"
 spec = json.load(open(sys.argv[1])); page, recs, rows = spec.get("page") or {}, spec.get("records") or [], spec.get("manifest_rows") or []
 d = json.load(open(DP)); m = json.load(open(MP)) if os.path.exists(MP) else {"shots": [], "skipped": []}
-for k in ("pages", "records", "charter"): d.setdefault(k, [])   # a new program's file holds only its site block
+LISTS = ("pages", "records", "charter", "standing_rules", "no_ask")
+# A new program's file holds none of the collections, so its first page creates the shape every reader requires; a file
+# holding some of them is an established one, and a collection it lacks there is damage, never an empty list.
+if not any(k in d for k in LISTS + ("holds",)): d.update({k: [] for k in LISTS}, holds={"merge_holds": [], "execution_gates": [], "reservations": []})
+bad = [k for k in ("pages", "records", "charter") if not isinstance(d.get(k), list)]
+if bad: sys.exit(f"refused, nothing written: decisions.json holds some collections, but these are missing or not lists: {', '.join(bad)}")
 mrows = m if isinstance(m, list) else m.setdefault("shots", [])
 BAN = re.compile((d.get("site") or {}).get("caption_ban") or r"attack|weakness|vulnerab|exploit|advisory|GHSA|finding|broken|\bbug\b", re.I)
 no = page.get("no")
