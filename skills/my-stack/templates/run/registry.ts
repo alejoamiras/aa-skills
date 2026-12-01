@@ -67,8 +67,8 @@ const stamp = (s: { dev: bigint; ino: bigint; mtimeNs: bigint }) => `${s.dev}:${
  * Removes an abandoned `ports.md.lock`: one this protocol wrote on this host, whose holder would hold the kernel
  * lock, or any other once STALE_MS old. An older client can replace or renew it at any moment, so the candidate is
  * pinned by an open descriptor (its inode cannot be reused) and moved to a name of this call's own. What was moved
- * is deleted if it is the file judged, and otherwise linked back while the name is still free; a link that fails
- * for another reason leaves it aside.
+ * is deleted if its inode and mtime are the ones judged, and otherwise linked back, unless an acquirer has won the
+ * name; a link that fails for another reason leaves it aside.
  */
 function reclaimFile(lock: string, token: string): void {
   const aside = `${lock}.${token.replaceAll(":", "-")}.reclaim`;
@@ -182,8 +182,9 @@ function through(path: string): string {
     let to: string;
     try {
       to = readlinkSync(file);
-    } catch {
-      return file; // no link, or a path whose fault the read that follows reports
+    } catch (e) {
+      if (code(e) !== "EINVAL" && code(e) !== "ENOENT") throw e; // not known to be no link: the rename would replace one
+      return file;
     }
     file = isAbsolute(to) ? to : `${dirname(file)}/${to}`;
   }
@@ -195,8 +196,8 @@ function through(path: string): string {
  * 1. an exclusive SQLite transaction on `ports.md.lock.db` that never writes. The kernel frees it when its process
  *    dies, so clients of this protocol exclude each other by it alone and never reclaim a lock from each other;
  * 2. the O_EXCL file `ports.md.lock`, then 3. the directory `ports.lock`: the locks of older clients, which take one
- *    of them alone and may break it under its holder. So a release removes a lock only while it is still the one
- *    taken, and a break made between that check and the removal, or at the same instant as another, still splits it.
+ *    of them alone and may break it under its holder. So a release checks that a lock is still the one taken
+ *    before it removes it; a break made between the two, or at the same instant as another, still splits the lock.
  * `ports.md.lock.db` is never deleted or replaced, and nothing else in the process may open it: closing any
  * descriptor on it drops the kernel lock. `fn` must not take the lock again: it would wait for itself. The locks
  * last until `fn` settles or the process dies, so a worker thread terminated inside `fn` strands `ports.lock`.
@@ -240,7 +241,6 @@ export async function withLock<T>(fn: (file: string) => T | Promise<T>): Promise
   }
 }
 
-/** Only a registry that does not exist yet is empty; one that cannot be read is an error. */
 function lines(file: string): string[] {
   try {
     return readFileSync(file, "utf8").split("\n");

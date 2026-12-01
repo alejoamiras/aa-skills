@@ -12,6 +12,10 @@ const T = mkdtempSync(join(tmpdir(), "run-registry-"));
 const outer = process.env.RUN_REGISTRY_DIR;
 process.env.RUN_REGISTRY_DIR = T;
 const { claim, release, withLock } = await import("../skills/my-stack/templates/run/registry.ts");
+// One short call proves the client goes where the suite points it, before any test can hold the host's own locks.
+await withLock((file: string) => {
+  if (!file.startsWith(`${T}/`)) throw new Error(`the client reached ${file}, outside the suite's directory`);
+});
 afterAll(() => {
   if (outer === undefined) delete process.env.RUN_REGISTRY_DIR;
   else process.env.RUN_REGISTRY_DIR = outer;
@@ -42,7 +46,9 @@ function fresh() {
   return { dir, file: join(dir, "ports.md"), base: 23_000 + seq * 100 };
 }
 const mine = (base: number, span = 20) => ({ runId: "mine", service: "anvil", ownerPid: process.pid, worktree: "/w/a", base, span });
-const child = (runtime: string, dir: string, ...args: string[]) => Bun.spawn([runtime, CHILD, dir, ...args], { stdout: "pipe", stderr: "inherit" });
+/** Its home is the suite's directory too: that is where a client that lost its directory argument would fall back. */
+const child = (runtime: string, dir: string, ...args: string[]) =>
+  Bun.spawn([runtime, CHILD, dir, ...args], { stdout: "pipe", stderr: "inherit", env: { ...process.env, HOME: T } });
 const QUIET = ["ports.md", "ports.md.lock.db"];
 /** A port nothing on this host listens on. */
 const unused = () =>
@@ -302,9 +308,12 @@ test("the registry is replaced whole, never rewritten in place, where the kernel
   }
   const modes = ["later.md", "ports.md.lock.db"].map((f) => statSync(join(made.dir, f)).mode & 0o7777);
   expect([lstatSync(made.file).isSymbolicLink(), modes]).toEqual([true, [0o600, 0o600]]);
-  // A registry that cannot be read is an error, never an empty table.
+  // A registry that cannot be reached or read is an error, never an empty table. The loop sits in a parent
+  // directory, so the filesystem refuses the path itself; a loop of the file's own links ends at the hop limit.
   const lost = fresh();
   symlinkSync("loop", join(lost.dir, "loop"));
   symlinkSync("loop/data.md", lost.file);
   await expect(release("mine")).rejects.toThrow("ELOOP");
+  mkdirSync(fresh().file);
+  await expect(release("mine")).rejects.toThrow("EISDIR");
 });

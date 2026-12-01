@@ -10,7 +10,7 @@ Retrofit a repo so **many agents can run its local services and tests concurrent
 
 ## What it installs
 
-1. **`~/.agents` registry** — a host-level, locked table (`ports.md`) that every agent consults: the shared source-of-truth for who is running what and where, and a port allocator: a run reserves its port there before anything binds it, so runs that claim through the registry do not pick the same one.
+1. **`~/.agents` registry** — a host-level, locked table (`ports.md`) that every agent consults: the shared source-of-truth for who is running what and where, and a port allocator: a run reserves its port there before anything binds it, so runs whose clients take the registry's kernel lock do not pick the same one.
 2. **Process-group ownership** — services spawned `detached`, torn down by `kill(-pgid)`. Surgical, never by name.
 3. **Per-run data dirs** — no shared `~/.aztec` / `~/.foundry` collisions.
 4. **Compose-project-per-run** — for any *containerized* dependency (the Aztec sandbox is native as of v5, so it's a plain host process).
