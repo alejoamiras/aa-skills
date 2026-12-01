@@ -88,7 +88,9 @@ const deps: Deps = {
   input: (line) => {
     createInterface({ input: process.stdin, terminal: false }).on("line", line);
   },
+  // With slow-pane in the home, a turn line is slow to reach the pane, as on a loaded tmux; the log is written first.
   out: (line) => {
+    if (/ gw type=turn /.test(line) && existsSync(\`\${home}/slow-pane\`)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
     try {
       writeSync(1, \`\${line}\n\`);
     } catch {}
@@ -170,6 +172,13 @@ a cap past 2^53-1|$FLAG|$S|--cap must be|$CLI start $WT1 --cap 9007199254740992
 an argument ending in ';'|$FLAG|$S|ends in ';'|TMPDIR=$S/tmp; $CLI start $WT1
 an unknown option|$FLAG|$S|unknown option|$CLI start $WT1 --bogus
 EOF
+# Between the director and start, a bash whose command name holds a newline, so its /proc stat spans two lines.
+NL="$S/nl"$'\n'"x"
+ln -s "$(command -v bash)" "$NL" || echo "FAIL  fixture: a bash named with a newline"
+python3 -c "$DIRECTOR" "$FLAG" "$S/r" "$NL" -c '"$0" start "$1" --effort max; exit $?' "$CLI" "$WT1" & DIRS+=("$!")
+read -r -t 60 rc <> "$GWS_FIFO"
+kill "${DIRS[-1]}"
+gws_t "refuse: an ancestor named with a newline still counts, so start gets on to the bad effort: exit 2, no session, no state dir" sh -c "$NONE"' && grep -q "the effort must be" "$1"' "$rc" "$S/r.err" "$SOCK" "$SR"
 chmod -x "$S/tree/skills/gemini/engines/agy"
 python3 -c "$DIRECTOR" "$FLAG" "$S/r" "$CLI" start "$WT1" & DIRS+=("$!")
 read -r -t 60 rc <> "$GWS_FIFO"
@@ -249,7 +258,11 @@ CLAUDE_PID=$D1 "$CLI" wait w1 3 --timeout 30 > "$S/w1e"; rc=$?
 gws_t "turn: head=moved after a commit in the worktree" sh -c '[ "$0" = 0 ] && grep -q "^turn 4: .* head=moved gitconfig=same$" "$1"' "$rc" "$S/w1e"
 CLAUDE_PID=$$ "$CLI" send w1 "$S/m1" > /dev/null 2> "$S/e"; rc=$?
 CLAUDE_PID=$$ "$CLI" stop w1 > /dev/null 2> "$S/e2"; rc2=$?
-gws_t "another director: send and stop each exit 2, nothing queued, the worker runs on" sh -c '[ "$0$1" = 22 ] && grep -q "another director" "$2" && grep -q "another director" "$3" && tmux -L "$4" has-session -t =gemini-w1 && [ -z "$(ls -A "$5/inbox")" ]' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK" "$SR/w1"
+CLAUDE_PID=$$ "$CLI" wait w1 0 --timeout 5 > "$S/w1f" 2> "$S/e3"; rc3=$?
+gws_t "another director: send, wait and stop each exit 2, nothing queued or shown, the worker runs on" sh -c '[ "$0$1$6" = 222 ] && grep -q "another director" "$2" && grep -q "another director" "$3" && grep -q "another director" "$7" && [ ! -s "$8" ] && tmux -L "$4" has-session -t =gemini-w1 && [ -z "$(ls -A "$5/inbox")" ]' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK" "$SR/w1" "$rc3" "$S/e3" "$S/w1f"
+{ head -c 300000 /dev/zero > "$S/huge" && ln -s "$S/huge" "$S/huge.link"; } || echo "FAIL  fixture: a link to a file over 256 KiB"
+CLAUDE_PID=$D1 "$CLI" send w1 "$S/huge.link" > /dev/null 2> "$S/e"; rc=$?
+gws_t "send: a link to a file over 256 KiB is refused with exit 2 by its target's size, and nothing is queued" sh -c '[ "$0" = 2 ] && grep -q "over 256 KiB" "$1" && [ -z "$(ls -A "$2/inbox")" ]' "$rc" "$S/e" "$SR/w1"
 CLAUDE_PID=$D1 "$CLI" send w1 "$HOME/.config/gemini/.env" > /dev/null 2> "$S/e"; rc=$?
 gws_t "send: the key file is refused with exit 2, and nothing is queued" sh -c '[ "$0" = 2 ] && grep -q "refusing the key file" "$1" && [ -z "$(ls -A "$2/inbox")" ]' "$rc" "$S/e" "$SR/w1"
 CLAUDE_PID=$D1 "$CLI" send w1 "$LOGIN" > /dev/null 2> "$S/e"; rc=$?
@@ -296,8 +309,21 @@ CLAUDE_PID=$D3 "$CLI" stop w2 > /dev/null; rc=$?
 gws_t "stop: a live worker stops with exit 0 and its session closed" sh -c '[ "$0" = 0 ] && ! tmux -L "$1" has-session -t =gemini-w2' "$rc" "$SOCK"
 gws_t "stop: nothing agy started is left, its child ignoring HUP and TERM included" sh -c "$EMPTY" "$R3"
 
+# --- a message too big for one log line, before agy's first step ------------------------------------------------------
+echo '{"mode":"mute"}' > "$HOME/stub.json"
+python3 -c "$DIRECTOR" "$FLAG" "$S/d9" "$CLI" start "$WT2" --name big & D9=$!
+DIRS+=("$D9")
+read -r -t 60 rc <> "$GWS_FIFO"
+{ head -c 100000 /dev/zero | tr '\0' x > "$S/mbig"; } || echo "FAIL  fixture: a 100 KB message"
+CLAUDE_PID=$D9 "$CLI" send big "$S/mbig" > /dev/null
+CLAUDE_PID=$D9 "$CLI" wait big 0 --timeout 3 > "$S/bw"; rc=$?
+gws_t "wait: a 100 KB message, logged cut, is a running turn: busy at the timeout, never idle" sh -c '[ "$0" = 3 ] && grep -qx GEMINI_WORKER_STATE=busy "$1" && jq -enR "[inputs | fromjson? | select(.src == \"in\" and .cut == true)] | length == 1" "$2"' "$rc" "$S/bw" "$SR/big/log.ndjson"
+CLAUDE_PID=$D9 "$CLI" stop big > /dev/null || echo "FAIL  stop big"
+
 # --- a cap, with a stub that prints the key -----------------------------------------------------------------------------
 echo '{"mode":"leak-key","child":true,"split":true}' > "$HOME/stub.json"
+# The turn that crosses the cap and its gone line, with the pane slow between them.
+: > "$HOME/slow-pane"
 python3 -c "$DIRECTOR" "$FLAG" "$S/d4" "$CLI" start "$WT2" --name cap --cap 2000 & D4=$!
 DIRS+=("$D4")
 read -r -t 60 rc <> "$GWS_FIFO"
@@ -308,7 +334,10 @@ gws_t "cap: wait carries the cap, and the key in an answer reads as redacted" sh
 gws_t "pane: after the stub printed the key, whole and split across events, the pane checks hold no piece of it" sh -c "$CANARY_CHECK" "$S/frags" "$SOCK" gemini-cap
 CLAUDE_PID=$D4 "$CLI" send cap "$S/m2" > /dev/null
 CLAUDE_PID=$D4 "$CLI" wait cap 1 --timeout 30 > "$S/c2"; rc=$?
+tmux -L "$SOCK" has-session -t =gemini-cap 2> /dev/null; live=$?
+rm -f "$HOME/slow-pane"
 gws_t "cap: wait prints the crossing turn, then gone: cap, and exits 1" sh -c '[ "$0" = 1 ] && grep -qx GEMINI_WORKER_STATE=gone "$1" && [ "$(grep -E "^(turn 2|gone): " "$1" | cut -d" " -f1-2)" = "$(printf "turn 2:\ngone: cap")" ]' "$rc" "$S/c2"
+gws_t "cap: wait reports gone only once the session has closed, the teardown of a TERM-ignoring child done" test "$live" != 0
 CLAUDE_PID=$D4 "$CLI" send cap "$S/m1" > "$S/c3"; rc=$?
 gws_t "cap: send then exits 1 with the gone line" sh -c '[ "$0" = 1 ] && grep -qx "gone: cap" "$1"' "$rc" "$S/c3"
 gws_t "cap: nothing agy started is left, its child ignoring HUP and TERM included" sh -c "$EMPTY" "$R4"
@@ -391,6 +420,15 @@ gws_tn "tui: the pump starts outside the reused .tui dir, so a bunfig.toml there
 R9=$(ls -t "$HOME"/stub/*.json | head -n 1)
 gws_t "tui: the owner's own run reaches the pinned stub through the launcher, in the tui state dir" sh -c '[ "$0" = 0 ] && jq -e --arg d "$1" ".args == [\"models\"] and .cwd == \$d" "$2"' "$rc" "$SR/.tui" "$R9"
 gws_t "tui: nothing it started is left, its child ignoring HUP and TERM included" sh -c "$EMPTY" "$R9"
+# agy runs .agents/ hooks from its cwd, .tui, as start refuses them in a worktree; a link would lead it elsewhere.
+N0=$(ls "$HOME"/stub/*.json | wc -l)
+{ mkdir "$SR/.tui/.agents" && echo '{}' > "$SR/.tui/.agents/hooks.json"; } || echo "FAIL  fixture: plant .tui/.agents/hooks.json"
+"${NOAGENT[@]}" script -qec "$CLI tui models" /dev/null < /dev/null > "$S/t8" 2>&1; rc=$?
+rm -rf -- "$SR/.tui/.agents"
+{ mv -T -- "$SR/.tui" "$SR/tui.real" && ln -s "$SR/tui.real" "$SR/.tui"; } || echo "FAIL  fixture: link .tui"
+"${NOAGENT[@]}" script -qec "$CLI tui models" /dev/null < /dev/null > "$S/t9" 2>&1; rc2=$?
+{ rm -- "$SR/.tui" && mv -T -- "$SR/tui.real" "$SR/.tui"; } || echo "FAIL  fixture: restore .tui"
+gws_t "tui: a hooks.json in .tui/.agents, or a .tui that is a link, exits 2 and starts nothing" sh -c '[ "$0$1" = 22 ] && grep -q "hooks.json would run code" "$2" && grep -q "must be a real dir" "$3" && [ "$(ls "$5"/stub/*.json | wc -l)" = "$4" ]' "$rc" "$rc2" "$S/t8" "$S/t9" "$N0" "$HOME"
 
 # --- the subscription: signin, then tui ---------------------------------------------------------------------------------
 echo '{}' > "$HOME/stub.json"
