@@ -39,7 +39,7 @@ Don't let each repo reinvent allocation, the row format or the locks: other repo
 - **`release(runId)`**: lock → drop this run's rows. Called on teardown.
 - **Never another owner's rows**: a client leaves every line it does not own unchanged. A crashed run's rows, written in this format with its pid, go when a claim under the same run id next succeeds.
 
-This closes the TOCTOU hole in the naive `bind(0) → close → start-later` pattern, and gives cross-agent **visibility** a per-worktree lockfile can't. `--port 0` self-binding is a fine optimization where a service supports it (anvil takes `--port`, but not every tool treats `0` as ephemeral), so the registry is the baseline, not `--port 0`.
+Among runs that claim through the registry, this closes the TOCTOU hole in the naive `bind(0) → close → start-later` pattern (a process that never claims can still bind first, hence the health-check), and gives cross-agent **visibility** a per-worktree lockfile can't. `--port 0` self-binding is a fine optimization where a service supports it (anvil takes `--port`, but not every tool treats `0` as ephemeral), so the registry is the baseline, not `--port 0`.
 
 ### 2. Process ownership — groups, not names
 

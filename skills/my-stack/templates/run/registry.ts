@@ -2,7 +2,7 @@
 // repositories' clients write the same file, so its row format and its locks are a contract, not this file's choice.
 import { randomBytes } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, fstatSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync,
+  chmodSync, closeSync, fstatSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync,
   rmSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join } from "node:path";
 /** RUN_REGISTRY_DIR gives a test or a CI job a registry of its own. A relative one is anchored here, so a later chdir moves nothing. */
 const dir = () => {
   const d = process.env.RUN_REGISTRY_DIR ?? join(homedir(), ".agents");
+  if (d === "") throw new Error("run-registry: RUN_REGISTRY_DIR is set but empty");
   return isAbsolute(d) ? d : `${process.cwd()}/${d}`;
 };
 const HEADER =
@@ -64,10 +65,10 @@ const stamp = (s: { dev: bigint; ino: bigint; mtimeNs: bigint }) => `${s.dev}:${
 
 /**
  * Removes an abandoned `ports.md.lock`: one this protocol wrote on this host, whose holder would hold the kernel
- * lock, or any other once STALE_MS old. An older client can replace or renew it between the check and the removal,
- * so it is first moved to a name of this call's own, and deleted only if it is still the file judged (the open
- * descriptor pins its inode). Any other is linked back, which an acquirer taking the name meanwhile defeats: that
- * race stays open. A link that fails for another reason leaves the file aside.
+ * lock, or any other once STALE_MS old. An older client can replace or renew it at any moment, so the candidate is
+ * pinned by an open descriptor (its inode cannot be reused) and moved to a name of this call's own. What was moved
+ * is deleted if it is the file judged, and otherwise linked back while the name is still free; a link that fails
+ * for another reason leaves it aside.
  */
 function reclaimFile(lock: string, token: string): void {
   const aside = `${lock}.${token.replaceAll(":", "-")}.reclaim`;
@@ -99,7 +100,6 @@ function reclaimFile(lock: string, token: string): void {
   }
 }
 
-/** Leaves the lock alone when its path no longer names the file `fd` holds open: an older client broke it and took its own. */
 function releaseFile(lock: string, fd: number): void {
   try {
     const at = statSync(lock, { bigint: true });
@@ -156,7 +156,6 @@ function takeDir(lock: string): true | undefined {
   return true;
 }
 
-/** Leaves the directory alone when its owner is no longer this process: an older client broke it and took its own. */
 function releaseDir(lock: string): void {
   try {
     if (readFileSync(`${lock}/owner`, "utf8") === String(process.pid)) rmSync(lock, { recursive: true, force: true });
@@ -179,12 +178,12 @@ async function until<T>(attempt: () => T | undefined, lock: string): Promise<T> 
  */
 function through(path: string): string {
   let file = path;
-  for (let hops = 0; hops < 40; hops++) {
+  for (let hops = 0; hops <= 40; hops++) {
     let to: string;
     try {
       to = readlinkSync(file);
     } catch {
-      return file;
+      return file; // no link, or a path whose fault the read that follows reports
     }
     file = isAbsolute(to) ? to : `${dirname(file)}/${to}`;
   }
@@ -196,7 +195,8 @@ function through(path: string): string {
  * 1. an exclusive SQLite transaction on `ports.md.lock.db` that never writes. The kernel frees it when its process
  *    dies, so clients of this protocol exclude each other by it alone and never reclaim a lock from each other;
  * 2. the O_EXCL file `ports.md.lock`, then 3. the directory `ports.lock`: the locks of older clients, which take one
- *    of them alone and can still split it by breaking it at the same instant as another client.
+ *    of them alone and may break it under its holder. So a release removes a lock only while it is still the one
+ *    taken, and a break made between that check and the removal, or at the same instant as another, still splits it.
  * `ports.md.lock.db` is never deleted or replaced, and nothing else in the process may open it: closing any
  * descriptor on it drops the kernel lock. `fn` must not take the lock again: it would wait for itself. The locks
  * last until `fn` settles or the process dies, so a worker thread terminated inside `fn` strands `ports.lock`.
@@ -240,11 +240,19 @@ export async function withLock<T>(fn: (file: string) => T | Promise<T>): Promise
   }
 }
 
-const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : HEADER).split("\n");
+/** Only a registry that does not exist yet is empty; one that cannot be read is an error. */
+function lines(file: string): string[] {
+  try {
+    return readFileSync(file, "utf8").split("\n");
+  } catch (e) {
+    if (code(e) !== "ENOENT") throw e;
+    return HEADER.split("\n");
+  }
+}
 
 /** Readers take no lock, so the file is only ever replaced whole. The copy keeps its mode; a new registry starts private. */
 function replace(file: string, next: string[]): void {
-  const mode = existsSync(file) ? statSync(file).mode & 0o7777 : 0o600;
+  const mode = (statSync(file, { throwIfNoEntry: false })?.mode ?? 0o600) & 0o7777;
   const tmp = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   try {
     writeFileSync(tmp, next.join("\n"), { flag: "wx", mode });

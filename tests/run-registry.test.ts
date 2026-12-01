@@ -98,20 +98,25 @@ test("a run's next claim drops its rows whose owner process is gone and may take
   expect(readFileSync(file, "utf8").split("\n").slice(3)).toEqual([live, expect.stringContaining(`| ${b} | anvil | mine | /w/a | ${process.pid} |`), ""]);
 });
 
-test("a relative RUN_REGISTRY_DIR is anchored when a call starts: a chdir during the call moves nothing", async () => {
+test("a relative RUN_REGISTRY_DIR is anchored when a call starts, so a chdir during the call moves nothing; an empty one is refused", async () => {
   const { dir, file, base } = fresh();
   const cwd = process.cwd();
+  const away = join(T, `away-${basename(dir)}`);
+  mkdirSync(join(away, basename(dir)), { recursive: true }); // where the write would land were the path read again
   process.chdir(T);
-  process.env.RUN_REGISTRY_DIR = basename(dir);
   try {
+    process.env.RUN_REGISTRY_DIR = basename(dir);
     const landing = claim(mine(base));
-    process.chdir(tmpdir());
+    process.chdir(away);
     await landing;
+    process.env.RUN_REGISTRY_DIR = "";
+    await expect(claim(mine(base))).rejects.toThrow("RUN_REGISTRY_DIR");
   } finally {
     process.chdir(cwd);
+    process.env.RUN_REGISTRY_DIR = dir;
   }
   expect(readFileSync(file, "utf8")).toContain("| anvil | mine |");
-  expect(readdirSync(dir).sort()).toEqual(QUIET);
+  expect([readdirSync(dir).sort(), readdirSync(away), readdirSync(join(away, basename(dir)))]).toEqual([QUIET, [basename(dir)], []]);
 });
 
 test("a claim passes over a port something listens on, on either loopback address, and a claim that fails writes nothing", async () => {
@@ -297,4 +302,9 @@ test("the registry is replaced whole, never rewritten in place, where the kernel
   }
   const modes = ["later.md", "ports.md.lock.db"].map((f) => statSync(join(made.dir, f)).mode & 0o7777);
   expect([lstatSync(made.file).isSymbolicLink(), modes]).toEqual([true, [0o600, 0o600]]);
+  // A registry that cannot be read is an error, never an empty table.
+  const lost = fresh();
+  symlinkSync("loop", join(lost.dir, "loop"));
+  symlinkSync("loop/data.md", lost.file);
+  await expect(release("mine")).rejects.toThrow("ELOOP");
 });
