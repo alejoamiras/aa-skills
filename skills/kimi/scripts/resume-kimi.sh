@@ -22,6 +22,10 @@
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
 
 set -euo pipefail
+# install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir.
+CONSULT_HERE="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
+# shellcheck source=SCRIPTDIR/../../../lib/consult.sh
+. "$CONSULT_HERE/../../../lib/consult.sh" || { echo "ERROR: cannot load lib/consult.sh from $CONSULT_HERE/../../.." >&2; exit 2; }
 
 SID="${1-}"
 PROMPT_FILE="${2:?prompt file required}"
@@ -35,39 +39,15 @@ if [[ ! -f "$PROMPT_FILE" ]]; then
   echo "ERROR: prompt file not found: $PROMPT_FILE" >&2
   exit 2
 fi
-# Reviewers and workers never touch the shared memory; the owner's AGENTS.md tells sessions to.
-MEMO_PREAMBLE="You are a subagent. Don't run memo."
 KIMI_PROMPT_FLAG="--prompt="
-if [[ $(( $(wc -c < "$PROMPT_FILE") + ${#MEMO_PREAMBLE} + 2 + ${#KIMI_PROMPT_FLAG} )) -gt 131071 ]]; then
+if [[ $(( $(wc -c < "$PROMPT_FILE") + ${#CONSULT_MEMO} + 2 + ${#KIMI_PROMPT_FLAG} )) -gt 131071 ]]; then
   echo "ERROR: prompt exceeds 128KB; point kimi at files in cwd instead of inlining them" >&2
   exit 2
 fi
 
-# Resolve session id: explicit arg, else read from KIMI_DIR/session_id.
-if [[ -z "$SID" ]]; then
-  if [[ -z "$KIMI_DIR" || ! -f "$KIMI_DIR/session_id" ]]; then
-    echo "ERROR: no session id supplied and no $KIMI_DIR/session_id to recover from" >&2
-    exit 2
-  fi
-  SID=$(cat "$KIMI_DIR/session_id")
-fi
-
 # Session ids are opaque tokens (shape varies across kimi versions) — just
 # reject anything that couldn't be a single CLI argument.
-if [[ ! "$SID" =~ ^[A-Za-z0-9._-]+$ ]]; then
-  echo "ERROR: session id does not look like a valid token: $SID" >&2
-  exit 2
-fi
-
-# If we have both, verify they belong together.
-if [[ -n "$KIMI_DIR" && -f "$KIMI_DIR/session_id" ]]; then
-  STORED=$(cat "$KIMI_DIR/session_id")
-  if [[ -n "$STORED" && "$STORED" != "$SID" ]]; then
-    echo "ERROR: session id mismatch: arg=$SID, stored in $KIMI_DIR/session_id=$STORED" >&2
-    echo "       Refusing to run — passing the wrong KIMI_DIR would cross-contaminate artifacts." >&2
-    exit 2
-  fi
-fi
+consult_sid KIMI "$SID" "$KIMI_DIR" '^[A-Za-z0-9._-]+$' 'a valid token'
 
 if [[ -z "$KIMI_DIR" ]]; then
   KIMI_DIR=$(mktemp -d -t kimi-XXXXXXXX)
@@ -86,15 +66,9 @@ if [[ ! -d "$CWD" ]]; then
   exit 2
 fi
 
-N=1
-while [[ -e "$KIMI_DIR/response-$N.md" ]]; do
-  N=$((N + 1))
-done
+consult_followup "$KIMI_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$KIMI_DIR/response-$N.md"
 LOG_FILE="$KIMI_DIR/log-$N.txt"
-
-[[ "$PROMPT_FILE" -ef "$KIMI_DIR/followup-$N.md" ]] && { echo "ERROR: the prompt file is this run's own followup-$N.md" >&2; exit 2; }
-{ echo "$MEMO_PREAMBLE"; echo; cat "$PROMPT_FILE"; } > "$KIMI_DIR/followup-$N.md"
 
 IS_GIT=""
 GIT_BEFORE=""
@@ -136,10 +110,7 @@ if [[ $EXIT -ne 0 ]]; then
   tail -50 "$LOG_FILE" >&2
 fi
 
-echo "KIMI_DIR=$KIMI_DIR"
-echo "SESSION_ID=$SID"
-echo "RESPONSE_FILE=$RESPONSE_FILE"
-echo "LOG_FILE=$LOG_FILE"
+consult_trailer KIMI "$KIMI_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"
 echo "FILES_CHANGED=$FILES_CHANGED"
 
 exit $EXIT

@@ -31,6 +31,10 @@
 
 set -euo pipefail
 unset CDPATH   # `cd x && pwd -P` must print one path
+# install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir.
+CONSULT_HERE="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
+# shellcheck source=SCRIPTDIR/../../../lib/consult.sh
+. "$CONSULT_HERE/../../../lib/consult.sh" || { echo "ERROR: cannot load lib/consult.sh from $CONSULT_HERE/../../.." >&2; exit 2; }
 
 SID="${1-}"
 PROMPT_FILE="${2:-}"
@@ -48,29 +52,7 @@ if [[ ! -f "$PROMPT_FILE" ]]; then
   exit 2
 fi
 
-# Resolve session id: explicit arg, else read from CODEX_DIR/session_id.
-if [[ -z "$SID" ]]; then
-  if [[ -z "$CODEX_DIR" || ! -f "$CODEX_DIR/session_id" ]]; then
-    echo "ERROR: no session id supplied and no $CODEX_DIR/session_id to recover from" >&2
-    exit 2
-  fi
-  SID=$(cat "$CODEX_DIR/session_id")
-fi
-
-if [[ ! "$SID" =~ ^[0-9a-f-]{36}$ ]]; then
-  echo "ERROR: session id does not look like a UUID: $SID" >&2
-  exit 2
-fi
-
-# If we have both, verify they belong together.
-if [[ -n "$CODEX_DIR" && -f "$CODEX_DIR/session_id" ]]; then
-  STORED=$(cat "$CODEX_DIR/session_id")
-  if [[ -n "$STORED" && "$STORED" != "$SID" ]]; then
-    echo "ERROR: session id mismatch: arg=$SID, stored in $CODEX_DIR/session_id=$STORED" >&2
-    echo "       Refusing to run — passing the wrong CODEX_DIR would cross-contaminate artifacts." >&2
-    exit 2
-  fi
-fi
+consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 
 if [[ -z "$CODEX_DIR" ]]; then
   CODEX_DIR=$(mktemp -d -t codex-XXXXXXXX)
@@ -137,17 +119,9 @@ if [[ "$HOST_OPT_IN" == approve-for-me && "$RECORDED_SANDBOX" == approve-for-me 
   REVIEWER_ARGS=(-c 'approvals_reviewer="auto_review"')
 fi
 
-# Reviewers and workers never touch the shared memory; the owner's AGENTS.md tells sessions to.
-MEMO_PREAMBLE="You are a subagent. Don't run memo."
-N=1
-while [[ -e "$CODEX_DIR/response-$N.md" ]]; do
-  N=$((N + 1))
-done
+consult_followup "$CODEX_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$CODEX_DIR/response-$N.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
-
-[[ "$PROMPT_FILE" -ef "$CODEX_DIR/followup-$N.md" ]] && { echo "ERROR: the prompt file is this run's own followup-$N.md" >&2; exit 2; }
-{ echo "$MEMO_PREAMBLE"; echo; cat "$PROMPT_FILE"; } > "$CODEX_DIR/followup-$N.md"
 
 echo "Resuming codex session $SID (model=${MODEL:-config default}, effort=$EFFORT, home=${CODEX_HOME:-~/.codex})..." >&2
 echo "Output dir: $CODEX_DIR" >&2
@@ -182,9 +156,6 @@ if [[ $EXIT -ne 0 ]]; then
   tail -50 "$LOG_FILE" >&2
 fi
 
-echo "CODEX_DIR=$CODEX_DIR"
-echo "SESSION_ID=$SID"
-echo "RESPONSE_FILE=$RESPONSE_FILE"
-echo "LOG_FILE=$LOG_FILE"
+consult_trailer CODEX "$CODEX_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"
 
 exit $EXIT

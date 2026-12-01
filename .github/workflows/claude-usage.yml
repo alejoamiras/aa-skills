@@ -30,6 +30,7 @@ jobs:
               - 'bin/gemini-usage'
               - 'lib/usage.sh'
               - 'skills/claude/scripts/**'
+              - 'lib/consult.sh'
               - 'tests/smoke-claude-usage.sh'
               - 'tests/**'
               - 'checks/**'

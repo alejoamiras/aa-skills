@@ -33,6 +33,10 @@
 # Exit codes are kimi's own: 0 completed, 3 blocked, 6 paused, else error.
 
 set -euo pipefail
+# install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir.
+CONSULT_HERE="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
+# shellcheck source=SCRIPTDIR/../../../lib/consult.sh
+. "$CONSULT_HERE/../../../lib/consult.sh" || { echo "ERROR: cannot load lib/consult.sh from $CONSULT_HERE/../../.." >&2; exit 2; }
 
 PROMPT_FILE="${1:?prompt file required}"
 CWD="${2:-$PWD}"
@@ -49,12 +53,10 @@ if [[ ! -d "$CWD" ]]; then
   echo "ERROR: cwd is not a directory: $CWD" >&2
   exit 2
 fi
-# Reviewers and workers never touch the shared memory; the owner's AGENTS.md tells sessions to.
-MEMO_PREAMBLE="You are a subagent. Don't run memo."
 # The prompt travels as one argv entry (-p has no stdin mode), and Linux caps a
 # single argument at 128 KiB including the flag and its NUL.
 KIMI_PROMPT_FLAG="--prompt="
-if [[ $(( $(wc -c < "$PROMPT_FILE") + ${#MEMO_PREAMBLE} + 2 + ${#KIMI_PROMPT_FLAG} )) -gt 131071 ]]; then
+if [[ $(( $(wc -c < "$PROMPT_FILE") + ${#CONSULT_MEMO} + 2 + ${#KIMI_PROMPT_FLAG} )) -gt 131071 ]]; then
   echo "ERROR: prompt exceeds 128KB; point kimi at files in cwd instead of inlining them" >&2
   exit 2
 fi
@@ -64,7 +66,7 @@ RESPONSE_FILE="$KIMI_DIR/response.md"
 LOG_FILE="$KIMI_DIR/log.txt"
 SESSION_ID_FILE="$KIMI_DIR/session_id"
 
-{ echo "$MEMO_PREAMBLE"; echo; cat "$PROMPT_FILE"; } > "$KIMI_DIR/prompt.md"
+consult_preamble "$PROMPT_FILE" > "$KIMI_DIR/prompt.md"
 CWD=$(cd "$CWD" && pwd)
 printf '%s' "$CWD" > "$KIMI_DIR/cwd"
 
@@ -120,10 +122,7 @@ if [[ $EXIT -ne 0 ]]; then
   tail -50 "$LOG_FILE" >&2
 fi
 
-echo "KIMI_DIR=$KIMI_DIR"
-echo "SESSION_ID=$SID"
-echo "RESPONSE_FILE=$RESPONSE_FILE"
-echo "LOG_FILE=$LOG_FILE"
+consult_trailer KIMI "$KIMI_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"
 echo "FILES_CHANGED=$FILES_CHANGED"
 
 exit $EXIT

@@ -58,6 +58,10 @@
 # exit status.
 
 set -euo pipefail
+# install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir.
+CONSULT_HERE="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
+# shellcheck source=SCRIPTDIR/../../../lib/consult.sh
+. "$CONSULT_HERE/../../../lib/consult.sh" || { echo "ERROR: cannot load lib/consult.sh from $CONSULT_HERE/../../.." >&2; exit 2; }
 
 PROMPT_FILE="${1:?prompt file required}"
 CWD="${2:-$PWD}"
@@ -128,8 +132,6 @@ elif [[ -n "${CLAUDE_ACCOUNT:-}" ]]; then
 fi
 
 CLAUDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/claude-XXXXXXXX")
-# Reviewers and workers never touch the shared memory; the owner's AGENTS.md tells sessions to.
-MEMO_PREAMBLE="You are a subagent. Don't run memo."
 RESPONSE_FILE="$CLAUDE_DIR/response.md"
 LOG_FILE="$CLAUDE_DIR/log.json"
 SESSION_ID_FILE="$CLAUDE_DIR/session_id"
@@ -146,7 +148,7 @@ printf '%s' "$ROLE" > "$CLAUDE_DIR/role"
 # Safe mode strips the user's instructions, so the role framing has to travel
 # with the prompt.
 {
-  echo "$MEMO_PREAMBLE"
+  echo "$CONSULT_MEMO"
   if [[ "$ROLE" == worker ]]; then
     cat <<EOF
 You are a worker for another Claude Code session, running on a separate account to share its load. You are not driving: do only the task below, do not ask the user questions, and do not start other work. $REACH; if the task needs more, say so instead of guessing. Report in markdown, citing file:line or URLs for every claim; no narration of tool calls.
@@ -240,9 +242,6 @@ if [[ $EXIT -ne 0 ]]; then
   echo >&2
 fi
 
-echo "CLAUDE_DIR=$CLAUDE_DIR"
-echo "SESSION_ID=$SID"
-echo "RESPONSE_FILE=$RESPONSE_FILE"
-echo "LOG_FILE=$LOG_FILE"
+consult_trailer CLAUDE "$CLAUDE_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"
 
 exit $EXIT

@@ -41,6 +41,8 @@ Each skill directory has a `README.md` explaining the concepts (blueprint and ha
 
 `install.sh` symlinks `bin/*` into `~/.local/bin`. `claude-usage`, `codex-usage` and `gemini-usage` share `lib/usage.sh`, which each finds beside its real path through that link.
 
+The `codex`, `claude` and `kimi` consult scripts share `lib/consult.sh` (the memo line, session and follow-up checks, the trailer), which each reaches through its skill dir's physical path, so those skills run from a clone of this repository, not from a skill dir copied out alone.
+
 ## Install
 
 ```sh
@@ -71,7 +73,7 @@ Every PR runs one workflow per area. Each skips its jobs when the PR touches non
 | `shell` | shellcheck at warning severity over every shell file, the size budgets, and a check that every smoke and bun test runs in some workflow | any change (a shell file is known by its shebang, whatever its name) |
 | `actionlint` | actionlint | `.github/` |
 | `gitleaks` | secret scan of the commits the PR or push adds | every PR, and pushes to `main` |
-| `agent-worktree`, `claude-usage`, `crew`, `gemini`, `install`, `keyed`, `start-orchy` | that area's smokes, plus the bun tests of `gemini` and `start-orchy`; `agent-worktree`, `claude-usage`, `crew` and `install` also on macOS through `checks/stock-macos.sh`: bash 3.2 and the BSD userland, none of Homebrew's GNU tools | that area's files |
+| `agent-worktree`, `claude-usage`, `consult`, `crew`, `gemini`, `install`, `keyed`, `start-orchy` | that area's smokes, plus the bun tests of `gemini` and `start-orchy`; `agent-worktree`, `claude-usage`, `consult`, `crew` and `install` also on macOS through `checks/stock-macos.sh`: bash 3.2 and the BSD userland, none of Homebrew's GNU tools | that area's files |
 
 **Budgets.** A shell file may not grow past 800 lines, a function past 80, and a function name may live in only one file: code two scripts share belongs in a library both source. `checks/budget.json` records today's offenders at their current size, and they can only shrink. A record looser than the code also fails, so a change that shrinks an offender lowers its record in the same PR: `bun checks/budget.ts --write` lowers or drops entries and never raises or adds one. On a PR, CI also compares the record with the base branch's and fails any entry added or raised.
 

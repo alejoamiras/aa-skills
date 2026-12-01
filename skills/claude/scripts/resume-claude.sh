@@ -40,6 +40,10 @@
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
 
 set -euo pipefail
+# install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir.
+CONSULT_HERE="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
+# shellcheck source=SCRIPTDIR/../../../lib/consult.sh
+. "$CONSULT_HERE/../../../lib/consult.sh" || { echo "ERROR: cannot load lib/consult.sh from $CONSULT_HERE/../../.." >&2; exit 2; }
 
 SID="${1-}"
 PROMPT_FILE="${2:?prompt file required}"
@@ -56,29 +60,7 @@ if ! command -v jq > /dev/null 2>&1; then
   exit 2
 fi
 
-# Resolve session id: explicit arg, else read from CLAUDE_DIR/session_id.
-if [[ -z "$SID" ]]; then
-  if [[ -z "$CLAUDE_DIR" || ! -f "$CLAUDE_DIR/session_id" ]]; then
-    echo "ERROR: no session id supplied and no $CLAUDE_DIR/session_id to recover from" >&2
-    exit 2
-  fi
-  SID=$(cat "$CLAUDE_DIR/session_id")
-fi
-
-if [[ ! "$SID" =~ ^[0-9a-f-]{36}$ ]]; then
-  echo "ERROR: session id does not look like a UUID: $SID" >&2
-  exit 2
-fi
-
-# If we have both, verify they belong together.
-if [[ -n "$CLAUDE_DIR" && -f "$CLAUDE_DIR/session_id" ]]; then
-  STORED=$(cat "$CLAUDE_DIR/session_id")
-  if [[ -n "$STORED" && "$STORED" != "$SID" ]]; then
-    echo "ERROR: session id mismatch: arg=$SID, stored in $CLAUDE_DIR/session_id=$STORED" >&2
-    echo "       Refusing to run — passing the wrong CLAUDE_DIR would cross-contaminate artifacts." >&2
-    exit 2
-  fi
-fi
+consult_sid CLAUDE "$SID" "$CLAUDE_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 
 # Everything below cd's into the recorded cwd, so resolve caller-relative paths first.
 CWD="$PWD"
@@ -166,18 +148,10 @@ if [[ -n "$ACCOUNT_KEY" ]]; then
 fi
 [[ -n "${CLAUDE_ACCOUNT:-}" ]] && echo "NOTE: CLAUDE_ACCOUNT is ignored on resume; staying on ${ACCOUNT_KEY:-~/.claude}" >&2
 
-N=1
-while [[ -e "$CLAUDE_DIR/response-$N.md" ]]; do
-  N=$((N + 1))
-done
-# Reviewers and workers never touch the shared memory; the owner's AGENTS.md tells sessions to.
-MEMO_PREAMBLE="You are a subagent. Don't run memo."
+consult_followup "$CLAUDE_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$CLAUDE_DIR/response-$N.md"
 LOG_FILE="$CLAUDE_DIR/log-$N.json"
 FOLLOWUP="$CLAUDE_DIR/followup-$N.md"
-
-[[ "$PROMPT_FILE" -ef "$FOLLOWUP" ]] && { echo "ERROR: the prompt file is this run's own $(basename "$FOLLOWUP")" >&2; exit 2; }
-{ echo "$MEMO_PREAMBLE"; echo; cat "$PROMPT_FILE"; } > "$FOLLOWUP"
 
 echo "Resuming claude session $SID (model=$MODEL, effort=$EFFORT, cwd=$CWD, account=${ACCOUNT_KEY:-~/.claude})..." >&2
 echo "Output dir: $CLAUDE_DIR" >&2
@@ -235,9 +209,6 @@ if [[ $EXIT -ne 0 ]]; then
   echo >&2
 fi
 
-echo "CLAUDE_DIR=$CLAUDE_DIR"
-echo "SESSION_ID=$SID"
-echo "RESPONSE_FILE=$RESPONSE_FILE"
-echo "LOG_FILE=$LOG_FILE"
+consult_trailer CLAUDE "$CLAUDE_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"
 
 exit $EXIT
