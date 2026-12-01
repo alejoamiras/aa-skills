@@ -285,6 +285,11 @@ mkdir "$S/-rel"
 (cd "$S" && cs_call TMPDIR=-rel "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/plain") > "$S/o" 2> "$S/e"; rc=$?
 cs_t "kimi run: a relative TMPDIR that starts with a dash holds the run's dir, named absolute" sh -c '[ "$0" -eq 0 ] &&
   d=$(sed -n "s/^KIMI_DIR=//p" "$1") && [ "${d%/kimi-*}" = "$2" ] && [ -s "$d/response.md" ]' "$rc" "$S/o" "$S/-rel"
+# cs_dir_root: consult_dir, with mktemp shadowed so nothing is made, joins a relative TMPDIR to a cwd of / with one slash.
+cs_dir_root() {
+  (. "$ROOT/lib/consult.sh" && mktemp() { echo "$3"; } && cd / && [ "$(TMPDIR=rel consult_dir k)" = /rel/k-XXXXXXXX ])
+}
+cs_t "lib: a relative TMPDIR joins a cwd of / with one slash" cs_dir_root
 n=$(ls "$S/tmp" | wc -l)
 mkdir "$S/gone" && (cd "$S/gone" && rmdir "$S/gone" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_gone "$P") > "$S/o" 2> "$S/e"; rc=$?
 cs_t "kimi resume: from a removed cwd, exit 2 saying so and nothing made under TMPDIR" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&

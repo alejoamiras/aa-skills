@@ -18,7 +18,7 @@ consult_preamble() {
 # with one trailing slash dropped (stock macOS sets one) and the template after -- so no TMPDIR reads as options.
 consult_dir() {
   local t="${TMPDIR:-/tmp}"
-  [[ $t == /* ]] || t="$PWD/$t"
+  [[ $t == /* ]] || t="${PWD%/}/$t"
   mktemp -d -- "${t%/}/$1-XXXXXXXX"
 }
 
