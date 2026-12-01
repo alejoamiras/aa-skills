@@ -800,6 +800,26 @@ describe("on the subscription", () => {
     await finished(w);
   }, 30_000);
 
+  // The child prints the piece, then execs the pinned stub 300 ms later, so the line is read before the self-check passes.
+  test("stderr from before agy's self-check is written once it passes, with a piece the login gained since the spawn hidden", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const w = await start({
+      home,
+      spawn: (_file, args, opts) => {
+        appendFileSync(s.login, `${NEWER}\n`);
+        const env = { ...opts.env, EXEC_LATER_SAY: `early ${NEWER}` };
+        return spawn(process.execPath, [join(import.meta.dir, "fixtures", "exec-later.ts"), "300", home.bin, ...args], { ...opts, argv0: process.execPath, env });
+      },
+    });
+    await ready(w);
+    w.stop();
+    await finished(w);
+    const err = entries(w).filter((e) => e.src === "err").map((e) => e.ev);
+    const seen = `${readFileSync(join(w.state, "log.ndjson"), "utf8")}\n${w.pane.join("\n")}`;
+    expect([err, seen.includes(NEWER), await s.unopened()]).toEqual([["early [redacted]"], false, true]);
+  }, 30_000);
+
   test("a hooks.json or an MCP server in the subscription home refuses a worker's start before agy runs", async () => {
     const cases: [string, string, string][] = [
       ["hooks.json", "{}", "hooks.json exists"],

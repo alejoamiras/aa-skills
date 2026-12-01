@@ -132,7 +132,8 @@ gw_turns() {
 gw_queued() {
   local f n=0
   for f in "$1"/inbox/*; do
-    [[ ${f##*/} =~ ${INBOX_NAME} ]] && n=$((n + 1))
+    # Regular files only: the pump dispatches nothing else, and skips an entry it could not remove.
+    [[ ${f##*/} =~ ${INBOX_NAME} && -f ${f} && ! -L ${f} ]] && n=$((n + 1))
   done
   echo "${n}"
 }

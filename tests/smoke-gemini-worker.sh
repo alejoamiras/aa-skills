@@ -249,9 +249,12 @@ gws_t "wait: the token line counts both turns and says there is no cap" grep -qx
 tmux -L "$SOCK" send-keys -t =gemini-w1: 'typed by the owner' Enter
 CLAUDE_PID=$D1 "$CLI" wait w1 2 --timeout 30 > "$S/w1c"; rc=$?
 gws_t "pane: a typed line reaches agy as the owner's message" sh -c '[ "$0" = 0 ] && grep -q "^turn 3: from=owner " "$1" && grep -q "typed by the owner" "$2"' "$rc" "$S/w1c" "${R1%.json}.in.ndjson"
+# A directory under a message's name, which the pump refuses once and leaves in place, is no queued message.
+mkdir -p "$SR/w1/inbox/1.000000-1/sub" || echo "FAIL  fixture: a message-named directory in the inbox"
 t0=$SECONDS
 CLAUDE_PID=$D1 "$CLI" wait w1 3 --timeout 30 > "$S/w1d"; rc=$?
-gws_t "wait: idle with an empty queue exits 3 at once" sh -c '[ "$0" = 3 ] && [ "$1" -le 2 ] && grep -qx GEMINI_WORKER_STATE=idle "$2"' "$rc" "$((SECONDS - t0))" "$S/w1d"
+rm -rf -- "$SR/w1/inbox/1.000000-1"
+gws_t "wait: idle with an empty queue, but for a message-named directory, exits 3 at once" sh -c '[ "$0" = 3 ] && [ "$1" -le 2 ] && grep -qx GEMINI_WORKER_STATE=idle "$2"' "$rc" "$((SECONDS - t0))" "$S/w1d"
 git -C "$WT1" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m moved
 CLAUDE_PID=$D1 "$CLI" send w1 "$S/m1" > /dev/null
 CLAUDE_PID=$D1 "$CLI" wait w1 3 --timeout 30 > "$S/w1e"; rc=$?

@@ -406,8 +406,8 @@ class Worker {
   private child?: ChildProcess;
   // Set once agy's exec is seen to be the pinned file.
   private confirmed = false;
-  // agy's stderr until then, up to TEXT_MAX bytes: written once confirmed, or at an early exit after the login is read
-  // again; null once written or dropped.
+  // agy's stderr until then, up to TEXT_MAX bytes: written once confirmed or at an exit before it; null once written or
+  // dropped.
   private errKept: { lines: string[]; bytes: number } | null = { lines: [], bytes: 0 };
   private id?: Identity;
   private key: string | null = null;
@@ -528,7 +528,11 @@ class Worker {
     this.id = { pid: p.pid, sid: p.sid, start: p.start };
     this.write("gw", { type: "spawned", ...this.id, marker: this.marker });
     const exe = await exeOf(this.d, p.pid);
-    if (!exe) throw await this.early(errEnd);
+    if (!exe) {
+      const q = procStat(p.pid);
+      // Still alive in this process's image, it is refused at once and its stderr dropped.
+      throw await this.early(q && q.state !== "Z" && q.start === p.start ? null : errEnd);
+    }
     this.id = identity(p);
     if (exe.dev !== c.bin.dev || exe.ino !== c.bin.ino) {
       this.errKept = null;
@@ -566,7 +570,7 @@ class Worker {
           const text = buf.toString("utf8");
           const k = this.errKept;
           if (k) {
-            k.bytes += buf.length;
+            k.bytes += buf.length + 1;
             if (k.bytes <= TEXT_MAX) k.lines.push(text);
           } else if (this.confirmed) this.errLine(text);
         });
@@ -579,28 +583,33 @@ class Worker {
     this.write("err", { ev: text });
   }
 
+  // With the login's pieces read again first, as a refresh since the spawn can add pieces; if that read fails, the
+  // lines are dropped.
   private releaseErr() {
     const k = this.errKept;
     this.errKept = null;
-    if (!k || this.ended) return;
-    for (const text of k.lines) this.errLine(text);
-    if (k.bytes > TEXT_MAX) this.errLine(`[${k.bytes} bytes of stderr in all, the rest not kept]`);
-  }
-
-  // Waits up to EXEC_WAIT for agy's stderr to end, then writes it before the gone line with the login's pieces read
-  // again, as a refresh since the spawn can add pieces; if that read fails, the lines are dropped.
-  private async early(errEnd: Promise<void>): Promise<Refusal> {
-    let timer: unknown;
-    const bound = new Promise<void>((done) => {
-      timer = this.d.timers.set(done, EXEC_WAIT);
-    });
-    await Promise.race([errEnd, bound]);
-    this.d.timers.clear(timer);
+    if (!k?.bytes || this.ended) return;
     const read = attempt(() => {
       if (this.login) hideLogin(this.d, this.log, this.pieces);
       return true;
     }, false);
-    if (read) this.releaseErr();
+    if (!read) return;
+    for (const text of k.lines) this.errLine(text);
+    if (k.bytes > TEXT_MAX) this.errLine(`[${k.bytes} bytes of stderr in all, the rest not kept]`);
+  }
+
+  // Waits up to EXEC_WAIT for an exited agy's stderr to end, so its lines are written before the gone line; with no
+  // stream to wait for, they are dropped.
+  private async early(errEnd: Promise<void> | null): Promise<Refusal> {
+    if (errEnd) {
+      let timer: unknown;
+      const bound = new Promise<void>((done) => {
+        timer = this.d.timers.set(done, EXEC_WAIT);
+      });
+      await Promise.race([errEnd, bound]);
+      this.d.timers.clear(timer);
+      this.releaseErr();
+    }
     this.errKept = null;
     return new Refusal(UNCHECKED, NEXT.early, 4);
   }
@@ -745,8 +754,8 @@ class Worker {
       }
       this.write("in", { from, name, text, ...(refused === undefined ? {} : { refused }) });
       // Never recursive, as the inbox may have become a link: a directory goes only when empty.
-      const st = lstatSync(path, { throwIfNoEntry: false });
       try {
+        const st = lstatSync(path, { throwIfNoEntry: false });
         if (st) (st.isDirectory() ? rmdirSync : unlinkSync)(path);
       } catch {
         this.stuck.add(name);
