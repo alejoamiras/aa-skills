@@ -11,7 +11,8 @@
 #                cwd stored at <kimi-dir>/cwd. If both session-id and kimi-dir
 #                are supplied, the script verifies they match and refuses to run
 #                if they do not. If kimi-dir is omitted, a fresh dir is created
-#                and the current directory is used as cwd.
+#                and the current directory is used as cwd; both the id and that
+#                cwd are recorded there, so it can be resumed later with "".
 #   effort       Optional. Defaults to max (KIMI_MODEL_THINKING_EFFORT override).
 #   model        Optional. Defaults to $KIMI_MODEL, else the config default_model.
 #
@@ -22,9 +23,10 @@
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
 
 set -euo pipefail
+unset CDPATH   # `cd x && pwd -P` must print one path
 # install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir. A skill dir
 # copied out of the clone would reach whatever sits three levels up, so only a regular file of this user's is sourced.
-CONSULT_LIB="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
+CONSULT_LIB="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
 if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/consult.sh" || ! -r "$CONSULT_LIB/consult.sh" ||
   ! -O "$CONSULT_LIB/consult.sh" ]]; then
   echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
@@ -34,7 +36,8 @@ fi
 . "$CONSULT_LIB/consult.sh"
 
 SID="${1-}"
-PROMPT_FILE="${2:?prompt file required}"
+PROMPT_FILE="${2:-}"
+[[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-kimi.sh <session-id-or-empty> <prompt-file> [kimi-dir] [effort] [model]" >&2; exit 2; }
 KIMI_DIR="${3:-}"
 EFFORT="${4:-max}"
 MODEL="${5:-${KIMI_MODEL:-}}"
@@ -56,7 +59,7 @@ fi
 consult_sid KIMI "$SID" "$KIMI_DIR" '^[A-Za-z0-9._-]+$' 'a valid token'
 
 if [[ -z "$KIMI_DIR" ]]; then
-  KIMI_DIR=$(mktemp -d -t kimi-XXXXXXXX)
+  KIMI_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kimi-XXXXXXXX")
 elif [[ ! -d "$KIMI_DIR" ]]; then
   echo "ERROR: kimi dir does not exist: $KIMI_DIR" >&2
   exit 2
@@ -71,6 +74,10 @@ if [[ ! -d "$CWD" ]]; then
   echo "ERROR: recorded cwd no longer exists: $CWD" >&2
   exit 2
 fi
+# A fresh dir must carry the same metadata run-kimi.sh writes, or the next
+# resume against it has no id to go on and runs in that call's own cwd.
+[[ -f "$KIMI_DIR/session_id" ]] || printf '%s' "$SID" > "$KIMI_DIR/session_id"
+[[ -f "$KIMI_DIR/cwd" ]] || printf '%s' "$CWD" > "$KIMI_DIR/cwd"
 
 consult_followup "$KIMI_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$KIMI_DIR/response-$N.md"
@@ -91,7 +98,7 @@ set +e
   cd "$CWD" &&
   KIMI_MODEL_THINKING_EFFORT="$EFFORT" kimi \
     --session "$SID" \
-    "${MODEL_ARGS[@]}" \
+    ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} \
     "${KIMI_PROMPT_FLAG}$(cat "$KIMI_DIR/followup-$N.md")" \
     > "$RESPONSE_FILE" 2> "$LOG_FILE"
 )

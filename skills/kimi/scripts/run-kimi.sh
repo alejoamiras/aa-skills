@@ -30,12 +30,14 @@
 # The caller (Claude) should read SESSION_ID and KIMI_DIR into the conversation
 # transcript so follow-up turns can resume the same session.
 #
-# Exit codes are kimi's own: 0 completed, 3 blocked, 6 paused, else error.
+# Exit 2 is a usage error and prints no trailer; otherwise the exit code is
+# kimi's own: 0 completed, 3 blocked, 6 paused, else error.
 
 set -euo pipefail
+unset CDPATH   # `cd x && pwd -P` must print one path
 # install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir. A skill dir
 # copied out of the clone would reach whatever sits three levels up, so only a regular file of this user's is sourced.
-CONSULT_LIB="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
+CONSULT_LIB="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
 if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/consult.sh" || ! -r "$CONSULT_LIB/consult.sh" ||
   ! -O "$CONSULT_LIB/consult.sh" ]]; then
   echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
@@ -44,7 +46,8 @@ fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
 
-PROMPT_FILE="${1:?prompt file required}"
+PROMPT_FILE="${1:-}"
+[[ -n "$PROMPT_FILE" ]] || { echo "usage: run-kimi.sh <prompt-file> [cwd] [effort] [model]" >&2; exit 2; }
 CWD="${2:-$PWD}"
 EFFORT="${3:-max}"
 MODEL="${4:-${KIMI_MODEL:-}}"
@@ -67,7 +70,7 @@ if [[ $(( $(wc -c < "$PROMPT_FILE") + ${#CONSULT_MEMO} + 2 + ${#KIMI_PROMPT_FLAG
   exit 2
 fi
 
-KIMI_DIR=$(mktemp -d -t kimi-XXXXXXXX)
+KIMI_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kimi-XXXXXXXX")
 RESPONSE_FILE="$KIMI_DIR/response.md"
 LOG_FILE="$KIMI_DIR/log.txt"
 SESSION_ID_FILE="$KIMI_DIR/session_id"
@@ -91,7 +94,7 @@ set +e
 (
   cd "$CWD" &&
   KIMI_MODEL_THINKING_EFFORT="$EFFORT" kimi \
-    "${MODEL_ARGS[@]}" \
+    ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} \
     "${KIMI_PROMPT_FLAG}$(cat "$KIMI_DIR/prompt.md")" \
     > "$RESPONSE_FILE" 2> "$LOG_FILE"
 )

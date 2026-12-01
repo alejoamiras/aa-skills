@@ -145,7 +145,7 @@ if [[ -n "${CODEX_ACCOUNT:-}" ]]; then
   export CODEX_HOME="$ACCOUNT_HOME"
 fi
 
-CODEX_DIR=$(mktemp -d -t codex-XXXXXXXX)
+CODEX_DIR=$(mktemp -d "${TMPDIR:-/tmp}/codex-XXXXXXXX")
 RESPONSE_FILE="$CODEX_DIR/response.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
 SESSION_ID_FILE="$CODEX_DIR/session_id"

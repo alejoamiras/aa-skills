@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Resume an existing codex session by id and print a structured trailer.
 #
-# Usage: resume-codex.sh <session-id-or-empty> <prompt-file> [codex-dir] [effort]
+# Usage: resume-codex.sh <session-id-or-empty> <prompt-file> [codex-dir] [effort] [model]
 #   session-id   The UUID returned by run-codex.sh as SESSION_ID=...
 #                Pass the empty string ("") to infer it from <codex-dir>/session_id.
 #   prompt-file  Required. Path to a file containing the follow-up prompt.
@@ -44,7 +44,7 @@ fi
 
 SID="${1-}"
 PROMPT_FILE="${2:-}"
-[[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-codex.sh <session-id-or-\"\"> <prompt-file> [codex-dir] [effort] [model]" >&2; exit 2; }
+[[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-codex.sh <session-id-or-empty> <prompt-file> [codex-dir] [effort] [model]" >&2; exit 2; }
 CODEX_DIR="${3:-}"
 EFFORT="${4:-xhigh}"
 MODEL="${5:-}"
@@ -61,7 +61,7 @@ fi
 consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 
 if [[ -z "$CODEX_DIR" ]]; then
-  CODEX_DIR=$(mktemp -d -t codex-XXXXXXXX)
+  CODEX_DIR=$(mktemp -d "${TMPDIR:-/tmp}/codex-XXXXXXXX")
 elif [[ ! -d "$CODEX_DIR" ]]; then
   echo "ERROR: codex dir does not exist: $CODEX_DIR" >&2
   exit 2

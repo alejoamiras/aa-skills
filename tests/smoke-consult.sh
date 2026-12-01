@@ -10,16 +10,7 @@ export LC_ALL=C
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 S="$(mktemp -d)" && S="$(cd "$S" && pwd -P)" || { echo "FAIL  fixture setup: a temp dir"; exit 1; }
-# Removes the run dirs listed in $S/made that sit right under TROOT with a codex- or kimi- name, then the fixture.
-cs_cleanup() {
-  local d p
-  [ -n "${TROOT:-}" ] && [ -f "$S/made" ] && while IFS= read -r d; do
-    p=$(cd "$d" 2> /dev/null && pwd -P) || continue
-    case ${p#"$TROOT"/} in "$p" | */*) ;; codex-* | kimi-*) rm -rf "$p" ;; esac
-  done < "$S/made"
-  rm -rf "$S"
-}
-trap '[ -n "${KEEP:-}" ] && echo "kept $S" || cs_cleanup' EXIT
+trap '[ -n "${KEEP:-}" ] && echo "kept $S" || rm -rf "$S"' EXIT
 SK="$S/home/.claude/skills"
 P="$S/prompt.md"
 FAIL=0
@@ -27,11 +18,7 @@ ENV_BIN=$(command -v env) || { echo "FAIL  fixture setup: env is not on PATH"; e
 
 cs_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 cs_key() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
-cs_made() { sed -nE 's/^(CODEX|CLAUDE|KIMI)_DIR=//p' "$S/o" >> "$S/made"; }
-cs_count() { local f n=0; for f in "$1/$2-"*; do [ -e "$f" ] && n=$((n + 1)); done; echo "$n"; }
-# KIMI_MODEL, and the image call's reference image, keep every argument array non-empty: bash 3.2 under set -u refuses
-# to expand an empty one.
-cs_call() { "$ENV_BIN" -i HOME="$S/home" PATH="$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" KIMI_MODEL=kimi-code/k3 LC_ALL=C "$@"; }
+cs_call() { "$ENV_BIN" -i HOME="$S/home" PATH="$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" LC_ALL=C "$@"; }
 cs_mode() { printf '%s' "$2" > "$S/mode/$1"; }
 cs_files() { [ "$(ls "$1" | tr '\n' ' ')" = "$2 " ]; }
 # cs_turn <stdout> <exit> <keys> <dir> <id> <response> <log> <answer>: exit 0, stdout ending in exactly those keys in that
@@ -90,6 +77,7 @@ STUB
 cat > "$S/bin/kimi" << 'STUB' || { echo "FAIL  fixture setup: the kimi stub"; exit 1; }
 #!/usr/bin/env bash
 s="${BASH_SOURCE[0]%/bin/*}"
+pwd -P > "$s/calls/kimi.pwd"
 : > "$s/calls/kimi.argv"
 sid=session_0c0dec01 prev=""
 for a in "$@"; do
@@ -104,24 +92,19 @@ exit 0
 STUB
 { chmod 755 "$S/bin/codex" "$S/bin/claude" "$S/bin/kimi" && cs_call git init -q "$S/repo"; } ||
   { echo "FAIL  fixture setup: the stubs and the kimi repo"; exit 1; }
-# The codex and kimi scripts make their run dirs with mktemp -d -t, which on macOS puts them in the per-user temp dir
-# ahead of TMPDIR: TROOT is where it puts one here, and the run dirs this smoke makes there are removed at exit.
-TROOT=$(cs_call mktemp -d -t probe-XXXXXXXX) && rmdir "$TROOT" && TROOT=$(cd "${TROOT%/*}" && pwd -P) ||
-  { echo "FAIL  fixture setup: where mktemp -d -t puts a dir"; exit 1; }
 
 # cs_consult <skill> <cwd> <run's log> <turn N's log> <files after the run> <files after two follow-ups> <capture> <flag>
 # A run and two follow-ups (the id by "" from the dir, then by value): each turn's exit, trailer, files and numbering,
 # the follow-ups' memo line, and the last turn's prompt as the CLI got it (<capture>) with the id after <flag>.
 # Sets D, the run's dir, ID, its session id, and KEYS, the trailer's keys; fails when the run names no dir in the fixture.
 cs_consult() {
-  local k="$1" x="$SK/$1/scripts" n sid rc p
+  local k="$1" x="$SK/$1/scripts" n sid rc
   KEYS="$(printf '%s' "$k" | tr '[:lower:]' '[:upper:]')_DIR SESSION_ID RESPONSE_FILE LOG_FILE"
   [ "$k" = kimi ] && KEYS="$KEYS FILES_CHANGED"
-  cs_call "$x/run-$k.sh" "$P" "$2" > "$S/o" 2> "$S/e"; rc=$?; cs_made
+  cs_call "$x/run-$k.sh" "$P" "$2" > "$S/o" 2> "$S/e"; rc=$?
   D=$(cs_key "${KEYS%% *}" "$S/o") ID=$(cs_key SESSION_ID "$S/o")
-  p=$([ -n "$D" ] && cd "$D" 2> /dev/null && pwd -P)
-  [[ $p == "$S/tmp/"?* || $p == "$TROOT/"?* ]] ||
-    { echo "FAIL  $k run: its trailer's dir '$D' is under neither TMPDIR nor TROOT; $k's checks that need one are skipped"; FAIL=1; return 1; }
+  [[ $D == "$S/tmp/"?* && $(cd "$D" 2> /dev/null && pwd -P) == "$D" ]] ||
+    { echo "FAIL  $k run: its trailer's dir '$D' is not one under the fixture's TMPDIR; $k's checks that need one are skipped"; FAIL=1; return 1; }
   cs_t "$k run: exit 0, the trailer last, response.md and $3 in a new dir" cs_turn "$S/o" "$rc" "$KEYS" "$D" "$ID" response.md "$3" "$k answer"
   cs_t "$k run: a session id, and exactly the run's files" sh -c '[ -n "$0" ] && [ "$(ls "$1" | tr "\n" " ")" = "$2 " ]' "$ID" "$D" "$5"
   for n in 1 2; do
@@ -137,18 +120,15 @@ cs_consult() {
   cs_t "$k resume: exactly the run's and the two follow-ups' files" cs_files "$D" "$6"
 }
 
-# cs_refusals <skill> <dir of a run with two follow-ups> <an id that dir does not record>: exit 2 (any non-zero with no
-# arguments), no stdout, no new dir or follow-up, and no prompt reaching the CLI (run-codex.sh asks its version first).
+# cs_refusals <skill> <dir of a run with two follow-ups> <an id that dir does not record>: exit 2, no stdout, no new dir or
+# follow-up, and no prompt reaching the CLI (run-codex.sh asks its version first).
 cs_refusals() {
-  local k="$1" x="$SK/$1/scripts" n rc root="$TROOT"
-  [ "$k" = claude ] && root="$S/tmp"
-  n=$(cs_count "$root" "$k")
+  local k="$1" x="$SK/$1/scripts" n rc
+  n=$(ls "$S/tmp" | wc -l)
   rm -f "$S/calls/"*
-  cs_call "$x/run-$k.sh" > "$S/o" 2> "$S/e"; rc=$?
-  cs_t "$k refuses no arguments" sh -c '[ "$0" -ne 0 ] && [ ! -s "$1" ] && [ ! -e "$2" ]' "$rc" "$S/o" "$S/calls/$k.argv"
   cs_call "$x/run-$k.sh" "$S/missing.md" "$S/plain" > "$S/o" 2> "$S/e"; rc=$?
   cs_t "$k run refuses a missing prompt file, and makes no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && grep -q "^ERROR: prompt file not found: " "$2" &&
-    [ "$3" -eq "$4" ] && [ ! -e "$5" ]' "$rc" "$S/o" "$S/e" "$(cs_count "$root" "$k")" "$n" "$S/calls/$k.argv"
+    [ "$(ls "$3" | wc -l)" -eq "$4" ] && [ ! -e "$5" ]' "$rc" "$S/o" "$S/e" "$S/tmp" "$n" "$S/calls/$k.argv"
   cs_call "$x/resume-$k.sh" "$3" "$P" "$2" > "$S/o" 2> "$S/e"; rc=$?
   cs_t "$k resume refuses an id its dir does not record" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && grep -q "^ERROR: session id mismatch: " "$2" &&
     [ ! -e "$3/followup-3.md" ] && [ ! -e "$4" ]' "$rc" "$S/o" "$S/e" "$2" "$S/calls/$k.argv"
@@ -186,7 +166,7 @@ cs_failed() {
   local rc keys
   read -r -a keys <<< "$KEYS"
   cs_mode "$1" "$2"
-  cs_call "$SK/$1/scripts/run-$1.sh" "$P" "$S/repo" > "$S/o" 2> "$S/e"; rc=$?; cs_made
+  cs_call "$SK/$1/scripts/run-$1.sh" "$P" "$S/repo" > "$S/o" 2> "$S/e"; rc=$?
   cs_mode "$1" ""
   cs_t "$1 run: $4 exits $3, the trailer still last" sh -c '[ "$0" -eq "$1" ] && [ "$(tail -n "$2" "$3" | sed "s/=.*//" | tr "\n" " ")" = "$4 " ]' \
     "$rc" "$3" "${#keys[@]}" "$S/o" "$KEYS"
@@ -201,10 +181,12 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home log.jsonl model p
 fi
 cs_failed codex silent 1 "an exit 0 with no answer"
 cs_mode codex image
-cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" low gpt-5.6-luna "$S/ref.png" > "$S/o" 2> "$S/e"; rc=$?; cs_made
-cs_mode codex ""
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex image: exit 0, its six-line trailer last, the saved image named" sh -c '[ "$0" -eq 0 ] && [ "$(tail -n 6 "$1" | sed "s/=.*//" | tr "\n" " ")" = "CODEX_DIR SESSION_ID RESPONSE_FILE LOG_FILE OUT_DIR IMAGE_FILES " ] &&
   [ "$(sed -n "s/^IMAGE_FILES=//p" "$1")" = "$2/image-1.png" ] && [ "$(head -n 1 "$3")" = "You are a subagent. Don'\''t run memo." ]' "$rc" "$S/o" "$S/out" "$S/calls/codex.stdin"
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" low gpt-5.6-luna "$S/ref.png" > "$S/o" 2> "$S/e"; rc=$?
+cs_mode codex ""
+cs_t "codex image: a reference image reaches the CLI after -i" sh -c '[ "$0" -eq 0 ] && [ "$(grep -A 1 -xF -- -i "$1" | tail -n 1)" = "$2" ]' "$rc" "$S/calls/codex.argv" "$S/ref.png"
 
 # --- claude ------------------------------------------------------------------------
 if cs_consult claude "$S/plain" log.json log-N.json "account cwd log.json model prompt.md prompt.original.md response.md role sandbox session_id stderr.log" \
@@ -213,6 +195,7 @@ if cs_consult claude "$S/plain" log.json log-N.json "account cwd log.json model 
   cs_t "claude run: the prompt opens with the memo line, then the reviewer framing, and ends with the prompt" sh -c '[ "$(head -n 1 "$0")" = "You are a subagent. Don'\''t run memo." ] &&
     sed -n 2p "$0" | grep -q "^You are being consulted as an independent reviewer" && [ "$(tail -n 2 "$0")" = "$(cat "$1")" ]' "$D/prompt.md" "$P"
   cs_refusals claude "$D" 0c0dec00-0000-4000-8000-0000000000ff
+  CLD="$D"
 fi
 cs_failed claude error 1 "a result with is_error true"
 
@@ -225,10 +208,55 @@ if cs_consult kimi "$S/repo" log.txt log-N.txt "cwd log.txt prompt.md response.m
   cs_refusals kimi "$D" session_other
 fi
 cs_failed kimi blocked 3 "a blocked turn"
+(cd "$S/plain" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P") > "$S/o" 2> "$S/e"
+F=$(cs_key KIMI_DIR "$S/o")
+(cd "$S/repo" && cs_call "$SK/kimi/scripts/resume-kimi.sh" "" "$P" "$F") > "$S/o" 2> "$S/e"; rc=$?
+cs_t "kimi resume: a fresh dir records the id and cwd, so a later \"\" resume of it runs there" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = session_fresh ] && [ "$(cat "$2")" = "$3" ]' "$rc" "$S/o" "$S/calls/kimi.pwd" "$S/plain"
 cs_mode kimi write
-cs_call "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo" > "$S/o" 2> "$S/e"; rc=$?; cs_made
+cs_call "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo" max kimi-code/k3 > "$S/o" 2> "$S/e"; rc=$?
 cs_mode kimi ""
-cs_t "kimi run: a write in the cwd is reported as FILES_CHANGED=DETECTED" sh -c '[ "$0" -eq 0 ] && [ "$(tail -n 1 "$1")" = FILES_CHANGED=DETECTED ]' "$rc" "$S/o"
+cs_t "kimi run: a model reaches the CLI after -m; a write in the cwd is FILES_CHANGED=DETECTED" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(tail -n 1 "$1")" = FILES_CHANGED=DETECTED ] && [ "$(grep -A 1 -xF -- -m "$2" | tail -n 1)" = kimi-code/k3 ]' "$rc" "$S/o" "$S/calls/kimi.argv"
+
+# --- usage -------------------------------------------------------------------------
+# cs_usage <script> [first argument]: exit 2, one stderr line that is the script's usage, no stdout, CLI call or new dir.
+cs_usage() {
+  local n rc
+  n=$(ls "$S/tmp" | wc -l)
+  rm -f "$S/calls/"*
+  cs_call "$SK/$1" "${@:2}" > "$S/o" 2> "$S/e"; rc=$?
+  [ "$rc" -eq 2 ] && [ ! -s "$S/o" ] && [ "$(wc -l < "$S/e")" -eq 1 ] && grep -q "^usage: ${1##*/} <" "$S/e" &&
+    [ -z "$(ls "$S/calls")" ] && [ "$(ls "$S/tmp" | wc -l)" -eq "$n" ]
+}
+for f in codex/scripts/run-codex.sh codex/scripts/resume-codex.sh codex/scripts/image-codex.sh claude/scripts/run-claude.sh \
+  claude/scripts/resume-claude.sh kimi/scripts/run-kimi.sh kimi/scripts/resume-kimi.sh; do
+  cs_t "${f##*/} refuses no arguments with its usage line alone" cs_usage "$f"
+done
+U=0c0dec00-0000-4000-8000-0000000000ff
+for f in "codex/scripts/resume-codex.sh $U" "claude/scripts/resume-claude.sh $U" "kimi/scripts/resume-kimi.sh session_fresh" \
+  "codex/scripts/image-codex.sh $P"; do
+  g=${f%% *}
+  cs_t "${g##*/} refuses its first argument alone with its usage line alone" cs_usage "$g" "${f#* }"
+done
+
+# --- CDPATH ------------------------------------------------------------------------
+# cs_cdpath: with CDPATH naming a dir that holds decoys of the same names, a relative cwd (run-claude.sh, run-kimi.sh),
+# out-dir (image-codex.sh) or claude-dir (resume-claude.sh) still names the caller's own.
+cs_cdpath() {
+  local c="CDPATH=$S/cdp"
+  [ -n "${CLD:-}" ] && mkdir -p "$S/cdp/plain" "$S/cdp/out" "$S/cdp/${CLD##*/}" && cs_mode codex image || return 1
+  (cd "$S" && cs_call "$c" "$SK/claude/scripts/run-claude.sh" "$P" plain) > "$S/o" 2> "$S/e" &&
+    [ "$(cat "$(cs_key CLAUDE_DIR "$S/o")/cwd")" = "$S/plain" ] &&
+    (cd "$S" && cs_call "$c" "$SK/kimi/scripts/run-kimi.sh" "$P" plain) > "$S/o" 2> "$S/e" &&
+    [ "$(cat "$(cs_key KIMI_DIR "$S/o")/cwd")" = "$S/plain" ] &&
+    (cd "$S" && cs_call "$c" "$SK/codex/scripts/image-codex.sh" "$P" out) > "$S/o" 2> "$S/e" &&
+    [ "$(cs_key OUT_DIR "$S/o")" = "$S/out" ] &&
+    (cd "$S/tmp" && cs_call "$c" "$SK/claude/scripts/resume-claude.sh" "" "$P" "${CLD##*/}") > "$S/o" 2> "$S/e" &&
+    [ "$(cs_key CLAUDE_DIR "$S/o")" = "$CLD" ]
+}
+cs_t "CDPATH: a relative cwd, out-dir or claude-dir names the caller's own dir, never a CDPATH entry" cs_cdpath
+cs_mode codex ""
 
 # --- the library -------------------------------------------------------------------
 # A skill dir copied out of the clone reaches whatever sits three levels up. Another user's file there is refused too,
