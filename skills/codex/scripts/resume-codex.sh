@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Resume an existing codex session by id and print a structured trailer.
 #
-# Usage: resume-codex.sh <session-id-or-empty> <prompt-file> [codex-dir] [effort]
+# Usage: resume-codex.sh <session-id-or-empty> <prompt-file> [codex-dir] [effort] [model]
 #   session-id   The UUID returned by run-codex.sh as SESSION_ID=...
 #                Pass the empty string ("") to infer it from <codex-dir>/session_id.
 #   prompt-file  Required. Path to a file containing the follow-up prompt.
@@ -22,9 +22,11 @@
 # CODEX_ACCOUNT is ignored here and the file wins over an inherited CODEX_HOME.
 # Without codex-dir the home is found by the session's rollout file; that pins
 # a path, not a login — re-logging a roster home as someone else moves its
-# sessions with it. Exit 2 (usage error) prints no trailer.
+# sessions with it.
 #
-# Output: same structured trailer as run-codex.sh; exit 2 (usage error) prints none.
+# Output: same structured trailer as run-codex.sh, on the same terms: none on
+# the script's own exit-2 refusals or a failure before codex runs; once codex
+# has run, every exit, its own 2 included, ends with it.
 #
 # WARNING: Do not run resume-codex.sh in parallel against the same CODEX_DIR.
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
@@ -44,7 +46,7 @@ fi
 
 SID="${1-}"
 PROMPT_FILE="${2:-}"
-[[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-codex.sh <session-id-or-\"\"> <prompt-file> [codex-dir] [effort] [model]" >&2; exit 2; }
+[[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-codex.sh <session-id-or-empty> <prompt-file> [codex-dir] [effort] [model]" >&2; exit 2; }
 CODEX_DIR="${3:-}"
 EFFORT="${4:-xhigh}"
 MODEL="${5:-}"
@@ -61,7 +63,7 @@ fi
 consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 
 if [[ -z "$CODEX_DIR" ]]; then
-  CODEX_DIR=$(mktemp -d -t codex-XXXXXXXX)
+  CODEX_DIR=$(consult_dir codex)
 elif [[ ! -d "$CODEX_DIR" ]]; then
   echo "ERROR: codex dir does not exist: $CODEX_DIR" >&2
   exit 2

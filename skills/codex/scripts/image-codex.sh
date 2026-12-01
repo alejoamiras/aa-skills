@@ -29,11 +29,14 @@
 #
 # Exit codes: 0 images saved; 3 codex reported image generation unavailable;
 # 4 codex finished but saved nothing; anything else is codex's own exit status.
+# Once codex has run every exit ends with the trailer; the script's own checks
+# refuse with exit 2 and none, and a failure before codex runs prints none either.
 
 set -euo pipefail
+unset CDPATH   # `cd x && pwd -P` must print one path
 # install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir. A skill dir
 # copied out of the clone would reach whatever sits three levels up, so only a regular file of this user's is sourced.
-CONSULT_LIB="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
+CONSULT_LIB="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
 if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/consult.sh" || ! -r "$CONSULT_LIB/consult.sh" ||
   ! -O "$CONSULT_LIB/consult.sh" ]]; then
   echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
@@ -42,8 +45,9 @@ fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
 
-PROMPT_FILE="${1:?prompt file required}"
-OUT_DIR="${2:?output directory required}"
+PROMPT_FILE="${1:-}" OUT_DIR="${2:-}"
+[[ -n "$PROMPT_FILE" && -n "$OUT_DIR" ]] ||
+  { echo "usage: image-codex.sh <prompt-file> <out-dir> [effort] [model] [ref-image ...]" >&2; exit 2; }
 EFFORT="${3:-low}"
 MODEL="${4:-${CODEX_IMAGE_MODEL:-gpt-5.6-luna}}"
 shift 4 2>/dev/null || shift $#
@@ -53,7 +57,7 @@ if [[ ! -f "$PROMPT_FILE" ]]; then
   echo "ERROR: prompt file not found: $PROMPT_FILE" >&2
   exit 2
 fi
-for ref in "${REF_IMAGES[@]}"; do
+for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
   if [[ ! -f "$ref" ]]; then
     echo "ERROR: reference image not found: $ref" >&2
     exit 2
@@ -63,7 +67,7 @@ done
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 
-CODEX_DIR=$(mktemp -d -t codex-img-XXXXXXXX)
+CODEX_DIR=$(consult_dir codex-img)
 RESPONSE_FILE="$CODEX_DIR/response.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
 SESSION_ID_FILE="$CODEX_DIR/session_id"
@@ -89,7 +93,7 @@ EOF
 } > "$FULL_PROMPT"
 
 IMAGE_ARGS=()
-for ref in "${REF_IMAGES[@]}"; do
+for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
   IMAGE_ARGS+=(-i "$ref")
 done
 
@@ -104,7 +108,7 @@ codex exec \
   -m "$MODEL" \
   -c "model_reasoning_effort=$EFFORT" \
   -C "$OUT_DIR" \
-  "${IMAGE_ARGS[@]}" \
+  ${IMAGE_ARGS[@]+"${IMAGE_ARGS[@]}"} \
   -o "$RESPONSE_FILE" \
   - < "$FULL_PROMPT" \
   > "$LOG_FILE" 2>&1

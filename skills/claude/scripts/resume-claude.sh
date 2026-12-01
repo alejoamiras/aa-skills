@@ -34,15 +34,18 @@
 #
 # Output: same structured trailer as run-claude.sh. Exit 1 if Claude reported an
 # error, produced malformed output, or answered under a DIFFERENT session id —
-# the trailer then carries the id Claude actually used.
+# the trailer then carries the id Claude actually used. Once claude has run every
+# exit, its own 2 included, ends with the trailer; the script's own checks refuse
+# with exit 2 and none, and a failure before claude runs prints none either.
 #
 # WARNING: Do not run resume-claude.sh in parallel against the same CLAUDE_DIR.
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
 
 set -euo pipefail
+unset CDPATH   # `cd x && pwd -P` must print one path
 # install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir. A skill dir
 # copied out of the clone would reach whatever sits three levels up, so only a regular file of this user's is sourced.
-CONSULT_LIB="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
+CONSULT_LIB="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
 if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/consult.sh" || ! -r "$CONSULT_LIB/consult.sh" ||
   ! -O "$CONSULT_LIB/consult.sh" ]]; then
   echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
@@ -52,7 +55,8 @@ fi
 . "$CONSULT_LIB/consult.sh"
 
 SID="${1-}"
-PROMPT_FILE="${2:?prompt file required}"
+PROMPT_FILE="${2:-}"
+[[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-claude.sh <session-id-or-empty> <prompt-file> [claude-dir] [effort] [model]" >&2; exit 2; }
 CLAUDE_DIR="${3:-}"
 EFFORT="${4:-xhigh}"
 MODEL_ARG="${5:-}"
@@ -76,7 +80,7 @@ fi
 MODEL="fable"
 SANDBOX=""  # only ever read back from the records, never inherited
 if [[ -z "$CLAUDE_DIR" ]]; then
-  CLAUDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/claude-XXXXXXXX")
+  CLAUDE_DIR=$(consult_dir claude)
   printf '%s' "$SID" > "$CLAUDE_DIR/session_id"
 elif [[ ! -d "$CLAUDE_DIR" ]]; then
   echo "ERROR: claude dir does not exist: $CLAUDE_DIR" >&2

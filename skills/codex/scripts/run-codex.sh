@@ -34,8 +34,9 @@
 #                     exceeds it; anything past the cap is dropped in silence.
 #
 # Output: human-readable progress on stderr, codex log redirected to a file.
-# Exit 2 is a usage error (bad arguments, unresolvable account) and prints no
-# trailer; on every other exit the last 4 lines of stdout are guaranteed to be:
+# The script's own checks (bad arguments, unresolvable account) refuse with
+# exit 2 and no trailer, and a failure before codex runs prints none either;
+# once codex has run, every exit, its own 2 included, ends stdout with:
 #
 #   CODEX_DIR=<absolute path>
 #   SESSION_ID=<uuid or empty>
@@ -145,7 +146,7 @@ if [[ -n "${CODEX_ACCOUNT:-}" ]]; then
   export CODEX_HOME="$ACCOUNT_HOME"
 fi
 
-CODEX_DIR=$(mktemp -d -t codex-XXXXXXXX)
+CODEX_DIR=$(consult_dir codex)
 RESPONSE_FILE="$CODEX_DIR/response.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
 SESSION_ID_FILE="$CODEX_DIR/session_id"
@@ -181,7 +182,7 @@ codex exec \
   --json \
   "${SANDBOX_ARGS[@]}" \
   --skip-git-repo-check \
-  "${MODEL_ARGS[@]}" \
+  ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} \
   -c "model_reasoning_effort=$EFFORT" \
   -c "project_doc_max_bytes=$DOC_MAX" \
   -C "$CWD" \

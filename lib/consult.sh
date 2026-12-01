@@ -14,6 +14,14 @@ consult_preamble() {
   cat "$1"
 }
 
+# Prints the path of a new dir $1-XXXXXXXX under ${TMPDIR:-/tmp}, absolute since the scripts cd before writing into it,
+# with one trailing slash dropped (stock macOS sets one) and the template after -- so no TMPDIR reads as options.
+consult_dir() {
+  local t="${TMPDIR:-/tmp}"
+  [[ $t == /* ]] || t="${PWD%/}/$t"
+  mktemp -d -- "${t%/}/$1-XXXXXXXX"
+}
+
 # Sets SID to $2, else to the id that dir $3 records, refused unless it matches pattern $4 ($5 names that shape) and,
 # when $3 records an id, is that id. $1 is the trailer's prefix, naming the dir in the refusal.
 # shellcheck disable=SC2034 # SID is read by the sourcing scripts
@@ -53,7 +61,7 @@ consult_followup() {
   consult_preamble "$2" > "$1/followup-$N.md"
 }
 
-# The trailer's first four lines, the last of stdout on every exit but 2: $1_DIR, SESSION_ID, RESPONSE_FILE, LOG_FILE.
+# The trailer's first four lines, stdout's last once the CLI has run: $1_DIR, SESSION_ID, RESPONSE_FILE, LOG_FILE.
 consult_trailer() {
   echo "$1_DIR=$2"
   echo "SESSION_ID=$3"

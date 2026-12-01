@@ -53,14 +53,16 @@
 # Claude not to retry.
 #
 # Exit codes: 0 = a well-formed successful result; 1 = Claude reported an error
-# or its output was not exactly one result object; 2 = usage error (bad
-# arguments, unresolvable account; no trailer); anything else is claude's own
-# exit status.
+# or its output was not exactly one result object; anything else is claude's
+# own exit status. Once claude has run every exit ends with the trailer; the
+# script's own checks (bad arguments, unresolvable account) refuse with exit 2
+# and none, and a failure before claude runs prints none either.
 
 set -euo pipefail
+unset CDPATH   # `cd x && pwd -P` must print one path
 # install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir. A skill dir
 # copied out of the clone would reach whatever sits three levels up, so only a regular file of this user's is sourced.
-CONSULT_LIB="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
+CONSULT_LIB="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
 if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/consult.sh" || ! -r "$CONSULT_LIB/consult.sh" ||
   ! -O "$CONSULT_LIB/consult.sh" ]]; then
   echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
@@ -69,7 +71,8 @@ fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
 
-PROMPT_FILE="${1:?prompt file required}"
+PROMPT_FILE="${1:-}"
+[[ -n "$PROMPT_FILE" ]] || { echo "usage: run-claude.sh <prompt-file> [cwd] [effort] [sandbox] [model]" >&2; exit 2; }
 CWD="${2:-$PWD}"
 EFFORT="${3:-xhigh}"
 SANDBOX="${4:-read-only}"
@@ -137,7 +140,7 @@ elif [[ -n "${CLAUDE_ACCOUNT:-}" ]]; then
   echo "NOTE: claude-usage is not on PATH; using the ~/.claude login" >&2
 fi
 
-CLAUDE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/claude-XXXXXXXX")
+CLAUDE_DIR=$(consult_dir claude)
 RESPONSE_FILE="$CLAUDE_DIR/response.md"
 LOG_FILE="$CLAUDE_DIR/log.json"
 SESSION_ID_FILE="$CLAUDE_DIR/session_id"
