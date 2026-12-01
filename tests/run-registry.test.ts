@@ -1,22 +1,24 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, mock, test } from "bun:test";
 import {
   chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync,
   symlinkSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
+import * as os from "node:os";
 import { hostname, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 
-const T = mkdtempSync(join(tmpdir(), "run-registry-"));
-// Set before the client is even loaded: without it a call reaches the host's own registry.
+const T = mkdtempSync(join(resolve(tmpdir()), "run-registry-"));
+// The client's home is the suite's directory, so one that lost its override falls back there, never to the host's
+// registry. Bun's homedir() ignores a HOME set at run time, hence the module; both are in place before the client loads.
+const realOs = { ...os };
+mock.module("node:os", () => ({ ...realOs, homedir: () => T }));
+if ((await import("node:os")).homedir() !== T) throw new Error("the suite's home directory did not take");
 const outer = process.env.RUN_REGISTRY_DIR;
 process.env.RUN_REGISTRY_DIR = T;
 const { claim, release, withLock } = await import("../skills/my-stack/templates/run/registry.ts");
-// One short call proves the client goes where the suite points it, before any test can hold the host's own locks.
-await withLock((file: string) => {
-  if (!file.startsWith(`${T}/`)) throw new Error(`the client reached ${file}, outside the suite's directory`);
-});
 afterAll(() => {
+  mock.module("node:os", () => realOs);
   if (outer === undefined) delete process.env.RUN_REGISTRY_DIR;
   else process.env.RUN_REGISTRY_DIR = outer;
   rmSync(T, { recursive: true, force: true });
@@ -308,8 +310,8 @@ test("the registry is replaced whole, never rewritten in place, where the kernel
   }
   const modes = ["later.md", "ports.md.lock.db"].map((f) => statSync(join(made.dir, f)).mode & 0o7777);
   expect([lstatSync(made.file).isSymbolicLink(), modes]).toEqual([true, [0o600, 0o600]]);
-  // A registry that cannot be reached or read is an error, never an empty table. The loop sits in a parent
-  // directory, so the filesystem refuses the path itself; a loop of the file's own links ends at the hop limit.
+  // The loop sits in a parent directory, so the filesystem refuses the path itself; a loop of the file's own links
+  // would end at the hop limit instead.
   const lost = fresh();
   symlinkSync("loop", join(lost.dir, "loop"));
   symlinkSync("loop/data.md", lost.file);
