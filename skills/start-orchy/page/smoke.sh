@@ -79,7 +79,9 @@ o=$(ORCHY_HOME="$N" PATH="$T/bin:$PATH" bun "$HERE/apply-decisions.ts" --answers
 mkdir -p "$T/part/page"; jq '{site, records: []}' "$HERE/fixtures/decisions.json" | tee "$T/part.json" > "$T/part/page/decisions.json"
 o=$(ORCHY_HOME="$T/part" python3 -I "$HERE/add-page.py" "$HERE/fixtures/page-2.json" 2>&1) && fail "add-page.py took a file with records but no pages"
 grep -q 'missing or not lists: pages, charter$' <<<"$o" && cmp -s "$T/part/page/decisions.json" "$T/part.json" || fail "a file with records but no pages: $o"
-ok "a site-only decisions.json takes its first page, which builds once generated and repo_head are stated, and applies; a partial one is refused"
+echo '{}' | tee "$T/empty.json" > "$T/part/page/decisions.json"
+! o=$(ORCHY_HOME="$T/part" python3 -I "$HERE/add-page.py" "$HERE/fixtures/page-2.json" 2>&1) && grep -q 'no site object' <<<"$o" && cmp -s "$T/part/page/decisions.json" "$T/empty.json" || fail "a file with no site: $o"
+ok "a site-only decisions.json takes its first page, which builds once generated and repo_head are stated, and applies; a partial one, or one with no site, is refused"
 
 PATH="$T/bin:$PATH" bun "$HERE/apply-decisions.ts" --answers "$P/answers" > "$T/apply.out" 2>&1 || { cat "$T/apply.out" >&2; fail "apply-decisions.ts dry-run"; }
 grep -q '^dry-run: pages signed 1; issues 2; written 0; skipped 0' "$T/apply.out" || fail "apply: $(head -3 "$T/apply.out")"

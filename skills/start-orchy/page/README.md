@@ -46,7 +46,7 @@ apply-receipts.json written by --apply only
 | `brief_ban`, `caption_ban`, `sensitive` | Optional regex sources (case-insensitive) that replace the defaults of check-brief, add-page and apply |
 | `lane_label_prefix`, `owner_decision_label` | Optional; default `lane:` and `owner-decision` |
 
-**Top level:** `generated` (date), `repo_head` (short sha), `pages`, `records`, `charter`, `standing_rules`, `holds`, `no_ask` and an optional `counts`; every reader requires all but `counts`. Any other key is ignored. A new program's file holds only `site` (and perhaps `generated` and `repo_head`): its first `add-page.py` creates the empty collections, and refuses a file that holds some collections but lacks one it reads.
+**Top level:** `generated` (date), `repo_head` (short sha), `pages`, `records`, `charter`, `standing_rules`, `holds`, `no_ask` and an optional `counts`. The collections are required by the tools that read them, and gen.py also needs `generated` and `repo_head`. Any other key is ignored. A new program's file holds only `site` (and perhaps `generated` and `repo_head`): its first `add-page.py` creates the empty collections, and refuses a file that holds some collections but lacks one it reads.
 
 **`pages[]`:** `no` (int, never reused), `name`, `wave`, `lanes` [str], `intro`, optionally `issues` [int], and `added_at` (ISO UTC, stamped by add-page.py; the snapshot shows how long an unsigned page has waited). Pages render in array order. Page 0 is the charter page. It shows the charter items, `standing_rules`, `holds` and `no_ask`. Apply writes page 0 from the charter and `no_ask` only, so a record on page 0 is never written.
 

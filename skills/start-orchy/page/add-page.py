@@ -5,6 +5,7 @@ if len(sys.argv) != 2: sys.exit("usage: python3 -I add-page.py <spec.json>")
 O = f"{H}/page"; SD = f"{O}/shots"; DP = f"{O}/decisions.json"; MP = f"{SD}/manifest.json"
 spec = json.load(open(sys.argv[1])); page, recs, rows = spec.get("page") or {}, spec.get("records") or [], spec.get("manifest_rows") or []
 d = json.load(open(DP)); m = json.load(open(MP)) if os.path.exists(MP) else {"shots": [], "skipped": []}
+if not isinstance(d.get("site"), dict): sys.exit("refused, nothing written: decisions.json has no site object (bootstrap writes it from orchy.json)")
 LISTS = ("pages", "records", "charter", "standing_rules", "no_ask")
 # A new program's file holds none of the collections, so its first page creates the shape every reader requires; a file
 # holding some of them is an established one, and a collection it lacks there is damage, never an empty list.
