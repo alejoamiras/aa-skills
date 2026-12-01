@@ -1,6 +1,6 @@
 ---
 name: run-isolation
-description: Retrofit a repo's local services, test runners, and E2E so MANY agents can run them concurrently on one machine without clashing. Fixes hardcoded ports, broad `pkill`/`killall` cleanup that murders other agents' processes, fixed data dirs, and sole-machine-ownership assumptions. Installs a host-level run registry (~/.agents) as a shared source-of-truth + race-free port allocator, process-group ownership for surgical teardown, per-run data dirs, and compose-project-per-run for any containerized dependency. Trigger phrases include "/run-isolation", "make this repo parallel-safe", "port-aware this repo", "isolate runs", "multiple agents clashing ports", "tests fight over ports", "agents killing each other's processes", "make the e2e parallel-safe". Use when a repo assumes it owns the machine. Pairs with the my-stack skill (canonical code templates). NOT a performance or security pass.
+description: Retrofit a repo's local services, test runners, and E2E so MANY agents can run them concurrently on one machine without clashing. Fixes hardcoded ports, broad `pkill`/`killall` cleanup that murders other agents' processes, fixed data dirs, and sole-machine-ownership assumptions. Installs a host-level run registry (~/.agents) as a shared source-of-truth + locked port allocator, process-group ownership for surgical teardown, per-run data dirs, and compose-project-per-run for any containerized dependency. Trigger phrases include "/run-isolation", "make this repo parallel-safe", "port-aware this repo", "isolate runs", "multiple agents clashing ports", "tests fight over ports", "agents killing each other's processes", "make the e2e parallel-safe". Use when a repo assumes it owns the machine. Pairs with the my-stack skill (canonical code templates). NOT a performance or security pass.
 ---
 
 # Run isolation
@@ -29,7 +29,7 @@ List what you find before changing anything.
 
 ## Step 2 — Apply the four primitives
 
-### 1. Ports — the `~/.agents` registry (shared source-of-truth + race-free allocator)
+### 1. Ports — the `~/.agents` registry (shared source-of-truth + locked allocator)
 
 Don't let each repo reinvent allocation, the row format or the locks: other repositories' clients write the same file, so all three are a contract. Use the client in `my-stack` (`templates/run/registry.ts`) unchanged:
 

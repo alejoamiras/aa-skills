@@ -2,21 +2,24 @@
 // repositories' clients write the same file, so its row format and its locks are a contract, not this file's choice.
 import { randomBytes } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, fstatSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync,
+  chmodSync, closeSync, existsSync, fstatSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync,
   rmSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
-/** RUN_REGISTRY_DIR gives a test or a CI job a registry of its own. */
-const dir = () => process.env.RUN_REGISTRY_DIR ?? join(homedir(), ".agents");
+/** RUN_REGISTRY_DIR gives a test or a CI job a registry of its own. A relative one is anchored here, so a later chdir moves nothing. */
+const dir = () => {
+  const d = process.env.RUN_REGISTRY_DIR ?? join(homedir(), ".agents");
+  return isAbsolute(d) ? d : `${process.cwd()}/${d}`;
+};
 const HEADER =
   "# Ports registry — who is RUNNING what, where (atomic-locked)\n" +
   "| port | service | owner (run) | worktree | pid-hint | claimed |\n|---|---|---|---|---|---|\n";
 /** Older clients take a `ports.md.lock` this old for abandoned and delete it; a holder renews its own every third of it. */
 const STALE_MS = 15_000;
-/** Each lock gets a fresh wait, longer than the lease on `ports.md.lock`. */
+/** Longer than STALE_MS, so one wait outlasts an abandoned `ports.md.lock`. */
 const WAIT_MS = STALE_MS + 5_000;
 /** A holder publishes its pid right after mkdir, so a `ports.lock` with none this long after its last change is abandoned. */
 const OWNER_GRACE_MS = 2_000;
@@ -61,9 +64,10 @@ const stamp = (s: { dev: bigint; ino: bigint; mtimeNs: bigint }) => `${s.dev}:${
 
 /**
  * Removes an abandoned `ports.md.lock`: one this protocol wrote on this host, whose holder would hold the kernel
- * lock, or any other once STALE_MS old. An older client can replace or renew it meanwhile, so it is moved to a name
- * of this call's own and deleted only if it is still the file judged (the open descriptor pins its inode). Any
- * other goes back, and stays aside if that fails for a reason other than an acquirer having taken the name.
+ * lock, or any other once STALE_MS old. An older client can replace or renew it between the check and the removal,
+ * so it is first moved to a name of this call's own, and deleted only if it is still the file judged (the open
+ * descriptor pins its inode). Any other is linked back, which an acquirer taking the name meanwhile defeats: that
+ * race stays open. A link that fails for another reason leaves the file aside.
  */
 function reclaimFile(lock: string, token: string): void {
   const aside = `${lock}.${token.replaceAll(":", "-")}.reclaim`;
@@ -95,7 +99,7 @@ function reclaimFile(lock: string, token: string): void {
   }
 }
 
-/** Unlinks the lock only if it is still the file `fd` holds open: an older client may have broken it and taken its own. */
+/** Leaves the lock alone when its path no longer names the file `fd` holds open: an older client broke it and took its own. */
 function releaseFile(lock: string, fd: number): void {
   try {
     const at = statSync(lock, { bigint: true });
@@ -152,7 +156,7 @@ function takeDir(lock: string): true | undefined {
   return true;
 }
 
-/** Removes the directory only if its owner is still this process: an older client may have broken it and taken its own. */
+/** Leaves the directory alone when its owner is no longer this process: an older client broke it and took its own. */
 function releaseDir(lock: string): void {
   try {
     if (readFileSync(`${lock}/owner`, "utf8") === String(process.pid)) rmSync(lock, { recursive: true, force: true });
@@ -170,13 +174,32 @@ async function until<T>(attempt: () => T | undefined, lock: string): Promise<T> 
 }
 
 /**
- * Runs `fn`, given the registry's path, holding its three locks, always taken in this order:
+ * The file `path` names through its symlinks, or would create through a dangling one. A target is joined as written,
+ * for the kernel to resolve: realpathSync folds a `..` before it follows the symlink ahead of it.
+ */
+function through(path: string): string {
+  let file = path;
+  for (let hops = 0; hops < 40; hops++) {
+    let to: string;
+    try {
+      to = readlinkSync(file);
+    } catch {
+      return file;
+    }
+    file = isAbsolute(to) ? to : `${dirname(file)}/${to}`;
+  }
+  throw new Error(`run-registry: ${path}: too many levels of symbolic links`);
+}
+
+/**
+ * Runs `fn`, given the registry file's path, holding its three locks, always taken in this order:
  * 1. an exclusive SQLite transaction on `ports.md.lock.db` that never writes. The kernel frees it when its process
  *    dies, so clients of this protocol exclude each other by it alone and never reclaim a lock from each other;
  * 2. the O_EXCL file `ports.md.lock`, then 3. the directory `ports.lock`: the locks of older clients, which take one
  *    of them alone and can still split it by breaking it at the same instant as another client.
  * `ports.md.lock.db` is never deleted or replaced, and nothing else in the process may open it: closing any
- * descriptor on it drops the kernel lock. `fn` must not take the lock again: it would wait for itself.
+ * descriptor on it drops the kernel lock. `fn` must not take the lock again: it would wait for itself. The locks
+ * last until `fn` settles or the process dies, so a worker thread terminated inside `fn` strands `ports.lock`.
  */
 export async function withLock<T>(fn: (file: string) => T | Promise<T>): Promise<T> {
   const d = dir();
@@ -190,6 +213,9 @@ export async function withLock<T>(fn: (file: string) => T | Promise<T>): Promise
   let renewal: ReturnType<typeof setInterval> | undefined;
   let dirHeld: true | undefined;
   try {
+    try {
+      chmodSync(`${file}.lock.db`, 0o600); // SQLite made it under the umask: another user's read lock would shut every claim out
+    } catch {}
     db.exec("PRAGMA busy_timeout = 0");
     await until(() => takeKernel(db), `${file}.lock.db`);
     const token = `${TOKEN}${process.pid}:${randomBytes(8).toString("hex")}`;
@@ -202,7 +228,7 @@ export async function withLock<T>(fn: (file: string) => T | Promise<T>): Promise
     }, STALE_MS / 3);
     renewal.unref(); // a process with nothing else pending exits, rather than hold the locks for good
     dirHeld = await until(() => takeDir(dirLock), dirLock);
-    return await fn(file);
+    return await fn(through(file));
   } finally {
     clearInterval(renewal);
     if (dirHeld) releaseDir(dirLock);
@@ -218,13 +244,12 @@ const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") :
 
 /** Readers take no lock, so the file is only ever replaced whole. The copy keeps its mode; a new registry starts private. */
 function replace(file: string, next: string[]): void {
-  const target = existsSync(file) ? realpathSync(file) : file;
-  const mode = existsSync(target) ? statSync(target).mode & 0o7777 : 0o600;
-  const tmp = `${target}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
+  const mode = existsSync(file) ? statSync(file).mode & 0o7777 : 0o600;
+  const tmp = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   try {
     writeFileSync(tmp, next.join("\n"), { flag: "wx", mode });
     chmodSync(tmp, mode); // the mode given at creation is cut by the umask
-    renameSync(tmp, target);
+    renameSync(tmp, file);
   } catch (e) {
     rmSync(tmp, { force: true });
     throw e;
@@ -248,9 +273,8 @@ const portsOf = (line: string): number[] => {
 };
 
 /**
- * A row this client wrote for `runId`, from the line's first character on; nothing looser is ever dropped. Only the
- * owner cell is compared (a run id can equal another row's service), and only in this column order (it can equal the
- * port a row of the first order holds there).
+ * A whole row of this column order whose owner cell is `runId`; nothing looser is ever dropped. In the first order
+ * that cell is a port, which a run id can equal.
  */
 const owns = (line: string, runId: string): boolean => {
   const c = cells(line);
@@ -272,6 +296,9 @@ async function free(port: number): Promise<boolean> {
 
 /** A value a row can hold and an exact match can find again: no "|", line break, or outer space. */
 const CELL = /^[^|\s](?:[^|\r\n]*[^|\s])?$/;
+function cell(name: string, value: unknown): void {
+  if (typeof value !== "string" || !CELL.test(value)) throw new Error(`run-registry: ${name} ${JSON.stringify(value)} cannot be a table cell`);
+}
 
 /**
  * Claims the first port in [base, base + span) that no line reserves and nothing listens on (TCP, either loopback
@@ -283,8 +310,7 @@ export async function claim(o: {
   runId: string; service: string; ownerPid: number; worktree: string; base: number; span: number;
 }): Promise<number> {
   const { runId, service, ownerPid, worktree, base, span } = o; // read once: the caller may change `o` during the wait
-  for (const [name, cell] of Object.entries({ runId, service, worktree }))
-    if (typeof cell !== "string" || !CELL.test(cell)) throw new Error(`run-registry: ${name} ${JSON.stringify(cell)} cannot be a table cell`);
+  for (const [name, value] of Object.entries({ runId, service, worktree })) cell(name, value);
   if (!Number.isInteger(ownerPid) || !PID.test(String(ownerPid))) throw new Error(`run-registry: invalid owner pid ${ownerPid}`);
   if (!Number.isInteger(base) || !Number.isInteger(span) || base < 1 || span < 1 || base + span > 65_536)
     throw new Error(`run-registry: invalid port range ${base} + ${span}`);
@@ -300,9 +326,11 @@ export async function claim(o: {
   });
 }
 
-export const release = (runId: string): Promise<void> =>
-  withLock((file) => {
+export async function release(runId: string): Promise<void> {
+  cell("runId", runId); // an empty one would match a row that names no owner
+  await withLock((file) => {
     const all = lines(file);
     const kept = all.filter((l) => !owns(l, runId));
     if (kept.length !== all.length) replace(file, kept);
   });
+}

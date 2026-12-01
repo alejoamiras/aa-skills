@@ -5,13 +5,13 @@ import {
 } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
-import { claim, release, withLock } from "../skills/my-stack/templates/run/registry.ts";
+import { basename, join } from "node:path";
 
 const T = mkdtempSync(join(tmpdir(), "run-registry-"));
-// Set before anything can call the client: without it a call reaches the host's own registry.
+// Set before the client is even loaded: without it a call reaches the host's own registry.
 const outer = process.env.RUN_REGISTRY_DIR;
 process.env.RUN_REGISTRY_DIR = T;
+const { claim, release, withLock } = await import("../skills/my-stack/templates/run/registry.ts");
 afterAll(() => {
   if (outer === undefined) delete process.env.RUN_REGISTRY_DIR;
   else process.env.RUN_REGISTRY_DIR = outer;
@@ -80,6 +80,7 @@ test("a claim refuses what would break the table or what it could not check, and
   const { file, base } = fresh();
   const bads: object[] = [{ runId: "a|b" }, { runId: 23_100 }, { service: " anvil" }, { span: 0 }, { base: 0 }, { base: 65_530 }, { ownerPid: 0 }, { ownerPid: "7" }];
   for (const bad of bads) await expect(claim({ ...mine(base), ...bad })).rejects.toThrow(/cannot be a table cell|invalid/);
+  await expect(release("")).rejects.toThrow("cannot be a table cell");
   expect(existsSync(file)).toBe(false);
   const changing = mine(base);
   const landing = claim(changing);
@@ -88,13 +89,29 @@ test("a claim refuses what would break the table or what it could not check, and
   expect(readFileSync(file, "utf8")).not.toContain("a|b");
 });
 
-test("a run's next claim drops its rows whose owner process is gone, and keeps a live owner's", async () => {
-  const { file, base } = fresh();
-  const live = `| ${base + 1} | relay | mine | /w/a | ${process.pid} | t |`;
-  writeFileSync(file, `${HEAD}| ${base} | anvil | mine | /w/a | ${DEAD} | t |\n${live}\n`);
-  const port = await claim(mine(base));
-  expect(port).not.toBe(base + 1);
-  expect(readFileSync(file, "utf8").split("\n").slice(3)).toEqual([live, expect.stringContaining(`| ${port} | anvil | mine |`), ""]);
+test("a run's next claim drops its rows whose owner process is gone and may take their ports, and keeps a live owner's", async () => {
+  const { file } = fresh();
+  const b = await unused();
+  const live = `| ${b + 1} | relay | mine | /w/a | ${process.pid} | t |`;
+  writeFileSync(file, `${HEAD}| ${b} | anvil | mine | /w/a | ${DEAD} | t |\n${live}\n`);
+  expect(await claim(mine(b, 1))).toBe(b);
+  expect(readFileSync(file, "utf8").split("\n").slice(3)).toEqual([live, expect.stringContaining(`| ${b} | anvil | mine | /w/a | ${process.pid} |`), ""]);
+});
+
+test("a relative RUN_REGISTRY_DIR is anchored when a call starts: a chdir during the call moves nothing", async () => {
+  const { dir, file, base } = fresh();
+  const cwd = process.cwd();
+  process.chdir(T);
+  process.env.RUN_REGISTRY_DIR = basename(dir);
+  try {
+    const landing = claim(mine(base));
+    process.chdir(tmpdir());
+    await landing;
+  } finally {
+    process.chdir(cwd);
+  }
+  expect(readFileSync(file, "utf8")).toContain("| anvil | mine |");
+  expect(readdirSync(dir).sort()).toEqual(QUIET);
 });
 
 test("a claim passes over a port something listens on, on either loopback address, and a claim that fails writes nothing", async () => {
@@ -229,9 +246,10 @@ test.each(RUNTIMES)("a %s holder whose work never settles exits once nothing els
     expect(await Promise.race([holder.exited, sleep(5000).then(() => "alive")])).toBe(0);
   } finally {
     holder.kill("SIGKILL");
+    await holder.exited;
   }
   expect(readdirSync(dir).sort()).toEqual(["ports.lock", "ports.md.lock", "ports.md.lock.db", "ready"]);
-});
+}, 30_000);
 
 test("a lock an older client took after breaking the holder's is still there when the holder leaves", async () => {
   const { dir } = fresh();
@@ -244,12 +262,17 @@ test("a lock an older client took after breaking the holder's is still there whe
   expect(readFileSync(join(dir, "ports.lock", "owner"), "utf8")).toBe(String(process.ppid));
 });
 
-test("the registry is replaced whole, never rewritten in place: an open reader keeps the old file, and the mode and a symlink survive", async () => {
-  const { dir, file, base } = fresh();
-  const real = join(dir, "real.md");
+test("the registry is replaced whole, never rewritten in place, where the kernel finds it: an open reader keeps the old file, and the mode and a symlink survive", async () => {
+  const { dir, base } = fresh();
+  // The directory is spelled with a `..` after a symlinked one, which the kernel and a path function resolve apart.
+  mkdirSync(join(dir, "real", "sub"), { recursive: true });
+  symlinkSync("real/sub", join(dir, "pivot"));
+  process.env.RUN_REGISTRY_DIR = `${dir}/pivot/..`;
+  const file = join(dir, "real", "ports.md");
+  const real = join(dir, "real", "data.md");
   writeFileSync(real, HEAD);
   chmodSync(real, 0o640);
-  symlinkSync("real.md", file);
+  symlinkSync("data.md", file);
   const reader = openSync(file, "r");
   const umask = process.umask(0o077);
   try {
@@ -262,8 +285,16 @@ test("the registry is replaced whole, never rewritten in place: an open reader k
   }
   expect([lstatSync(file).isSymbolicLink(), statSync(real).mode & 0o7777]).toEqual([true, 0o640]);
   expect(readFileSync(real, "utf8")).toContain("| anvil | mine |");
-  expect(readdirSync(dir).sort()).toEqual([...QUIET, "real.md"]);
+  expect([readdirSync(dir).sort(), readdirSync(join(dir, "real")).sort()]).toEqual([["pivot", "real"], ["data.md", ...QUIET, "sub"]]);
+  // A link to a file that does not exist yet stays a link, and what a first claim creates is private under any umask.
   const made = fresh();
-  await claim(mine(made.base));
-  expect(statSync(made.file).mode & 0o7777).toBe(0o600);
+  symlinkSync("later.md", made.file);
+  process.umask(0o022);
+  try {
+    await claim(mine(made.base));
+  } finally {
+    process.umask(umask);
+  }
+  const modes = ["later.md", "ports.md.lock.db"].map((f) => statSync(join(made.dir, f)).mode & 0o7777);
+  expect([lstatSync(made.file).isSymbolicLink(), modes]).toEqual([true, [0o600, 0o600]]);
 });

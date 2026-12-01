@@ -474,7 +474,7 @@ export async function teardown(): Promise<void> {
 ```
 
 **Required principles (recap):**
-- **Ports**: claimed from the shared `~/.agents` registry (race-free, cross-agent visible) — never hardcoded.
+- **Ports**: claimed from the shared `~/.agents` registry (locked, cross-agent visible) — never hardcoded.
 - **Ownership**: each service in its own process group; teardown is `kill(-pgid)` for groups you own. `pkill -f "<marker>"` is orphan-recovery fallback ONLY, never normal teardown.
 - **Data dirs**: per-run, with `HOME`/`--datadir` overridden so global state (`~/.aztec`, `~/.foundry`) can't collide.
 - **Containerized deps** (if any — the Aztec sandbox is native as of v5, so it's just a host process): one compose project per run (`docker compose -p $RUN_ID … down -v --remove-orphans`).
