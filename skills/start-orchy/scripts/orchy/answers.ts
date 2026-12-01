@@ -243,8 +243,10 @@ export function put(s: Store, input: O, now: string): PutVerdict {
   const used = [...r.answers.map((e) => e.id), ...(["inbox", "taken", "refused"] as Where[]).flatMap((w) => names(dirOf(s.ans, w), ANSWER_FILE).map((n) => n.slice(0, -5)))];
   const n = 1 + Math.max(0, ...used.filter((x) => x.startsWith(`${r.id}.`)).map(seq));
   if (n > SEQ_MAX) return v("full");
-  const id = `${r.id}.${n}`, tmp = at(s.ans, ".tmp", `${id}.${process.pid}`);
-  writeNew(tmp, `${JSON.stringify(ordered({ ...a, id, at: now }))}\n`);
+  const id = `${r.id}.${n}`, tmp = at(s.ans, ".tmp", `${id}.${process.pid}`), file = `${JSON.stringify(ordered({ ...a, id, at: now }))}\n`;
+  // the schema, id and time added here can carry a body under the cap past it, and take refuses what it cannot read whole
+  if (Buffer.byteLength(file) > ANSWER_MAX) return v("invalid");
+  writeNew(tmp, file);
   try { linkSync(tmp, at(s.ans, `${id}.json`)); }
   catch (e) { if ((e as { code?: string }).code === "EEXIST") return v("conflict"); throw e; }
   finally { unlinkSync(tmp); }

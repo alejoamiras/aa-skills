@@ -119,7 +119,7 @@ One answer on stdin, read up to 16 KiB and screened before `requests.lock` is ta
 
 | Reason | When |
 |---|---|
-| `invalid` | the grammar, no such request, a kind its shape refuses, an option it does not offer, a binding not its own |
+| `invalid` | the grammar, no such request, a kind its shape refuses, an option it does not offer, a binding not its own, a file past 16 KiB once `put` adds its schema, id and time (checked last, since the id is the last thing chosen) |
 | `secret` | gitleaks flagged the text; no file is written |
 | `closed` | the request is done or withdrawn |
 | `stale` | a final answer (not a reply) for another `rev`, or while the request is not `open` |
