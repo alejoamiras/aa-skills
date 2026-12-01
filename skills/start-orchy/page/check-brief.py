@@ -10,7 +10,7 @@ else: sys.exit("no unsigned pages: set UNSIGNED=80,81 or write $ORCHY_HOME/page/
 BAD = re.compile((d.get("site") or {}).get("brief_ban") or r"\.(vue|ts|js|md|json)\b|:\d{2,}\b|review table|\bC\d{1,2}\b|\bOA-\d+|\bP\d{1,2}-\d\d|\(verified\)|\(inferred\)|\bR\d\b|\bH\d\b|precedent|arc \d|plan\b", re.I)
 W = lambda s: len(str(s).split())
 errs = []
-recs = {r["id"]: r for r in d["records"] if r["page_no"] in UNSIGNED}
+recs = {r["id"]: r for r in d.get("records", []) if r["page_no"] in UNSIGNED}   # absent until the first page
 for rid, r in recs.items():
     x = b.get("records", {}).get(rid)
     if not x: errs.append(f"{rid}: missing"); continue

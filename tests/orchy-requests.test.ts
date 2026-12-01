@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answer, entry, ledgerRow, linked, misfit, screen, screenText, take, verdict } from "../skills/start-orchy/scripts/orchy/answers.ts";
+import { answer, entry, ledgerRow, linked, misfit, put, putCheck, screen, screenText, take, verdict } from "../skills/start-orchy/scripts/orchy/answers.ts";
 import {
-  add, close, type Content, CONTENT_MAX, contentBytes, FILE_MAX, list, logEntry, note, type O, type Request, type Store, specFile, stored,
+  add, ANSWER_MAX, close, type Content, CONTENT_MAX, contentBytes, FILE_MAX, list, logEntry, note, type O, type Request, type Store, specFile, stored,
 } from "../skills/start-orchy/scripts/orchy/requests.ts";
 
 const WREF = new RegExp("^(pr|issue):[1-9][0-9]{0,8}$|^page:(0|[1-9][0-9]{0,8})$|^ask:ask[0-9]{1,9}$|^lane:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$|^other:[a-z0-9-]{1,32}$");
@@ -204,6 +204,24 @@ describe("answers", () => {
     expect(misfit(answer(other, "rq2.1"), r(s, "rq2"))).toMatch(/binding is not rq2's/);
     expect(misfit(answer(a("rq1.1", { kind: "done" }), "rq1.1"), r(s, "rq1"))).toMatch(/does not fit a pick request/);
     expect(misfit(answer(a("rq1.1", { kind: "pick", choice: "lint" }), "rq1.1"), r(s, "rq1"))).toMatch(/not one of rq1's options/);
+  });
+
+  test("put: a file one byte past what take reads is refused, and the largest it writes is taken", () => {
+    const s = five(), ledger = Buffer.from(join(T, "ledger.jsonl"));
+    // a done log of 4-byte code points, within its grammar, takes a body under the cap past it once put adds the schema, id and time
+    const size = (log: string) => Buffer.byteLength(`${JSON.stringify({ schema: "orchy.answer/1", id: "rq3.1", request: "rq3", rev: 1, kind: "done", at, log })}\n`);
+    let log = "😀".repeat(4000);
+    log += "x".repeat(ANSWER_MAX - size(log));
+    const pp = (l: string) => {
+      const body = Buffer.from(JSON.stringify({ request: "rq3", rev: 1, kind: "done", log: l })), c = putCheck(s, GL, body);
+      expect(body.length).toBeLessThan(ANSWER_MAX);
+      return "input" in c ? put(s, c.input, at) : c;
+    };
+    expect(pp(`${log}x`)).toMatchObject({ state: "refused", reason: "invalid" });
+    expect(pp(log)).toMatchObject({ state: "pending", id: "rq3.1" });
+    expect(readFileSync(join(s.ans.toString(), "rq3.1.json")).length).toBe(ANSWER_MAX);
+    const sc = screen(s, GL, "rq3.1", ledger, at);
+    expect(take(s, GL, "rq3.1", sc.sha as string, sc.flagged as boolean, "", "").out.verdict).toBe("taken");
   });
 
   test("routing: text and note reach the ledger and a log stays; the ask is the ref's, else the first block's, else none", () => {

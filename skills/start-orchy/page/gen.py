@@ -13,7 +13,11 @@ bad = [k for k in ("repo", "title", "product", "collection", "trunk") if not isi
 if bad: sys.exit(f"site lacks {', '.join(bad)}")
 if not re.fullmatch(r"[\w.-]+/[\w.-]+", site["repo"]): sys.exit(f"site.repo {site['repo']!r} is not owner/name")
 if not re.fullmatch(r"[A-Za-z0-9_\-.~:@+]{1,200}", site["collection"]) or site["collection"] in (".", ".."): sys.exit(f"site.collection {site['collection']!r} is not one db path segment")
-need = [k for k in ("generated", "repo_head", "pages", "records", "charter", "standing_rules", "holds", "no_ask") if k not in d]
+# a new program's file holds only its site block: a collection it lacks is empty; generated and repo_head have no default
+for k in ("pages", "records", "charter", "standing_rules", "no_ask"): d.setdefault(k, [])
+if isinstance(d.setdefault("holds", {}), dict):
+    for k in ("merge_holds", "execution_gates", "reservations"): d["holds"].setdefault(k, [])
+need = [k for k in ("generated", "repo_head") if k not in d]
 need += [f"holds.{k}" for k in ("merge_holds", "execution_gates", "reservations") if not isinstance((d.get("holds") or {}).get(k), list)]
 if need: sys.exit(f"decisions.json lacks {', '.join(need)}")
 # page.js interpolates ids, page numbers and issue numbers unescaped, and an id is also a db doc id.

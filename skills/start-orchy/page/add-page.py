@@ -5,6 +5,7 @@ if len(sys.argv) != 2: sys.exit("usage: python3 -I add-page.py <spec.json>")
 O = f"{H}/page"; SD = f"{O}/shots"; DP = f"{O}/decisions.json"; MP = f"{SD}/manifest.json"
 spec = json.load(open(sys.argv[1])); page, recs, rows = spec.get("page") or {}, spec.get("records") or [], spec.get("manifest_rows") or []
 d = json.load(open(DP)); m = json.load(open(MP)) if os.path.exists(MP) else {"shots": [], "skipped": []}
+for k in ("pages", "records", "charter"): d.setdefault(k, [])   # a new program's file holds only its site block
 mrows = m if isinstance(m, list) else m.setdefault("shots", [])
 BAN = re.compile((d.get("site") or {}).get("caption_ban") or r"attack|weakness|vulnerab|exploit|advisory|GHSA|finding|broken|\bbug\b", re.I)
 no = page.get("no")

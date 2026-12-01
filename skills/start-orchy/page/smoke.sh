@@ -64,6 +64,18 @@ python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d["records"][0][
 if ORCHY_HOME="$T/nosite" python3 -I "$HERE/gen.py" 2> "$T/nosite.err"; then fail "gen.py built an unsafe id"; fi
 grep -q 'cannot render safely' "$T/nosite.err" || fail "gen.py with an unsafe id: $(cat "$T/nosite.err")"
 ok "gen.py refuses a decisions.json without site, or with an unsafe id"
+# a new program's decisions.json holds only its site block: every tool reads a collection it lacks as empty
+N="$T/new"; mkdir -p "$N/page/shots" "$N/ans"; cp "$HERE"/fixtures/shots/px-*.png "$HERE/fixtures/lanes.json" "$N/page/"; mv "$N"/page/px-*.png "$N/page/shots/"
+jq '{site}' "$HERE/fixtures/decisions.json" > "$N/page/decisions.json"; echo '{"pages": {"2": "One call about the settings list."}}' > "$N/page/brief.json"
+ORCHY_HOME="$N" UNSIGNED=2 python3 -I "$HERE/check-brief.py" | grep -qx 'OK: 0 records, 1 pages' || fail "check-brief.py on a site-only decisions.json"
+ORCHY_HOME="$N" python3 -I "$HERE/add-page.py" "$HERE/fixtures/page-2.json" > /dev/null || fail "add-page.py on a site-only decisions.json"
+jq -e '[.pages[].no] == [2] and [.records[].id] == ["P2-01"] and .charter == []' "$N/page/decisions.json" >/dev/null || fail "the first page: $(cat "$N/page/decisions.json")"
+o=$(ORCHY_HOME="$N" ORCHY_PAGE_BUILD="$N/build" python3 -I "$HERE/gen.py" 2>&1) && fail "gen.py built with no generated or repo_head"
+[ "$o" = "decisions.json lacks generated, repo_head" ] || fail "gen.py on the first page: $o"
+jq '.generated = "2026-01-10" | .repo_head = "abc1234"' "$N/page/decisions.json" > "$T/c.json" && mv "$T/c.json" "$N/page/decisions.json"
+ORCHY_HOME="$N" ORCHY_PAGE_BUILD="$N/build" python3 -I "$HERE/gen.py" 2>/dev/null && grep -q '"no": 2, "name": "Settings list"' "$N/build/decisions.html" || fail "gen.py on the first page"
+o=$(ORCHY_HOME="$N" PATH="$T/bin:$PATH" bun "$HERE/apply-decisions.ts" --answers "$N/ans" 2>&1) && grep -q '^dry-run: pages signed none; issues 0;' <<<"$o" || fail "apply-decisions.ts on the first page: $o"
+ok "a site-only decisions.json takes its first page, which builds once generated and repo_head are stated, and applies"
 
 PATH="$T/bin:$PATH" bun "$HERE/apply-decisions.ts" --answers "$P/answers" > "$T/apply.out" 2>&1 || { cat "$T/apply.out" >&2; fail "apply-decisions.ts dry-run"; }
 grep -q '^dry-run: pages signed 1; issues 2; written 0; skipped 0' "$T/apply.out" || fail "apply: $(head -3 "$T/apply.out")"
