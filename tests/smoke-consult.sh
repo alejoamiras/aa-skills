@@ -13,14 +13,27 @@ S="$(mktemp -d)" && S="$(cd "$S" && pwd -P)" || { echo "FAIL  fixture setup: a t
 trap '[ -n "${KEEP:-}" ] && echo "kept $S" || rm -rf "$S"' EXIT
 SK="$S/home/.claude/skills"
 P="$S/prompt.md"
+U=0c0dec00-0000-4000-8000-0000000000ff
 FAIL=0
 ENV_BIN=$(command -v env) || { echo "FAIL  fixture setup: env is not on PATH"; exit 1; }
 
 cs_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 cs_key() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
-cs_call() { "$ENV_BIN" -i HOME="$S/home" PATH="$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" LC_ALL=C "$@"; }
+# git stops at the fixture and reads no system config, so a fixture made inside some checkout never reaches it.
+cs_call() {
+  "$ENV_BIN" -i HOME="$S/home" PATH="$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" GIT_CEILING_DIRECTORIES="$S" GIT_CONFIG_NOSYSTEM=1 \
+    LC_ALL=C "$@"
+}
 cs_mode() { printf '%s' "$2" > "$S/mode/$1"; }
 cs_files() { [ "$(ls "$1" | tr '\n' ' ')" = "$2 " ]; }
+# cs_placed <stdout> <key> <call>: silent when the dir the trailer's <key> names is a real dir under the fixture's TMPDIR,
+# where every script must put it on every platform; otherwise a FAIL line naming <call>.
+cs_placed() {
+  local d
+  d=$(cs_key "$2" "$1")
+  [[ $d == "$S/tmp/"?* && $(cd "$d" 2> /dev/null && pwd -P) == "$d" ]] && return 0
+  echo "FAIL  $3: its trailer's dir '$d' is not one under the fixture's TMPDIR"; FAIL=1; return 1
+}
 # cs_turn <stdout> <exit> <keys> <dir> <id> <response> <log> <answer>: exit 0, stdout ending in exactly those keys in that
 # order, the dir a directory, and the id, response and log as given, the response holding the answer.
 cs_turn() {
@@ -103,8 +116,7 @@ cs_consult() {
   [ "$k" = kimi ] && KEYS="$KEYS FILES_CHANGED"
   cs_call "$x/run-$k.sh" "$P" "$2" > "$S/o" 2> "$S/e"; rc=$?
   D=$(cs_key "${KEYS%% *}" "$S/o") ID=$(cs_key SESSION_ID "$S/o")
-  [[ $D == "$S/tmp/"?* && $(cd "$D" 2> /dev/null && pwd -P) == "$D" ]] ||
-    { echo "FAIL  $k run: its trailer's dir '$D' is not one under the fixture's TMPDIR; $k's checks that need one are skipped"; FAIL=1; return 1; }
+  cs_placed "$S/o" "${KEYS%% *}" "$k run (its other checks skipped)" || return 1
   cs_t "$k run: exit 0, the trailer last, response.md and $3 in a new dir" cs_turn "$S/o" "$rc" "$KEYS" "$D" "$ID" response.md "$3" "$k answer"
   cs_t "$k run: a session id, and exactly the run's files" sh -c '[ -n "$0" ] && [ "$(ls "$1" | tr "\n" " ")" = "$2 " ]' "$ID" "$D" "$5"
   for n in 1 2; do
@@ -168,6 +180,7 @@ cs_failed() {
   cs_mode "$1" "$2"
   cs_call "$SK/$1/scripts/run-$1.sh" "$P" "$S/repo" > "$S/o" 2> "$S/e"; rc=$?
   cs_mode "$1" ""
+  cs_placed "$S/o" "${KEYS%% *}" "$1 run: $4"
   cs_t "$1 run: $4 exits $3, the trailer still last" sh -c '[ "$0" -eq "$1" ] && [ "$(tail -n "$2" "$3" | sed "s/=.*//" | tr "\n" " ")" = "$4 " ]' \
     "$rc" "$3" "${#keys[@]}" "$S/o" "$KEYS"
 }
@@ -177,16 +190,23 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home log.jsonl model p
   "codex_home followup-1.md followup-2.md log.jsonl model prompt.md response-1.md response-2.md response.md sandbox session_id" \
   codex.stdin resume; then
   cs_t "codex run: the prompt is the memo line, a blank line and the prompt" cmp -s "$S/sent.md" "$D/prompt.md"
-  cs_refusals codex "$D" 0c0dec00-0000-4000-8000-0000000000ff
+  cs_refusals codex "$D" "$U"
 fi
 cs_failed codex silent 1 "an exit 0 with no answer"
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
+cs_placed "$S/o" CODEX_DIR "codex image"
 cs_t "codex image: exit 0, its six-line trailer last, the saved image named" sh -c '[ "$0" -eq 0 ] && [ "$(tail -n 6 "$1" | sed "s/=.*//" | tr "\n" " ")" = "CODEX_DIR SESSION_ID RESPONSE_FILE LOG_FILE OUT_DIR IMAGE_FILES " ] &&
   [ "$(sed -n "s/^IMAGE_FILES=//p" "$1")" = "$2/image-1.png" ] && [ "$(head -n 1 "$3")" = "You are a subagent. Don'\''t run memo." ]' "$rc" "$S/o" "$S/out" "$S/calls/codex.stdin"
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" low gpt-5.6-luna "$S/ref.png" > "$S/o" 2> "$S/e"; rc=$?
 cs_mode codex ""
+cs_placed "$S/o" CODEX_DIR "codex image with a reference"
 cs_t "codex image: a reference image reaches the CLI after -i" sh -c '[ "$0" -eq 0 ] && [ "$(grep -A 1 -xF -- -i "$1" | tail -n 1)" = "$2" ]' "$rc" "$S/calls/codex.argv" "$S/ref.png"
+mkdir -p "$S/home/.codex/sessions/2026" && : > "$S/home/.codex/sessions/2026/rollout-0-$U.jsonl"
+cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"; rc=$?
+cs_placed "$S/o" CODEX_DIR "codex resume into a fresh dir"
+cs_t "codex resume: a UUID alone resumes in a fresh dir on the home that holds its rollout" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = "$2" ] && [ "$(cat "$(sed -n "s/^CODEX_DIR=//p" "$1")/codex_home")" = "$3" ]' "$rc" "$S/o" "$U" "$S/home/.codex"
 
 # --- claude ------------------------------------------------------------------------
 if cs_consult claude "$S/plain" log.json log-N.json "account cwd log.json model prompt.md prompt.original.md response.md role sandbox session_id stderr.log" \
@@ -194,7 +214,7 @@ if cs_consult claude "$S/plain" log.json log-N.json "account cwd log.json model 
   claude.stdin --resume; then
   cs_t "claude run: the prompt opens with the memo line, then the reviewer framing, and ends with the prompt" sh -c '[ "$(head -n 1 "$0")" = "You are a subagent. Don'\''t run memo." ] &&
     sed -n 2p "$0" | grep -q "^You are being consulted as an independent reviewer" && [ "$(tail -n 2 "$0")" = "$(cat "$1")" ]' "$D/prompt.md" "$P"
-  cs_refusals claude "$D" 0c0dec00-0000-4000-8000-0000000000ff
+  cs_refusals claude "$D" "$U"
   CLD="$D"
 fi
 cs_failed claude error 1 "a result with is_error true"
@@ -208,14 +228,31 @@ if cs_consult kimi "$S/repo" log.txt log-N.txt "cwd log.txt prompt.md response.m
   cs_refusals kimi "$D" session_other
 fi
 cs_failed kimi blocked 3 "a blocked turn"
-(cd "$S/plain" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P") > "$S/o" 2> "$S/e"
-F=$(cs_key KIMI_DIR "$S/o")
-(cd "$S/repo" && cs_call "$SK/kimi/scripts/resume-kimi.sh" "" "$P" "$F") > "$S/o" 2> "$S/e"; rc=$?
-cs_t "kimi resume: a fresh dir records the id and cwd, so a later \"\" resume of it runs there" sh -c '[ "$0" -eq 0 ] &&
-  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = session_fresh ] && [ "$(cat "$2")" = "$3" ]' "$rc" "$S/o" "$S/calls/kimi.pwd" "$S/plain"
+# cs_kimi_cwd: run-kimi.sh given a link to $S/plain, and resume-kimi.sh making a fresh dir from inside that link, record
+# the physical cwd (the fresh dir its id too), so "" resumes of both still run in $S/plain once the link is repointed.
+cs_kimi_cwd() {
+  local r f
+  ln -s plain "$S/link" && cs_call "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/link" > "$S/o" 2> "$S/e" &&
+    cs_placed "$S/o" KIMI_DIR "kimi run in a linked cwd" || return 1
+  r=$(cs_key KIMI_DIR "$S/o")
+  (cd "$S/link" && cs_call PWD="$S/link" "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P") > "$S/o" 2> "$S/e" &&
+    cs_placed "$S/o" KIMI_DIR "kimi resume into a fresh dir" || return 1
+  f=$(cs_key KIMI_DIR "$S/o")
+  rm "$S/link" && ln -s repo "$S/link" &&
+    (cd "$S/repo" && cs_call "$SK/kimi/scripts/resume-kimi.sh" "" "$P" "$r") > "$S/o" 2> "$S/e" && [ "$(cat "$S/calls/kimi.pwd")" = "$S/plain" ] &&
+    (cd "$S/repo" && cs_call "$SK/kimi/scripts/resume-kimi.sh" "" "$P" "$f") > "$S/o" 2> "$S/e" &&
+    [ "$(cs_key SESSION_ID "$S/o")" = session_fresh ] && [ "$(cat "$S/calls/kimi.pwd")" = "$S/plain" ]
+}
+cs_t "kimi: a run and a fresh-dir resume record the physical cwd and the id, so \"\" resumes stay there when a link moves" cs_kimi_cwd
+mkdir "$S/bare-kimi"
+(cd "$S/plain" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_bare "$P" "$S/bare-kimi") > "$S/o" 2> "$S/e"; rc=$?
+cs_t "kimi resume: a supplied dir that records nothing runs in the caller's cwd and is given no id or cwd" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(ls "$1" | tr "\n" " ")" = "followup-1.md log-1.txt response-1.md " ] && [ "$(cat "$2")" = "$3" ]' "$rc" "$S/bare-kimi" "$S/calls/kimi.pwd" "$S/plain"
+cs_t "kimi resume: a cwd in no repo is FILES_CHANGED=unknown, wherever the fixture sits" grep -qx FILES_CHANGED=unknown "$S/o"
 cs_mode kimi write
 cs_call "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo" max kimi-code/k3 > "$S/o" 2> "$S/e"; rc=$?
 cs_mode kimi ""
+cs_placed "$S/o" KIMI_DIR "kimi run with a model"
 cs_t "kimi run: a model reaches the CLI after -m; a write in the cwd is FILES_CHANGED=DETECTED" sh -c '[ "$0" -eq 0 ] &&
   [ "$(tail -n 1 "$1")" = FILES_CHANGED=DETECTED ] && [ "$(grep -A 1 -xF -- -m "$2" | tail -n 1)" = kimi-code/k3 ]' "$rc" "$S/o" "$S/calls/kimi.argv"
 
@@ -233,7 +270,6 @@ for f in codex/scripts/run-codex.sh codex/scripts/resume-codex.sh codex/scripts/
   claude/scripts/resume-claude.sh kimi/scripts/run-kimi.sh kimi/scripts/resume-kimi.sh; do
   cs_t "${f##*/} refuses no arguments with its usage line alone" cs_usage "$f"
 done
-U=0c0dec00-0000-4000-8000-0000000000ff
 for f in "codex/scripts/resume-codex.sh $U" "claude/scripts/resume-claude.sh $U" "kimi/scripts/resume-kimi.sh session_fresh" \
   "codex/scripts/image-codex.sh $P"; do
   g=${f%% *}
@@ -246,11 +282,11 @@ done
 cs_cdpath() {
   local c="CDPATH=$S/cdp"
   [ -n "${CLD:-}" ] && mkdir -p "$S/cdp/plain" "$S/cdp/out" "$S/cdp/${CLD##*/}" && cs_mode codex image || return 1
-  (cd "$S" && cs_call "$c" "$SK/claude/scripts/run-claude.sh" "$P" plain) > "$S/o" 2> "$S/e" &&
+  (cd "$S" && cs_call "$c" "$SK/claude/scripts/run-claude.sh" "$P" plain) > "$S/o" 2> "$S/e" && cs_placed "$S/o" CLAUDE_DIR "CDPATH: claude run" &&
     [ "$(cat "$(cs_key CLAUDE_DIR "$S/o")/cwd")" = "$S/plain" ] &&
-    (cd "$S" && cs_call "$c" "$SK/kimi/scripts/run-kimi.sh" "$P" plain) > "$S/o" 2> "$S/e" &&
+    (cd "$S" && cs_call "$c" "$SK/kimi/scripts/run-kimi.sh" "$P" plain) > "$S/o" 2> "$S/e" && cs_placed "$S/o" KIMI_DIR "CDPATH: kimi run" &&
     [ "$(cat "$(cs_key KIMI_DIR "$S/o")/cwd")" = "$S/plain" ] &&
-    (cd "$S" && cs_call "$c" "$SK/codex/scripts/image-codex.sh" "$P" out) > "$S/o" 2> "$S/e" &&
+    (cd "$S" && cs_call "$c" "$SK/codex/scripts/image-codex.sh" "$P" out) > "$S/o" 2> "$S/e" && cs_placed "$S/o" CODEX_DIR "CDPATH: codex image" &&
     [ "$(cs_key OUT_DIR "$S/o")" = "$S/out" ] &&
     (cd "$S/tmp" && cs_call "$c" "$SK/claude/scripts/resume-claude.sh" "" "$P" "${CLD##*/}") > "$S/o" 2> "$S/e" &&
     [ "$(cs_key CLAUDE_DIR "$S/o")" = "$CLD" ]

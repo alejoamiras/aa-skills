@@ -27,8 +27,9 @@
 #   OUT_DIR=<absolute path>
 #   IMAGE_FILES=<';'-separated absolute paths that exist on disk; empty on failure>
 #
-# Exit codes: 0 images saved; 2 usage error (no trailer); 3 codex reported image generation unavailable;
-# 4 codex finished but saved nothing; anything else is codex's own exit status.
+# Exit codes: 0 images saved; 3 codex reported image generation unavailable;
+# 4 codex finished but saved nothing; anything else is codex's own exit status,
+# with the trailer. The script's own checks refuse with exit 2 and no trailer.
 
 set -euo pipefail
 unset CDPATH   # `cd x && pwd -P` must print one path

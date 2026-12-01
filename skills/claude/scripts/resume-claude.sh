@@ -34,8 +34,9 @@
 #
 # Output: same structured trailer as run-claude.sh. Exit 1 if Claude reported an
 # error, produced malformed output, or answered under a DIFFERENT session id —
-# the trailer then carries the id Claude actually used. Exit 2 is a usage error
-# and prints no trailer.
+# the trailer then carries the id Claude actually used; claude's own exit status,
+# 2 included, keeps the trailer. The script's own checks refuse with exit 2 and
+# no trailer.
 #
 # WARNING: Do not run resume-claude.sh in parallel against the same CLAUDE_DIR.
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.

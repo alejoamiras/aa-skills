@@ -53,7 +53,7 @@ consult_followup() {
   consult_preamble "$2" > "$1/followup-$N.md"
 }
 
-# The trailer's first four lines, the last of stdout on every exit but 2: $1_DIR, SESSION_ID, RESPONSE_FILE, LOG_FILE.
+# The trailer's first four lines, last on stdout unless the script refused: $1_DIR, SESSION_ID, RESPONSE_FILE, LOG_FILE.
 consult_trailer() {
   echo "$1_DIR=$2"
   echo "SESSION_ID=$3"

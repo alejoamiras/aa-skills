@@ -53,9 +53,9 @@
 # Claude not to retry.
 #
 # Exit codes: 0 = a well-formed successful result; 1 = Claude reported an error
-# or its output was not exactly one result object; 2 = usage error (bad
-# arguments, unresolvable account; no trailer); anything else is claude's own
-# exit status.
+# or its output was not exactly one result object; anything else is claude's
+# own exit status, with the trailer. The script's own checks (bad arguments,
+# unresolvable account) refuse with exit 2 and no trailer.
 
 set -euo pipefail
 unset CDPATH   # `cd x && pwd -P` must print one path

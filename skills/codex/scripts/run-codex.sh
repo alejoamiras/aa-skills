@@ -34,8 +34,9 @@
 #                     exceeds it; anything past the cap is dropped in silence.
 #
 # Output: human-readable progress on stderr, codex log redirected to a file.
-# Exit 2 is a usage error (bad arguments, unresolvable account) and prints no
-# trailer; on every other exit the last 4 lines of stdout are guaranteed to be:
+# Exit 2 from the script's own checks (bad arguments, unresolvable account)
+# prints no trailer; on any other exit, codex's own 2 included, the last 4 lines
+# of stdout are guaranteed to be:
 #
 #   CODEX_DIR=<absolute path>
 #   SESSION_ID=<uuid or empty>

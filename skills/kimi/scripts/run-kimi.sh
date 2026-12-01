@@ -30,8 +30,8 @@
 # The caller (Claude) should read SESSION_ID and KIMI_DIR into the conversation
 # transcript so follow-up turns can resume the same session.
 #
-# Exit 2 is a usage error and prints no trailer; otherwise the exit code is
-# kimi's own: 0 completed, 3 blocked, 6 paused, else error.
+# Exit codes are kimi's own, with the trailer: 0 completed, 3 blocked, 6 paused,
+# else error. The script's own checks refuse with exit 2 and no trailer.
 
 set -euo pipefail
 unset CDPATH   # `cd x && pwd -P` must print one path
@@ -76,7 +76,7 @@ LOG_FILE="$KIMI_DIR/log.txt"
 SESSION_ID_FILE="$KIMI_DIR/session_id"
 
 consult_preamble "$PROMPT_FILE" > "$KIMI_DIR/prompt.md"
-CWD=$(cd "$CWD" && pwd)
+CWD=$(cd "$CWD" && pwd -P)
 printf '%s' "$CWD" > "$KIMI_DIR/cwd"
 
 # Fingerprint the worktree so unrequested writes are detectable afterwards.

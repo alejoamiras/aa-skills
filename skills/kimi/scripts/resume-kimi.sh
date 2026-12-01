@@ -11,8 +11,9 @@
 #                cwd stored at <kimi-dir>/cwd. If both session-id and kimi-dir
 #                are supplied, the script verifies they match and refuses to run
 #                if they do not. If kimi-dir is omitted, a fresh dir is created
-#                and the current directory is used as cwd; both the id and that
-#                cwd are recorded there, so it can be resumed later with "".
+#                and the current directory, resolved past links, is used as cwd;
+#                both the id and that cwd are recorded there, so it can be
+#                resumed later with "". A supplied dir is never given either.
 #   effort       Optional. Defaults to max (KIMI_MODEL_THINKING_EFFORT override).
 #   model        Optional. Defaults to $KIMI_MODEL, else the config default_model.
 #
@@ -60,6 +61,10 @@ consult_sid KIMI "$SID" "$KIMI_DIR" '^[A-Za-z0-9._-]+$' 'a valid token'
 
 if [[ -z "$KIMI_DIR" ]]; then
   KIMI_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kimi-XXXXXXXX")
+  # What run-kimi.sh records, so a later "" resume has the id and runs in this
+  # physical dir, wherever a link on the way points by then.
+  printf '%s' "$SID" > "$KIMI_DIR/session_id"
+  printf '%s' "$(pwd -P)" > "$KIMI_DIR/cwd"
 elif [[ ! -d "$KIMI_DIR" ]]; then
   echo "ERROR: kimi dir does not exist: $KIMI_DIR" >&2
   exit 2
@@ -74,10 +79,6 @@ if [[ ! -d "$CWD" ]]; then
   echo "ERROR: recorded cwd no longer exists: $CWD" >&2
   exit 2
 fi
-# A fresh dir must carry the same metadata run-kimi.sh writes, or the next
-# resume against it has no id to go on and runs in that call's own cwd.
-[[ -f "$KIMI_DIR/session_id" ]] || printf '%s' "$SID" > "$KIMI_DIR/session_id"
-[[ -f "$KIMI_DIR/cwd" ]] || printf '%s' "$CWD" > "$KIMI_DIR/cwd"
 
 consult_followup "$KIMI_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$KIMI_DIR/response-$N.md"

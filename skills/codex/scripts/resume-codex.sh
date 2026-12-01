@@ -22,9 +22,10 @@
 # CODEX_ACCOUNT is ignored here and the file wins over an inherited CODEX_HOME.
 # Without codex-dir the home is found by the session's rollout file; that pins
 # a path, not a login — re-logging a roster home as someone else moves its
-# sessions with it. Exit 2 (usage error) prints no trailer.
+# sessions with it.
 #
-# Output: same structured trailer as run-codex.sh; exit 2 (usage error) prints none.
+# Output: same structured trailer as run-codex.sh, on the same terms: the
+# script's own checks refuse with exit 2 and none; codex's own 2 keeps it.
 #
 # WARNING: Do not run resume-codex.sh in parallel against the same CODEX_DIR.
 # The numbered-suffix selection is not atomic. Sequential resumes are safe.
