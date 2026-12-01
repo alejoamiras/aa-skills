@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # The consult scripts' shared steps, sourced by run-gemini.sh, resume-gemini.sh and fetch-gemini.sh once they set
 # GC_SKILL, the skill's physical dir: the secret check on a prompt, the auth the agy engine resolves, the engine a turn
-# runs on and the auth a consult dir records. Bash 3.2 syntax: a key-mode consult runs on stock macOS too. The review
-# leg's leg-lib.sh sources it for gc_effort alone.
+# runs on, the auth a consult dir records and the exit a turn's files give. Bash 3.2 syntax: a key-mode consult runs on
+# stock macOS too. The review leg's leg-lib.sh sources it for gc_effort alone.
 
 # Exits 2 unless model $1 (empty: either engine's default, gemini-4-carbon) takes effort $2. Every model takes low,
 # medium and high; Google gives xhigh to these two alone, which the API and agy name alike. engines/api.ts holds the
@@ -118,5 +118,30 @@ gc_turn() {
     "$GC_ENV_BIN" -i "${GC_ENV[@]}" "$GC_ENGINE" consult "$1" "$2" subscription < /dev/null
   else
     "$GC_ENGINE" "$1" "$2" submit < /dev/null
+  fi
+}
+
+# GC_RC, the exit for what turn $2 of consult dir $1 left, with its report on stderr: answered (response $3) 0, ended
+# (file $4) 1, pending (id file $5) 3, else no outcome, reported as $7, 1. All but an answer end with log $6's tail.
+# shellcheck disable=SC2034 # read by the sourcing scripts
+gc_outcome() {
+  local word=""
+  if [[ -e "$3" ]]; then
+    grep '^OK: ' "$6" 2> /dev/null | tail -n 1 >&2 || true
+    GC_RC=0
+  elif [[ -e "$4" ]]; then
+    [[ -f "$4" ]] && word="$(head -c 64 "$4" | tr -cd 'a-z_-')"
+    echo "ENDED: turn $2: ${word:-unknown}" >&2
+    tail -n 20 "$6" >&2 2> /dev/null || true
+    GC_RC=1
+  elif [[ -e "$5" ]]; then
+    echo "PENDING: run fetch-gemini.sh $1" >&2
+    echo "The answer is not collected yet; sending the prompt again would be billed twice." >&2
+    tail -n 20 "$6" >&2 2> /dev/null || true
+    GC_RC=3
+  else
+    echo "$7" >&2
+    tail -n 20 "$6" >&2 2> /dev/null || true
+    GC_RC=1
   fi
 }
