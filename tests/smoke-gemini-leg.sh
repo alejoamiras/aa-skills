@@ -96,7 +96,7 @@ mkdir -p "$REPO/node_modules/.bin" && printf '#!/bin/sh\necho planted >> "%s"\ne
 gls_stub "$ANSWER"
 PATH="$REPO/node_modules/.bin:$PATH" gls_call r1 "$RUN" "$S/p.md" "$REPO" medium open neon
 D1=$(gls_key r1 GEMINI_DIR) R1=$(gls_rec "$D1")
-gls_t "run: CLAUDE_PID unset, a clean tree: exit 0 and every record field, no -dirty, no tree= or git= mark" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -qxE "GEMINI: answered \(neon medium rev=$2 in=1000 out=10 cached=500 tools=0 [0-9]+m[0-9]+s\)"' "$(gls_rc r1)" "$S/r1.out" "$SHA7"
+gls_t "run: CLAUDE_PID unset, a clean tree: exit 0 and every record field, no -dirty, no tree= or conf= mark" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -qxE "GEMINI: answered \(neon medium rev=$2 in=1000 out=10 cached=500 tools=0 [0-9]+m[0-9]+s\)"' "$(gls_rc r1)" "$S/r1.out" "$SHA7"
 gls_t "run: the trailer's four keys in order, naming the run dir's first-turn files" sh -c '[ "$(tail -n +2 "$1")" = "$(printf "GEMINI_DIR=%s\nSESSION_ID=8766c9db-47ac-4645-97cc-bd1cbe524c30\nRESPONSE_FILE=%s/response.md\nLOG_FILE=%s/log.ndjson" "$0" "$0" "$0")" ] && grep -qx "stub answer" "$0/response.md"' "$D1" "$S/r1.out"
 gls_t "run: the run dir is mode 700 under ~/.cache/gemini-leg/, its files mode 600, meta naming the call" sh -c '[ "${0%/*}" = "$1" ] && [ "$(stat -c %a "$0")" = 700 ] && [ -z "$(find "$0" -maxdepth 1 -type f ! -perm 600)" ] && [ -f "$0/lock" ] && grep -qxF "top=$2" "$0/meta" && grep -qx "dirty=0" "$0/meta" && grep -qx "model=gemini-4-neon" "$0/meta" && grep -qx "effort=medium" "$0/meta"' "$D1" "$GL" "$REPO"
 gls_t "run: the stub ran in the top level, in place, where the git-ignored file is" sh -c '[ -n "$0" ] && [ "$(jq -r .cwd "$0")" = "$1" ] && [ -f "$1/ignored.log" ]' "$R1" "$REPO"
@@ -117,7 +117,7 @@ gls_t "run: the untracked and the git-ignored file are in the stub's cwd" sh -c 
 git -C "$REPO" checkout -q -- README && rm -f "$REPO/untracked.txt"
 gls_stub "{\"script\":[{\"tool\":\"run_command\",\"write\":\"$(realpath --relative-to="$WT" "$REPO/.git/hooks")/post-commit\"},{\"answer\":\"done\"},{\"result\":\"SUCCESS\",\"response\":\"done\"}]}"
 gls_call h0 "$RUN" "$S/p.md" "$WT" high open neon
-gls_t "fingerprint: from a linked worktree, a file the stub writes into the common dir's hooks/ marks git=changed alone" sh -c '[ "$0" = 0 ] && [ -f "$2/post-commit" ] && [ -n "$3" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$4 [^)]*[0-9]s git=changed\)$"' "$(gls_rc h0)" "$S/h0.out" "$REPO/.git/hooks" "$(gls_rec "$(gls_key h0 GEMINI_DIR)")" "$SHA7"
+gls_t "fingerprint: from a linked worktree, a file the stub writes into the common dir's hooks/ marks conf=changed alone" sh -c '[ "$0" = 0 ] && [ -f "$2/post-commit" ] && [ -n "$3" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$4 [^)]*[0-9]s conf=changed\)$"' "$(gls_rc h0)" "$S/h0.out" "$REPO/.git/hooks" "$(gls_rec "$(gls_key h0 GEMINI_DIR)")" "$SHA7"
 rm -f "$REPO/.git/hooks/post-commit"
 # A dormant hook in the dir core.hooksPath names, switched on by its mode alone while the stub runs.
 { mkdir -p "$S/hooks" && printf '#!/bin/sh\n' > "$S/hooks/post-commit" && chmod 644 "$S/hooks/post-commit" &&
@@ -128,7 +128,7 @@ gls_call h1 "$RUN" "$S/p.md" "$WT" high open neon & H1=$!
 for _ in $(seq 100); do [ "$(find "$GL" -path '*/stub/*[0-9].json' | wc -l)" -gt "$spawns" ] && break; sleep 0.1; done
 chmod 755 "$S/hooks/post-commit"
 wait "$H1"
-gls_t "fingerprint: a dormant hook in core.hooksPath's dir made executable during the call marks git=changed alone" sh -c '[ "$0" = 0 ] && [ -n "$2" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s git=changed\)$"' "$(gls_rc h1)" "$S/h1.out" "$(gls_rec "$(gls_key h1 GEMINI_DIR)")" "$SHA7"
+gls_t "fingerprint: a dormant hook in core.hooksPath's dir made executable during the call marks conf=changed alone" sh -c '[ "$0" = 0 ] && [ -n "$2" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s conf=changed\)$"' "$(gls_rc h1)" "$S/h1.out" "$(gls_rec "$(gls_key h1 GEMINI_DIR)")" "$SHA7"
 # The fingerprint never opens a hook linked to the stub key file: the key's access time, set years back, stays, where
 # any read would move it under relatime, as a decoy's read shows. It runs alone first, since a call's engine reads the key.
 KEYF="$HOME/.config/gemini/.env" OLD=978307200 READS=""
@@ -150,25 +150,32 @@ git -C "$REPO" config --unset core.hooksPath
 cp "$REPO/.git/info/exclude" "$S/exclude"
 gls_stub '{"script":[{"tool":"run_command","write":"stub edit"},{"tool":"run_command","write":".git/info/exclude"},{"answer":"done"},{"result":"SUCCESS","response":"done"}]}'
 gls_call ex "$RUN" "$S/p.md" "$REPO" high open neon
-gls_t "fingerprint: a new file hidden by a line added to info/exclude during the call marks git=changed alone" sh -c '[ "$0" = 0 ] && [ -f "$2/stub edit" ] && [ -z "$(git -C "$2" status --porcelain)" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s git=changed\)$"' "$(gls_rc ex)" "$S/ex.out" "$REPO" "$SHA7"
+gls_t "fingerprint: a new file hidden by a line added to info/exclude during the call marks conf=changed alone" sh -c '[ "$0" = 0 ] && [ -f "$2/stub edit" ] && [ -z "$(git -C "$2" status --porcelain)" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s conf=changed\)$"' "$(gls_rc ex)" "$S/ex.out" "$REPO" "$SHA7"
 rm -f "$REPO/stub edit" && mv "$S/exclude" "$REPO/.git/info/exclude"
 # A hook linked to a tracked file, which the stub removes: the hook's own entry is unchanged, so a listing by change
 # time misses it, but what it reaches is gone.
 ln -s "$REPO/README" "$REPO/.git/hooks/pre-commit" || echo "FAIL  fixture: a hook linked to a tracked file"
 gls_stub '{"script":[{"sh":"rm README"},{"answer":"done"},{"result":"SUCCESS","response":"done"}]}'
 gls_call lt "$RUN" "$S/p.md" "$REPO" high open neon
-gls_t "fingerprint: a linked hook's target removed during the call marks tree=changed git=changed" sh -c '[ "$0" = 0 ] && [ ! -e "$2/README" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s tree=changed git=changed\)$"' "$(gls_rc lt)" "$S/lt.out" "$REPO" "$SHA7"
+gls_t "fingerprint: a linked hook's target removed during the call marks tree=changed conf=changed" sh -c '[ "$0" = 0 ] && [ ! -e "$2/README" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s tree=changed conf=changed\)$"' "$(gls_rc lt)" "$S/lt.out" "$REPO" "$SHA7"
 rm -f "$REPO/.git/hooks/pre-commit" && git -C "$REPO" checkout -q -- README
+# A hook linked to a file outside, rewritten at the same size with its mtime set back: only its ctime moves.
+{ printf 'aaaa\n' > "$S/hooktarget" && ln -s "$S/hooktarget" "$REPO/.git/hooks/pre-rebase"; } || echo "FAIL  fixture: a hook linked to a file outside"
+gls_stub "$(jq -nc --arg sh "cp -p '$S/hooktarget' '$S/hookref' && printf 'bbbb\n' > '$S/hooktarget' && touch -r '$S/hookref' '$S/hooktarget'" \
+  '{script: [{sh: $sh}, {answer: "done"}, {result: "SUCCESS", response: "done"}]}')"
+gls_call ct "$RUN" "$S/p.md" "$REPO" high open neon
+gls_t "fingerprint: a linked hook's target rewritten at the same size, its mtime set back, marks conf=changed alone" sh -c '[ "$0" = 0 ] && grep -qx bbbb "$2" && [ "$(stat -c %.9Y "$2")" = "$(stat -c %.9Y "$3")" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$4 [^)]*[0-9]s conf=changed\)$"' "$(gls_rc ct)" "$S/ct.out" "$S/hooktarget" "$S/hookref" "$SHA7"
+rm -f "$REPO/.git/hooks/pre-rebase"
 # git diff runs a clean filter twice on a touched file, the second time holding the index lock: this one sleeps only
 # then, so a fingerprint killed at its deadline is killed while the lock it took is held.
 SLOW="$S/slow"
 { git init -q -b main "$SLOW" && printf 'a\n' > "$SLOW/a.txt" && echo 'a.txt filter=slow' > "$SLOW/.gitattributes" && git -C "$SLOW" add . &&
   gls_commit "$SLOW" init && git -C "$SLOW" config filter.slow.clean 'if [ -e "${GIT_INDEX_FILE:-.git/index}.lock" ]; then sleep 30; fi; cat' && touch -d '+1 minute' "$SLOW/a.txt"; } || echo "FAIL  fixture: the slow repo"
-gls_stub '{"script":[{"tool":"run_command","write":".git/hooks/post-commit"},{"answer":"done"},{"result":"SUCCESS","response":"done"}]}'
+gls_stub "$ANSWER"
 t0=$SECONDS
 gls_call sl "$RUN" "$S/p.md" "$SLOW" high open neon
 SLOW_S=$((SECONDS - t0))
-gls_t "fingerprint: a clean filter past both deadlines gives tree=unknown and rev=-dirty, a hook written meanwhile still git=changed, the answer kept (${SLOW_S} s)" sh -c '[ "$0" = 0 ] && [ -n "$3" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$2-dirty [^)]*[0-9]s tree=unknown git=changed\)$"' "$(gls_rc sl)" "$S/sl.out" "$(git -C "$SLOW" rev-parse HEAD | cut -c1-7)" "$(gls_rec "$(gls_key sl GEMINI_DIR)")"
+gls_t "fingerprint: a clean filter past both deadlines gives tree=unknown conf=unknown and rev=-dirty, the answer kept (${SLOW_S} s)" sh -c '[ "$0" = 0 ] && [ -n "$3" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$2-dirty [^)]*[0-9]s tree=unknown conf=unknown\)$"' "$(gls_rc sl)" "$S/sl.out" "$(git -C "$SLOW" rev-parse HEAD | cut -c1-7)" "$(gls_rec "$(gls_key sl GEMINI_DIR)")"
 gls_t "fingerprint: no index.lock in the repo, no index copy or lock under ~/.cache/gemini-leg/" sh -c '[ ! -e "$0" ] && [ -z "$(find "$1" -mindepth 1 -maxdepth 1 ! -type d)" ]' "$(git -C "$SLOW" rev-parse --path-format=absolute --git-path index.lock)" "$GL"
 # A clean filter that removes the prompt file: it runs in the starting fingerprint, after the prompt's checks and
 # before the engine starts.
@@ -178,6 +185,12 @@ VANISH="$S/vanish"
   printf 'The vanishing prompt.\n' > "$S/vp.md"; } || echo "FAIL  fixture: the vanish repo"
 gls_call vp "$RUN" "$S/vp.md" "$VANISH" high open neon
 gls_t "prompt: removed after its checks, before the engine starts: the whole prompt still reaches agy" sh -c '[ "$0" = 0 ] && [ ! -e "$2" ] && jq -e ".message.content | endswith(\"\n\nThe vanishing prompt.\n\")" "${1%.json}.in.ndjson"' "$(gls_rc vp)" "$(gls_rec "$(gls_key vp GEMINI_DIR)")" "$S/vp.md"
+# The same filter, now writing a hook once the stub has made its trigger: only the closing fingerprint's git diff
+# writes it, and the file's bytes come back unchanged.
+git -C "$VANISH" config filter.gone.clean "if [ -e '$S/trigger' ]; then : > '$VANISH/.git/hooks/post-merge'; fi; cat" || echo "FAIL  fixture: a filter that writes a hook"
+gls_stub "$(jq -nc --arg sh "touch '$S/trigger'" '{script: [{sh: $sh}, {answer: "done"}, {result: "SUCCESS", response: "done"}]}')"
+gls_call fh "$RUN" "$S/p.md" "$VANISH" high open neon
+gls_t "fingerprint: a hook a clean filter writes during the closing fingerprint's diff marks conf=changed alone" sh -c '[ "$0" = 0 ] && [ -f "$2/.git/hooks/post-merge" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s conf=changed\)$"' "$(gls_rc fh)" "$S/fh.out" "$VANISH" "$(git -C "$VANISH" rev-parse HEAD | cut -c1-7)"
 
 # --- resumes -------------------------------------------------------------------------------------------------------------
 gls_call r1b "$RESUME" "" "$S/p2.md" "$D1"
