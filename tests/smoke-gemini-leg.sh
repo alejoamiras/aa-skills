@@ -127,6 +127,15 @@ gls_t "PATH: a plain submodule keeps a bun in its superproject: --check exits 0"
   echo "FAIL  fixture: a submodule in a linked worktree"
 PATH="$S/super/tools:${NOBUN%:}" gls_call pw "$RUN" --check "$S/superwt/sub"
 gls_t "PATH: a plain submodule in a linked worktree keeps a bun in its superproject: --check exits 0" test "$(gls_rc pw)" = 0
+# A main checkout whose dir name ends in a newline, holding a planted git, reached first on PATH through a link named
+# without the newline: resolved whole, that entry ends in a newline and is dropped.
+NLM="$S/nlmain"$'\n'
+{ git init -q -b main "$NLM" && git -C "$NLM" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init &&
+  cp "$REPO/node_modules/.bin/git" "$NLM/" && ln -s "$NLM" "$S/nlmain" && git -C "$NLM" worktree add -q "$S/nlwt"; } > /dev/null 2>&1 ||
+  echo "FAIL  fixture: a main checkout named with a trailing newline"
+PATH="$S/nlmain:$PATH" gls_call pl "$RUN" --check "$S/nlwt"
+gls_t "PATH: a link to a main checkout whose name ends in a newline supplies nothing to its worktree's --check" sh -c '[ "$0" = 0 ] && [ ! -e "$1" ]' "$(gls_rc pl)" "$S/planted"
+rm -f "$S/planted"
 # Every entry inside the repository, run from a dir holding a planted git: an empty PATH would find it there.
 (cd "$REPO/node_modules/.bin" && PATH="$REPO/node_modules/.bin" exec "$BASH" "$RUN" --check "$REPO") < /dev/null > /dev/null 2> "$S/pe.err"
 gls_t "PATH: no entry left outside the repository exits 2 before any lookup" sh -c '[ "$0" = 2 ] && [ ! -e "$1" ] && grep -q "PATH holds no absolute dir" "$2"' "$?" "$S/planted" "$S/pe.err"
