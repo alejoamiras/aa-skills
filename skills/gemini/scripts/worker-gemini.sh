@@ -39,9 +39,15 @@ gw_die() {
   exit "$rc"
 }
 
+# Relative entries would let a worktree supply the binaries, so they go, with builtins, before anything is run.
+IFS=: read -r -a GW_PARTS <<< "${PATH:-}"
+CLEAN_PATH=""
+for GW_E in ${GW_PARTS[@]+"${GW_PARTS[@]}"}; do [[ ${GW_E} == /* ]] && CLEAN_PATH+="${CLEAN_PATH:+:}${GW_E}"; done
+export PATH="${CLEAN_PATH}"
 [[ $(uname -s) == Linux ]] || gw_die 2 "Linux only"
 [[ -n ${HOME:-} ]] || gw_die 2 "HOME is not set"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac
+HERE="$(cd -P -- "${HERE}" && pwd -P)" || exit 2
 # shellcheck source=SCRIPTDIR/../../../lib/director.sh
 . "${HERE}/../../../lib/director.sh" || exit 2
 # shellcheck source=SCRIPTDIR/../../../lib/agy-repo.sh
@@ -50,9 +56,6 @@ SKILL="$(cd "${HERE}/.." && pwd -P)" || exit 2
 ENGINE="${SKILL}/engines/agy"
 SOCK="${GEMINI_WORKER_TMUX_SOCKET:-gemini-worker}"
 STATE_ROOT="${HOME}/.cache/gemini-worker"
-# Relative entries would let a worktree supply the binaries.
-CLEAN_PATH=$(tr ':' '\n' <<< "${PATH}" | grep '^/' | paste -sd: -)
-export PATH="${CLEAN_PATH}"
 ENV_BIN=$(command -v env) || gw_die 2 "env not found"
 TMUX_BIN=$(command -v tmux) || gw_die 2 "tmux not found"
 command -v jq > /dev/null || gw_die 2 "jq not found"

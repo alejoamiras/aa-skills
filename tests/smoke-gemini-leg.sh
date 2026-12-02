@@ -93,6 +93,15 @@ rm -rf "$REPO/.agents"
 # --- one clean run, with a bun planted in the repository first on PATH ------------------------------------------------
 mkdir -p "$REPO/node_modules/.bin" && printf '#!/bin/sh\necho planted >> "%s"\nexec "%s" "$@"\n' "$S/planted" "$(command -v bun)" > "$REPO/node_modules/.bin/bun" &&
   chmod +x "$REPO/node_modules/.bin/bun" || echo "FAIL  fixture: plant a bun"
+# Beside it, each tool the scripts run before git has named the top level: it logs its name, then runs the real one.
+for c in git getent cut wc stat id; do
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/planted" "$(command -v "$c")" > "$REPO/node_modules/.bin/$c" &&
+    chmod +x "$REPO/node_modules/.bin/$c" || echo "FAIL  fixture: plant $c"
+done
+{ git -C "$REPO" worktree add -q "$S/owt" && mkdir "$S/owt/sub"; } || echo "FAIL  fixture: a worktree outside its main checkout"
+PATH="$REPO/node_modules/.bin:$PATH" gls_call po "$RUN" --check "$S/owt/sub"
+gls_t "PATH: --check from inside a worktree outside its main checkout runs nothing planted in the main checkout" sh -c '[ "$0" = 0 ] && [ ! -e "$1" ]' "$(gls_rc po)" "$S/planted"
+git -C "$REPO" worktree remove --force "$S/owt" && rm -f "$S/planted"
 gls_stub "$ANSWER"
 PATH="$REPO/node_modules/.bin:$PATH" gls_call r1 "$RUN" "$S/p.md" "$REPO" medium open neon
 D1=$(gls_key r1 GEMINI_DIR) R1=$(gls_rec "$D1")
@@ -101,7 +110,7 @@ gls_t "run: the trailer's four keys in order, naming the run dir's first-turn fi
 gls_t "run: the run dir is mode 700 under ~/.cache/gemini-leg/, its files mode 600, meta naming the call" sh -c '[ "${0%/*}" = "$1" ] && [ "$(stat -c %a "$0")" = 700 ] && [ -z "$(find "$0" -maxdepth 1 -type f ! -perm 600)" ] && [ -f "$0/lock" ] && grep -qxF "top=$2" "$0/meta" && grep -qx "dirty=0" "$0/meta" && grep -qx "model=gemini-4-neon" "$0/meta" && grep -qx "effort=medium" "$0/meta"' "$D1" "$GL" "$REPO"
 gls_t "run: the stub ran in the top level, in place, where the git-ignored file is" sh -c '[ -n "$0" ] && [ "$(jq -r .cwd "$0")" = "$1" ] && [ -f "$1/ignored.log" ]' "$R1" "$REPO"
 gls_t "run: the caller's prompt reaches agy after a frame" sh -c 'p=$(cat "$1") && [ "$(jq -r .message.content "${0%.json}.in.ndjson")" = "$(cat "$2/prompt.md")" ] && [ "$(tail -c "$(wc -c < "$1")" "$2/prompt.md")" = "$p" ] && [ "$(wc -c < "$2/prompt.md")" -gt "$(($(wc -c < "$1") + 200))" ]' "$R1" "$S/p.md" "$D1"
-gls_t "PATH: the bun planted inside the repository did not run" test ! -e "$S/planted"
+gls_t "PATH: nothing planted inside the repository ran, bun or a tool run before the top level is known" test ! -e "$S/planted"
 gls_t "run: a key-mode call says auth: key on stderr" grep -qx "auth: key" "$S/r1.err"
 mkdir -p "$S/outbin" && ln -s "$REPO/node_modules/.bin/bun" "$S/outbin/bun"
 PATH="$S/outbin:$PATH" gls_call bl "$RUN" "$S/p.md" "$REPO" high open neon
@@ -193,7 +202,9 @@ gls_call fh "$RUN" "$S/p.md" "$VANISH" high open neon
 gls_t "fingerprint: a hook a clean filter writes during the closing fingerprint's diff marks conf=changed alone" sh -c '[ "$0" = 0 ] && [ -f "$2/.git/hooks/post-merge" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s conf=changed\)$"' "$(gls_rc fh)" "$S/fh.out" "$VANISH" "$(git -C "$VANISH" rev-parse HEAD | cut -c1-7)"
 
 # --- resumes -------------------------------------------------------------------------------------------------------------
-gls_call r1b "$RESUME" "" "$S/p2.md" "$D1"
+rm -f "$S/planted"
+PATH="$REPO/node_modules/.bin:$PATH" gls_call r1b env -u USER "$RESUME" "" "$S/p2.md" "$D1"
+gls_t "PATH: a resume with the planted tools first on PATH, USER unset, runs none of them" test ! -e "$S/planted"
 R1B=$(gls_rec "$D1")
 gls_t "resume: exit 0, the recorded effort, the turn-2 files in the trailer" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon medium rev=$3 " && grep -qx "RESPONSE_FILE=$2/response.2.md" "$1" && grep -qx "LOG_FILE=$2/log.2.ndjson" "$1" && [ -f "$2/prompt.2.md" ] && [ -f "$2/result.2.json" ] && [ -f "$2/response.md" ]' "$(gls_rc r1b)" "$S/r1b.out" "$D1" "$SHA7"
 gls_t "resume: the stub resumed the conversation in the recorded top level, at the recorded effort" sh -c '[ "$0" != "$1" ] && [ "$(jq -r .cwd "$0")" = "$2" ] && jq -e "(.args | index(\"--conversation\")) as \$i | \$i != null and .args[\$i + 1] == \"8766c9db-47ac-4645-97cc-bd1cbe524c30\" and .args[(.args | index(\"--effort\")) + 1] == \"medium\"" "$0"' "$R1B" "$R1" "$REPO"

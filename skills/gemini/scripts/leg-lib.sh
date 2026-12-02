@@ -92,10 +92,52 @@ gl_top() {
 
 gl_inside() { [[ $1 == "${GL_TOP}" || $1 == "${GL_TOP}"/* || $1 == "${GL_MAIN}" || $1 == "${GL_MAIN}"/* ]]; }
 
+# Run before any external command, since finding the top level runs git: drops, with builtins alone, each PATH entry
+# that resolves inside a dir holding a .git on the way up from $1 to the first repository git would stop at, or inside
+# the main checkout that one's .git file names. gl_env narrows PATH again by git's own answer.
+gl_path() {
+  local d="$1" g e r
+  local -a roots=() parts keep=()
+  [[ ${d} == /* ]] || d="${PWD}/${d}"
+  until r=$(cd -P -- "${d:-/}" 2> /dev/null && pwd -P); do d="${d%/*}"; done
+  d="${r%/}"
+  while :; do
+    if [[ -e ${d}/.git || -L ${d}/.git ]]; then
+      roots+=("${d:-/}")
+      g=""
+      [[ -f ${d}/.git ]] && { IFS= read -r g < "${d}/.git"; } 2> /dev/null
+      if [[ ${g} == "gitdir: "?* ]]; then
+        g="${g#gitdir: }"
+        [[ ${g} == /* ]] || g="${d}/${g}"
+        # A linked worktree's gitdir is <main>/.git/worktrees/<name>, or <bare repo>/worktrees/<name>.
+        case "${g}" in
+          */.git/*) g="${g%%/.git/*}" ;;
+          */worktrees/*) g="${g%/worktrees/*}" ;;
+          *) g="" ;;
+        esac
+        [[ -n ${g} ]] && g=$(cd -P -- "${g}" 2> /dev/null && pwd -P) && roots+=("${g}")
+        break
+      fi
+      # git passes over a .git that is not a repository, so the walk goes on past one.
+      [[ -e ${d}/.git/HEAD && -d ${d}/.git/objects && -d ${d}/.git/refs ]] && break
+    fi
+    [[ -n ${d} ]] || break
+    d="${d%/*}"
+  done
+  ((${#roots[@]})) || return 0
+  IFS=: read -r -a parts <<< "${PATH}"
+  for e in "${parts[@]}"; do
+    r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) || continue
+    for g in "${roots[@]}"; do [[ ${r} == "${g}" || ${r} == "${g%/}"/* ]] && continue 2; done
+    keep+=("${r}")
+  done
+  PATH=$(IFS=:; printf '%s' "${keep[*]}")
+}
+
 # PATH narrowed to existing absolute dirs that, resolved, lie outside both roots: the repository under review never
 # supplies a binary to these scripts, to Bun or to Gemini's commands. GL_ENV: the only values the engine receives.
 gl_env() {
-  local e r user="${USER:-$(id -un)}"
+  local e r user
   local -a parts keep=()
   IFS=: read -r -a parts <<< "${PATH}"
   for e in "${parts[@]}"; do
@@ -104,6 +146,8 @@ gl_env() {
   done
   PATH=$(IFS=:; printf '%s' "${keep[*]}")
   export PATH
+  # Only now, so id comes from the narrowed PATH.
+  user="${USER:-$(id -un)}"
   GL_ENV=(WORKER_PATH="${PATH}" WORKER_USER="${user}" WORKER_LOGNAME="${LOGNAME:-${user}}" WORKER_SHELL="${SHELL:-/bin/bash}"
     WORKER_LANG="${LANG:-C.UTF-8}" WORKER_TMPDIR="${TMPDIR:-/tmp}")
 }
@@ -367,7 +411,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   exit
 fi
 
-# Relative entries would let the caller's cwd supply binaries before gl_env narrows PATH.
+# Relative entries would let the caller's cwd supply binaries before gl_path and gl_env narrow PATH.
 IFS=: read -r -a GL_PARTS <<< "${PATH}"
 GL_ABS=""
 for GL_E in "${GL_PARTS[@]}"; do [[ ${GL_E} == /* ]] && GL_ABS+="${GL_ABS:+:}${GL_E}"; done

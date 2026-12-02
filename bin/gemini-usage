@@ -27,12 +27,16 @@
 # not followed by a failed probe. Without one, the gate probes once; if another probe holds the lock it waits up to
 # 100 s and judges what that probe left, never probing itself. A window not started counts as full.
 #
+# The cache, ~/.cache/gemini-usage, is made mode 700. A command refuses it before any read unless it is a real dir of
+# this user that group and others cannot write: the gate then exits 3 with a stop line, the others exit 1.
+#
 # Accepted limits: a probe killed outright leaves its lock for 5 minutes, and a gate that needs a probe in that time
 # exits 3; the floors are fixed here, not tuned per caller; the gate is a verdict at one moment, and the call it admits
 # starts seconds later.
 
 set -uo pipefail
 unset CDPATH
+umask 077
 # Relative PATH entries would let the caller's cwd supply what this runs, the engine's bun included.
 IFS=: read -r -a GU_PARTS <<< "${PATH:-}"
 GU_PATH=""
@@ -76,6 +80,16 @@ trap 'exit 143' TERM
 gu_die() { printf '%s: %s\n' "${TOOL}" "$2" >&2; exit "$1"; }
 
 gu_linux() { [[ $(uname -s) == Linux ]] || gu_die 1 "probing runs on Linux only (the engine does)"; }
+
+# CACHE_DIR made mode 700 when missing, then trusted only as a real dir of this user that group and others cannot write:
+# whoever can write it can forge the reading or plant a link where a row is written. GU_WHY: why not.
+gu_cache() {
+  mkdir -p -- "${CACHE_DIR%/*}" 2> /dev/null && mkdir -m 700 -- "${CACHE_DIR}" 2> /dev/null
+  [[ ! -L ${CACHE_DIR} && -O ${CACHE_DIR} &&
+    $(find "${CACHE_DIR}" -maxdepth 0 -type d ! -perm -020 ! -perm -002 -print 2> /dev/null) == "${CACHE_DIR}" ]] && return 0
+  GU_WHY="${CACHE_DIR} must be a real dir of this user that group and others cannot write"
+  return 1
+}
 
 # GU_WL GU_WR GU_SL GU_SR GU_OBS GU_NOTE from the snapshot, all "-" unless it is one well-formed row.
 gu_read() {
@@ -121,8 +135,9 @@ gu_env() {
 
 # Publishes a row, unless the lock was stolen: its new holder owns the snapshot now.
 gu_store() {
-  local tmp="${SNAPSHOT}.$$"
+  local tmp
   [[ $(cat "${LOCK_DIR}/pid" 2> /dev/null) == "$$" ]] || return 0
+  tmp=$(mktemp "${SNAPSHOT}.XXXXXX" 2> /dev/null) || return 0
   { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@" > "${tmp}" && mv -f "${tmp}" "${SNAPSHOT}"; } 2> /dev/null || rm -f "${tmp}"
 }
 
@@ -210,6 +225,7 @@ gu_judge() {
 gu_gate() {
   (($# == 0)) || gu_die 2 "usage: gemini-usage gate"
   [[ $(uname -s) == Linux ]] || gu_stop 3 "no usable quota reading: probing runs on Linux only"
+  gu_cache || gu_stop 3 "no usable quota reading: ${GU_WHY}"
   gu_fresh || gu_stop 3 "no usable quota reading: ${GU_WHY}"
   gu_judge
 }
@@ -235,6 +251,7 @@ gu_table() {
   local wpl wpa spl spa now w0=7 w1=4 w2=2 n legend
   local -a notes=()
   gu_linux
+  gu_cache || gu_die 1 "${GU_WHY}"
   gu_fresh
   gu_read || gu_die 1 "no reading yet: ${GU_WHY:-run gemini-usage refresh}"
   now=$(date +%s)
@@ -266,6 +283,7 @@ gu_table() {
 gu_jnum() { if [[ $1 =~ ^(0|[1-9][0-9]*)$ ]]; then printf '%s' "$1"; else printf null; fi; }
 
 gu_json() {
+  gu_cache || gu_die 1 "${GU_WHY}"
   if [[ ${1:-} == cached ]]; then
     [[ -f ${SNAPSHOT} ]] || gu_die 1 "no snapshot yet: run gemini-usage refresh"
   else
@@ -283,6 +301,7 @@ gu_spawn() { ( "$0" refresh > /dev/null 2>&1 & ) 2> /dev/null; }
 # Reads the cache only; off Linux nothing could refresh it, so nothing is spawned.
 gu_statusline() {
   local out now
+  gu_cache || gu_die 1 "${GU_WHY}"
   [[ $(uname -s) == Linux ]] && (($(file_age "${SNAPSHOT}") > TTL)) && gu_spawn
   gu_read || return 0
   now=$(date +%s)
@@ -302,6 +321,7 @@ gu_statusline() {
 
 gu_refresh() {
   gu_linux
+  gu_cache || gu_die 1 "${GU_WHY}"
   take_refresh_lock || return 0
   gu_probe
   return 0
