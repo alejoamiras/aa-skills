@@ -29,6 +29,7 @@ GL_NAME=run-agy
 [[ ${HOME:-} == /* ]] || gl_die 2 "HOME is not set"
 if [[ ${1:-} == --check ]]; then
   (($# == 2)) || gl_die 2 "usage: run-agy.sh --check <cwd>"
+  gl_path "$2"
   gl_top "$2"
   gl_env
   gl_engine_check
@@ -36,6 +37,7 @@ if [[ ${1:-} == --check ]]; then
   exit 0
 fi
 (($# == 5 || $# == 6)) || gl_die 2 "usage: run-agy.sh <prompt-file> <cwd> <effort> <profile> <model> [limit] | --check <cwd>"
+gl_path "$2"
 gl_prompt "$1"
 gl_top "$2"
 [[ $4 == open ]] || gl_die 2 "the profile must be open, got: $4"

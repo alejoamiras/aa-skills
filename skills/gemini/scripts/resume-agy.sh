@@ -20,22 +20,28 @@ GL_NAME=resume-agy
 
 [[ ${HOME:-} == /* ]] || gl_die 2 "HOME is not set"
 (($# >= 3 && $# <= 5)) || gl_die 2 "usage: resume-agy.sh <session-id|\"\"> <prompt-file> <gemini-dir> [effort] [limit]"
-gl_prompt "$2"
 NOT_RUN="not a run dir (a real dir of this user, mode 700, right under ~/.cache/gemini-leg/): $3"
 DIR="$3"
 while [[ ${DIR} == */ && ${DIR} != / ]]; do DIR="${DIR%/}"; done
 [[ -d ${DIR} && ! -L ${DIR} ]] || gl_die 2 "${NOT_RUN}"
 DIR=$(cd -P -- "${DIR}" && pwd -P) || gl_die 2 "${NOT_RUN}"
 gl_root
-[[ -O ${DIR} && $(stat -c %a -- "${DIR}") == 700 && ${DIR%/*} == "${GL_ROOT}" ]] || gl_die 2 "${NOT_RUN}"
-
-[[ -f ${DIR}/meta && ! -L ${DIR}/meta ]] || gl_die 2 "${DIR}/meta is missing"
+# Builtins only until gl_path has the top level meta records; the mode check, which needs stat, comes after it.
+[[ -O ${DIR} && ${DIR%/*} == "${GL_ROOT}" ]] || gl_die 2 "${NOT_RUN}"
+# Checked by path first, since opening a FIFO would block, then on the open file, which is the one read.
+[[ -f ${DIR}/meta && ! -L ${DIR}/meta ]] && { exec {MFD}< "${DIR}/meta"; } 2> /dev/null &&
+  [[ -f /dev/fd/${MFD} && -O /dev/fd/${MFD} ]] || gl_die 2 "${DIR}/meta is not a regular file of this user"
 declare -A META=()
-while IFS='=' read -r k v; do [[ -n ${k} ]] && META[${k}]="${v}"; done < "${DIR}/meta"
+while IFS='=' read -r -u "${MFD}" k v; do [[ -n ${k} ]] && META[${k}]="${v}"; done
+exec {MFD}<&-
+[[ ${META[top]:-} == /* ]] || gl_die 2 "${DIR}/meta names no top level"
+gl_path "${META[top]}"
+[[ $(stat -c %a -- "${DIR}") == 700 ]] || gl_die 2 "${NOT_RUN}"
+gl_prompt "$2"
+
 case "${META[model]:-}" in gemini-4-neon | gemini-4-carbon) GL_MODEL="${META[model]}" ;; *) gl_die 2 "${DIR}/meta names no model" ;; esac
 gl_effort "${4:-${META[effort]:-}}"
 gl_limit "${5:-2000000}"
-[[ ${META[top]:-} == /* ]] || gl_die 2 "${DIR}/meta names no top level"
 gl_top "${META[top]}"
 [[ ${GL_TOP} == "${META[top]}" ]] || gl_die 2 "${META[top]} is no longer the top level of a git work tree"
 gl_env

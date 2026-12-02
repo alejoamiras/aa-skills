@@ -67,24 +67,40 @@ gl_limit() {
   GL_LIMIT="$1"
 }
 
+# Sets variable $1 to dir $2's physical path, whole: $(...) alone drops a trailing newline, which can leave the path
+# of another dir or of a link to the same one.
+gl_phys() {
+  local p
+  p=$(cd -P -- "$2" 2> /dev/null && pwd -P && printf .) || return 1
+  printf -v "$1" '%s' "${p%$'\n.'}"
+}
+
+# Sets variable $1 to the path git rev-parse prints in dir $2 for the options after it, whole but for the newline git
+# ends it with: a path's own trailing newline, dropped, could name a sibling.
+gl_path_of() {
+  local o
+  o=$(gl_git -C "$2" rev-parse "${@:3}" 2> /dev/null && printf .) || return 1
+  printf -v "$1" '%s' "${o%$'\n.'}"
+}
+
 # GL_TOP: the physical top level of the work tree holding $1. GL_MAIN: the main checkout's root, git's first worktree
 # entry; for a bare repository its git dir, read for the marker in the main checkout's place. A linked worktree whose
 # repository keeps its git dir apart from the main checkout is off: git records no path there, so no marker is read.
 gl_top() {
   local top gitdir common main="" bare=""
   [[ -d $1 ]] || gl_die 2 "not a dir: $1"
-  top=$(gl_git -C "$1" rev-parse --show-toplevel 2> /dev/null) && [[ -n ${top} ]] || gl_die 2 "not inside a git work tree: $1"
-  GL_TOP=$(cd -P -- "${top}" && pwd -P) || gl_die 2 "cannot enter ${top}"
+  gl_path_of top "$1" --show-toplevel && [[ -n ${top} ]] || gl_die 2 "not inside a git work tree: $1"
+  gl_phys GL_TOP "${top}" || gl_die 2 "cannot enter ${top}"
   # meta keeps one value per line.
   [[ ${GL_TOP} != *$'\n'* ]] || gl_die 2 "the top level's path holds a newline"
-  gitdir=$(gl_git -C "${GL_TOP}" rev-parse --path-format=absolute --git-dir 2> /dev/null) &&
-    common=$(gl_git -C "${GL_TOP}" rev-parse --path-format=absolute --git-common-dir 2> /dev/null) || gl_die 2 "no git dir for ${GL_TOP}"
+  gl_path_of gitdir "${GL_TOP}" --path-format=absolute --git-dir &&
+    gl_path_of common "${GL_TOP}" --path-format=absolute --git-common-dir || gl_die 2 "no git dir for ${GL_TOP}"
   if [[ ${gitdir} == "${common}" ]]; then
     GL_MAIN="${GL_TOP}"
     return 0
   fi
   { IFS= read -r -d '' main && IFS= read -r -d '' bare; } < <(gl_git -C "${GL_TOP}" worktree list --porcelain -z 2> /dev/null)
-  [[ ${main} == "worktree /"* ]] && GL_MAIN=$(cd -P -- "${main#worktree }" && pwd -P) ||
+  [[ ${main} == "worktree /"* ]] && gl_phys GL_MAIN "${main#worktree }" ||
     gl_die 2 "git names no main worktree for ${GL_TOP}"
   [[ ${bare} == bare || ${GL_MAIN}/.git -ef ${common} ]] ||
     gl_unavailable off-setup "git records no main checkout for ${GL_TOP}, so its marker cannot be read"
@@ -92,18 +108,94 @@ gl_top() {
 
 gl_inside() { [[ $1 == "${GL_TOP}" || $1 == "${GL_TOP}"/* || $1 == "${GL_MAIN}" || $1 == "${GL_MAIN}"/* ]]; }
 
+# Whether dir $1 has the shape git takes for a repository: objects/, refs/ and a HEAD naming a ref or an object id.
+gl_repo() {
+  local h=""
+  [[ -d $1/objects && -d $1/refs && -f $1/HEAD ]] || return 1
+  { IFS= read -r h < "$1/HEAD"; } 2> /dev/null
+  [[ ${h} == "ref: refs/"* || ${h} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]
+}
+
+# Run before any external command, since finding the top level runs git: drops, with builtins alone, each PATH entry
+# that resolves inside a dir on the way up from $1 to the first repository git would stop at (a dir holding a .git,
+# or a bare repository), or inside the main checkout that one's .git file names. Exits 2 when no entry is left, since
+# bash then looks commands up in the working dir. gl_env narrows PATH again by git's own answer.
+gl_path() {
+  local d="$1" g c x e r
+  local -a roots=() parts keep=()
+  [[ ${d} == /* ]] || d="${PWD}/${d}"
+  until gl_phys r "${d:-/}"; do d="${d%/*}"; done
+  d="${r%/}"
+  while :; do
+    if [[ -e ${d}/.git || -L ${d}/.git ]]; then
+      roots+=("${d:-/}")
+      g=""
+      [[ -f ${d}/.git ]] && { IFS= read -r g < "${d}/.git"; } 2> /dev/null
+      g="${g%$'\r'}"
+      if [[ ${g} == "gitdir: "?* ]]; then
+        g="${g#gitdir: }"
+        [[ ${g} == /* ]] || g="${d}/${g}"
+        c=""
+        if gl_phys r "${g}"; then
+          g="${r}"
+          # Only a linked worktree's gitdir holds commondir, which names the repository's own git dir.
+          [[ -f ${g}/commondir ]] && { IFS= read -r c < "${g}/commondir"; } 2> /dev/null
+          c="${c%$'\r'}"
+        fi
+        if [[ -n ${c} ]]; then
+          [[ ${c} == /* ]] || c="${g}/${c}"
+          if gl_phys r "${c}"; then
+            # <x>/.git, or a submodule's git dir under <x>/.git/modules/ or <x>/.git/worktrees/<wt>/modules/: <x> holds
+            # the main checkout. Any other common dir is the repository's own.
+            case "${r}" in
+              */.git) x="${r%/.git}" ;;
+              */.git/modules/*) x="${r%%/.git/modules/*}" ;;
+              */.git/worktrees/*/modules/*) x="${r%%/.git/worktrees/*}" ;;
+              *) x="${r}" ;;
+            esac
+            roots+=("${x:-/}")
+          fi
+        fi
+        break
+      fi
+      # git passes over a .git that is not a repository, so the walk goes on past one.
+      gl_repo "${d}/.git" && break
+    fi
+    if [[ ${d##*/} != .git ]] && gl_repo "${d:-/}"; then
+      roots+=("${d:-/}")
+      break
+    fi
+    [[ -n ${d} ]] || break
+    d="${d%/*}"
+  done
+  if ((${#roots[@]})); then
+    IFS=: read -r -a parts <<< "${PATH}"
+    for e in "${parts[@]}"; do
+      # PATH is written back colon-joined and read back one line at a time, so either character would split an entry.
+      gl_phys r "${e}" && [[ ${r} != *:* && ${r} != *$'\n'* ]] || continue
+      for g in "${roots[@]}"; do [[ ${r} == "${g}" || ${r} == "${g%/}"/* ]] && continue 2; done
+      keep+=("${r}")
+    done
+    PATH=$(IFS=:; printf '%s' "${keep[*]}")
+  fi
+  [[ -n ${PATH} ]] || gl_die 2 "PATH holds no absolute dir outside the repository under review"
+}
+
 # PATH narrowed to existing absolute dirs that, resolved, lie outside both roots: the repository under review never
 # supplies a binary to these scripts, to Bun or to Gemini's commands. GL_ENV: the only values the engine receives.
 gl_env() {
-  local e r user="${USER:-$(id -un)}"
+  local e r user
   local -a parts keep=()
   IFS=: read -r -a parts <<< "${PATH}"
   for e in "${parts[@]}"; do
-    [[ ${e} == /* && -d ${e} ]] && r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) || continue
+    [[ ${e} == /* && -d ${e} ]] && gl_phys r "${e}" && [[ ${r} != *:* && ${r} != *$'\n'* ]] || continue
     gl_inside "${r}" || keep+=("${r}")
   done
   PATH=$(IFS=:; printf '%s' "${keep[*]}")
+  [[ -n ${PATH} ]] || gl_die 2 "PATH holds no absolute dir outside the repository under review"
   export PATH
+  # Only now, so id comes from the narrowed PATH.
+  user="${USER:-$(id -un)}"
   GL_ENV=(WORKER_PATH="${PATH}" WORKER_USER="${user}" WORKER_LOGNAME="${LOGNAME:-${user}}" WORKER_SHELL="${SHELL:-/bin/bash}"
     WORKER_LANG="${LANG:-C.UTF-8}" WORKER_TMPDIR="${TMPDIR:-/tmp}")
 }
@@ -367,7 +459,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   exit
 fi
 
-# Relative entries would let the caller's cwd supply binaries before gl_env narrows PATH.
+# Relative entries would let the caller's cwd supply binaries before gl_path and gl_env narrow PATH.
 IFS=: read -r -a GL_PARTS <<< "${PATH}"
 GL_ABS=""
 for GL_E in "${GL_PARTS[@]}"; do [[ ${GL_E} == /* ]] && GL_ABS+="${GL_ABS:+:}${GL_E}"; done

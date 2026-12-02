@@ -6,6 +6,8 @@
 # shellcheck disable=SC2016 # literal $… in sh -c bodies
 set -uo pipefail
 export LC_ALL=C
+# So the cache dir staged below is mode 755, as one made before the tool set its own umask, on any caller's umask.
+umask 022
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 BASE="${XDG_CACHE_HOME:-$HOME/.cache}"
@@ -110,6 +112,37 @@ gus_t "statusline: an hour-old reading reads stale, and no probe" sh -c 'grep -E
 gus_snap - - - - - login > "$SNAP"
 gus_run c7 "$GU" statusline
 gus_t "statusline: no login reads not signed in" grep -qx "gemini not signed in" "$S/c7.out"
+# The cache dir: made mode 700 when missing; refused before any read when group or others can write it or it is a link.
+CD="${SNAP%/*}"
+gus_snap 87 +259000 99 +7980 -60 - > "$S/row"
+rm -rf "$CD"
+gus_run p1 "$GU" --json --cached
+gus_t "cache: a missing cache dir is made mode 700" sh -c '[ "$(cat "$1.rc")" = 1 ] && ls -ld "$0" | grep -q "^drwx------"' "$CD" "$S/p1"
+mkdir -p "$CD" && cp "$S/row" "$SNAP" && chmod 775 "$CD"
+gus_run p2 "$GU" --json --cached
+gus_run p3 "$GU" statusline
+chmod 755 "$CD" && mv "$CD" "$CD.real" && ln -s "$CD.real" "$CD"
+gus_run p4 "$GU" --json --cached
+rm "$CD" && mv "$CD.real" "$CD"
+gus_t "cache: one group can write, or a link to one, is refused before its row is read: exit 1, stdout empty" sh -c 'for n in p2 p3 p4; do
+  [ "$(cat "$0/$n.rc")" = 1 ] && [ ! -s "$0/$n.out" ] && grep -q "group and others cannot write" "$0/$n.err" || exit 1; done' "$S"
+gus_run p5 "$GU" --json --cached
+gus_t "cache: an existing one of mode 755 is read" sh -c '[ "$(cat "$1.rc")" = 0 ] && grep -q "\"week_left_pct\":87," "$1.out"' _ "$S/p5"
+chmod 664 "$SNAP"
+gus_run p6 "$GU" --json --cached
+cp "$S/row" "$S/row.link" && rm "$SNAP" && ln -s "$S/row.link" "$SNAP"
+gus_run p7 "$GU" --json --cached
+rm "$SNAP" && cp "$S/row" "$SNAP"
+gus_t "cache: a snapshot group can write, or a link, is not read: exit 1, stdout empty" sh -c '[ "$(cat "$0.rc")$(cat "$1.rc")" = 11 ] &&
+  [ ! -s "$0.out" ] && [ ! -s "$1.out" ]' "$S/p6" "$S/p7"
+# Only relative entries on PATH, from a dir holding the first tools the tool runs: an empty PATH would find them there.
+mkdir -p "$S/relbin" || echo "FAIL  fixture: a dir for relative entries"
+for c in readlink dirname uname mkdir find cat; do
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/rel-ran" "$(command -v "$c")" > "$S/relbin/$c" && chmod +x "$S/relbin/$c" ||
+    echo "FAIL  fixture: plant $c"
+done
+(cd "$S/relbin" && PATH=relbin exec "$BASH" "$GU" statusline) < /dev/null > "$S/p8.out" 2> "$S/p8.err"
+gus_t "PATH: only relative entries exits 1 before any lookup" sh -c '[ "$0" = 1 ] && [ ! -e "$1" ] && grep -q "PATH holds no absolute dir" "$2"' "$?" "$S/rel-ran" "$S/p8.err"
 gus_run d1 gus_darwin "$GU"
 gus_run d2 gus_darwin "$GU" gate
 gus_run d3 gus_darwin "$GU" refresh
@@ -165,6 +198,11 @@ gus_run g4 "$GU" gate
 gus_t "gate: a window not started counts as full" gus_is g4 0 "ok: week 50% left, 5h 100% left"
 gus_run g5 "$GU" gate now
 gus_t "gate: an argument is a usage error, exit 2" sh -c '[ "$(cat "$1.rc")" = 2 ] && grep -q "usage: gemini-usage gate" "$1.err"' _ "$S/g5"
+gus_snap 87 +259000 99 +7980 -60 - > "$SNAP" && chmod 775 "${SNAP%/*}"
+gus_run gw "$GU" gate
+chmod 755 "${SNAP%/*}"
+gus_t "gate: a cache dir group can write is refused before its row is read: exit 3, a stop line naming it, no probe" sh -c '[ "$0" = 0 ] &&
+  [ "$(cat "$1.rc")" = 3 ] && grep -Eqx "stop: no usable quota reading: .*/gemini-usage must be .*" "$1.out"' "$(gus_calls)" "$S/gw"
 gus_fresh
 gus_answer "note login" 3
 gus_run g6 "$GU" gate
@@ -245,6 +283,28 @@ wait "$GP"; echo "$?" > "$S/w2.rc"
 gus_t "gate: a lock holder that dies leaving no usable reading exits 3, unprobed" sh -c '[ "$0" = 0 ] && [ "$(cat "$1.rc")" = 3 ] &&
   grep -qx "stop: no usable quota reading: another probe held the lock and left no usable reading" "$1.out"' "$(gus_calls)" "$S/w2"
 rm -rf "$LOCK"
+
+# A probe's row goes through a fresh temp name, never through a link planted where its pid would name one, and the
+# lock dir it holds is private.
+gus_fresh
+gus_answer $'week 80 @+259000\nsession 90 @+7980' 0
+: > "$E/hold"
+"$GU" refresh < /dev/null > /dev/null 2>&1 & GP=$!
+i=0; while [ "$(gus_calls)" = 0 ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+echo keep > "$S/victim" && ln -s "$S/victim" "$SNAP.$(cat "$LOCK/pid")" && ls -ld "$LOCK" > "$S/lockmode"
+: > "$E/go"
+wait "$GP"
+gus_t "refresh: the row is published through a fresh temp name, not a link at the snapshot's name and the pid; the lock dir is 700" sh -c '
+  [ "$(cat "$0")" = keep ] && [ -f "$1" ] && [ ! -L "$1" ] && [ "$(cut -f1,3 "$1")" = "$(printf "80\t90")" ] && grep -q "^drwx------" "$2"' \
+  "$S/victim" "$SNAP" "$S/lockmode"
+rm -f "$SNAP".*
+# A snapshot path that links to a dir: the next probe's row replaces the link, and nothing lands in that dir.
+gus_fresh
+gus_answer $'week 70 @+259000\nsession 60 @+7980' 0
+mkdir -p "$S/linkdir" && ln -s "$S/linkdir" "$SNAP"
+gus_run lr "$GU" refresh
+gus_t "refresh: a snapshot path linked to a dir is replaced by the row, nothing moved into the dir" sh -c '[ -f "$0" ] && [ ! -L "$0" ] &&
+  [ "$(cut -f1,3 "$0")" = "$(printf "70\t60")" ] && [ -z "$(ls -A "$1")" ]' "$SNAP" "$S/linkdir"
 
 # --- statusline on Linux: a stale snapshot refreshes in the background, never inline --------------------------------
 gus_fresh
