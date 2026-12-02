@@ -397,7 +397,7 @@ describe("the key", () => {
     expect(r.calls.length).toBe(0);
     expect(r.file("ended.txt")).toBe("not-sent\n");
     const prompt = join(c.dir, "prompt.md");
-    expect(r.lines.slice(-2)).toEqual([
+    expect(r.lines.filter((l) => /^(ERROR|NEXT): /.test(l))).toEqual([
       "ERROR: the prompt holds an API key, so it is not sent", `NEXT: nothing was sent or billed; ${prompt} is emptied, and the prompt file passed in still holds the key`,
     ]);
     expect(leaks(r.log)).toBe(false);
@@ -436,27 +436,36 @@ describe("the key", () => {
     expect(s.file("response.md")).toBe("Hello, world.");
   });
 
-  test("a prompt holding a key line is emptied when another check ends the turn not-sent first, read or not; a turn another call holds keeps its prompt", async () => {
+  test("a prompt holding a key line, at any size, is emptied when another check ends the turn not-sent first, read or not, that check's cause logged first; a turn another call holds keeps its prompt and outcome", async () => {
     const held = `notes\nGEMINI_API_KEY=${OLD}\n`;
-    const rows: [string, (c: Conv) => void][] = [
-      ["an effort the model does not take, refused before the prompt is read", (c) => writeFileSync(join(c.dir, "effort"), "xhigh")],
-      ["a key file of mode 644, refused after it is read", (c) => chmodSync(c.keyPath, 0o644)],
+    const effort = (c: Conv) => {
+      writeFileSync(join(c.dir, "effort"), "xhigh");
+      return `${join(c.dir, "effort")} must hold an effort gemini-4-carbon takes: low, medium or high, or xhigh on gemini-4-neon or gemini-4-hydrogen`;
+    };
+    const rows: [string, string, (c: Conv) => string][] = [
+      ["an effort the model does not take, refused before the prompt is read", held, effort],
+      ["a key file of mode 644, refused after it is read", held, (c) => (chmodSync(c.keyPath, 0o644), `${c.keyPath} is open to group or others; chmod 600 it`)],
+      ["a prompt of 3 MiB, refused before it is read", `${"x".repeat(3 * 1024 * 1024)}\n${held}`, effort],
     ];
-    for (const [label, change] of rows) {
+    for (const [label, prompt, change] of rows) {
       const c = conv();
-      writeFileSync(join(c.dir, "prompt.md"), held);
-      change(c);
+      writeFileSync(join(c.dir, "prompt.md"), prompt);
+      const cause = change(c);
       const r = await run(c, []);
-      expect([label, r.calls.length, r.file("ended.txt"), r.file("prompt.md"), r.lines.slice(-2)]).toEqual([
+      expect([label, r.calls.length, r.file("ended.txt"), r.file("prompt.md"), r.lines.filter((l) => /^(ERROR|NEXT): /.test(l))]).toEqual([
         label, 0, "not-sent\n", "",
-        ["ERROR: the prompt holds an API key, so it is not sent", `NEXT: nothing was sent or billed; ${join(c.dir, "prompt.md")} is emptied, and the prompt file passed in still holds the key`],
+        [
+          `ERROR: ${cause}`, "ERROR: the prompt holds an API key, so it is not sent",
+          `NEXT: nothing was sent or billed; ${join(c.dir, "prompt.md")} is emptied, and the prompt file passed in still holds the key`,
+        ],
       ]);
     }
     const t = conv();
     writeFileSync(join(t.dir, "prompt.md"), held);
-    writeFileSync(join(t.dir, "ended.txt"), "not-sent\n");
+    writeFileSync(join(t.dir, "id.txt"), ID);
+    effort(t);
     const taken = await run(t, []);
-    expect([taken.calls.length, taken.file("prompt.md")]).toEqual([0, held]);
+    expect([taken.calls.length, taken.file("prompt.md"), taken.file("ended.txt")]).toEqual([0, held, undefined]);
   });
 
   const line = `GEMINI_API_KEY=${KEY}\n`;

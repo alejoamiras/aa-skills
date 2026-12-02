@@ -378,11 +378,13 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
   const files = turnFiles(turn);
   const at = (name: string) => join(dir, name);
   const submit = mode === "submit";
+  const held = "the prompt holds an API key, so it is not sent";
   const end = (outcome: Outcome | undefined, error: string, next: string) => {
-    // Every not-sent exit, whichever check came first, empties a prompt copy that holds a key.
+    // Every not-sent exit, whichever check came first, empties a prompt copy that holds a key, its own cause logged first.
     if (outcome === "not-sent" && holdsKey()) {
+      if (error !== held) log.line(`ERROR: ${error}`);
       const p = at(files.prompt);
-      error = "the prompt holds an API key, so it is not sent";
+      error = held;
       next = blank(p)
         ? `nothing was sent or billed; ${p} is emptied, and the prompt file passed in still holds the key`
         : `nothing was sent or billed; ${p} could not be emptied, so it and the prompt file passed in still hold a key: stop and tell the owner, who removes them`;
@@ -402,7 +404,8 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
   let id = "";
   let key: string;
   // The wrappers copy whatever the prompt path names; the key file can be replaced between that copy and the key's read,
-  // so the copy may hold a key-file line with an earlier key. A copy refused before it was read is read here.
+  // so the copy may hold a key-file line with an earlier key. A copy refused before it was read is read here, whole, as
+  // the turn reads it; one that read refuses (a link, another uid's) is left alone.
   const holdsKey = () => {
     try {
       const text = input || readOwned(at(files.prompt), deps.uid);
@@ -412,14 +415,15 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
     }
   };
   try {
+    // Before any refusal that ends the turn: a turn another call holds keeps its copy and its outcome.
+    const taken = submit ? [files.id, files.response, files.ended].find((name) => exists(at(name))) : undefined;
+    if (taken) return end(undefined, `turn ${turn} already has ${taken}`, "nothing was sent; this turn belongs to another call");
     effort = readOwned(at("effort"), deps.uid);
     model = readOwned(at("model"), deps.uid) || DEFAULT_MODEL;
     if (!MODEL.test(model)) return refuse(`${at("model")} must hold a model ID such as ${DEFAULT_MODEL}`);
     if (!takes(model, effort)) return refuse(`${at("effort")} must hold an effort ${model} takes: ${EFFORT_RULE}`);
     log.line(`model: ${model}`);
     if (submit) {
-      const taken = [files.id, files.response, files.ended].find((name) => exists(at(name)));
-      if (taken) return end(undefined, `turn ${turn} already has ${taken}`, "nothing was sent; this turn belongs to another call");
       input = readOwned(at(files.prompt), deps.uid);
       if (turn > 0) parent = chainedId(dir, turn, deps.uid);
       log.hide(parent);
@@ -433,7 +437,7 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
     if (e instanceof Unselected && !submit) return end(undefined, e.message, NEXT.unselected);
     return refuse(e instanceof Refusal ? e.message : `a local check failed: ${log.field(errText(e))}`);
   }
-  if (submit && holdsKey()) return refuse("the prompt holds an API key, so it is not sent");
+  if (submit && holdsKey()) return refuse(held);
   const t: Turn = { deps, log, dir, turn, model, key, end };
   if (submit) {
     const sent = await submitTurn(t, effort, input, parent);

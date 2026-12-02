@@ -897,11 +897,34 @@ describe("consult on the subscription", () => {
         label, 0, "not-sent\n", ["ERROR: the prompt holds the Gemini key: stop and tell the owner", emptied(e.dir, "prompt.md")], "",
       ]);
     }
+    // Over the 2 MiB the engine reads, a prompt is refused unread, so its copy is emptied unread.
+    const big = consultDir(home);
+    const o = await turn(big, 0, { prompt: `GEMINI_API_KEY=${OLD}\n${"x".repeat(2 * 1024 * 1024)}` });
+    const copy = join(big.dir, "prompt.md");
+    expect([o.spawns, o.ended, o.out.at(-1), readFileSync(copy, "utf8")]).toEqual([
+      0, "not-sent\n", `NEXT: nothing was sent; ${copy} is over 2097152 bytes, so it is emptied unread, whatever it held`, "",
+    ]);
     const d = consultDir(home);
     const k = await turn(d, 0, { auth: "key" });
     expect([k.code, k.spawns, k.ended, k.out[0], existsSync(d.x.dir), await s.unopened()]).toEqual([
       4, 0, "not-sent\n", "ERROR: the call names key auth, and the owner's file selects subscription", false, true,
     ]);
+  }, 30_000);
+
+  // Root writes into a dir of mode 500, so the copy would be emptied after all.
+  test.skipIf(UID === 0)("a copy the engine could not empty is reported once, not again as the turn ends", async () => {
+    const home = makeHome();
+    subscribe(home);
+    const c = consultDir(home);
+    expect((await turn(c, 0)).code).toBe(0);
+    // A key no file check in turn() looks for, since the copy keeps it.
+    const prompt = "see:\nGEMINI_API_KEY=kept-key-hhhh-iiii\n";
+    writeFileSync(join(c.dir, "followup-1.md"), prompt);
+    chmodSync(c.dir, 0o500);
+    const r = await turn(c, 1, { prompt });
+    chmodSync(c.dir, 0o700);
+    const once = (start: string) => r.out.filter((l) => l.startsWith(start)).length;
+    expect([r.spawns, once("ERROR: the prompt holds the Gemini key"), once(`NEXT: nothing was sent; ${join(c.dir, "followup-1.md")} could not be emptied`)]).toEqual([0, 1, 1]);
   }, 30_000);
 
   test("answer, then turns refused unsent (the agent file changed or joined, agy/, home/ or cwd/ not as made), then an answer in the agy turn they left free", async () => {

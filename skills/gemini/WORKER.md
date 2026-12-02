@@ -81,7 +81,7 @@ Write each message to a fresh file (`mktemp`), then:
 - **0**: queued. Prints `GEMINI_WORKER_SEEN=<finished turns>` and `GEMINI_WORKER_QUEUED=<n>`.
 - **1**: the worker is gone. Nothing was queued, and its `gone:` line is printed.
 - **2**: usage, an unknown name, another director's worker, the key file or the login itself, a file over 256 KiB, or 20 messages already queued (wait for a turn to end).
-- The pump refuses a message whose text holds the API key, a key file's line (`GEMINI_API_KEY=` and a value, alone on a line) with any key, or a piece of the subscription login as the pump last read it (at the start or the last turn line): its `in` log line says `refused`, and nothing reaches the worker.
+- The pump refuses a message whose text holds the API key, a key file's line (`GEMINI_API_KEY=` and a value, alone on a line) with any key, or a piece of the subscription login as the pump last read it (at the start or the last turn line): its `in` log line says `refused`, and nothing reaches the worker. An example line quoted in a message passes when its value is a placeholder outside the key's characters, such as `GEMINI_API_KEY=<key>`; a bare example like `GEMINI_API_KEY=your-key` is refused.
 
 Messages run one at a time, in send order. A message sent mid-turn waits for the turn to end; there is no mid-turn steering or cancel.
 

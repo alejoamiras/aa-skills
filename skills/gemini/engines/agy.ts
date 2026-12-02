@@ -1111,8 +1111,9 @@ function checkAgent(priv: string, a: Agent, uid: number) {
   if (text !== a.text) throw new Refusal(`${dir} must hold only ${a.name}.md, as the engine wrote it`, NEXT.agent);
 }
 
-// input: a consult dir's copy of the prompt, which a prompt holding a credential must not leave behind.
-type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent; input?: string };
+// input: a consult dir's copy of the prompt, which a prompt holding a credential must not leave behind; held: set once
+// launch has emptied it, or tried to.
+type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent; input?: string; held?: boolean };
 
 function refuseHeld(say: Voice["say"], what: string, input?: string): number {
   say(`ERROR: the prompt holds ${what}: stop and tell the owner`);
@@ -1122,6 +1123,20 @@ function refuseHeld(say: Voice["say"], what: string, input?: string): number {
     : `${input} could not be emptied, so it and the prompt file passed in still hold it: the owner removes them`;
   say(`NEXT: nothing was sent; ${left}`);
   return 2;
+}
+
+// A not-sent turn's copy of uid's: one over PROMPT_MAX, which no check reads, is emptied unread whatever it holds; one
+// holding a key line is emptied as launch empties it. Another uid's copy is left alone.
+function emptyUnsent(say: Voice["say"], copy: string, uid: number) {
+  const own = (st: Pick<Stats, "uid">) => (st.uid !== uid ? `is not owned by uid ${uid}` : undefined);
+  const st = attempt(() => lstatSync(copy), undefined);
+  if (!st?.isFile() || own(st)) return;
+  if (st.size <= PROMPT_MAX) {
+    if (KEY_LINE.test(attempt(() => readChecked(copy, NEXT.consult, own, PROMPT_MAX), ""))) refuseHeld(say, "the Gemini key", copy);
+    return;
+  }
+  const left = blank(copy) ? "so it is emptied unread, whatever it held" : "and could not be emptied: the owner removes it";
+  say(`NEXT: nothing was sent; ${copy} is over ${PROMPT_MAX} bytes, ${left}`);
 }
 
 // Exit 2 or 4 with nothing sent when a check refuses before agy runs, else call's 0 or 1.
@@ -1137,7 +1152,10 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   const c = checked;
   const pieces = new Set<string>();
   let link: LoginLink | undefined;
-  const held = (what: string) => refuseHeld(say, what, l.input);
+  const held = (what: string) => {
+    l.held = true;
+    return refuseHeld(say, what, l.input);
+  };
   try {
     const setting = c.settings === null ? undefined : refusedSetting(c.settings);
     if (setting) return refuse(`${settingsPath(d.home)} holds ${setting}, which grants access or runs code`, NEXT.settings, 4);
@@ -1315,11 +1333,9 @@ export async function consult(argv: string[], d: RunDeps): Promise<number> {
     const f = consultFiles(a.n);
     const taken = [f.response, f.ended, ...(a.n === 0 ? ["agy"] : [])].find((name) => lstatSync(join(a.dir, name), { throwIfNoEntry: false }));
     if (taken) return refuse(`turn ${a.n} already has ${taken}`, NEXT.taken, 2);
-    const ended = (word: string, code: number) => {
-      // Read as it now stands, whichever check refused first: launch has emptied a copy holding a login piece it read,
-      // and one holding a key line is emptied here.
-      const copy = join(a.dir, f.prompt);
-      if (word === "not-sent" && KEY_LINE.test(attempt(() => readChecked(copy, NEXT.consult, undefined, PROMPT_MAX), ""))) refuseHeld(say, "the Gemini key", copy);
+    // held: launch has already emptied the copy, or tried to; else it is checked as it now stands, whichever check refused.
+    const ended = (word: string, code: number, held = false) => {
+      if (word === "not-sent" && !held) emptyUnsent(say, join(a.dir, f.prompt), d.uid);
       publish(a.dir, f.ended, `${word}\n`);
       return code;
     };
@@ -1334,7 +1350,7 @@ export async function consult(argv: string[], d: RunDeps): Promise<number> {
     // call writes the turn's prompt after the spawn and before agy's stdin, so without it nothing was sent.
     if (!lstatSync(at("prompt", "md"), { throwIfNoEntry: false })) {
       if (!next) say(`NEXT: ${NEXT.unsent}`);
-      return ended("not-sent", code);
+      return ended("not-sent", code, l.held);
     }
     const r = attempt(() => parse(readChecked(at("result", "json"), NEXT.partial)), undefined);
     if (!isObj(r)) return refuse(`turn ${a.n} was sent, and ${at("result", "json")} is missing or not a JSON object`, NEXT.partial, 1);
