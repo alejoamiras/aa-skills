@@ -75,18 +75,26 @@ gl_phys() {
   printf -v "$1" '%s' "${p%$'\n.'}"
 }
 
+# Sets variable $1 to the path git rev-parse prints in dir $2 for the options after it, whole but for the newline git
+# ends it with: a path's own trailing newline, dropped, could name a sibling.
+gl_path_of() {
+  local o
+  o=$(gl_git -C "$2" rev-parse "${@:3}" 2> /dev/null && printf .) || return 1
+  printf -v "$1" '%s' "${o%$'\n.'}"
+}
+
 # GL_TOP: the physical top level of the work tree holding $1. GL_MAIN: the main checkout's root, git's first worktree
 # entry; for a bare repository its git dir, read for the marker in the main checkout's place. A linked worktree whose
 # repository keeps its git dir apart from the main checkout is off: git records no path there, so no marker is read.
 gl_top() {
   local top gitdir common main="" bare=""
   [[ -d $1 ]] || gl_die 2 "not a dir: $1"
-  top=$(gl_git -C "$1" rev-parse --show-toplevel 2> /dev/null) && [[ -n ${top} ]] || gl_die 2 "not inside a git work tree: $1"
+  gl_path_of top "$1" --show-toplevel && [[ -n ${top} ]] || gl_die 2 "not inside a git work tree: $1"
   gl_phys GL_TOP "${top}" || gl_die 2 "cannot enter ${top}"
   # meta keeps one value per line.
   [[ ${GL_TOP} != *$'\n'* ]] || gl_die 2 "the top level's path holds a newline"
-  gitdir=$(gl_git -C "${GL_TOP}" rev-parse --path-format=absolute --git-dir 2> /dev/null) &&
-    common=$(gl_git -C "${GL_TOP}" rev-parse --path-format=absolute --git-common-dir 2> /dev/null) || gl_die 2 "no git dir for ${GL_TOP}"
+  gl_path_of gitdir "${GL_TOP}" --path-format=absolute --git-dir &&
+    gl_path_of common "${GL_TOP}" --path-format=absolute --git-common-dir || gl_die 2 "no git dir for ${GL_TOP}"
   if [[ ${gitdir} == "${common}" ]]; then
     GL_MAIN="${GL_TOP}"
     return 0
