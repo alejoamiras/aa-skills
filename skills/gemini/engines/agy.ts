@@ -281,8 +281,12 @@ function readSettings(home: string): string {
 }
 
 // Home hooks and MCP servers run code with the key or the login at every later start, the owner's own agy included, and
-// a worker can plant them. agy creates an empty mcp_config.json itself.
-function checkHomeConfig(home: string) {
+// a worker can plant them. agy creates an empty mcp_config.json itself. settings.json is checked for refusedSetting's
+// keys whether or not agy acts on them there; own marks the owner's own home.
+function checkHomeConfig(home: string, own: boolean) {
+  const settings = settingsPath(home);
+  const setting = lstatSync(settings, { throwIfNoEntry: false }) ? refusedSetting(readChecked(settings, NEXT.config), own) : undefined;
+  if (setting) throw new Refusal(`${settings} holds ${setting}, which grants access or runs code`, NEXT.config);
   const dir = join(home, ".gemini", "config");
   const hooks = join(dir, "hooks.json");
   if (lstatSync(hooks, { throwIfNoEntry: false })) throw new Refusal(`${hooks} exists`, NEXT.config);
@@ -318,7 +322,7 @@ function checkAll(d: Deps, log: Log, auth: Auth): Checked {
   try {
     if (auth === "subscription") return { bin, auth, key: null, settings: null, home: subHome(d.home), login: checkLogin(d) };
     const settings = readSettings(d.home);
-    checkHomeConfig(d.home);
+    checkHomeConfig(d.home, true);
     let key: string;
     try {
       key = readKey(join(d.home, ".config", "gemini", ".env"), authPath(d.home), d.uid);
@@ -360,7 +364,7 @@ function signinCheck(d: Deps): Checked {
 // when given, take the login's.
 function ownHome(d: Deps, log: Log, c: Checked, pieces?: Set<string>): Checked {
   try {
-    if (c.auth === "subscription") checkHomeConfig(c.home);
+    if (c.auth === "subscription") checkHomeConfig(c.home, true);
     if (pieces && c.login) hideLogin(d, log, pieces);
     return c;
   } catch (e) {
@@ -747,6 +751,7 @@ class Worker {
       try {
         const raw = readChecked(path, "", (st) => (st.uid !== this.d.uid ? `is not owned by uid ${this.d.uid}` : st.size > MESSAGE_MAX ? `is over ${MESSAGE_MAX} bytes` : undefined));
         if (this.key && raw.includes(this.key)) throw new Error("it holds the API key");
+        if (KEY_LINE.test(raw)) throw new Error("it holds a GEMINI_API_KEY= line");
         if (this.holdsPiece(raw)) throw new Error("it holds a piece of the subscription login");
         text = this.frame(raw);
       } catch (e) {
@@ -783,6 +788,7 @@ class Worker {
   private typed(line: string) {
     if (line.trim() === "") return;
     if (this.key && line.includes(this.key)) return this.d.out("refused: that line holds the API key; nothing was sent");
+    if (KEY_LINE.test(line)) return this.d.out("refused: that line is a GEMINI_API_KEY= line; nothing was sent");
     if (this.holdsPiece(line)) return this.d.out("refused: that line holds a piece of the subscription login; nothing was sent");
     if (this.queue().length >= QUEUE_MAX) return this.d.out("queue full: wait for a turn to end, then type it again");
     const us = Math.max(this.d.now() * 1000, this.lastTyped + 1);
@@ -969,10 +975,12 @@ export type RunDeps = Deps & { stdin: (max: number) => Promise<Buffer>; clock: (
 const RUN_MODELS = ["gemini-4-neon", "gemini-4-carbon"];
 // Above the scripts' 1 MiB bound: they send the prompt framed, which adds to it.
 const PROMPT_MAX = 2 * 1024 * 1024;
-// The key file's line anywhere in the prompt: the file may hold another key than the one just read.
+// A key file's line anywhere in a prompt or message, on either auth: the file may hold another key than one just read.
 const KEY_LINE = /^GEMINI_API_KEY=[A-Za-z0-9._-]+\r?$/m;
 // Each grants access the skip flag does not, or runs code; setup writes none of them.
 const REFUSED = ["allowNonWorkspaceAccess", "toolPermission", "hooks", "mcpServers"];
+// Those that name code to run: the only ones refused in the owner's own home, whose permission keys tui may need.
+const RUNS_CODE = ["hooks", "mcpServers"];
 
 type RunArgs = { dir: string; top: string; model: string; effort: string; limit: number; turn: number; auth: Auth; conversation?: string };
 function parseRun(argv: string[], uid: number): RunArgs | string {
@@ -1002,7 +1010,7 @@ function turnRefusal(a: RunArgs, priv: string): string | undefined {
   const home = lstatSync(priv, { throwIfNoEntry: false });
   if (a.turn === 1) return home ? `${priv} exists before the first turn` : undefined;
   if (!home?.isDirectory()) return `${priv} is not a directory`;
-  checkHomeConfig(priv);
+  checkHomeConfig(priv, false);
   const last = join(a.dir, turnFile(a.turn - 1, "result", "json"));
   const r = attempt(() => parse(readChecked(last, NEXT.run)), undefined);
   if (!isObj(r)) return `${last} is missing or not a JSON object`;
@@ -1010,12 +1018,13 @@ function turnRefusal(a: RunArgs, priv: string): string | undefined {
   return undefined;
 }
 
-function refusedSetting(text: string): string | undefined {
-  const s = parse(text);
+// own: the owner's own home, where only RUNS_CODE is refused. An empty file is {}.
+function refusedSetting(text: string, own = false): string | undefined {
+  const s = text.trim() === "" ? {} : parse(text);
   if (!isObj(s)) return "a value that is not an object";
   const p = s.permissions;
-  if (p !== undefined && (!isObj(p) || Object.hasOwn(p, "allow") || Object.hasOwn(p, "ask"))) return "permissions allow or ask rules";
-  return REFUSED.find((k) => Object.hasOwn(s, k));
+  if (!own && p !== undefined && (!isObj(p) || Object.hasOwn(p, "allow") || Object.hasOwn(p, "ask"))) return "permissions allow or ask rules";
+  return (own ? RUNS_CODE : REFUSED).find((k) => Object.hasOwn(s, k));
 }
 
 // In key mode modelProvider alone: the data-use choice made at setup reached no local file, so there is nothing else to
@@ -1102,8 +1111,34 @@ function checkAgent(priv: string, a: Agent, uid: number) {
   if (text !== a.text) throw new Refusal(`${dir} must hold only ${a.name}.md, as the engine wrote it`, NEXT.agent);
 }
 
-// input: a consult dir's copy of the prompt, which a prompt holding a credential must not leave behind.
-type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent; input?: string };
+// input: a consult dir's copy of the prompt, which a prompt holding a credential must not leave behind; held: set once
+// launch has emptied it, or tried to.
+type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent; input?: string; held?: boolean };
+
+function refuseHeld(say: Voice["say"], what: string, input?: string): number {
+  say(`ERROR: the prompt holds ${what}: stop and tell the owner`);
+  if (!input) return 2;
+  const left = blank(input)
+    ? `${input} is emptied, and the prompt file passed in still holds it`
+    : `${input} could not be emptied, so it and the prompt file passed in still hold it: the owner removes them`;
+  say(`NEXT: nothing was sent; ${left}`);
+  return 2;
+}
+
+// A not-sent turn's copy of uid's: one over PROMPT_MAX, which no check reads whole, is emptied without being scanned for
+// credentials; one holding a key line is emptied as launch empties it. Another uid's copy is left alone.
+function emptyUnsent(say: Voice["say"], copy: string, uid: number) {
+  const own = (st: Pick<Stats, "uid">) => (st.uid !== uid ? `is not owned by uid ${uid}` : undefined);
+  const st = attempt(() => lstatSync(copy), undefined);
+  if (!st?.isFile() || own(st)) return;
+  if (st.size <= PROMPT_MAX) {
+    if (KEY_LINE.test(attempt(() => readChecked(copy, NEXT.consult, own, PROMPT_MAX), ""))) refuseHeld(say, "the Gemini key", copy);
+    return;
+  }
+  const left = blank(copy) ? "so it is emptied without being scanned for credentials" : "and could not be emptied: the owner removes it";
+  say(`NEXT: nothing was sent; ${copy} is over ${PROMPT_MAX} bytes, ${left}`);
+}
+
 // Exit 2 or 4 with nothing sent when a check refuses before agy runs, else call's 0 or 1.
 async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   const { log, say, refuse, why } = v;
@@ -1118,14 +1153,8 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   const pieces = new Set<string>();
   let link: LoginLink | undefined;
   const held = (what: string) => {
-    say(`ERROR: the prompt holds ${what}: stop and tell the owner`);
-    const input = l.input;
-    if (!input) return 2;
-    const left = blank(input)
-      ? `${input} is emptied, and the prompt file passed in still holds it`
-      : `${input} could not be emptied, so it and the prompt file passed in still hold it: the owner removes them`;
-    say(`NEXT: nothing was sent; ${left}`);
-    return 2;
+    l.held = true;
+    return refuseHeld(say, what, l.input);
   };
   try {
     const setting = c.settings === null ? undefined : refusedSetting(c.settings);
@@ -1155,6 +1184,8 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
     let id: Identity | undefined;
     const start = async (args: string[]) => {
       id = undefined;
+      // Before each launch, a wrap-up's included: the turn's commands can write the private home.
+      checkHomeConfig(priv, false);
       if (l.agent) checkAgent(priv, l.agent, d.uid);
       const child = await d.spawn(`/proc/self/fd/${c.bin.fd}`, args, { argv0: c.bin.path, cwd: l.top, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
       child.on("error", () => {});
@@ -1302,7 +1333,9 @@ export async function consult(argv: string[], d: RunDeps): Promise<number> {
     const f = consultFiles(a.n);
     const taken = [f.response, f.ended, ...(a.n === 0 ? ["agy"] : [])].find((name) => lstatSync(join(a.dir, name), { throwIfNoEntry: false }));
     if (taken) return refuse(`turn ${a.n} already has ${taken}`, NEXT.taken, 2);
-    const ended = (word: string, code: number) => {
+    // held: launch has already emptied the copy, or tried to; else it is checked as it now stands, whichever check refused.
+    const ended = (word: string, code: number, held = false) => {
+      if (word === "not-sent" && !held) emptyUnsent(say, join(a.dir, f.prompt), d.uid);
       publish(a.dir, f.ended, `${word}\n`);
       return code;
     };
@@ -1317,7 +1350,7 @@ export async function consult(argv: string[], d: RunDeps): Promise<number> {
     // call writes the turn's prompt after the spawn and before agy's stdin, so without it nothing was sent.
     if (!lstatSync(at("prompt", "md"), { throwIfNoEntry: false })) {
       if (!next) say(`NEXT: ${NEXT.unsent}`);
-      return ended("not-sent", code);
+      return ended("not-sent", code, l.held);
     }
     const r = attempt(() => parse(readChecked(at("result", "json"), NEXT.partial)), undefined);
     if (!isObj(r)) return refuse(`turn ${a.n} was sent, and ${at("result", "json")} is missing or not a JSON object`, NEXT.partial, 1);
