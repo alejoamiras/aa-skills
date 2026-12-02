@@ -1125,8 +1125,8 @@ function refuseHeld(say: Voice["say"], what: string, input?: string): number {
   return 2;
 }
 
-// A not-sent turn's copy of uid's: one over PROMPT_MAX, which no check reads, is emptied unread whatever it holds; one
-// holding a key line is emptied as launch empties it. Another uid's copy is left alone.
+// A not-sent turn's copy of uid's: one over PROMPT_MAX, which no check reads whole, is emptied without being scanned for
+// credentials; one holding a key line is emptied as launch empties it. Another uid's copy is left alone.
 function emptyUnsent(say: Voice["say"], copy: string, uid: number) {
   const own = (st: Pick<Stats, "uid">) => (st.uid !== uid ? `is not owned by uid ${uid}` : undefined);
   const st = attempt(() => lstatSync(copy), undefined);
@@ -1135,7 +1135,7 @@ function emptyUnsent(say: Voice["say"], copy: string, uid: number) {
     if (KEY_LINE.test(attempt(() => readChecked(copy, NEXT.consult, own, PROMPT_MAX), ""))) refuseHeld(say, "the Gemini key", copy);
     return;
   }
-  const left = blank(copy) ? "so it is emptied unread, whatever it held" : "and could not be emptied: the owner removes it";
+  const left = blank(copy) ? "so it is emptied without being scanned for credentials" : "and could not be emptied: the owner removes it";
   say(`NEXT: nothing was sent; ${copy} is over ${PROMPT_MAX} bytes, ${left}`);
 }
 

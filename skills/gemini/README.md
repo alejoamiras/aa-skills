@@ -79,7 +79,7 @@ On the subscription the worker runs on the login `gemini-usage login` made, with
 
    `worker-gemini.sh tui models` lists the model names.
 
-A worker can plant files that run code with the key or the login at every later start, your own `agy` included. So the worker refuses `.gemini/config/hooks.json` in the home it runs in (`~/.gemini-accounts/sub` on the subscription, your default home in key mode), and refuses `mcp_config.json` there unless it is empty or has no `mcpServers` entry. `agy` writes an empty `mcp_config.json` itself. It also refuses a `hooks` or `mcpServers` key in that home's `.gemini/antigravity-cli/settings.json`, whether or not `agy` acts on them there, and leaves its other keys, permissions included, to you. A `settings.json` that is not strict JSON (comments, trailing commas) is refused there too. `tui`, `signin` and the quota probe check the home they start `agy` in the same way.
+A worker can plant files that run code with the key or the login at every later start, your own `agy` included. So the worker refuses `.gemini/config/hooks.json` in the home it runs in (`~/.gemini-accounts/sub` on the subscription, your default home in key mode), and refuses `mcp_config.json` there unless it is empty or has no `mcpServers` entry. `agy` writes an empty `mcp_config.json` itself. It also refuses a `hooks` or `mcpServers` key in that home's `.gemini/antigravity-cli/settings.json`, whether or not `agy` acts on them there, and leaves its other keys, permissions included, to you. A `settings.json` that is not strict JSON (comments, trailing commas) is refused there too; an empty or whitespace-only one passes. `tui`, `signin` and the quota probe check the home they start `agy` in the same way.
 
 ### Where the key and the login go
 

@@ -897,12 +897,12 @@ describe("consult on the subscription", () => {
         label, 0, "not-sent\n", ["ERROR: the prompt holds the Gemini key: stop and tell the owner", emptied(e.dir, "prompt.md")], "",
       ]);
     }
-    // Over the 2 MiB the engine reads, a prompt is refused unread, so its copy is emptied unread.
+    // Over the 2 MiB the engine reads, a prompt is refused unscanned, so its copy is emptied unscanned.
     const big = consultDir(home);
     const o = await turn(big, 0, { prompt: `GEMINI_API_KEY=${OLD}\n${"x".repeat(2 * 1024 * 1024)}` });
     const copy = join(big.dir, "prompt.md");
     expect([o.spawns, o.ended, o.out.at(-1), readFileSync(copy, "utf8")]).toEqual([
-      0, "not-sent\n", `NEXT: nothing was sent; ${copy} is over 2097152 bytes, so it is emptied unread, whatever it held`, "",
+      0, "not-sent\n", `NEXT: nothing was sent; ${copy} is over 2097152 bytes, so it is emptied without being scanned for credentials`, "",
     ]);
     const d = consultDir(home);
     const k = await turn(d, 0, { auth: "key" });
