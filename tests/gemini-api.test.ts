@@ -419,11 +419,11 @@ describe("the key", () => {
     expect(leaks(r.log)).toBe(false);
   });
 
-  test("caller text that is only a key-file line is not sent, whatever key it holds, nor kept; a longer text naming one is sent", async () => {
+  const OLD = "fake-old-key-dddd-eeee-ffff";
+  test("a key-file line on any line of the caller text is not sent, whatever key it holds, nor kept; a text naming one mid-line is sent", async () => {
     const preamble = "You are a subagent. Don't run memo.\nYou are consulted as an independent reviewer. You cannot read files or run commands: judge only the material below, and say what is missing instead of guessing.\n\n";
-    const OLD = "fake-old-key-dddd-eeee-ffff";
     const c = conv();
-    writeFileSync(join(c.dir, "prompt.md"), `${preamble}GEMINI_API_KEY=${OLD}\n`);
+    writeFileSync(join(c.dir, "prompt.md"), `${preamble}Is this .env safe to commit?\nGEMINI_API_KEY=${OLD}\nThanks.\n`);
     const r = await run(c, [running(), done()]);
     expect(r.calls.length).toBe(0);
     expect(r.file("ended.txt")).toBe("not-sent\n");
@@ -434,6 +434,29 @@ describe("the key", () => {
     const s = await run(sent, [running(), done()]);
     expect(s.code).toBe(0);
     expect(s.file("response.md")).toBe("Hello, world.");
+  });
+
+  test("a prompt holding a key line is emptied when another check ends the turn not-sent first, read or not; a turn another call holds keeps its prompt", async () => {
+    const held = `notes\nGEMINI_API_KEY=${OLD}\n`;
+    const rows: [string, (c: Conv) => void][] = [
+      ["an effort the model does not take, refused before the prompt is read", (c) => writeFileSync(join(c.dir, "effort"), "xhigh")],
+      ["a key file of mode 644, refused after it is read", (c) => chmodSync(c.keyPath, 0o644)],
+    ];
+    for (const [label, change] of rows) {
+      const c = conv();
+      writeFileSync(join(c.dir, "prompt.md"), held);
+      change(c);
+      const r = await run(c, []);
+      expect([label, r.calls.length, r.file("ended.txt"), r.file("prompt.md"), r.lines.slice(-2)]).toEqual([
+        label, 0, "not-sent\n", "",
+        ["ERROR: the prompt holds an API key, so it is not sent", `NEXT: nothing was sent or billed; ${join(c.dir, "prompt.md")} is emptied, and the prompt file passed in still holds the key`],
+      ]);
+    }
+    const t = conv();
+    writeFileSync(join(t.dir, "prompt.md"), held);
+    writeFileSync(join(t.dir, "ended.txt"), "not-sent\n");
+    const taken = await run(t, []);
+    expect([taken.calls.length, taken.file("prompt.md")]).toEqual([0, held]);
   });
 
   const line = `GEMINI_API_KEY=${KEY}\n`;

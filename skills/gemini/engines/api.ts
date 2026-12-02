@@ -20,6 +20,8 @@ const MODEL = /^[a-z0-9][a-z0-9.-]*$/;
 // JSON, percent and form encoding all leave these characters as they are, so an echoed key stays a literal match for
 // the redactor.
 const KEY_LINE = /^GEMINI_API_KEY=([A-Za-z0-9._-]+)\n?$/;
+// The key file's line on any line of a prompt, whatever key it holds.
+const KEY_IN_TEXT = /^GEMINI_API_KEY=[A-Za-z0-9._-]+\r?$/m;
 // Every model takes these; Google gives xhigh to XHIGH alone, which the API and agy name alike.
 export const EFFORTS = ["low", "medium", "high"];
 const XHIGH = ["gemini-4-neon", "gemini-4-hydrogen"];
@@ -377,6 +379,14 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
   const at = (name: string) => join(dir, name);
   const submit = mode === "submit";
   const end = (outcome: Outcome | undefined, error: string, next: string) => {
+    // Every not-sent exit, whichever check came first, empties a prompt copy that holds a key.
+    if (outcome === "not-sent" && holdsKey()) {
+      const p = at(files.prompt);
+      error = "the prompt holds an API key, so it is not sent";
+      next = blank(p)
+        ? `nothing was sent or billed; ${p} is emptied, and the prompt file passed in still holds the key`
+        : `nothing was sent or billed; ${p} could not be emptied, so it and the prompt file passed in still hold a key: stop and tell the owner, who removes them`;
+    }
     log.line(`ERROR: ${error}`);
     log.line(`NEXT: ${next}`);
     if (outcome) publish(dir, files.ended, `${outcome}\n`);
@@ -391,6 +401,16 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
   let parent = "";
   let id = "";
   let key: string;
+  // The wrappers copy whatever the prompt path names; the key file can be replaced between that copy and the key's read,
+  // so the copy may hold a key-file line with an earlier key. A copy refused before it was read is read here.
+  const holdsKey = () => {
+    try {
+      const text = input || readOwned(at(files.prompt), deps.uid);
+      return (key !== undefined && text.includes(key)) || KEY_IN_TEXT.test(text);
+    } catch {
+      return false;
+    }
+  };
   try {
     effort = readOwned(at("effort"), deps.uid);
     model = readOwned(at("model"), deps.uid) || DEFAULT_MODEL;
@@ -413,14 +433,7 @@ async function consult(argv: string[], deps: Deps, log: Log): Promise<number> {
     if (e instanceof Unselected && !submit) return end(undefined, e.message, NEXT.unselected);
     return refuse(e instanceof Refusal ? e.message : `a local check failed: ${log.field(errText(e))}`);
   }
-  // The wrappers copy whatever the prompt path names; the key file can be replaced between that copy and this read, so the
-  // caller text (after the preamble's blank line) may be a key-file line holding an earlier key.
-  if (submit && (input.includes(key) || KEY_LINE.test(input.slice(input.indexOf("\n\n") + 2)))) {
-    const next = blank(at(files.prompt))
-      ? `nothing was sent or billed; ${at(files.prompt)} is emptied, and the prompt file passed in still holds the key`
-      : `nothing was sent or billed; ${at(files.prompt)} could not be emptied, so it and the prompt file passed in still hold a key: stop and tell the owner, who removes them`;
-    return end("not-sent", "the prompt holds an API key, so it is not sent", next);
-  }
+  if (submit && holdsKey()) return refuse("the prompt holds an API key, so it is not sent");
   const t: Turn = { deps, log, dir, turn, model, key, end };
   if (submit) {
     const sent = await submitTurn(t, effort, input, parent);

@@ -81,7 +81,7 @@ Write each message to a fresh file (`mktemp`), then:
 - **0**: queued. Prints `GEMINI_WORKER_SEEN=<finished turns>` and `GEMINI_WORKER_QUEUED=<n>`.
 - **1**: the worker is gone. Nothing was queued, and its `gone:` line is printed.
 - **2**: usage, an unknown name, another director's worker, the key file or the login itself, a file over 256 KiB, or 20 messages already queued (wait for a turn to end).
-- The pump refuses a message whose text holds the API key or a piece of the subscription login: its `in` log line says `refused`, and nothing reaches the worker.
+- The pump refuses a message whose text holds the API key, a key file's line (`GEMINI_API_KEY=` and a value, alone on a line) with any key, or a piece of the subscription login as the pump last read it (at the start or the last turn line): its `in` log line says `refused`, and nothing reaches the worker.
 
 Messages run one at a time, in send order. A message sent mid-turn waits for the turn to end; there is no mid-turn steering or cancel.
 
@@ -145,7 +145,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 ## The owner's view
 
 - `tmux -L gemini-worker ls` lists the workers. The owner attaches with `GEMINI_WORKER_ATTACH` and detaches with `Ctrl-b d`.
-- In the pane, a typed line plus Enter is a message (`from=owner`), and Ctrl-C stops the worker. A typed line holding the API key or a piece of the login is refused, not sent.
+- In the pane, a typed line plus Enter is a message (`from=owner`), and Ctrl-C stops the worker. A typed line holding the API key, a key file's line or a piece of the login is refused, not sent.
 - The pane and the log show a response's text once each response step finishes, never fragment by fragment.
 - Only the owner runs `worker-gemini.sh tui` and `worker-gemini.sh signin` (which `gemini-usage login` runs), and only in their own terminal. Both refuse to run without a terminal, or with Claude Code's, Codex's or a worker's marker in the environment; that prevents accidents and is not a boundary, since an agent can unset the markers.
 
@@ -166,7 +166,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 ## Rules
 
 - **Trust model**: the worker runs as the owner, with no sandbox. It can read anything the owner can (`~/.ssh`, `~/.config/gh`, both key files, the subscription login), reach the network, push with `gh` wherever a credential is on disk, and edit this repo's shared git config. The guards here prevent accidents. They do not contain a hostile worker.
-- **The key or the login is within reach of every command the worker runs**: in key mode the key is in its environment, and on the subscription the login is a file in its `HOME`. A command, test, dependency or hook it runs can read it. The pump keeps the key out of the log, the pane and every argv, and hides the login's pieces in the log and the pane. Hiding the login's pieces is best effort: the pump learns a token refreshed within a turn only when it reads the login again for that turn's line, so an echo of it within the turn can reach both first.
+- **The key or the login is within reach of every command the worker runs**: in key mode the key is in its environment, and on the subscription the login is a file in its `HOME`. A command, test, dependency or hook it runs can read it. The pump keeps the key out of the log, the pane and every argv, and hides the login's pieces in the log and the pane. Hiding the login's pieces is best effort: the pump reads the login again only for each turn line, so a token refreshed after one, idle time included, is unknown to it until the next. Until then an echo of it can reach both, and through the log the lines `wait` prints for a turn with no answer or at a timeout; a message or typed line holding it is not refused.
 - **No permission laundering**: never ask a worker for something this session was denied, or that its settings would block.
 - Never read the key file (`~/.config/gemini/.env`) or the login (under `~/.gemini-accounts/sub`), and never write the pin (`~/.agents/gemini-agy`) or `~/.agents/gemini-auth`. Only the owner writes them, and only the owner signs in.
 - Never start a worker on a branch you do not trust, or put a secret or an account name in a message.
