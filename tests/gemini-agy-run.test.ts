@@ -392,6 +392,13 @@ describe("run", () => {
     expect([s.code, s.result.reason, s.result.in, records(y).length]).toEqual([1, "limit", 120_000, 1]);
   }, 30_000);
 
+  test("a wrap-up is not started once the turn's commands give the private home's settings.json a refused key; the call ends limit", async () => {
+    const x = setup();
+    const sh = `printf '%s' '{"permissions":{"allow":["command(*)"]}}' > "$HOME/.gemini/antigravity-cli/settings.json"`;
+    const r = await go(x, { cfg: { script: [{ sh }, { answer: "a", usage: [101_000, 0, 0] }, { hold: true }], resume: FINE } });
+    expect([r.code, r.result.reason, records(x).length, r.response]).toEqual([1, "limit", 1, undefined]);
+  }, 30_000);
+
   test("a turn bound to another conversation is withheld: by a resume's or a wrap-up's init, a later init, or the result", async () => {
     const other = "0b7c2f5e-3d1a-4e8b-9c6f-2a4d8e1b7c3f";
     const moved = { resumeAs: other };
@@ -865,7 +872,7 @@ describe("consult on the subscription", () => {
     }
   }, 30_000);
 
-  test("a prompt holding a piece of the login, or a key-file line, ends the turn not-sent unspawned, its copy emptied in place; a consult naming key under the subscription refuses before any read", async () => {
+  test("a prompt holding a piece of the login, or a key-file line, ends the turn not-sent unspawned, its copy emptied in place, a key line also when another check refuses first; a consult naming key under the subscription refuses before any read", async () => {
     const home = makeHome();
     const s = subscribe(home);
     const c = consultDir(home);
@@ -880,11 +887,44 @@ describe("consult on the subscription", () => {
     expect([q.code, q.spawns, q.ended, q.out, readFileSync(join(f.dir, "followup-1.md"), "utf8")]).toEqual([
       2, 0, "not-sent\n", ["ERROR: the prompt holds the Gemini key: stop and tell the owner", emptied(f.dir, "followup-1.md")], "",
     ]);
+    // Refused first by another check, before the prompt is read or before the engine's own check: emptied all the same.
+    const bad = makeHome();
+    subscribe(bad);
+    writeFileSync(join(bad.dir, ".agents", "gemini-agy"), `path=${bad.bin}\nsha256=${"0".repeat(64)}\nversion=1.5.15-stub\n`, { mode: 0o600 });
+    for (const [label, e] of [["an effort the model does not take", consultDir(home, "xhigh")], ["a pin the binary no longer matches", consultDir(bad)]] as const) {
+      const r = await turn(e, 0, { prompt: `see:\nGEMINI_API_KEY=${OLD}\n` });
+      expect([label, r.spawns, r.ended, r.out.slice(-2), readFileSync(join(e.dir, "prompt.md"), "utf8")]).toEqual([
+        label, 0, "not-sent\n", ["ERROR: the prompt holds the Gemini key: stop and tell the owner", emptied(e.dir, "prompt.md")], "",
+      ]);
+    }
+    // Over the 2 MiB the engine reads, a prompt is refused unscanned, so its copy is emptied unscanned.
+    const big = consultDir(home);
+    const o = await turn(big, 0, { prompt: `GEMINI_API_KEY=${OLD}\n${"x".repeat(2 * 1024 * 1024)}` });
+    const copy = join(big.dir, "prompt.md");
+    expect([o.spawns, o.ended, o.out.at(-1), readFileSync(copy, "utf8")]).toEqual([
+      0, "not-sent\n", `NEXT: nothing was sent; ${copy} is over 2097152 bytes, so it is emptied without being scanned for credentials`, "",
+    ]);
     const d = consultDir(home);
     const k = await turn(d, 0, { auth: "key" });
     expect([k.code, k.spawns, k.ended, k.out[0], existsSync(d.x.dir), await s.unopened()]).toEqual([
       4, 0, "not-sent\n", "ERROR: the call names key auth, and the owner's file selects subscription", false, true,
     ]);
+  }, 30_000);
+
+  // Root writes into a dir of mode 500, so the copy would be emptied after all.
+  test.skipIf(UID === 0)("a copy the engine could not empty is reported once, not again as the turn ends", async () => {
+    const home = makeHome();
+    subscribe(home);
+    const c = consultDir(home);
+    expect((await turn(c, 0)).code).toBe(0);
+    // A key no file check in turn() looks for, since the copy keeps it.
+    const prompt = "see:\nGEMINI_API_KEY=kept-key-hhhh-iiii\n";
+    writeFileSync(join(c.dir, "followup-1.md"), prompt);
+    chmodSync(c.dir, 0o500);
+    const r = await turn(c, 1, { prompt });
+    chmodSync(c.dir, 0o700);
+    const once = (start: string) => r.out.filter((l) => l.startsWith(start)).length;
+    expect([r.spawns, once("ERROR: the prompt holds the Gemini key"), once(`NEXT: nothing was sent; ${join(c.dir, "followup-1.md")} could not be emptied`)]).toEqual([0, 1, 1]);
   }, 30_000);
 
   test("answer, then turns refused unsent (the agent file changed or joined, agy/, home/ or cwd/ not as made), then an answer in the agy turn they left free", async () => {

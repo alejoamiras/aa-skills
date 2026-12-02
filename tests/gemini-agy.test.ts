@@ -16,6 +16,8 @@ import { RECORDED, toolStep } from "./fixtures/agy-stub.ts";
 
 // Every third character is a capital, so no 5-character run of it occurs in timestamps, hex ids or plain words.
 const CANARY = "AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3";
+// A key the key file does not hold: only the key-line check catches it.
+const OLD = "fake-old-key-dddd-eeee-ffff";
 const SUBAGENT = "You are a subagent. Don't run memo.";
 const SHIMS = join(import.meta.dir, "..", "skills", "gemini", "shims");
 const FLAGS = ["--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands", "--model", "gemini-4-carbon", "--effort", "low"];
@@ -404,17 +406,22 @@ describe("worker", () => {
     await finished(w);
   }, 30_000);
 
-  test("a message or a typed line holding the key is refused and never reaches agy", async () => {
+  test("a message or a typed line holding the key, or a key file's line with any key, is refused and never reaches agy", async () => {
     const w = await start();
     await ready(w);
     send(w, `use ${CANARY}`);
-    await until(() => entries(w).find((e) => e.src === "in"));
+    send(w, `notes\nGEMINI_API_KEY=${OLD}\nmore`);
+    await until(() => entries(w).filter((e) => e.src === "in").length === 2);
     w.type(`typed ${CANARY}`);
+    w.type(`GEMINI_API_KEY=${OLD}`);
     send(w, "clean");
     const [t] = await turns(w, 1);
     expect(t.answer).toBe("answer 1");
-    expect(entries(w).filter((e) => e.src === "in").map((e) => [e.text === null, e.refused])).toEqual([[true, "it holds the API key"], [false, undefined]]);
-    expect(w.pane.some((l) => l.includes("that line holds the API key; nothing was sent"))).toBe(true);
+    expect(entries(w).filter((e) => e.src === "in").map((e) => [e.text === null, e.refused])).toEqual([
+      [true, "it holds the API key"], [true, "it holds a GEMINI_API_KEY= line"], [false, undefined],
+    ]);
+    const said = ["that line holds the API key; nothing was sent", "that line is a GEMINI_API_KEY= line; nothing was sent"];
+    expect(said.map((s) => w.pane.some((l) => l.includes(s)))).toEqual([true, true]);
     expect([gw(w, "queued").length, stubFile(w.home, ".in.ndjson").trim().split("\n").length]).toEqual([0, 1]);
     w.stop();
     await finished(w);
@@ -503,6 +510,7 @@ describe("worker", () => {
       ["settings with the key", (h) => writeFileSync(join(h.dir, ".gemini/antigravity-cli/settings.json"), JSON.stringify({ modelProvider: "gemini", k: CANARY })), "holds the API key"],
       ["home hooks", (h) => writeFileSync(join(h.dir, ".gemini/config/hooks.json"), "{}"), "hooks.json exists"],
       ["home MCP servers", (h) => writeFileSync(join(h.dir, ".gemini/config/mcp_config.json"), '{"mcpServers":{}}'), "has an mcpServers entry"],
+      ["settings with MCP servers", (h) => writeFileSync(join(h.dir, ".gemini/antigravity-cli/settings.json"), '{"modelProvider":"gemini","mcpServers":{}}'), "settings.json holds mcpServers"],
     ];
     for (const [, change, says] of cases) {
       const home = makeHome();
@@ -820,19 +828,29 @@ describe("on the subscription", () => {
     expect([err, seen.includes(NEWER), await s.unopened()]).toEqual([["early [redacted]"], false, true]);
   }, 30_000);
 
-  test("a hooks.json or an MCP server in the subscription home refuses a worker's start before agy runs", async () => {
+  test("a hooks.json, an MCP server or settings.json's hooks in the subscription home refuse a worker's start before agy runs; its permission keys and an empty file pass", async () => {
     const cases: [string, string, string][] = [
-      ["hooks.json", "{}", "hooks.json exists"],
-      ["mcp_config.json", '{"mcpServers":{}}', "has an mcpServers entry"],
+      ["config/hooks.json", "{}", "hooks.json exists"],
+      ["config/mcp_config.json", '{"mcpServers":{}}', "has an mcpServers entry"],
+      ["antigravity-cli/settings.json", '{"hooks":{}}', "settings.json holds hooks"],
     ];
     for (const [file, text, says] of cases) {
       const home = makeHome();
       const s = subscribe(home);
       mkdirSync(join(s.sub, ".gemini", "config"), { recursive: true });
-      writeFileSync(join(s.sub, ".gemini", "config", file), text);
+      writeFileSync(join(s.sub, ".gemini", file), text);
       const w = await start({ home });
       const f = await finished(w);
       expect([file, f.code, f.gone.code, f.gone.reason.includes(says), gw(w, "spawned").length + records(home).length, await s.unopened()]).toEqual([file, 2, 2, true, 0, true]);
+    }
+    for (const text of ["", JSON.stringify({ permissions: { allow: ["command(*)"] }, toolPermission: {} })]) {
+      const home = makeHome();
+      void subscribe(home).unopened();
+      writeFileSync(join(subOf(home), ".gemini", "antigravity-cli", "settings.json"), text);
+      const w = await start({ home });
+      await ready(w);
+      w.stop();
+      await finished(w);
     }
   }, 30_000);
 
