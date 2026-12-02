@@ -121,6 +121,12 @@ NOBUN=$(IFS=:; for e in $PATH; do [ -x "$e/bun" ] || printf '%s:' "$e"; done)
   echo "FAIL  fixture: a superproject and its submodule"
 PATH="$S/super/tools:${NOBUN%:}" gls_call ps "$RUN" --check "$S/super/sub"
 gls_t "PATH: a plain submodule keeps a bun in its superproject: --check exits 0" test "$(gls_rc ps)" = 0
+# The same submodule in a linked worktree of the superproject: its git dir then sits under that worktree's gitdir.
+{ git -C "$S/super" -c user.name=t -c user.email=t@example.com commit -qm sub && git -C "$S/super" worktree add -q "$S/superwt" &&
+  git -C "$S/superwt" -c protocol.file.allow=always submodule update -q --init; } > /dev/null 2>&1 ||
+  echo "FAIL  fixture: a submodule in a linked worktree"
+PATH="$S/super/tools:${NOBUN%:}" gls_call pw "$RUN" --check "$S/superwt/sub"
+gls_t "PATH: a plain submodule in a linked worktree keeps a bun in its superproject: --check exits 0" test "$(gls_rc pw)" = 0
 # Every entry inside the repository, run from a dir holding a planted git: an empty PATH would find it there.
 (cd "$REPO/node_modules/.bin" && PATH="$REPO/node_modules/.bin" exec "$BASH" "$RUN" --check "$REPO") < /dev/null > /dev/null 2> "$S/pe.err"
 gls_t "PATH: no entry left outside the repository exits 2 before any lookup" sh -c '[ "$0" = 2 ] && [ ! -e "$1" ] && grep -q "PATH holds no absolute dir" "$2"' "$?" "$S/planted" "$S/pe.err"

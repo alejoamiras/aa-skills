@@ -28,9 +28,12 @@ DIR=$(cd -P -- "${DIR}" && pwd -P) || gl_die 2 "${NOT_RUN}"
 gl_root
 # Builtins only until gl_path has the top level meta records; the mode check, which needs stat, comes after it.
 [[ -O ${DIR} && ${DIR%/*} == "${GL_ROOT}" ]] || gl_die 2 "${NOT_RUN}"
-[[ -f ${DIR}/meta && ! -L ${DIR}/meta && -O ${DIR}/meta ]] || gl_die 2 "${DIR}/meta is not a regular file of this user"
+# Checked by path first, since opening a FIFO would block, then on the open file, which is the one read.
+[[ -f ${DIR}/meta && ! -L ${DIR}/meta ]] && { exec {MFD}< "${DIR}/meta"; } 2> /dev/null &&
+  [[ -f /dev/fd/${MFD} && -O /dev/fd/${MFD} ]] || gl_die 2 "${DIR}/meta is not a regular file of this user"
 declare -A META=()
-while IFS='=' read -r k v; do [[ -n ${k} ]] && META[${k}]="${v}"; done < "${DIR}/meta"
+while IFS='=' read -r -u "${MFD}" k v; do [[ -n ${k} ]] && META[${k}]="${v}"; done
+exec {MFD}<&-
 [[ ${META[top]:-} == /* ]] || gl_die 2 "${DIR}/meta names no top level"
 gl_path "${META[top]}"
 [[ $(stat -c %a -- "${DIR}") == 700 ]] || gl_die 2 "${NOT_RUN}"

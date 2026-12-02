@@ -103,12 +103,15 @@ gl_repo() {
 # Run before any external command, since finding the top level runs git: drops, with builtins alone, each PATH entry
 # that resolves inside a dir on the way up from $1 to the first repository git would stop at (a dir holding a .git,
 # or a bare repository), or inside the main checkout that one's .git file names. Exits 2 when no entry is left, since
-# bash then looks commands up in the working dir. gl_env narrows PATH again by git's own answer.
+# bash then looks commands up in the working dir, or when the walk's start or a git dir does not resolve to itself.
+# gl_env narrows PATH again by git's own answer.
 gl_path() {
-  local d="$1" g e r
+  local d="$1" g c x e r
   local -a roots=() parts keep=()
   [[ ${d} == /* ]] || d="${PWD}/${d}"
   until r=$(cd -P -- "${d:-/}" 2> /dev/null && pwd -P); do d="${d%/*}"; done
+  # $(...) drops a trailing newline, which would start the walk elsewhere.
+  [[ ${r} -ef ${d:-/} ]] || gl_die 2 "cannot resolve the path: $1"
   d="${r%/}"
   while :; do
     if [[ -e ${d}/.git || -L ${d}/.git ]]; then
@@ -119,14 +122,27 @@ gl_path() {
       if [[ ${g} == "gitdir: "?* ]]; then
         g="${g#gitdir: }"
         [[ ${g} == /* ]] || g="${d}/${g}"
-        g=$(cd -P -- "${g}" 2> /dev/null && pwd -P) || g=""
-        # A plain submodule's gitdir (<super>/.git/modules/<name>) adds nothing: its superproject is not under review.
-        case "${g}" in
-          */.git/modules/*/worktrees/*) roots+=("${g%%/.git/*}") ;;
-          */.git/worktrees/*) roots+=("${g%/.git/worktrees/*}") ;;
-          */.git/modules/*) ;;
-          */worktrees/*) roots+=("${g%/worktrees/*}") ;;
-        esac
+        c=""
+        if r=$(cd -P -- "${g}" 2> /dev/null && pwd -P); then
+          [[ ${r} -ef ${g} ]] || gl_die 2 "cannot resolve the git dir: ${g}"
+          g="${r}"
+          # Only a linked worktree's gitdir holds commondir, which names the repository's own git dir.
+          [[ -f ${g}/commondir ]] && { IFS= read -r c < "${g}/commondir"; } 2> /dev/null
+          c="${c%$'\r'}"
+        fi
+        if [[ -n ${c} ]]; then
+          [[ ${c} == /* ]] || c="${g}/${c}"
+          if r=$(cd -P -- "${c}" 2> /dev/null && pwd -P); then
+            [[ ${r} -ef ${c} ]] || gl_die 2 "cannot resolve the git dir: ${c}"
+            # <x>/.git, or a submodule's git dir under <x>/.git/: <x> holds the main checkout.
+            case "${r}" in
+              */.git) x="${r%/.git}" ;;
+              */.git/*) x="${r%%/.git/*}" ;;
+              *) x="${r}" ;;
+            esac
+            roots+=("${x:-/}")
+          fi
+        fi
         break
       fi
       # git passes over a .git that is not a repository, so the walk goes on past one.
@@ -142,8 +158,9 @@ gl_path() {
   if ((${#roots[@]})); then
     IFS=: read -r -a parts <<< "${PATH}"
     for e in "${parts[@]}"; do
-      # A colon in the resolved path would split it into two entries, the second unchecked.
-      r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) && [[ ${r} != *:* ]] || continue
+      # A colon in the resolved path would split it into two entries, the second unchecked; a lost trailing newline
+      # would name another dir.
+      r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) && [[ ${r} != *:* && ${r} -ef ${e} ]] || continue
       for g in "${roots[@]}"; do [[ ${r} == "${g}" || ${r} == "${g%/}"/* ]] && continue 2; done
       keep+=("${r}")
     done
@@ -159,7 +176,8 @@ gl_env() {
   local -a parts keep=()
   IFS=: read -r -a parts <<< "${PATH}"
   for e in "${parts[@]}"; do
-    [[ ${e} == /* && -d ${e} ]] && r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) && [[ ${r} != *:* ]] || continue
+    [[ ${e} == /* && -d ${e} ]] && r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) &&
+      [[ ${r} != *:* && ${r} -ef ${e} ]] || continue
     gl_inside "${r}" || keep+=("${r}")
   done
   PATH=$(IFS=:; printf '%s' "${keep[*]}")

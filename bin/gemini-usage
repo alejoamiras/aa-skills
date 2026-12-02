@@ -148,6 +148,8 @@ gu_store() {
   local tmp
   [[ $(cat "${LOCK_DIR}/pid" 2> /dev/null) == "$$" ]] || return 0
   tmp=$(mktemp "${SNAPSHOT}.XXXXXX" 2> /dev/null) || return 0
+  # mv onto a link to a dir would move the row into that dir.
+  [[ -L ${SNAPSHOT} ]] && rm -f -- "${SNAPSHOT}"
   { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@" > "${tmp}" && mv -f "${tmp}" "${SNAPSHOT}"; } 2> /dev/null || rm -f "${tmp}"
 }
 

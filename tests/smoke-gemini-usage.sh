@@ -298,6 +298,13 @@ gus_t "refresh: the row is published through a fresh temp name, not a link at th
   [ "$(cat "$0")" = keep ] && [ -f "$1" ] && [ ! -L "$1" ] && [ "$(cut -f1,3 "$1")" = "$(printf "80\t90")" ] && grep -q "^drwx------" "$2"' \
   "$S/victim" "$SNAP" "$S/lockmode"
 rm -f "$SNAP".*
+# A snapshot path that links to a dir: the next probe's row replaces the link, and nothing lands in that dir.
+gus_fresh
+gus_answer $'week 70 @+259000\nsession 60 @+7980' 0
+mkdir -p "$S/linkdir" && ln -s "$S/linkdir" "$SNAP"
+gus_run lr "$GU" refresh
+gus_t "refresh: a snapshot path linked to a dir is replaced by the row, nothing moved into the dir" sh -c '[ -f "$0" ] && [ ! -L "$0" ] &&
+  [ "$(cut -f1,3 "$0")" = "$(printf "70\t60")" ] && [ -z "$(ls -A "$1")" ]' "$SNAP" "$S/linkdir"
 
 # --- statusline on Linux: a stale snapshot refreshes in the background, never inline --------------------------------
 gus_fresh
