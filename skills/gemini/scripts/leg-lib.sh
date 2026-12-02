@@ -92,9 +92,18 @@ gl_top() {
 
 gl_inside() { [[ $1 == "${GL_TOP}" || $1 == "${GL_TOP}"/* || $1 == "${GL_MAIN}" || $1 == "${GL_MAIN}"/* ]]; }
 
+# Whether dir $1 has the shape git takes for a repository: objects/, refs/ and a HEAD naming a ref or an object id.
+gl_repo() {
+  local h=""
+  [[ -d $1/objects && -d $1/refs && -f $1/HEAD ]] || return 1
+  { IFS= read -r h < "$1/HEAD"; } 2> /dev/null
+  [[ ${h} == "ref: refs/"* || ${h} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]
+}
+
 # Run before any external command, since finding the top level runs git: drops, with builtins alone, each PATH entry
-# that resolves inside a dir holding a .git on the way up from $1 to the first repository git would stop at, or inside
-# the main checkout that one's .git file names. gl_env narrows PATH again by git's own answer.
+# that resolves inside a dir on the way up from $1 to the first repository git would stop at (a dir holding a .git,
+# or a bare repository), or inside the main checkout that one's .git file names. Exits 2 when no entry is left, since
+# bash then looks commands up in the working dir. gl_env narrows PATH again by git's own answer.
 gl_path() {
   local d="$1" g e r
   local -a roots=() parts keep=()
@@ -106,32 +115,41 @@ gl_path() {
       roots+=("${d:-/}")
       g=""
       [[ -f ${d}/.git ]] && { IFS= read -r g < "${d}/.git"; } 2> /dev/null
+      g="${g%$'\r'}"
       if [[ ${g} == "gitdir: "?* ]]; then
         g="${g#gitdir: }"
         [[ ${g} == /* ]] || g="${d}/${g}"
-        # A linked worktree's gitdir is <main>/.git/worktrees/<name>, or <bare repo>/worktrees/<name>.
+        g=$(cd -P -- "${g}" 2> /dev/null && pwd -P) || g=""
+        # A plain submodule's gitdir (<super>/.git/modules/<name>) adds nothing: its superproject is not under review.
         case "${g}" in
-          */.git/*) g="${g%%/.git/*}" ;;
-          */worktrees/*) g="${g%/worktrees/*}" ;;
-          *) g="" ;;
+          */.git/modules/*/worktrees/*) roots+=("${g%%/.git/*}") ;;
+          */.git/worktrees/*) roots+=("${g%/.git/worktrees/*}") ;;
+          */.git/modules/*) ;;
+          */worktrees/*) roots+=("${g%/worktrees/*}") ;;
         esac
-        [[ -n ${g} ]] && g=$(cd -P -- "${g}" 2> /dev/null && pwd -P) && roots+=("${g}")
         break
       fi
       # git passes over a .git that is not a repository, so the walk goes on past one.
-      [[ -e ${d}/.git/HEAD && -d ${d}/.git/objects && -d ${d}/.git/refs ]] && break
+      gl_repo "${d}/.git" && break
+    fi
+    if [[ ${d##*/} != .git ]] && gl_repo "${d:-/}"; then
+      roots+=("${d:-/}")
+      break
     fi
     [[ -n ${d} ]] || break
     d="${d%/*}"
   done
-  ((${#roots[@]})) || return 0
-  IFS=: read -r -a parts <<< "${PATH}"
-  for e in "${parts[@]}"; do
-    r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) || continue
-    for g in "${roots[@]}"; do [[ ${r} == "${g}" || ${r} == "${g%/}"/* ]] && continue 2; done
-    keep+=("${r}")
-  done
-  PATH=$(IFS=:; printf '%s' "${keep[*]}")
+  if ((${#roots[@]})); then
+    IFS=: read -r -a parts <<< "${PATH}"
+    for e in "${parts[@]}"; do
+      # A colon in the resolved path would split it into two entries, the second unchecked.
+      r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) && [[ ${r} != *:* ]] || continue
+      for g in "${roots[@]}"; do [[ ${r} == "${g}" || ${r} == "${g%/}"/* ]] && continue 2; done
+      keep+=("${r}")
+    done
+    PATH=$(IFS=:; printf '%s' "${keep[*]}")
+  fi
+  [[ -n ${PATH} ]] || gl_die 2 "PATH holds no absolute dir outside the repository under review"
 }
 
 # PATH narrowed to existing absolute dirs that, resolved, lie outside both roots: the repository under review never
@@ -141,10 +159,11 @@ gl_env() {
   local -a parts keep=()
   IFS=: read -r -a parts <<< "${PATH}"
   for e in "${parts[@]}"; do
-    [[ ${e} == /* && -d ${e} ]] && r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) || continue
+    [[ ${e} == /* && -d ${e} ]] && r=$(cd -P -- "${e}" 2> /dev/null && pwd -P) && [[ ${r} != *:* ]] || continue
     gl_inside "${r}" || keep+=("${r}")
   done
   PATH=$(IFS=:; printf '%s' "${keep[*]}")
+  [[ -n ${PATH} ]] || gl_die 2 "PATH holds no absolute dir outside the repository under review"
   export PATH
   # Only now, so id comes from the narrowed PATH.
   user="${USER:-$(id -un)}"

@@ -128,6 +128,21 @@ gus_t "cache: one group can write, or a link to one, is refused before its row i
   [ "$(cat "$0/$n.rc")" = 1 ] && [ ! -s "$0/$n.out" ] && grep -q "group and others cannot write" "$0/$n.err" || exit 1; done' "$S"
 gus_run p5 "$GU" --json --cached
 gus_t "cache: an existing one of mode 755 is read" sh -c '[ "$(cat "$1.rc")" = 0 ] && grep -q "\"week_left_pct\":87," "$1.out"' _ "$S/p5"
+chmod 664 "$SNAP"
+gus_run p6 "$GU" --json --cached
+cp "$S/row" "$S/row.link" && rm "$SNAP" && ln -s "$S/row.link" "$SNAP"
+gus_run p7 "$GU" --json --cached
+rm "$SNAP" && cp "$S/row" "$SNAP"
+gus_t "cache: a snapshot group can write, or a link, is not read: exit 1, stdout empty" sh -c '[ "$(cat "$0.rc")$(cat "$1.rc")" = 11 ] &&
+  [ ! -s "$0.out" ] && [ ! -s "$1.out" ]' "$S/p6" "$S/p7"
+# Only relative entries on PATH, from a dir holding the first tools the tool runs: an empty PATH would find them there.
+mkdir -p "$S/relbin" || echo "FAIL  fixture: a dir for relative entries"
+for c in readlink dirname uname mkdir find cat; do
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/rel-ran" "$(command -v "$c")" > "$S/relbin/$c" && chmod +x "$S/relbin/$c" ||
+    echo "FAIL  fixture: plant $c"
+done
+(cd "$S/relbin" && PATH=relbin exec "$BASH" "$GU" statusline) < /dev/null > "$S/p8.out" 2> "$S/p8.err"
+gus_t "PATH: only relative entries exits 1 before any lookup" sh -c '[ "$0" = 1 ] && [ ! -e "$1" ] && grep -q "PATH holds no absolute dir" "$2"' "$?" "$S/rel-ran" "$S/p8.err"
 gus_run d1 gus_darwin "$GU"
 gus_run d2 gus_darwin "$GU" gate
 gus_run d3 gus_darwin "$GU" refresh

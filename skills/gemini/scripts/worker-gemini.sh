@@ -43,6 +43,8 @@ gw_die() {
 IFS=: read -r -a GW_PARTS <<< "${PATH:-}"
 CLEAN_PATH=""
 for GW_E in ${GW_PARTS[@]+"${GW_PARTS[@]}"}; do [[ ${GW_E} == /* ]] && CLEAN_PATH+="${CLEAN_PATH:+:}${GW_E}"; done
+# An empty PATH makes bash look commands up in the working dir.
+[[ -n ${CLEAN_PATH} ]] || gw_die 2 "PATH holds no absolute dir"
 export PATH="${CLEAN_PATH}"
 [[ $(uname -s) == Linux ]] || gw_die 2 "Linux only"
 [[ -n ${HOME:-} ]] || gw_die 2 "HOME is not set"

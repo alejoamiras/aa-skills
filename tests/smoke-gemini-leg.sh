@@ -102,6 +102,29 @@ done
 PATH="$REPO/node_modules/.bin:$PATH" gls_call po "$RUN" --check "$S/owt/sub"
 gls_t "PATH: --check from inside a worktree outside its main checkout runs nothing planted in the main checkout" sh -c '[ "$0" = 0 ] && [ ! -e "$1" ]' "$(gls_rc po)" "$S/planted"
 git -C "$REPO" worktree remove --force "$S/owt" && rm -f "$S/planted"
+# A bare repository as the argument, with a git planted in its own dir: git refuses it, after the walk dropped that dir.
+{ git clone -q --bare "$REPO" "$S/bare.git" && mkdir "$S/bare.git/bin" && cp "$REPO/node_modules/.bin/git" "$S/bare.git/bin/"; } ||
+  echo "FAIL  fixture: a bare repository"
+PATH="$S/bare.git/bin:$PATH" gls_call pb "$RUN" --check "$S/bare.git"
+gls_t "PATH: a bare repository as the argument runs nothing planted in its dir" sh -c '[ "$0" = 2 ] && [ ! -e "$1" ]' "$(gls_rc pb)" "$S/planted"
+rm -f "$S/planted"
+# A nested .git with objects/ and refs/ but an empty HEAD, which git passes over, so the repository around it counts.
+mkdir -p "$REPO/nest/.git/objects" "$REPO/nest/.git/refs" && : > "$REPO/nest/.git/HEAD" || echo "FAIL  fixture: a nested .git"
+PATH="$REPO/node_modules/.bin:$PATH" gls_call pn "$RUN" --check "$REPO/nest"
+rm -rf "$REPO/nest"
+gls_t "PATH: a nested .git whose HEAD is invalid does not stop the walk: nothing planted runs" sh -c '[ "$0" = 0 ] && [ ! -e "$1" ]' "$(gls_rc pn)" "$S/planted"
+rm -f "$S/planted"
+# A plain submodule whose superproject holds the only bun on PATH: the superproject is not under review.
+NOBUN=$(IFS=:; for e in $PATH; do [ -x "$e/bun" ] || printf '%s:' "$e"; done)
+{ git init -q -b main "$S/super" && git -C "$S/super" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init && mkdir "$S/super/tools" &&
+  ln -s "$(command -v bun)" "$S/super/tools/bun" && git -C "$S/super" -c protocol.file.allow=always submodule add -q "$REPO" sub; } > /dev/null 2>&1 ||
+  echo "FAIL  fixture: a superproject and its submodule"
+PATH="$S/super/tools:${NOBUN%:}" gls_call ps "$RUN" --check "$S/super/sub"
+gls_t "PATH: a plain submodule keeps a bun in its superproject: --check exits 0" test "$(gls_rc ps)" = 0
+# Every entry inside the repository, run from a dir holding a planted git: an empty PATH would find it there.
+(cd "$REPO/node_modules/.bin" && PATH="$REPO/node_modules/.bin" exec "$BASH" "$RUN" --check "$REPO") < /dev/null > /dev/null 2> "$S/pe.err"
+gls_t "PATH: no entry left outside the repository exits 2 before any lookup" sh -c '[ "$0" = 2 ] && [ ! -e "$1" ] && grep -q "PATH holds no absolute dir" "$2"' "$?" "$S/planted" "$S/pe.err"
+rm -f "$S/planted"
 gls_stub "$ANSWER"
 PATH="$REPO/node_modules/.bin:$PATH" gls_call r1 "$RUN" "$S/p.md" "$REPO" medium open neon
 D1=$(gls_key r1 GEMINI_DIR) R1=$(gls_rec "$D1")

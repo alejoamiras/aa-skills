@@ -28,13 +28,13 @@ DIR=$(cd -P -- "${DIR}" && pwd -P) || gl_die 2 "${NOT_RUN}"
 gl_root
 # Builtins only until gl_path has the top level meta records; the mode check, which needs stat, comes after it.
 [[ -O ${DIR} && ${DIR%/*} == "${GL_ROOT}" ]] || gl_die 2 "${NOT_RUN}"
-[[ -f ${DIR}/meta && ! -L ${DIR}/meta ]] || gl_die 2 "${DIR}/meta is missing"
+[[ -f ${DIR}/meta && ! -L ${DIR}/meta && -O ${DIR}/meta ]] || gl_die 2 "${DIR}/meta is not a regular file of this user"
 declare -A META=()
 while IFS='=' read -r k v; do [[ -n ${k} ]] && META[${k}]="${v}"; done < "${DIR}/meta"
 [[ ${META[top]:-} == /* ]] || gl_die 2 "${DIR}/meta names no top level"
 gl_path "${META[top]}"
-gl_prompt "$2"
 [[ $(stat -c %a -- "${DIR}") == 700 ]] || gl_die 2 "${NOT_RUN}"
+gl_prompt "$2"
 
 case "${META[model]:-}" in gemini-4-neon | gemini-4-carbon) GL_MODEL="${META[model]}" ;; *) gl_die 2 "${DIR}/meta names no model" ;; esac
 gl_effort "${4:-${META[effort]:-}}"

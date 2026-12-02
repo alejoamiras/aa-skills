@@ -149,6 +149,9 @@ for c in uname dirname tr grep paste; do
 done
 (cd "$S/rel" && PATH="bin:$PATH" exec env -u CLAUDE_PID "$CLI" start "$WT1") > /dev/null 2> "$S/e"; rc=$?
 gws_t "PATH: a relative entry first supplies no tool, even before the filter; no CLAUDE_PID still exits 2" sh -c "$NONE"' && [ ! -e "$4" ]' "$rc" "$S/e" "$SOCK" "$SR" "$S/rel-ran"
+# Only relative entries, from the dir holding those tools: an empty PATH would find them there.
+(cd "$S/rel/bin" && PATH=bin exec "$BASH" "$CLI" start "$WT1") > /dev/null 2> "$S/e"; rc=$?
+gws_t "PATH: only relative entries exits 2 before any lookup" sh -c "$NONE"' && [ ! -e "$4" ] && grep -q "PATH holds no absolute dir" "$1"' "$rc" "$S/e" "$SOCK" "$SR" "$S/rel-ran"
 sleep 0 & wait "$!"
 CLAUDE_PID=$! "$CLI" start "$WT1" > /dev/null 2> "$S/e"; rc=$?
 gws_t "refuse: a dead CLAUDE_PID: exit 2, one stderr line, no session, no state dir" sh -c "$NONE" "$rc" "$S/e" "$SOCK" "$SR"

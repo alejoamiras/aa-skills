@@ -164,7 +164,7 @@ A protocol or an orchy lead runs `run-agy.sh <prompt-file> <worktree> high open 
 
 - `0`: answered; `RESPONSE_FILE` holds the answer.
 - `1`: no answer: the call was sent, or the engine failed while starting it; treat it as sent and never start it again. `RESPONSE_FILE=` is empty; the run dir keeps the turn's log and `result.json` when the engine wrote them, and without `result.json` the record line is `GEMINI: unavailable (error[ tree=…][ conf=…])`, with no token fields.
-- `2`: usage, a refused resume, or a prompt that holds the key, the login or a piece of the login. One `ERROR:` line on stderr, nothing on stdout. When it names the key or the login, stop and tell the owner.
+- `2`: usage, a refused resume, a `PATH` with no absolute dir outside the repository, or a prompt that holds the key, the login or a piece of the login. One `ERROR:` line on stderr, nothing on stdout. When it names the key or the login, stop and tell the owner.
 - `4`: nothing sent: the leg is off or not set up, or the subscription's quota gate stopped the call (`cap`). The record line on stdout, its cause on stderr, no trailer. Not a stop: the run goes on without Gemini.
 
 A fresh run that exits 2 or 4 leaves no run dir; a resume that exits 2 or 4 leaves the run dir's turn files as they were. On 0 and 1, stdout is the record line, then four keys to read by key; keep `GEMINI_DIR` and `SESSION_ID` for a resume. A resume's `RESPONSE_FILE` and `LOG_FILE` name that turn's numbered files (`response.2.md`, `log.2.ndjson`). `SESSION_ID=` or `LOG_FILE=` is empty when the call never got that far.
