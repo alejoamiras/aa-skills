@@ -131,6 +131,18 @@ export const tail = (s: string, max: number) => {
   return b.length <= max ? s : b.subarray(b.length - max).toString("utf8");
 };
 
+// s's longest start whose JSON string, quotes included, is at most max bytes: escaping can make one character six.
+export function jsonHead(s: string, max: number): string {
+  let bytes = 2;
+  let end = 0;
+  for (const c of s) {
+    bytes += Buffer.byteLength(JSON.stringify(c)) - 2;
+    if (bytes > max) break;
+    end += c.length;
+  }
+  return s.slice(0, end);
+}
+
 // Splits a byte stream into lines; a line past max keeps only its start and is reported as over, with its full size.
 // crossed hears of such a line the moment it passes max, before its newline or the stream's end.
 export function lines(

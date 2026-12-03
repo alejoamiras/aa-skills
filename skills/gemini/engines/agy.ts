@@ -12,7 +12,7 @@ import { type ChildProcess, execFile, type SpawnOptions, spawn } from "node:chil
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, type Stats,
-  rmdirSync, statSync, unlinkSync, writeFileSync, writeSync,
+  type Dir, opendirSync, readlinkSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -21,8 +21,8 @@ import { type Auth, blank, EFFORT_RULE, EFFORTS, Log, publish, readKey, selected
 import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
 import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
 import {
-  conversationOf, fit, isObj, isStep, type Json, lines, paneText, type Result, resultOf, safe, stepDone, stepIndex, tail, textStep, toolDone, UUID,
-  userEvent, withText,
+  conversationOf, fit, isObj, isStep, type Json, jsonHead, lines, paneText, type Result, resultOf, safe, stepDone, stepIndex, tail, textStep, toolDone,
+  UUID, userEvent, withText,
 } from "./agy-stream.ts";
 
 const SUBAGENT = "You are a subagent. Don't run memo.";
@@ -44,8 +44,11 @@ const QUEUE_MAX = 20;
 const MESSAGE_MAX = 256 * 1024;
 const ANSWER_MAX = 8000;
 const TEXT_MAX = 256 * 1024;
+// With an answer's ANSWER_MAX bytes, which escape to at most six times that, these keep a turn line under the log's
+// 64 KiB entry limit, so it is never cut: each path and the status are bounded as JSON.
 const PATHS_MAX = 20;
 const PATH_MAX = 512;
+const STATUS_MAX = 64;
 const SHIMS = join(import.meta.dir, "..", "shims");
 const GIT_ENV = { PATH: "/usr/bin:/bin", GIT_TERMINAL_PROMPT: "0" };
 
@@ -228,15 +231,18 @@ function openChecked(path: string, next: string, rule?: (st: Stats) => string | 
 }
 
 // max bounds the read itself, so a file that grows after the fstat is still refused.
+function readMax(fd: number, path: string, next: string, max: number): Buffer {
+  const buf = Buffer.alloc(max + 1);
+  let n = 0;
+  for (let got = -1; got !== 0 && n <= max; n += got) got = readSync(fd, buf, n, buf.length - n, null);
+  if (n > max) throw new Refusal(`${path} is over ${max} bytes`, next);
+  return buf.subarray(0, n);
+}
+
 function readChecked(path: string, next: string, rule?: (st: Stats) => string | undefined, max?: number): string {
   const fd = openChecked(path, next, rule);
   try {
-    if (max === undefined) return readFileSync(fd, "utf8");
-    const buf = Buffer.alloc(max + 1);
-    let n = 0;
-    for (let got = -1; got !== 0 && n <= max; n += got) got = readSync(fd, buf, n, buf.length - n, null);
-    if (n > max) throw new Refusal(`${path} is over ${max} bytes`, next);
-    return buf.toString("utf8", 0, n);
+    return max === undefined ? readFileSync(fd, "utf8") : readMax(fd, path, next, max).toString("utf8");
   } finally {
     closeSync(fd);
   }
@@ -247,7 +253,70 @@ const noGroupWrite = (st: Pick<Stats, "mode">) => (st.mode & 0o022 ? "is writabl
 export const binaryRule = (uid: number) => (st: Pick<Stats, "uid" | "mode">) =>
   st.uid !== uid && st.uid !== 0 ? `is owned by uid ${st.uid}, neither this user nor root` : noGroupWrite(st);
 
-const fileHash = (path: string) => attempt(() => createHash("sha256").update(readFileSync(path)).digest("hex"), "unreadable");
+// Real hooks and git configs are a few KiB, and git knows about thirty hook names: a mark reads no more than this.
+const MARK_BYTES = 256 * 1024;
+const MARK_ENTRIES = 256;
+
+// Where the kernel takes path: realpathSync folds a link followed by .. away before it reads the link, so it gets only
+// the names between two ..s, and each .. steps up from where they led.
+function physical(path: string): string {
+  let at = path.startsWith("/") ? "/" : ".";
+  let run: string[] = [];
+  for (const c of path.split("/")) {
+    if (c !== "..") run.push(c);
+    else [at, run] = [dirname(realpathSync(join(at, ...run))), []];
+  }
+  return realpathSync(join(at, ...run));
+}
+
+// A regular file of at most MARK_BYTES whose physical path is its lexically normal one, so no link moved it: its mode
+// and digest, as chmod +x alone switches a hook on; the read stops past MARK_BYTES too, for a file that grows meanwhile.
+// Anything else, absent or larger included: a link's own target and what stat shows behind it, so a change there shows
+// though no such file is read.
+export function mark(path: string): string {
+  const st = attempt(() => statSync(path), undefined);
+  if (st?.isFile() && st.size <= MARK_BYTES && attempt(() => physical(path), "") === resolve(path)) {
+    const file = attempt(() => {
+      const fd = openChecked(path, "");
+      try {
+        return `file ${fstatSync(fd).mode} ${createHash("sha256").update(readMax(fd, path, "", MARK_BYTES)).digest("hex")}`;
+      } finally {
+        closeSync(fd);
+      }
+    }, undefined);
+    if (file) return file;
+  }
+  return `other ${attempt(() => readlinkSync(path), "")} ${st ? [st.mode, st.size, st.mtimeMs, st.ctimeMs, st.ino].join(" ") : "none"}`;
+}
+
+// Dir's names, sorted; none when it is absent or not a dir; null past MARK_ENTRIES or on any other failure.
+function names(path: string): string[] | null {
+  let dir: Dir;
+  try {
+    dir = opendirSync(path);
+  } catch (e) {
+    return errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR" ? [] : null;
+  }
+  const out: string[] = [];
+  try {
+    for (let e = dir.readSync(); e; e = dir.readSync()) if (out.push(e.name) > MARK_ENTRIES) return null;
+  } catch {
+    return null;
+  } finally {
+    dir.closeSync();
+  }
+  return out.sort();
+}
+
+// What the director's next git command reads or runs from the git dirs: both configs, info/exclude, and the hooks dir
+// with every entry in it; null when the hooks dir holds over MARK_ENTRIES entries or cannot be listed. Paths are joined
+// as given, never normalized: git resolves a link followed by .. through the filesystem.
+export function gitState(git: string, common: string, hooks: string): string | null {
+  const hooked = names(hooks);
+  if (!hooked) return null;
+  const paths = [`${common}/config`, `${git}/config.worktree`, `${common}/info/exclude`, hooks, ...hooked.map((n) => `${hooks}/${n}`)];
+  return createHash("sha256").update(paths.map((p) => `${p}\0${mark(p)}`).join("\n")).digest("hex");
+}
 
 type Bin = { fd: number; path: string; sha: string; version: string; dev: number; ino: number };
 // The descriptor stays open: agy runs from it, so a file renamed over the path after the hash never runs.
@@ -386,7 +455,8 @@ function agyEnv(d: Deps, c: Pick<Checked, "key" | "home">, marker: string): Reco
 // ---- The worker ---------------------------------------------------------------------------------------------------------
 
 type Args = { state: string; worktree: string; model: string; effort: string; cap: number | null; director: number; slug: string };
-type Snap = { files: Map<string, string>; head: string; config: string };
+// config: gitState's digest, or null when git did not name the paths it covers or gitState gave none.
+type Snap = { files: Map<string, string>; head: string; config: string | null };
 
 function parseArgs(argv: string[]): Args | string {
   const [state = "", worktree = "", model = "", effort = "", cap = "", director = "", ...extra] = argv;
@@ -435,7 +505,7 @@ class Worker {
   private maxStep = -1;
   private settledStep = -1;
   private snap?: Snap;
-  private gitConfig?: string;
+  private gitDirs?: { git: string; common: string };
   private lastTyped = 0;
   private timer: unknown;
   // Log and pane lines kept for one log write, from a turn line to the gone line it causes.
@@ -692,11 +762,11 @@ class Worker {
     // word while it ends.
     if (ending) this.held = [];
     this.write("gw", {
-      type: "turn", n: ++this.turns, from, status: r.status, tokens, total: this.total, cap: this.a.cap, tools: counts.tools,
+      type: "turn", n: ++this.turns, from, status: jsonHead(this.scrubString(r.status), STATUS_MAX), tokens, total: this.total, cap: this.a.cap, tools: counts.tools,
       tool_errors: counts.toolErrors, stderr: counts.stderr, changed: paths?.length ?? null,
-      paths: (paths ?? []).slice(0, PATHS_MAX).map((p) => this.scrubString(p).slice(0, PATH_MAX)),
+      paths: (paths ?? []).slice(0, PATHS_MAX).map((p) => jsonHead(this.scrubString(p), PATH_MAX)),
       head: snap && prev ? (snap.head === prev.head ? "same" : "moved") : "unknown",
-      gitconfig: snap && prev ? (snap.config === prev.config ? "same" : "changed") : "unknown",
+      gitconfig: snap?.config && prev?.config ? (snap.config === prev.config ? "same" : "changed") : "unknown",
       // Redacted before the cut, so a key straddling it leaves no fragment.
       answer: r.answer === null ? null : tail(this.scrubString(r.answer), ANSWER_MAX),
     });
@@ -712,9 +782,10 @@ class Worker {
 
   // Each dirty path with its status, size and mtime, so a file edited in two turns shows in both.
   private async snapshot(): Promise<Snap | null> {
-    if (this.gitConfig === undefined) {
-      const common = (await this.git(["rev-parse", "--path-format=absolute", "--git-common-dir"]))?.trim();
-      if (common) this.gitConfig = join(common, "config");
+    if (this.gitDirs === undefined) {
+      // A dir whose name holds a newline splits this answer: none is kept, and the mark reads unknown.
+      const dirs = (await this.git(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]))?.split("\n");
+      if (dirs?.length === 3 && dirs[0] && dirs[1]) this.gitDirs = { git: dirs[0], common: dirs[1] };
     }
     const [status, head] = await Promise.all([
       this.git(["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z"]),
@@ -731,7 +802,13 @@ class Worker {
       const st = lstatSync(join(this.a.worktree, path), { throwIfNoEntry: false });
       files.set(path, st ? `${xy} ${st.size} ${st.mtimeMs}` : `${xy} gone`);
     }
-    return { files, head: head?.trim() ?? "", config: this.gitConfig ? fileHash(this.gitConfig) : "unknown" };
+    // After status, so a clean filter it runs that writes a hook or sets core.hooksPath still shows. git prints a
+    // relative core.hooksPath relative to the worktree, as configured.
+    const out = await this.git(["rev-parse", "--git-path", "hooks"]);
+    const hooks = out?.endsWith("\n") ? out.slice(0, -1) : "";
+    const d = this.gitDirs;
+    const config = d && hooks ? gitState(d.git, d.common, hooks.startsWith("/") ? hooks : `${this.a.worktree}/${hooks}`) : null;
+    return { files, head: head?.trim() ?? "", config };
   }
 
   private queue(): string[] {

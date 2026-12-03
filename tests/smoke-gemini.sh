@@ -91,7 +91,27 @@ gm_t "config: a hard link to the key file is refused unread: exit 2, its one lin
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "config: a link to a file holding api gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$TMPDIR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
 { rm "$HOME/.agents/gemini-engine" && echo api > "$HOME/.agents/gemini-engine"; } || { echo "FAIL  fixture setup: the api config"; exit 1; }
+# Each tool the scripts could run before they filter PATH, the interpreter included, planted in the caller's cwd: it logs
+# its name, then runs the real one. With only relative entries, an empty PATH would find them there. Every call below
+# runs the script itself, so its first line picks the interpreter.
+mkdir -p "$S/planted" || { echo "FAIL  fixture setup: a dir of planted tools"; exit 1; }
+for c in bash dirname getent cut head env id; do
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/planted-ran" "$(command -v "$c")" > "$S/planted/$c" && chmod +x "$S/planted/$c" ||
+    { echo "FAIL  fixture setup: plant $c"; exit 1; }
+done
+for c in "run:$RUN:$P" "resume:$RES:$S/none:$P" "fetch:$FET:$S/none"; do
+  IFS=: read -r -a a <<< "${c#*:}"
+  (cd "$S/planted" && PATH=. exec "${a[@]}") > "$S/o" 2> "$S/e"; rc=$?
+  gm_t "PATH: ${c%%:*} with only relative entries exits 2 before any lookup, nothing planted ran" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "ERROR: PATH holds no absolute dir" ] && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/planted-ran"
+done
 gm_t "refusals: the engine never ran" test ! -e "$GM_CALLS"
+# . first, then the real dirs: run answers, resume and fetch refuse the missing dir, and nothing planted runs.
+for c in "run:0:$RUN:$P" "resume:2:$RES:$S/none:$P" "fetch:2:$FET:$S/none"; do
+  IFS=: read -r -a a <<< "${c#*:*:}"
+  (cd "$S/planted" && PATH=".:$PATH" exec "${a[@]}") > "$S/o" 2> "$S/e"; rc=$?
+  w="${c#*:}"
+  gm_t "PATH: ${c%%:*} with . first runs neither a planted interpreter nor a planted tool" sh -c '[ "$0" -eq "$1" ] && [ ! -e "$2" ]' "$rc" "${w%%:*}" "$S/planted-ran"
+done
 
 # --- an answered turn -------------------------------------------------------------
 rm -f "$GM_SNAP"
