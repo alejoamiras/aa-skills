@@ -140,17 +140,17 @@ gws_t "auth: the launcher reaches the harness, which answers key from the smoke'
 # --- refusals before anything starts ----------------------------------------------------------------------------------
 env -u CLAUDE_PID "$CLI" start "$WT1" > /dev/null 2> "$S/e"; rc=$?
 gws_t "refuse: no CLAUDE_PID: exit 2, one stderr line, no session, no state dir" sh -c "$NONE" "$rc" "$S/e" "$SOCK" "$SR"
-# A relative PATH entry first, holding each tool the CLI could run before it filters PATH: each logs its name, then runs
-# the real one.
+# A relative PATH entry first, holding each tool the CLI could run before it filters PATH, the interpreter included: each
+# logs its name, then runs the real one. Both calls run the CLI itself, so its first line picks the interpreter.
 mkdir -p "$S/rel/bin" || echo "FAIL  fixture: a dir for a relative PATH entry"
-for c in uname dirname tr grep paste; do
+for c in bash uname dirname tr grep paste; do
   printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/rel-ran" "$(command -v "$c")" > "$S/rel/bin/$c" && chmod +x "$S/rel/bin/$c" ||
     echo "FAIL  fixture: plant $c"
 done
 (cd "$S/rel" && PATH="bin:$PATH" exec env -u CLAUDE_PID "$CLI" start "$WT1") > /dev/null 2> "$S/e"; rc=$?
 gws_t "PATH: a relative entry first supplies no tool, even before the filter; no CLAUDE_PID still exits 2" sh -c "$NONE"' && [ ! -e "$4" ]' "$rc" "$S/e" "$SOCK" "$SR" "$S/rel-ran"
 # Only relative entries, from the dir holding those tools: an empty PATH would find them there.
-(cd "$S/rel/bin" && PATH=bin exec "$BASH" "$CLI" start "$WT1") > /dev/null 2> "$S/e"; rc=$?
+(cd "$S/rel/bin" && PATH=bin exec "$CLI" start "$WT1") > /dev/null 2> "$S/e"; rc=$?
 gws_t "PATH: only relative entries exits 2 before any lookup" sh -c "$NONE"' && [ ! -e "$4" ] && grep -q "PATH holds no absolute dir" "$1"' "$rc" "$S/e" "$SOCK" "$SR" "$S/rel-ran"
 sleep 0 & wait "$!"
 CLAUDE_PID=$! "$CLI" start "$WT1" > /dev/null 2> "$S/e"; rc=$?

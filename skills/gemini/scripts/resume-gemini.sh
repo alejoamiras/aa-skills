@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Send a follow-up in a conversation run-gemini.sh started; effort, model and auth stay as recorded at turn 0. On the
 # subscription the conversation keeps ended turns too.
 # Usage: resume-gemini.sh <gemini-dir> <prompt-file>   One call at a time per dir.

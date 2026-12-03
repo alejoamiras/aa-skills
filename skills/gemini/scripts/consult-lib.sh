@@ -5,7 +5,8 @@
 # 3.2 syntax: a key-mode consult runs on stock macOS too. The review leg's leg-lib.sh sources it for gc_effort alone.
 
 # Called before any external command: a relative PATH entry would let the caller's cwd supply what the scripts and the
-# engines' launchers run, and an empty PATH makes bash look commands up in the cwd.
+# engines' launchers run, and an empty PATH makes bash look commands up in the cwd. For the same reason the scripts name
+# /bin/bash: env would look the interpreter up on that PATH before this runs.
 gc_path() {
   local e abs=""
   local -a parts=()

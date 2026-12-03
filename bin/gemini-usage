@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # gemini-usage — the Gemini quota left on the Google AI subscription the gemini skill runs on: the week and the
 # five-hour window, as headroom LEFT, for its one account ("sub", ~/.gemini-accounts/sub). Gemini models only.
 #
@@ -39,7 +39,8 @@
 set -uo pipefail
 unset CDPATH
 umask 077
-# Relative PATH entries would let the caller's cwd supply what this runs, the engine's bun included.
+# Relative PATH entries would let the caller's cwd supply what this runs, the engine's bun included; for the same reason
+# the first line names /bin/bash rather than letting env look it up.
 IFS=: read -r -a GU_PARTS <<< "${PATH:-}"
 GU_PATH=""
 for GU_E in ${GU_PARTS[@]+"${GU_PARTS[@]}"}; do [[ ${GU_E} == /* ]] && GU_PATH+="${GU_PATH:+:}${GU_E}"; done

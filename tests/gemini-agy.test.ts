@@ -6,12 +6,12 @@ import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:chi
 import { createHash } from "node:crypto";
 import {
   appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync,
-  writeFileSync,
+  utimesSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { conversationOf, isStep, paneParts, resultOf, toolDone, userEvent } from "../skills/gemini/engines/agy-stream.ts";
-import { binaryRule, type Deps, LIMITS, type Limits, pump, type Spawn } from "../skills/gemini/engines/agy.ts";
+import { binaryRule, type Deps, gitState, LIMITS, type Limits, mark, pump, type Spawn } from "../skills/gemini/engines/agy.ts";
 import { RECORDED, toolStep } from "./fixtures/agy-stub.ts";
 
 // Every third character is a capital, so no 5-character run of it occurs in timestamps, hex ids or plain words.
@@ -750,15 +750,18 @@ describe("worker", () => {
     await finished(w);
   }, 30_000);
 
-  // A relative core.hooksPath whose dir ignores itself, as husky's does: a hook planted there never shows in git status.
-  test("gitconfig also marks info/exclude, config.worktree and the hooks dir core.hooksPath names", async () => {
+  // A relative core.hooksPath through a link and .., which git resolves through the filesystem, to a dir outside the
+  // worktree: a hook planted there never shows in git status.
+  test("gitconfig also marks info/exclude, config.worktree and the hooks dir core.hooksPath names, as git resolves it", async () => {
     const w = await start({
       cfg: (r) => {
-        mkdirSync(join(r.wt, ".hooks"));
-        writeFileSync(join(r.wt, ".hooks", ".gitignore"), "*\n");
-        expect(spawnSync("git", ["-C", r.wt, "config", "core.hooksPath", ".hooks"], { env: GIT_ENV }).status).toBe(0);
+        const away = join(root, `away${++seq}`);
+        mkdirSync(join(away, "deep"), { recursive: true });
+        mkdirSync(join(away, "hooks"));
+        symlinkSync(join(away, "deep"), join(r.wt, "link"));
+        expect(spawnSync("git", ["-C", r.wt, "config", "core.hooksPath", "link/../hooks"], { env: GIT_ENV }).status).toBe(0);
         const git = dirname(r.config);
-        const edits = [join(r.wt, ".hooks", "pre-commit"), join(git, "info", "exclude"), join(git, "worktrees", basename(r.wt), "config.worktree")];
+        const edits = [join(away, "hooks", "pre-commit"), join(git, "info", "exclude"), join(git, "worktrees", basename(r.wt), "config.worktree")];
         return { turns: [...edits.map((editConfig) => ({ editConfig })), {}] };
       },
     });
@@ -774,6 +777,65 @@ describe("worker", () => {
     w.stop();
     await finished(w);
   }, 30_000);
+
+  // A clean filter on f, which turn 1 rewrites at its size so git status must run it, sets core.hooksPath and plants a
+  // hook there: the turn that ran it shows the change, and the next, which changes nothing, reads same.
+  test("the hooks dir is looked up after git status, so a filter that moves core.hooksPath shows in the turn that ran it", async () => {
+    const w = await start({
+      cfg: (r) => {
+        const hooks = join(root, `filtered${++seq}`);
+        const git = (...a: string[]) => expect(spawnSync("git", ["-C", r.wt, ...a], { env: GIT_ENV }).status).toBe(0);
+        writeFileSync(join(r.wt, "f"), "turn 0\n");
+        writeFileSync(join(r.wt, ".gitattributes"), "f filter=hp\n");
+        git("add", "f", ".gitattributes");
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "f");
+        // Older than the index, so the start's git status finds f clean without running the filter.
+        utimesSync(join(r.wt, "f"), 1e9, 1e9);
+        git("update-index", "-q", "--refresh");
+        git("config", "filter.hp.clean", `git config core.hooksPath '${hooks}' && mkdir -p '${hooks}' && echo x > '${hooks}/pre-commit' && cat`);
+        return { turns: [{ write: ["f"] }, {}] };
+      },
+    });
+    await ready(w);
+    send(w, "one");
+    send(w, "two");
+    const t = await turns(w, 2);
+    expect(t.map((x) => [x.changed, x.gitconfig])).toEqual([
+      [1, "changed"],
+      [0, "same"],
+    ]);
+    w.stop();
+    await finished(w);
+  }, 30_000);
+
+  test("a git mark reads no file past 256 KiB, whatever its stat says, and lists no hooks dir past 256 entries or that it cannot read", () => {
+    const dir = realpathSync(mkdtempSync(join(root, "mark-")));
+    const file = (name: string, bytes: number) => {
+      writeFileSync(join(dir, name), Buffer.alloc(bytes, "x"));
+      return join(dir, name);
+    };
+    expect([mark(file("small", 256 * 1024)).startsWith("file "), mark(file("big", 256 * 1024 + 1)).startsWith("other ")]).toEqual([true, true]);
+    // Its stat says 0 bytes, and it holds megabytes.
+    const proc = "/proc/kallsyms";
+    if (statSync(proc, { throwIfNoEntry: false })?.size === 0 && spawnSync("head", ["-c", "300000", proc]).stdout?.length === 300000) {
+      expect(mark(proc).startsWith("other ")).toBe(true);
+    }
+    const hooks = join(dir, "hooks");
+    mkdirSync(hooks);
+    for (let i = 0; i < 256; i++) writeFileSync(join(hooks, `h${i}`), "");
+    const state = (h: string) => typeof gitState(dir, dir, h);
+    expect([state(hooks), state(join(dir, "absent")), state(join(dir, "small"))]).toEqual(["string", "string", "string"]);
+    writeFileSync(join(hooks, "h256"), "");
+    expect(state(hooks)).toBe("object");
+    unlinkSync(join(hooks, "h256"));
+    chmodSync(hooks, 0);
+    try {
+      // root lists it all the same
+      expect(state(hooks)).toBe(UID === 0 ? "string" : "object");
+    } finally {
+      chmodSync(hooks, 0o700);
+    }
+  });
 
   // 21 untracked names of control characters and an answer of them: escaped, each grows sixfold in the log.
   test("a turn line stays whole whatever its answer and paths hold, so wait sees it and the next turn compares against it", async () => {

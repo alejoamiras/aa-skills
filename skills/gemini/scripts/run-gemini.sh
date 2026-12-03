@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Start a Gemini consult. In key mode the api engine runs it and Google keeps the conversation for resume-gemini.sh; on
 # the subscription engines/agy runs it, offering no file, command, web or MCP tool, and keeps the conversation in the
 # dir's agy/.

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Report the newest turn of a conversation in any state, collecting it if pending; submits nothing, so it never bills.
 # The dir's recorded auth names its engine, never ~/.agents/gemini-engine. Only a pending key-mode turn starts one: a
 # subscription turn is never pending.
