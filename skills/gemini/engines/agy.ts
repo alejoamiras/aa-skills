@@ -257,12 +257,25 @@ export const binaryRule = (uid: number) => (st: Pick<Stats, "uid" | "mode">) =>
 const MARK_BYTES = 256 * 1024;
 const MARK_ENTRIES = 256;
 
-// A regular file of at most MARK_BYTES reached through no link: its mode and digest, as chmod +x alone switches a hook
-// on; the read stops past MARK_BYTES too, for a file that grows meanwhile. Anything else, absent or larger included: a
-// link's own target and what stat shows behind it, so a change there shows though no such file is read.
+// Where the kernel takes path: realpathSync folds a link followed by .. away before it reads the link, so it gets only
+// the names between two ..s, and each .. steps up from where they led.
+function physical(path: string): string {
+  let at = path.startsWith("/") ? "/" : ".";
+  let run: string[] = [];
+  for (const c of path.split("/")) {
+    if (c !== "..") run.push(c);
+    else [at, run] = [dirname(realpathSync(join(at, ...run))), []];
+  }
+  return realpathSync(join(at, ...run));
+}
+
+// A regular file of at most MARK_BYTES whose physical path is its lexically normal one, so no link moved it: its mode
+// and digest, as chmod +x alone switches a hook on; the read stops past MARK_BYTES too, for a file that grows meanwhile.
+// Anything else, absent or larger included: a link's own target and what stat shows behind it, so a change there shows
+// though no such file is read.
 export function mark(path: string): string {
   const st = attempt(() => statSync(path), undefined);
-  if (st?.isFile() && st.size <= MARK_BYTES && attempt(() => realpathSync(path), "") === path) {
+  if (st?.isFile() && st.size <= MARK_BYTES && attempt(() => physical(path), "") === resolve(path)) {
     const file = attempt(() => {
       const fd = openChecked(path, "");
       try {

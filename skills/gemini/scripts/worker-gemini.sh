@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # worker-gemini — a live Gemini worker on the Antigravity CLI (agy) for a Claude Code director started with
 # --dangerously-skip-permissions. Each worker is one pump (engines/agy) in its own session on a private tmux server;
 # the pump alone reads the key file (key mode) or the subscription login (to hide its pieces), owns agy and writes the
@@ -39,8 +39,7 @@ gw_die() {
   exit "$rc"
 }
 
-# Relative entries would let a worktree supply the binaries, so they go, with builtins, before anything is run; for the
-# same reason the first line names /bin/bash rather than letting env look it up.
+# Relative entries would let a worktree supply the binaries, so they go, with builtins, before anything is run.
 IFS=: read -r -a GW_PARTS <<< "${PATH:-}"
 CLEAN_PATH=""
 for GW_E in ${GW_PARTS[@]+"${GW_PARTS[@]}"}; do [[ ${GW_E} == /* ]] && CLEAN_PATH+="${CLEAN_PATH:+:}${GW_E}"; done

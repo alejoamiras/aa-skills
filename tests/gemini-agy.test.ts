@@ -837,6 +837,17 @@ describe("worker", () => {
     }
   });
 
+  // The hooks path is used as git printed it, so its form need not be normal.
+  test("a git mark hashes a file whose path is not normal but holds no link, and describes one reached through a link", () => {
+    const dir = realpathSync(mkdtempSync(join(root, "norm-")));
+    for (const d of ["base", "hooks", "away/deep", "away/hooks"]) mkdirSync(join(dir, d), { recursive: true });
+    symlinkSync(join(dir, "away", "deep"), join(dir, "link"));
+    for (const d of ["hooks", "away/hooks"]) writeFileSync(join(dir, d, "pre-commit"), "x");
+    const normal = mark(`${dir}/hooks/pre-commit`);
+    const forms = [`${dir}/base/../hooks/pre-commit`, `${dir}/./hooks/pre-commit`, `${dir}/hooks//pre-commit`].map(mark);
+    expect([normal.startsWith("file "), forms, mark(`${dir}/link/../hooks/pre-commit`).startsWith("other ")]).toEqual([true, [normal, normal, normal], true]);
+  });
+
   // 21 untracked names of control characters and an answer of them: escaped, each grows sixfold in the log.
   test("a turn line stays whole whatever its answer and paths hold, so wait sees it and the next turn compares against it", async () => {
     const ctl = "\x01";
