@@ -91,6 +91,18 @@ gm_t "config: a hard link to the key file is refused unread: exit 2, its one lin
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "config: a link to a file holding api gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$TMPDIR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
 { rm "$HOME/.agents/gemini-engine" && echo api > "$HOME/.agents/gemini-engine"; } || { echo "FAIL  fixture setup: the api config"; exit 1; }
+# Each tool the scripts could run before they filter PATH, planted in the caller's cwd: it logs its name, then runs the
+# real one. With only relative entries, an empty PATH would find them there.
+mkdir -p "$S/planted" || { echo "FAIL  fixture setup: a dir of planted tools"; exit 1; }
+for c in dirname getent cut head env id; do
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/planted-ran" "$(command -v "$c")" > "$S/planted/$c" && chmod +x "$S/planted/$c" ||
+    { echo "FAIL  fixture setup: plant $c"; exit 1; }
+done
+for c in "run:$RUN:$P" "resume:$RES:$S/none:$P" "fetch:$FET:$S/none"; do
+  IFS=: read -r -a a <<< "${c#*:}"
+  (cd "$S/planted" && PATH=. exec "$BASH" "${a[@]}") > "$S/o" 2> "$S/e"; rc=$?
+  gm_t "PATH: ${c%%:*} with only relative entries exits 2 before any lookup, nothing planted ran" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "ERROR: PATH holds no absolute dir" ] && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/planted-ran"
+done
 gm_t "refusals: the engine never ran" test ! -e "$GM_CALLS"
 
 # --- an answered turn -------------------------------------------------------------
@@ -114,6 +126,8 @@ gm_t "run: a relative TMPDIR still gives an absolute dir and argv" sh -c '[ "$0"
 gm_t "run: explicit effort and model are recorded" sh -c '[ "$(cat "$0/effort")" = low ] && [ "$(cat "$0/model")" = gemini-4-carbon ]' "$D"
 (cd "$S/caller" && "$RUN" "$P" "" xhigh gemini-4-hydrogen) > "$S/o" 2> "$S/e"; rc=$?
 gm_t "run: xhigh on gemini-4-hydrogen reaches the engine, recorded" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/effort")" = xhigh ] && [ "$(cat "$1/model")" = gemini-4-hydrogen ]' "$rc" "$(gm_key GEMINI_DIR "$S/o")"
+(cd "$S/planted" && PATH=".:$PATH" "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "PATH: a relative entry first supplies no tool, even before the filter, and the call still answers" sh -c '[ "$0" -eq 0 ] && [ ! -e "$1" ]' "$rc" "$S/planted-ran"
 
 # --- turns that end without an answer ------------------------------------------------
 cat > "$ENG" << 'STUB' || { echo "FAIL  fixture setup: write the stub"; exit 1; }

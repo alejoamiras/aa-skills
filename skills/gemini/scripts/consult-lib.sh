@@ -1,8 +1,19 @@
 # shellcheck shell=bash
 # The consult scripts' shared steps, sourced by run-gemini.sh, resume-gemini.sh and fetch-gemini.sh once they set
-# GC_SKILL, the skill's physical dir: the secret check on a prompt, the auth the agy engine resolves, the engine a turn
-# runs on, the auth a consult dir records and the exit a turn's files give. Bash 3.2 syntax: a key-mode consult runs on
-# stock macOS too. The review leg's leg-lib.sh sources it for gc_effort alone.
+# GC_SKILL, the skill's physical dir, with builtins alone: the PATH filter, the secret check on a prompt, the auth the
+# agy engine resolves, the engine a turn runs on, the auth a consult dir records and the exit a turn's files give. Bash
+# 3.2 syntax: a key-mode consult runs on stock macOS too. The review leg's leg-lib.sh sources it for gc_effort alone.
+
+# Called before any external command: a relative PATH entry would let the caller's cwd supply what the scripts and the
+# engines' launchers run, and an empty PATH makes bash look commands up in the cwd.
+gc_path() {
+  local e abs=""
+  local -a parts=()
+  IFS=: read -r -a parts <<< "${PATH:-}"
+  for e in ${parts[@]+"${parts[@]}"}; do [[ $e == /* ]] && abs="${abs:+$abs:}$e"; done
+  [[ -n $abs ]] || { echo "ERROR: PATH holds no absolute dir" >&2; exit 2; }
+  PATH="$abs"
+}
 
 # Exits 2 unless model $1 (empty: either engine's default, gemini-4-carbon) takes effort $2. Every model takes low,
 # medium and high; Google gives xhigh to these two alone, which the API and agy name alike. engines/api.ts holds the
@@ -42,16 +53,12 @@ gc_open() {
   [[ -f /dev/fd/3 ]] || { echo "ERROR: prompt file not found: $1" >&2; exit 2; }
 }
 
-# GC_ENV: the only values the agy engine receives. Its WORKER_PATH keeps the caller's absolute entries alone, so no
-# relative one can supply the launcher's bun; GC_ENV_BIN is env, found there.
+# GC_ENV: the only values the agy engine receives; its WORKER_PATH is the PATH gc_path left. GC_ENV_BIN is env, found there.
 gc_env() {
-  local e abs="" user
-  local -a parts=()
-  IFS=: read -r -a parts <<< "${PATH:-}"
-  for e in ${parts[@]+"${parts[@]}"}; do [[ $e == /* ]] && abs="${abs:+$abs:}$e"; done
-  GC_ENV_BIN=$(PATH="$abs" command -v env) || { echo "ERROR: env is not on PATH" >&2; exit 2; }
-  user="${USER:-$(PATH="$abs" id -un)}"
-  GC_ENV=(WORKER_PATH="$abs" WORKER_USER="$user" WORKER_LOGNAME="${LOGNAME:-$user}" WORKER_SHELL="${SHELL:-/bin/bash}"
+  local user
+  GC_ENV_BIN=$(command -v env) || { echo "ERROR: env is not on PATH" >&2; exit 2; }
+  user="${USER:-$(id -un)}"
+  GC_ENV=(WORKER_PATH="$PATH" WORKER_USER="$user" WORKER_LOGNAME="${LOGNAME:-$user}" WORKER_SHELL="${SHELL:-/bin/bash}"
     WORKER_LANG="${LANG:-C.UTF-8}" WORKER_TMPDIR="${TMPDIR:-/tmp}")
 }
 

@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { conversationOf, isStep, paneParts, resultOf, toolDone, userEvent } from "../skills/gemini/engines/agy-stream.ts";
 import { binaryRule, type Deps, LIMITS, type Limits, pump, type Spawn } from "../skills/gemini/engines/agy.ts";
 import { RECORDED, toolStep } from "./fixtures/agy-stub.ts";
@@ -733,17 +733,64 @@ describe("worker", () => {
 
   test("a turn line counts tool steps, tool errors and stderr, and lists only that turn's paths and config change", async () => {
     const w = await start({
-      cfg: (r) => ({ turns: [{ write: ["a.txt"], tools: 2, toolErrors: 1, stderr: 1 }, { write: ["b.txt"], editConfig: r.config }] }),
+      cfg: (r) => ({
+        turns: [{ write: ["a.txt"], tools: 2, toolErrors: 1, stderr: 1 }, { write: ["b.txt"], editConfig: r.config }, { editConfig: join(dirname(r.config), "hooks", "pre-commit") }],
+      }),
     });
     await ready(w);
-    send(w, "one");
-    send(w, "two");
-    const t = await turns(w, 2);
+    for (const m of ["one", "two", "three"]) send(w, m);
+    const t = await turns(w, 3);
     const pick = (x: Entry) => [x.tools, x.tool_errors, x.stderr, x.changed, x.paths, x.head, x.gitconfig];
     expect(t.map(pick)).toEqual([
       [2, 1, 1, 1, ["a.txt"], "same", "same"],
       [0, 0, 0, 1, ["b.txt"], "same", "changed"],
+      [0, 0, 0, 0, [], "same", "changed"],
     ]);
+    w.stop();
+    await finished(w);
+  }, 30_000);
+
+  // A relative core.hooksPath whose dir ignores itself, as husky's does: a hook planted there never shows in git status.
+  test("gitconfig also marks info/exclude, config.worktree and the hooks dir core.hooksPath names", async () => {
+    const w = await start({
+      cfg: (r) => {
+        mkdirSync(join(r.wt, ".hooks"));
+        writeFileSync(join(r.wt, ".hooks", ".gitignore"), "*\n");
+        expect(spawnSync("git", ["-C", r.wt, "config", "core.hooksPath", ".hooks"], { env: GIT_ENV }).status).toBe(0);
+        const git = dirname(r.config);
+        const edits = [join(r.wt, ".hooks", "pre-commit"), join(git, "info", "exclude"), join(git, "worktrees", basename(r.wt), "config.worktree")];
+        return { turns: [...edits.map((editConfig) => ({ editConfig })), {}] };
+      },
+    });
+    await ready(w);
+    for (const m of ["one", "two", "three", "four"]) send(w, m);
+    const t = await turns(w, 4);
+    expect(t.map((x) => [x.changed, x.gitconfig])).toEqual([
+      [0, "changed"],
+      [0, "changed"],
+      [0, "changed"],
+      [0, "same"],
+    ]);
+    w.stop();
+    await finished(w);
+  }, 30_000);
+
+  // 21 untracked names of control characters and an answer of them: escaped, each grows sixfold in the log.
+  test("a turn line stays whole whatever its answer and paths hold, so wait sees it and the next turn compares against it", async () => {
+    const ctl = "\x01";
+    const names = Array.from({ length: 21 }, (_, i) => `${String(i).padStart(2, "0")}${ctl.repeat(250)}`);
+    const w = await start({ cfg: (r) => ({ turns: [{ answer: ctl.repeat(9000), write: names, editConfig: r.config }, {}] }) });
+    await ready(w);
+    send(w, "one");
+    send(w, "two");
+    await until(() => gw(w, "turn").find((x) => x.n === 2));
+    const t = gw(w, "turn");
+    expect(t.map((x) => [x.n, x.changed, x.gitconfig, x.answer])).toEqual([
+      [1, 21, "changed", ctl.repeat(8000)],
+      [2, 0, "same", "answer 2"],
+    ]);
+    const kept = names.slice(0, 20).map((n) => [n.slice(0, 2), true]);
+    expect(t[0].paths.map((p: string) => [p.slice(0, 2), Buffer.byteLength(JSON.stringify(p)) <= 512])).toEqual(kept);
     w.stop();
     await finished(w);
   }, 30_000);

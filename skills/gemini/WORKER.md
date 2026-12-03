@@ -118,7 +118,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 - `from=director` answers your message, and `from=owner` a line the owner typed in the pane. `from=agy` is a result no message asked for, whose usage still counts. When a `from=agy` turn follows yours, read both answers.
 - `tokens` is what the turn added to the running total; `?` means its usage was unreadable. `GEMINI_WORKER_TOKENS` is the whole worker's total: `agy` reports cumulative counts, cached reads included.
 - `tools` counts tool steps, and `tool_errors` the failed ones. `stderr` counts `agy`'s stderr lines, where its denial notices and warnings land.
-- `changed`, `head` and `gitconfig` compare `git status`, `HEAD` and the repo's git config with the previous turn. `unknown` means git did not answer within 10 s.
+- `changed`, `head` and `gitconfig` compare `git status`, `HEAD` and the repo's git state with the previous turn. `gitconfig` covers the repository's `config`, the worktree's `config.worktree`, `info/exclude`, and the hooks dir with every file in it, modes included: `core.hooksPath`'s dir when the repository or the system config sets one (one set only in your global git config is not seen). `unknown` means git did not answer within 10 s, or did not name those files.
 - With no answer, the turn's last 20 log lines print instead.
 - Control characters are stripped, and newlines inside a turn or `gone:` line become spaces.
 

@@ -7,9 +7,11 @@
 # Exit: 0 answered; 1 ended; 2 usage, configuration or no recorded outcome, no trailer; 3 still pending: run it again later.
 set -euo pipefail
 unset CDPATH
-GC_SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+case "${BASH_SOURCE[0]}" in */*) GC_SKILL="${BASH_SOURCE[0]%/*}/.." ;; *) GC_SKILL=.. ;; esac
+GC_SKILL="$(cd "$GC_SKILL" && pwd -P)"
 # shellcheck source=SCRIPTDIR/consult-lib.sh
 . "$GC_SKILL/scripts/consult-lib.sh"
+gc_path
 
 [[ $# -eq 1 && -n "$1" ]] || { echo "usage: fetch-gemini.sh <gemini-dir>" >&2; exit 2; }
 GEMINI_DIR="$1"
