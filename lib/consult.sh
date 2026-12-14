@@ -15,15 +15,16 @@ consult_preamble() {
   cat "$1"
 }
 
-# Succeeds when $1 is a real dir of this user's with no group or other access and no ACL. ls -l's mode: characters 5-10
-# are the group and other bits; an 11th + marks an ACL, but macOS prints @ instead when the dir also has extended
-# attributes, and there only ls -e's extra lines show an ACL.
+# Succeeds when $1 is a real dir of this user's, mode 700, with no ACL. Trailing slashes go first: with one, -L follows
+# a link. ls -l's mode: characters 2-10 are the permission bits; an 11th + marks an ACL, but macOS prints @ instead when
+# the dir also has extended attributes, and there only ls -e's extra lines show an ACL.
 consult_private() {
-  local m="" e
-  [[ -L $1 || ! -d $1 || ! -O $1 ]] && return 1
-  m=$(ls -ld -- "$1" 2> /dev/null) && [[ ${m:4:6} == ------ && ${m:10:1} != + ]] || return 1
+  local d=$1 m="" e
+  while [[ $d == ?*/ ]]; do d=${d%/}; done
+  [[ -L $d || ! -d $d || ! -O $d ]] && return 1
+  m=$(ls -ld -- "$d" 2> /dev/null) && [[ ${m:1:9} == rwx------ && ${m:10:1} != + ]] || return 1
   [[ ${m:10:1} == @ ]] || return 0
-  e=$(ls -lde -- "$1" 2> /dev/null) && [[ $e != *$'\n'* ]]
+  e=$(ls -lde -- "$d" 2> /dev/null) && [[ $e != *$'\n'* ]]
 }
 
 # Sets CONSULT_ROOT to the physical path of ~/.cache/consult, made mode 700 when $1 is make. Consult dirs live there, not
@@ -39,7 +40,7 @@ consult_root() {
   elif [[ ! -e $r && ! -L $r ]]; then
     return 1
   fi
-  consult_private "$r" || { echo "ERROR: $r must be a directory of yours with no group or other access and no ACL" >&2; return 2; }
+  consult_private "$r" || { echo "ERROR: $r must be a directory of yours, mode 700, with no ACL" >&2; return 2; }
   CONSULT_ROOT=$(cd -P -- "$r" && pwd -P) || { echo "ERROR: cannot enter $r" >&2; return 2; }
 }
 
@@ -50,8 +51,8 @@ consult_dir() {
 }
 
 # Prints each consult dir untouched for over $1 days, and removes it too when $2 is 1, right after its own tests. Only
-# real dirs directly under the root, named as the consult scripts name them, are candidates. Ages are in minutes: BSD
-# find rounds -mtime's days up, which would take a dir up to a day early.
+# real dirs directly under the root, named as the consult scripts name them, are candidates. Ages are in minutes, not
+# -mtime's whole days. Returns 1 when a removal fails, 2 when the root is unsafe.
 consult_prune() {
   local rc=0 d re='/(codex|codex-img|claude|kimi|gemini)-[A-Za-z0-9]{8}$'
   consult_root || { rc=$?; ((rc == 1)) && return 0; return 2; }
@@ -59,8 +60,9 @@ consult_prune() {
     [[ $d =~ $re && -d $d && ! -L $d ]] || continue
     [[ -n $(find -P "$d" -prune -mmin +$(($1 * 1440)) 2> /dev/null) ]] || continue
     echo "$d"
-    if (($2)); then rm -rf -- "$d"; fi
+    if (($2)); then rm -rf -- "$d" || rc=1; fi
   done
+  return "$rc"
 }
 
 # Prints default $1 (<group>.<role>.<model|effort>) from lib/models.json, through the models.sh beside this file, checked

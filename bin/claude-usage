@@ -1928,10 +1928,10 @@ cmd_run() {
     export CLAUDE_CONFIG_DIR="${dir}"
   fi
 
+  # Before any token is exported: the refresher must not inherit it, nor the temp root, which its probes would litter.
+  [[ -f ${SNAPSHOT} ]] && spawn_refresh_if_stale
   claude_tmp_env
   durable_space_warn
-  # Before any token is exported: the refresher must not inherit it.
-  [[ -f ${SNAPSHOT} ]] && spawn_refresh_if_stale
   if is_token "${key}"; then
     days=$(token_days_left "${key}")
     [[ ${days} == -* ]] && die "${label}: token expired — mint a new one (claude setup-token), then: claude-usage add ${label}"

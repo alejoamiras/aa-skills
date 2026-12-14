@@ -244,10 +244,15 @@ D3=$(gm_key GEMINI_DIR "$S/o")
 gm_t "resume: turn 6 left pending exits 3" test "$rc" -eq 3 -a "$(gm_key LOG_FILE "$S/o")" = "$D/log-6.txt"
 (cd "$S/caller" && "$RES" "$D" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "resume: refused while turn 6 is pending, with the fetch line, claiming nothing" sh -c "$REFUSED"' && [ ! -e "$4/followup-7.md" ]' "$rc" "$S/o" "$S/e" "run fetch-gemini.sh $D" "$D"
+# A collect that finds the turn still pending only appends to its log, adding no entry: the fetch's touch renews the age.
+{ cp "$ENG" "$S/eng-collect" && printf '#!/usr/bin/env bash\necho "poll 2: in_progress"\n' > "$ENG" && touch -t 202001010000 "$D"; } ||
+  { echo "FAIL  fixture setup: a still-pending collect"; exit 1; }
+(cd "$S/caller" && "$FET" "$D") > /dev/null 2>&1; rc=$?
+gm_t "fetch: a collect still pending exits 3 and renews the dir's age" sh -c '[ "$0" -eq 3 ] && [ -n "$(find "$1" -prune -mmin -60)" ]' "$rc" "$D"
+cp "$S/eng-collect" "$ENG" || { echo "FAIL  fixture setup: the collecting stub"; exit 1; }
 rm -f "$GM_CALLS" "$GM_SNAP"
 (cd "$S/caller" && "$FET" "$D") > "$S/o" 2> "$S/e"; rc=$?
 printf 'GEMINI_DIR=%s\nRESPONSE_FILE=%s\nLOG_FILE=%s\nENGINE=api\n' "$D" "$D/response-6.md" "$D/log-6.txt" > "$S/want-t"
-gm_t "fetch: the collect renews the dir's age" sh -c '[ -n "$(find "$0" -prune -mmin -60)" ]' "$D"
 gm_t "fetch: collects turn 6: <dir> 6 collect, exit 0, the turn-6 trailer" sh -c '[ "$0" -eq 0 ] && [ "$(sed -n 2,4p "$1" | paste -sd" " -)" = "$2 6 collect" ] && cmp -s "$3" "$4"' "$rc" "$GM_CALLS" "$D" "$S/want-t" "$S/o"
 gm_t "fetch: the turn-6 trailer is on stderr when the engine starts" cmp -s "$S/want-t" "$GM_SNAP"
 rm -f "$GM_CALLS"

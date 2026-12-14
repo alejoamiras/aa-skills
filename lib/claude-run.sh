@@ -80,10 +80,12 @@ claude_default_roster() {
 # XDG_RUNTIME_DIR is private: Claude then keeps its peer socket there, while without it the socket would follow
 # CLAUDE_CODE_TMPDIR and peers would stop seeing each other. Stderr only: callers parse claude's stdout.
 claude_tmp_env() {
-  local r x=${XDG_RUNTIME_DIR:-} p
+  local r x=${XDG_RUNTIME_DIR:-} p t=${CLAUDE_CODE_TMPDIR:-}
+  [[ ${HOME:-} == /* ]] || return 0
   r=$(claude_tmp_root)
+  while [[ $t == ?*/ ]]; do t=${t%/}; done
   if [[ -n ${CLAUDE_CODE_TMPDIR+set} ]]; then
-    claude_default_roster || [[ -z ${CLAUDE_CODE_TMPDIR} || ! ${CLAUDE_CODE_TMPDIR} -ef ${r} ]] && return 0
+    claude_default_roster || [[ -z ${t} || (${t} != "${r}" && ! ${t} -ef ${r}) ]] && return 0
     unset CLAUDE_CODE_TMPDIR
     printf 'claude-usage: dropped CLAUDE_CODE_TMPDIR: %s holds the default roster'"'"'s sessions only\n' "${r}" >&2
     return 0
@@ -93,7 +95,7 @@ claude_tmp_env() {
   mkdir -p -- "${HOME%/}/.cache" 2> /dev/null
   mkdir -m 700 -- "${r}" 2> /dev/null
   if ! consult_private "${r}" || ! p=$(cd -P -- "${r}" && pwd -P); then
-    printf 'claude-usage: %s must be a directory of yours with no group or other access: the temp dir stays\n' "${r}" >&2
+    printf 'claude-usage: %s must be a directory of yours, mode 700, with no ACL: the temp dir stays\n' "${r}" >&2
     return 0
   fi
   # A socket path must fit in about 104 bytes; Claude adds about 20 to its temp dir.
@@ -105,12 +107,13 @@ durable_space_warn() {
   local d="${HOME%/}/.cache" w f prev="" kib=""
   [[ -d ${d} ]] || d=${HOME}
   read -r -a f <<< "$(df -Pk -- "${d}" 2> /dev/null | sed -n 2p)"
-  # The available column comes just before the capacity's N%; a device name with spaces only shifts the ones before.
+  # Available is the number just before the capacity's N%: spaces or a % in a device name only shift fields. It is
+  # negative on a disk filled past its reserve.
   for w in ${f[@]+"${f[@]}"}; do
-    [[ ${w} == *% ]] && { kib=${prev}; break; }
+    [[ ${w} =~ ^[0-9]+%$ && ${prev} =~ ^-?[0-9]+$ ]] && { kib=${prev}; break; }
     prev=${w}
   done
-  [[ ${kib} =~ ^[0-9]+$ ]] && ((kib < DURABLE_FLOOR_KIB)) || return 0
+  [[ -n ${kib} ]] && ((kib < DURABLE_FLOOR_KIB)) || return 0
   printf 'claude-usage: %d MiB free under %s, below the %d GiB floor: see claude-usage prune\n' \
     $((kib / 1024)) "${HOME%/}/.cache" $((DURABLE_FLOOR_KIB / 1048576)) >&2
 }
@@ -121,13 +124,15 @@ claude_live_sids() {
   local h f out pid start sid
   LIVE_SIDS=""
   command -v jq > /dev/null || { echo "claude-usage: jq is missing, so no Claude dir is pruned" >&2; return 1; }
-  if [[ -e ${ACCOUNTS_ROOT} ]] && ! ls -- "${ACCOUNTS_ROOT}" > /dev/null 2>&1; then
+  # A dir that exists but cannot be both listed and searched would hide what it holds.
+  if [[ -e ${ACCOUNTS_ROOT} && ! (-r ${ACCOUNTS_ROOT} && -x ${ACCOUNTS_ROOT}) ]]; then
     echo "claude-usage: cannot list ${ACCOUNTS_ROOT}, so no Claude dir is pruned" >&2
     return 1
   fi
   while IFS= read -r h; do
+    [[ ! -e ${h} || -x ${h} ]] || { echo "claude-usage: cannot search ${h}, so no Claude dir is pruned" >&2; return 1; }
     [[ -e ${h}/sessions || -L ${h}/sessions ]] || continue
-    ls -- "${h}/sessions" > /dev/null 2>&1 || { echo "claude-usage: cannot list ${h}/sessions, so no Claude dir is pruned" >&2; return 1; }
+    [[ -r ${h}/sessions && -x ${h}/sessions ]] || { echo "claude-usage: cannot list ${h}/sessions, so no Claude dir is pruned" >&2; return 1; }
     for f in "${h}"/sessions/*.json; do
       [[ -f ${f} && ! -L ${f} ]] || continue
       if ! out=$(jq -r '(.pid // ""), (.procStart // ""), (.sessionId // "")' "${f}" 2> /dev/null); then
@@ -145,13 +150,15 @@ claude_live_sids() {
 
 # Prints each Claude session dir under the managed root, <root>/claude-<uid>/<slug>/<session id>, with nothing in it
 # touched for 14 days and no live session registering its id; removes it too when $1 is 1, after reading the live
-# sessions again. Every level must be a real dir. Returns 2 when the root is unsafe.
+# sessions again. Every level must be a real dir. Returns 1 when a removal fails, 2 when the root is unsafe.
 claude_prune() {
-  local r u s d f
+  local r u s d f rc=0
   r=$(claude_tmp_root)
+  [[ ${HOME:-} == /* ]] || { echo "ERROR: HOME is not an absolute path: ${HOME:-}" >&2; return 2; }
   claude_default_roster || { echo "claude-usage: Claude dirs are pruned on the default roster only" >&2; return 0; }
   [[ -e ${r} || -L ${r} ]] || return 0
-  consult_private "${r}" || { echo "ERROR: ${r} must be a directory of yours with no group or other access and no ACL" >&2; return 2; }
+  consult_private "${r}" || { echo "ERROR: ${r} must be a directory of yours, mode 700, with no ACL" >&2; return 2; }
+  r=$(cd -P -- "${r}" && pwd -P) || { echo "ERROR: cannot enter ${r}" >&2; return 2; }
   u="${r}/claude-$(id -u)"
   [[ -d ${u} && ! -L ${u} ]] && claude_live_sids || return 0
   for s in "${u}"/*; do
@@ -165,20 +172,19 @@ claude_prune() {
         [[ $'\n'${LIVE_SIDS} == *$'\n'"${d##*/}"$'\n'* ]] && continue
       fi
       printf '%s\n' "${d}"
-      if (($1)); then rm -rf -- "${d}"; fi
+      if (($1)); then rm -rf -- "${d}" || rc=1; fi
     done
     if (($1)); then rmdir -- "${s}" 2> /dev/null; fi
   done
-  return 0
+  return "${rc}"
 }
 
-# claude-usage prune [--delete]: lists consult dirs idle for 30 days and Claude session dirs idle for 14; --delete
-# removes them. Exit 2 when a root is unsafe.
+# Exit 1 when a removal fails, 2 when a root is unsafe.
 cmd_prune() {
-  local del=0 rc=0
+  local del=0 rc=0 s=0
   if (($# > 1)) || [[ $# -eq 1 && $1 != --delete ]]; then die "usage: claude-usage prune [--delete]"; fi
   (($#)) && del=1
-  consult_prune 30 "${del}" || rc=2
-  claude_prune "${del}" || rc=2
-  exit "${rc}"
+  consult_prune 30 "${del}" || rc=$?
+  claude_prune "${del}" || s=$?
+  exit $((s > rc ? s : rc))
 }

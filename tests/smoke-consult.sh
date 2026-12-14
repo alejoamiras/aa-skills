@@ -439,6 +439,12 @@ cs_restart() {
   [ "$rc" -eq 0 ] && [ -s "$d/response-1.md" ] && [ -n "$(find "$d" -prune -mtime -1)" ]
 }
 cs_t "root: a run resumes after the temp dir is emptied, and the turn renews the dir's age" cs_restart
+# cs_retry: a retried follow-up overwrites its followup-N.md, adding no entry to the dir; only the touch renews its age.
+cs_retry() {
+  { mkdir "$S/retry" && echo old > "$S/retry/followup-1.md" && touch -t 202001010000 "$S/retry"; } || return 1
+  bash -c '. "$0/lib/consult.sh" && consult_followup "$1" "$2"' "$ROOT" "$S/retry" "$P" && [ -n "$(find "$S/retry" -prune -mmin -60)" ]
+}
+cs_t "lib: a retried follow-up, which overwrites its file, still renews the dir's age" cs_retry
 cs_t "root: no script makes anything under TMPDIR" sh -c '[ -z "$(ls -A "$0")" ]' "$S/tmp"
 # cs_refused <label> [env assignment…]: a codex run exits 2 with one ERROR: line and no stdout.
 cs_refused() {
