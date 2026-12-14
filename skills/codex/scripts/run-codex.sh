@@ -9,14 +9,11 @@
 #                approve-for-me, which becomes --approve-for-me: workspace-write
 #                plus a model auto-reviewer that may rerun a command outside
 #                the sandbox. Refused unless this machine opted in (see Env).
-#   model        Optional. Defaults to $CODEX_MODEL, else gpt-6.2-astra.
-#                (gpt-6.2-astra became the default 2026-11-17, the day
-#                OpenAI shipped it as its frontier model. gpt-6.2-sol — the
-#                everyday tier, lighter on plan usage — is what blueprint
-#                and harden pass by default. Both need Codex CLI
-#                >= 0.166.0, OpenAI's published floor. The previous
-#                generation — gpt-6-astra (CLI >= 0.153.1), gpt-6.1-sol
-#                (>= 0.159.1) — and gpt-5.6-luna stay valid overrides.)
+#   model        Optional. Defaults to $CODEX_MODEL, else gpt-6.2-astra (the
+#                default since 2026-11-17). Blueprint and harden pass
+#                gpt-6.2-sol by default and gpt-6.3-astra on opt-in.
+#                consult_codex_floor (lib/consult.sh) refuses a model on a
+#                CLI below its floor and names the fallback to pass.
 #
 # Env: CODEX_ACCOUNT  Optional. A `codex-usage` roster account to run on, or
 #                     "best" to let it pick the one with headroom. The run then
@@ -70,26 +67,7 @@ DOC_MAX="${CODEX_PROJECT_DOC_MAX_BYTES:-131072}"
 MODEL_ARGS=()
 [[ -n "$MODEL" ]] && MODEL_ARGS=(-m "$MODEL")
 
-# An older CLI gets a 400 for a newer model that reads like an entitlement problem
-# ("not supported when using Codex with a ChatGPT account"); name the real cause.
-# An unreadable version, or a sort without -V, lets the call through to that 400.
-# A prerelease compares as its release, as Codex's own catalog request does.
-# These floors are for ChatGPT sign-in.
-FLOOR="" NEEDS="" OLDER_MODEL=""
-case "$MODEL" in
-  gpt-6.2-astra) FLOOR=0.166.0 NEEDS="Codex CLI >= 0.166.0" OLDER_MODEL=gpt-6-astra ;;
-  gpt-6.2-*) FLOOR=0.166.0 NEEDS="Codex CLI >= 0.166.0" OLDER_MODEL="gpt-6.1-sol (CLI >= 0.159.1; below that, gpt-6-astra)" ;;
-  gpt-6.1-sol) FLOOR=0.159.1 NEEDS="Codex CLI >= 0.159.1" OLDER_MODEL=gpt-6-astra ;;
-esac
-CLI_VERSION=$(codex --version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
-if [[ -n "$FLOOR" ]]; then
-  OLDEST=$(printf '%s\n' "$FLOOR" "$CLI_VERSION" | sort -V 2> /dev/null | head -n 1 || true)
-  if [[ -n "$CLI_VERSION" && -n "$OLDEST" && "$OLDEST" != "$FLOOR" ]]; then
-    echo "ERROR: $MODEL needs $NEEDS (found $CLI_VERSION): run 'codex update', or pass $OLDER_MODEL" >&2
-    exit 2
-  fi
-fi
-UNSUPPORTED_HINT="HINT: this CLI and account cannot run $MODEL. Check the Codex CLI version (found ${CLI_VERSION:-unknown}; 'codex update'), the slug, and whether the plan still includes the model."
+consult_codex_floor "$MODEL"
 
 # The override file may only name approve-for-me: a stray file must never be
 # able to widen a consult to danger-full-access.
@@ -214,10 +192,7 @@ if [[ $EXIT -ne 0 ]]; then
   echo "ERROR: codex exec exited with status $EXIT" >&2
   echo "--- log tail ---" >&2
   tail -50 "$LOG_FILE" >&2
-  # Error events only: a consult that read this repo quotes the same text in its tool output.
-  if grep -qE '^\{"type":"(error|turn\.failed)".*not supported when using Codex with a ChatGPT account' "$LOG_FILE" 2> /dev/null; then
-    echo "$UNSUPPORTED_HINT" >&2
-  fi
+  consult_codex_hint "$LOG_FILE"
 fi
 
 consult_trailer CODEX "$CODEX_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"

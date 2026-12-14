@@ -72,6 +72,7 @@ done
 m=$(cat "$s/mode/codex" 2> /dev/null)
 [[ $m == silent ]] && exit 0
 printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
+[[ $m == unsupported ]] && { echo '{"type":"error","message":"The model is not supported when using Codex with a ChatGPT account."}'; exit 1; }
 if [[ $m == image ]]; then printf png > "$dir/image-1.png" && echo SAVED_PATH=image-1.png > "$out"; else echo "codex answer" > "$out"; fi
 STUB
 cat > "$S/bin/claude" << 'STUB' || { echo "FAIL  fixture setup: the claude stub"; exit 1; }
@@ -194,20 +195,43 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home log.jsonl model p
   cs_refusals codex "$D" "$U"
 fi
 cs_failed codex silent 1 "an exit 0 with no answer"
-for m in gpt-6.2-sol gpt-6.2-astra; do
+# model|passed as the 5th argument|version below the floor|floor|fallback the refusal names
+while IFS='|' read -r m pass below floor older; do
   a=()
-  [ "$m" = gpt-6.2-sol ] && a=(high read-only "$m")
+  [ "$pass" = yes ] && a=(high read-only "$m")
   rm -f "$S/calls/"*
-  cs_mode codex-version 0.165.0
+  cs_mode codex-version "$below"
   cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" ${a[@]+"${a[@]}"} > "$S/o" 2> "$S/e"; rc=$?
-  cs_t "codex run refuses $m on CLI 0.165.0, naming the floor, before any prompt" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
-    grep -qF "ERROR: $4 needs Codex CLI >= 0.166.0 (found 0.165.0): run '\''codex update'\''" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv" "$m"
+  cs_t "codex run refuses $m on CLI $below, naming the floor and the fallback, before any prompt" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+    grep -qxF "ERROR: $4 needs Codex CLI >= $5 (found $6): update the Codex CLI to >= $5, or pass $7" "$2" && [ ! -e "$3" ]' \
+    "$rc" "$S/o" "$S/e" "$S/calls/codex.argv" "$m" "$floor" "$below" "$older"
   rm -f "$S/calls/"*
-  cs_mode codex-version 0.166.0
+  cs_mode codex-version "$floor"
   cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" ${a[@]+"${a[@]}"} > "$S/o" 2> "$S/e"; rc=$?
-  cs_t "codex run: $m runs on CLI 0.166.0" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1")" = 0.166.0 ] && [ "$(grep -A 1 -xF -- -m "$2" | tail -n 1)" = "$3" ]' \
-    "$rc" "$S/calls/codex.version" "$S/calls/codex.argv" "$m"
-done
+  cs_t "codex run: $m runs on CLI $floor" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1")" = "$4" ] && [ "$(grep -A 1 -xF -- -m "$2" | tail -n 1)" = "$3" ]' \
+    "$rc" "$S/calls/codex.version" "$S/calls/codex.argv" "$m" "$floor"
+done << 'ROWS'
+gpt-6.2-sol|yes|0.165.0|0.166.0|gpt-6.1-sol (CLI >= 0.159.1; below that, gpt-6-astra)
+gpt-6.2-astra|no|0.165.0|0.166.0|gpt-6-astra
+gpt-6.3-astra|yes|0.177.0|0.177.1|gpt-6.2-astra (CLI >= 0.166.0; below that, gpt-6-astra)
+ROWS
+# The last row's run left a dir that records gpt-6.3-astra: a resume checks the model it runs, the argument over the record.
+D63=$(cs_key CODEX_DIR "$S/o")
+rm -f "$S/calls/"*
+cs_mode codex-version 0.177.0
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D63" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume refuses its recorded gpt-6.3-astra on CLI 0.177.0, before any follow-up" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -qxF "ERROR: gpt-6.3-astra needs Codex CLI >= 0.177.1 (found 0.177.0): update the Codex CLI to >= 0.177.1, or pass gpt-6.2-astra (CLI >= 0.166.0; below that, gpt-6-astra)" "$2" &&
+  [ ! -e "$3/followup-1.md" ] && [ ! -e "$4" ]' "$rc" "$S/o" "$S/e" "$D63" "$S/calls/codex.argv"
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D63" high gpt-6.2-astra > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a named gpt-6.2-astra runs on CLI 0.177.0 in that dir" sh -c '[ "$0" -eq 0 ] && [ "$(grep -A 1 -xF -- -m "$1" | tail -n 1)" = gpt-6.2-astra ]' \
+  "$rc" "$S/calls/codex.argv"
+cs_mode codex-version 0.177.1
+cs_mode codex unsupported
+cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high read-only gpt-6.3-astra > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex run: a 400 at the floor names the rollout and the fallback" sh -c '[ "$0" -eq 1 ] && grep -qxF "HINT: Codex CLI 0.177.1 meets gpt-6.3-astra'\''s floor (0.177.1), so this account cannot run it yet: it is outside the model'\''s staged rollout, or its plan lacks the model. Pass gpt-6.2-astra instead." "$1"' \
+  "$rc" "$S/e"
+cs_mode codex ""
 cs_mode codex-version ""
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?

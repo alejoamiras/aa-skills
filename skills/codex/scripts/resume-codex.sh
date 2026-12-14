@@ -15,7 +15,9 @@
 #                <codex-dir>/model, so a session stays on the model it
 #                started with; without that record, $CODEX_MODEL, else
 #                gpt-6.2-astra. A UUID-only resume of a session on any
-#                other model must therefore name its model here.
+#                other model must therefore name its model here. The CLI
+#                floor is checked for the model the resume runs: this
+#                argument when given, else the recorded one.
 #
 # The session is resumed in the CODEX_HOME recorded by run-codex.sh
 # (<codex-dir>/codex_home) — sessions live under the home that created them, so
@@ -62,12 +64,17 @@ fi
 
 consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 
-if [[ -z "$CODEX_DIR" ]]; then
-  CODEX_DIR=$(consult_dir codex)
-elif [[ ! -d "$CODEX_DIR" ]]; then
+if [[ -n "$CODEX_DIR" && ! -d "$CODEX_DIR" ]]; then
   echo "ERROR: codex dir does not exist: $CODEX_DIR" >&2
   exit 2
 fi
+# The session's own model beats the script default: a resume that silently
+# switched a Sol session to Astra would change the reviewer mid-conversation.
+# Resolved before a fresh dir exists, so a floor refusal leaves none behind.
+[[ -z "$MODEL" && -n "$CODEX_DIR" && -s "$CODEX_DIR/model" ]] && MODEL=$(cat "$CODEX_DIR/model")
+MODEL="${MODEL:-${CODEX_MODEL:-gpt-6.2-astra}}"
+consult_codex_floor "$MODEL"
+[[ -n "$CODEX_DIR" ]] || CODEX_DIR=$(consult_dir codex)
 
 # Sessions live under the home that created them. The recorded home wins; with
 # a UUID-only resume (no codex-dir), find the rollout file that carries the id
@@ -105,10 +112,6 @@ fi
 [[ -f "$CODEX_DIR/session_id" ]] || printf '%s' "$SID" > "$CODEX_DIR/session_id"
 [[ -f "$CODEX_DIR/codex_home" ]] || printf '%s' "${CODEX_HOME:-}" > "$CODEX_DIR/codex_home"
 
-# The session's own model beats the script default: a resume that silently
-# switched a Sol session to Astra would change the reviewer mid-conversation.
-[[ -z "$MODEL" && -s "$CODEX_DIR/model" ]] && MODEL=$(cat "$CODEX_DIR/model")
-MODEL="${MODEL:-${CODEX_MODEL:-gpt-6.2-astra}}"
 MODEL_ARGS=(-m "$MODEL")
 [[ -f "$CODEX_DIR/model" ]] || printf '%s' "$MODEL" > "$CODEX_DIR/model"
 
@@ -162,6 +165,7 @@ if [[ $EXIT -ne 0 ]]; then
   echo "ERROR: codex exec resume exited with status $EXIT" >&2
   echo "--- log tail ---" >&2
   tail -50 "$LOG_FILE" >&2
+  consult_codex_hint "$LOG_FILE"
 fi
 
 consult_trailer CODEX "$CODEX_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"
