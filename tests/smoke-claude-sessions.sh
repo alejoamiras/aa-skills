@@ -104,6 +104,24 @@ cls_t "kinds: a headless session resumed by hand (record over 256 KiB) is the ow
 "$CU" last "$Q" --all > "$S/k2" 2>&1
 cls_t "kinds: --all shows crew and headless" sh -c 'grep -q "00000012 .*crew" "$1" && grep -q "00000013 .*headless" "$1"' _ "$S/k2"
 
+# --- odd transcripts: a forged frame, a nested turnOrigin, a long last record ------------------------------
+OD="$S/w/odd"; mkdir -p "$OD"; OP="$A/projects/${OD//[^A-Za-z0-9]/-}"
+cls_tx "$A" "$OD" "$(cls_id 81)" headless 20
+cls_tx "$A" "$OD" "$(cls_id 82)" crew 30
+printf '\001%s\n{"cwd":"%s","entrypoint":"cli","timestamp":"2099-01-01T00:00:00.000Z"}\n' "$OP/$(cls_id 81).jsonl" "$OD" >> "$OP/$(cls_id 82).jsonl"
+cls_touch "$OP/$(cls_id 82).jsonl" $((NOW - 1800))
+cls_tx "$A" "$OD" "$(cls_id 83)" crew 25
+printf '{"type":"user","toolUseResult":{"turnOrigin":"human"}}\n' >> "$OP/$(cls_id 83).jsonl"
+cls_tx "$A" "$OD" "$(cls_id 84)" interactive 10
+printf '{"type":"progress","data":"%s"}\n' "$(head -c 300000 /dev/zero | tr '\0' x)" >> "$OP/$(cls_id 84).jsonl"
+"$CU" last "$OD" > "$S/od1"
+cls_t "odd: a line naming another transcript changes nothing about it" sh -c '! grep -q 00000081 "$1"' _ "$S/od1"
+cls_t "odd: a nested turnOrigin does not make a crew session yours" sh -c '! grep -q 00000083 "$1"' _ "$S/od1"
+cls_t "odd: a last record with no cwd or time keeps the kind" grep -q '00000084 .*interactive' "$S/od1"
+CR="$S/w/col"; mkdir -p "$CR/.claude/worktrees/x-y" "$CR/.claude/worktrees/x_y"
+cls_tx "$A" "$CR/.claude/worktrees/x-y" "$(cls_id 85)" interactive 5 "$CR/.claude/worktrees/x_y"
+cls_t "odd: folders sharing a project dir open where the session started" sh -c '"$1" last "$2" | grep -q "00000085 .*(opens in $3)"' _ "$CU" "$CR/.claude/worktrees/x_y" "$CR/.claude/worktrees/x-y"
+
 # --- folders: one slug for two paths, odd names, nested cwd, a symlinked spelling --------------------------
 mkdir -p "$S/w/p-q" "$S/w/p/q" "$S/w/it's a dir"
 cls_tx "$A" "$S/w/p-q" "$(cls_id 21)" interactive 60

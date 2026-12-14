@@ -123,6 +123,12 @@ touch -t 200001010000 "$SNAP"; rm -f "$CALLS.rpc"
 "$CX" resume-last "$P" 2> "$S/st.err"
 cx_t "stale: the snapshot is refreshed first" sh -c 'grep -q refreshing "$1" && grep -q "$2" "$3"' _ "$S/st.err" "$W" "$CALLS.rpc"
 
+touch "$W/blocked"; "$CX" refresh
+awk -F'\t' -v OFS='\t' -v s=$((NOW - 1200)) '$2 == "work" { $11 = s } 1' "$SNAP" > "$SNAP.x" && mv "$SNAP.x" "$SNAP"
+rm -f "$W/blocked"; touch "$W/nolimits"; touch -t 200001010000 "$SNAP"; rm -f "$CALLS"
+cx_t "blocked: a kept blocked row refuses after a failed refresh" sh -c '"$1" resume-last "$2" 2> "$3"; test $? = 1 && grep -q "work: usage not allowed" "$3" && test ! -e "$4"' _ "$CX" "$P" "$S/bl2.err" "$CALLS"
+rm -f "$W/nolimits"; "$CX" refresh
+
 # --- guards and refusals: each starts nothing ---------------------------------------------------------------
 G="$S/w/guard"; mkdir -p "$G"
 cx_roll "$PL" "$G" "$(cx_id 21)" '"cli"' 1 untagged
@@ -135,6 +141,9 @@ rm -f "$PL/apikey"; "$CX" refresh
 cp "$PL/sessions/2026/12/14/rollout-2026-12-14T10-00-00-$(cx_id 22).jsonl" "$PL/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$(cx_id 22).jsonl"
 sed -i.bak "s#\"cwd\":\"$G\"#\"cwd\":\"/elsewhere\"#" "$PL/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$(cx_id 22).jsonl"
 cx_t "guard: a thread with two rollouts in its home, one elsewhere" sh -c '"$1" resume-last "$2" 2> "$3"; test $? = 1 && grep -q "has 2 rollouts" "$3"' _ "$CX" "$G" "$S/g3.err"
+rm -f "$PL/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$(cx_id 22).jsonl"*
+printf 'zst' > "$PL/sessions/2026/12/14/rollout-2026-12-14T08-00-00-$(cx_id 22).jsonl.zst"
+cx_t "guard: a compressed rollout of the thread counts too" sh -c '"$1" resume-last "$2" 2> "$3"; test $? = 1 && grep -q "has 2 rollouts" "$3"' _ "$CX" "$G" "$S/g4.err"
 cx_t "guard: none of them started codex" test ! -e "$CALLS"
 for bad in "-C /x" "--cd=/x" "--remote x" "--last" "x"; do
   # shellcheck disable=SC2086 # each case is one or two words

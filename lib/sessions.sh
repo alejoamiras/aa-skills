@@ -10,7 +10,7 @@ SES_TAIL=262144
 SES_JQ_DEF='def safe: if type == "string" and (explode | all(. >= 32 and . != 127)) then . else "-" end;
   def epoch: sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch null;'
 
-ses_clean() { printf '%s' "$1" | tr -d '\000-\037\177'; }
+ses_clean() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177'; }
 ses_fail() { printf 'ERROR: %s %s: %s\n' "${TOOL}" "${SES_CMD}" "$(ses_clean "$*")" >&2; exit 2; }
 # Messages carry labels and folders read from disk: no control character reaches the terminal.
 ses_say() { printf '%s: %s\n' "${TOOL}" "$(ses_clean "$*")" >&2; }
@@ -27,10 +27,14 @@ ${TOOL} last [<dir>] [--all] [--json]
     is written ./-x. Exit 0 found, 1 none, 2 usage error or missing jq.
 ${TOOL} resume-last [<dir>] [-- <option>...]
     Reopen the newest of your own sessions there, on the account that ran it. When that account has no
-    headroom it stops and prints the command that opens the session elsewhere by hand.
+    headroom it stops and says when it frees up.
     Options after --: ${o}.
 EOF
-  [[ ${SES_TOOL} == claude ]] && printf '    Refuses a session that is still running (Codex sessions are not checked).\n'
+  if [[ ${SES_TOOL} == claude ]]; then
+    printf '    It also prints the command that opens the session on another account, and refuses a running one.\n'
+  else
+    printf '    A Codex thread stays on its account; a running copy is not detected.\n'
+  fi
   return 0
 }
 
@@ -51,7 +55,7 @@ ses_opts() {
       (($#)) || ses_fail "${n} needs a value"
       v=$1; shift
     fi
-    [[ -n ${v} && ${v} != -* ]] || ses_fail "${n} needs a value that does not start with -"
+    [[ -n ${v} && ${v} != -* && ${v} != *[[:cntrl:]]* ]] || ses_fail "${n} needs a plain value that does not start with -"
     SES_OPTS+=("${n}=${v}")
   done
 }
@@ -75,9 +79,9 @@ ses_main() {
   [[ ${SES_CMD} == resume-last ]] && ses_safe_path
   command -v jq > /dev/null || ses_fail "jq is required"
   dir=${dir:-.}
-  [[ ${dir} != *[[:cntrl:]]* ]] || ses_fail "the folder name holds a control character"
   [[ -d ${dir} ]] || ses_fail "not a folder: ${dir}"
   SES_DIR=$(cd -P -- "${dir}" 2> /dev/null && pwd -P) || ses_fail "cannot enter: ${dir}"
+  [[ ${SES_DIR} != *[[:cntrl:]]* ]] || ses_fail "the folder's path holds a control character"
   if [[ ${SES_CMD} == last ]]; then ses_last; else "ses_${SES_TOOL}_open"; fi
 }
 
@@ -98,7 +102,8 @@ ses_safe_path() {
   command -v "${SES_TOOL}" > /dev/null || ses_fail "${SES_TOOL} CLI not on PATH"
 }
 
-# The recorded folder is <dir>: the same string, or the same directory (device and inode) by another path.
+# The recorded folder is <dir>: the same string, or the same directory (device and inode) by another
+# absolute path. A relative one is never tested: it would resolve against this process's folder.
 ses_here() { [[ $1 == "${SES_DIR}" ]] || [[ $1 == /* && -d $1 && $1 -ef ${SES_DIR} ]]; }
 
 # Rows, tab-separated: epoch iso label key id kind running folder lastfolder home tagged path size.
@@ -212,6 +217,7 @@ ses_claude_folders() {
 ses_claude_live() {
   local h f sid pid start
   while IFS= read -r h; do
+    [[ -d ${h}/sessions && ! -L ${h}/sessions ]] || continue
     for f in "${h}"/sessions/*.json; do
       [[ -f ${f} && ! -L ${f} ]] || continue
       { IFS= read -r sid; IFS= read -r pid; IFS= read -r start; } < <(jq -r \
@@ -234,55 +240,63 @@ ses_claude_first_cwd() {
     jq -R -r -n "${SES_JQ_DEF}"'first(inputs | fromjson? | objects | .cwd | strings) // "-" | safe' 2> /dev/null
 }
 
-# Each file's bytes, framed by a line "\001<path>": JSON text never holds a raw control character, so no
-# transcript byte can forge a frame. One jq reads a whole batch: its start-up, not parsing, is the cost.
-ses_claude_frames() {   # <head|tail> <path>...
-  local how=$1 f
-  shift
-  for f in "$@"; do printf '\001%s\n' "${f}"; "${how}" -c 32768 "${f}"; printf '\n'; done
+# Each file's bytes after a line "<mark><path>". The mark is random per batch, so no transcript byte can
+# forge a frame. One jq reads a whole batch: its start-up, not parsing, is the cost.
+ses_claude_frames() {   # <mark> <head|tail> <path>...
+  local mark=$1 how=$2 f
+  shift 2
+  for f in "$@"; do printf '%s%s\n' "${mark}" "${f}"; "${how}" -c 32768 "${f}"; printf '\n'; done
 }
 
-# "<path>\t<first cwd>" per file, from its head.
-SES_JQ_HEADS='foreach (inputs, "\u0001") as $l ({f: null, c: null, out: null};
-  if ($l | startswith("\u0001")) then {out: (if .f then [.f, (.c // "-")] else null end), f: $l[1:], c: null}
+# "H\t<path>\t<first cwd>" per file, from its head; the input ends with a bare mark.
+SES_JQ_HEADS='($m | length) as $n | foreach (inputs, $m) as $l ({f: null, c: null, out: null};
+  if ($l | startswith($m)) then {out: (if .f then ["H", .f, (.c // "-")] else null end), f: $l[$n:], c: null}
   elif .c != null then .out = null
   else (try ($l | fromjson) catch null) as $r | .out = null
     | .c = (if ($r | type) == "object" and ($r.cwd | type) == "string" then ($r.cwd | safe) else null end) end;
   .out // empty) | join("\t")'
 
-# "<path>\t<last cwd>\t<last entrypoint>\t<last timestamp>\t<its epoch>" per file, from its tail.
+# "T\t<path>\t<last cwd>\t<last entrypoint>\t<last timestamp>\t<its epoch>" per file, from its tail.
 SES_JQ_TAILS='def str(k): if (k | type) == "string" then (k | safe) else null end;
-  foreach (inputs, "\u0001") as $l ({f: null, c: null, e: null, t: null, out: null};
-  if ($l | startswith("\u0001")) then
-    {out: (if .f then [.f, (.c // "-"), (.e // "-"), (.t // "-"), ((.t // "-") | epoch // "-" | tostring)] else null end),
-     f: $l[1:], c: null, e: null, t: null}
+  ($m | length) as $n | foreach (inputs, $m) as $l ({f: null, c: null, e: null, t: null, out: null};
+  if ($l | startswith($m)) then
+    {out: (if .f then ["T", .f, (.c // "-"), (.e // "-"), (.t // "-"), ((.t // "-") | epoch // "-" | tostring)] else null end),
+     f: $l[$n:], c: null, e: null, t: null}
   else (try ($l | fromjson) catch null) as $r | .out = null
     | if ($r | type) == "object" then .c = (str($r.cwd) // .c) | .e = (str($r.entrypoint) // .e) | .t = (str($r.timestamp) // .t) else . end
   end;
   .out // empty) | join("\t")'
 
-# "<path>\t<assistant>\t<human>\t<turnOrigin>\t<last entrypoint>" per file, over its whole bytes. Grep, not
-# jq: these keys are top-level in Claude Code's records, and a raw (unescaped) match cannot come from
-# inside a string value.
+# "K\t<path>\t<assistant>\t<last entrypoint>" per file, from raw matches over its whole bytes: jq over
+# whole transcripts would be the scan's whole cost, and neither key nests in Claude Code's records.
 ses_claude_marks() {
-  LC_ALL=C grep -a -o -H -E '"type":"assistant"|"turnOrigin":"[a-z_]+"|"entrypoint":"[^"]*"' "$@" 2> /dev/null | awk '
+  LC_ALL=C grep -a -o -H -E '"type":"assistant"|"entrypoint":"[^"]*"' "$@" 2> /dev/null | awk '
     { i = index($0, ".jsonl:\""); if (!i) next; p = substr($0, 1, i + 5); t = substr($0, i + 7); seen[p] = 1
       if (t == "\"type\":\"assistant\"") a[p] = 1
-      else if (t == "\"turnOrigin\":\"human\"") h[p] = 1
-      else if (index(t, "\"turnOrigin\":") == 1) o[p] = 1
       else { sub(/^"entrypoint":"/, "", t); sub(/"$/, "", t); e[p] = t } }
-    END { for (p in seen) printf "%s\t%d\t%d\t%d\t%s\n", p, a[p], h[p], o[p], (p in e && e[p] != "" ? e[p] : "-") }'
+    END { for (p in seen) printf "K\t%s\t%d\t%s\n", p, a[p], (p in e && e[p] != "" ? e[p] : "-") }'
+}
+
+# "G\t<path>\t<1 when human>" per top-level turnOrigin. Only prompt records carry one, so grep hands jq
+# about 1% of the bytes, and jq keeps a nested copy from deciding the kind.
+ses_claude_origins() {
+  LC_ALL=C grep -a -H -F '"turnOrigin":"' "$@" 2> /dev/null | jq -R -r 'split(".jsonl:") | (.[0] + ".jsonl") as $p
+    | .[1:] | join(".jsonl:") | fromjson? | objects | .turnOrigin | strings
+    | "G\t\($p)\t\(if . == "human" then 1 else 0 end)"' 2> /dev/null
 }
 
 # One line per file, in the order given: path first last entry iso epoch assistant human origin.
 ses_claude_meta() {
+  local m="frame-${RANDOM}${RANDOM}${RANDOM}:"
   { printf 'O\t%s\n' "$@"
-    ses_claude_frames head "$@" | jq -R -r -n "${SES_JQ_DEF}${SES_JQ_HEADS}" 2> /dev/null | sed 's/^/H	/'
-    ses_claude_frames tail "$@" | jq -R -r -n "${SES_JQ_DEF}${SES_JQ_TAILS}" 2> /dev/null | sed 's/^/T	/'
-    ses_claude_marks "$@" | sed 's/^/K	/'; } | awk -F'\t' '
+    ses_claude_frames "${m}" head "$@" | jq -R -r -n --arg m "${m}" "${SES_JQ_DEF}${SES_JQ_HEADS}" 2> /dev/null
+    ses_claude_frames "${m}" tail "$@" | jq -R -r -n --arg m "${m}" "${SES_JQ_DEF}${SES_JQ_TAILS}" 2> /dev/null
+    ses_claude_marks "$@"
+    ses_claude_origins "$@"; } | awk -F'\t' '
     $1 == "O" { ord[++n] = $2; next } $1 == "H" { hc[$2] = $3; next }
     $1 == "T" { tc[$2] = $3; te[$2] = $4; ti[$2] = $5; tt[$2] = $6; next }
-    $1 == "K" { ka[$2] = $3; kh[$2] = $4; ko[$2] = $5; ke[$2] = $6 }
+    $1 == "K" { ka[$2] = $3; ke[$2] = $4; next }
+    $1 == "G" { ko[$2] = 1; if ($3) kh[$2] = 1 }
     END { for (i = 1; i <= n; i++) { p = ord[i]; e = (p in te && te[p] != "-") ? te[p] : (p in ke ? ke[p] : "-")
       printf "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\n", p, (p in hc ? hc[p] : "-"), (p in tc ? tc[p] : "-"), e,
         (p in ti ? ti[p] : "-"), (p in tt ? tt[p] : "-"), ka[p], kh[p], ko[p] } }'
@@ -292,15 +306,18 @@ ses_claude_meta() {
 # timestamp, then the larger file, then the home listed first. File times never decide: a copy or a
 # restore rewrites them.
 ses_claude_wins() {   # <home> <id> <iso> <size>
-  local h2 g iso2 size2 before=1
+  local h2 g iso2 e2 size2 before=1
   while IFS= read -r h2; do
     [[ ${h2} == "$1" ]] && { before=0; continue; }
+    [[ -d ${h2}/projects && ! -L ${h2}/projects ]] || continue
     for g in "${h2}"/projects/*/"$2".jsonl; do
-      [[ -f ${g} && ! -L ${g} ]] || continue
-      { read -r _; read -r _; read -r iso2; } < <(ses_claude_tail "${g}")
+      [[ -f ${g} && ! -L ${g} && ! -L ${g%/*} ]] || continue
+      { IFS= read -r _; IFS= read -r _; IFS= read -r iso2; IFS= read -r e2; } < <(ses_claude_tail "${g}")
+      [[ ${e2:-} =~ ^[0-9]+$ ]] || iso2=-
       size2=$(($(wc -c < "${g}")))
-      [[ ${iso2:--} > $3 ]] && return 1
-      [[ ${iso2:--} == "$3" ]] || continue
+      # shellcheck disable=SC2071 # ISO-8601 UTC times order as text
+      [[ ${iso2} > "$3" ]] && return 1
+      [[ ${iso2} == "$3" ]] || continue
       ((size2 > $4 || (size2 == $4 && before))) && return 1
     done
   done < <(session_homes)
@@ -310,12 +327,17 @@ ses_claude_wins() {   # <home> <id> <iso> <size>
 # Rows for one batch of a home's transcripts (bm/bz/bp: mtime, size, path, newest first). Runs in
 # ses_claude_home's scope: it reads that function's pdirs, pfolders, h, label and key and adds to found.
 ses_claude_batch() {
-  local j=0 f first last entry iso e asst human origin kind id i run
+  local j=0 f first last entry iso e asst human origin kind id i run lf t1 t2 t3 t4
   while IFS=$'\t' read -r f first last entry iso e asst human origin; do
     j=$((j + 1))
     ((asst)) || continue
     [[ ${first} != - ]] || first=$(ses_claude_first_cwd "${f}")
-    [[ ${last} != - && ${iso} != - ]] || { IFS= read -r last; IFS= read -r entry; IFS= read -r iso; IFS= read -r e; } < <(ses_claude_tail "${f}")
+    if [[ ${last} == - || ${iso} == - ]]; then
+      { IFS= read -r t1; IFS= read -r t2; IFS= read -r t3; IFS= read -r t4; } < <(ses_claude_tail "${f}")
+      [[ ${t1:--} == - ]] || last=${t1}
+      [[ ${t2:--} == - ]] || entry=${t2}
+      [[ ${t3:--} == - ]] || iso=${t3} e=${t4}
+    fi
     ses_here "${first:--}" || ses_here "${last:--}" || continue
     case ${entry:--} in
       sdk-*) kind=headless ;;
@@ -325,10 +347,14 @@ ses_claude_batch() {
     [[ ${e:-} =~ ^[0-9]+$ ]] || e=${bm[j - 1]} iso=-
     id=${f##*/} id=${id%.jsonl}
     ses_claude_wins "${h}" "${id}" "${iso}" "${bz[j - 1]}" || continue
-    for ((i = 0; i < ${#pdirs[@]}; i++)); do [[ ${f%/*} == "${pdirs[i]}" ]] && break; done
+    # Folders whose names differ only in punctuation share a project dir: the one it started in wins.
+    lf=-
+    for ((i = 0; i < ${#pdirs[@]}; i++)); do
+      [[ ${f%/*} == "${pdirs[i]}" ]] && [[ ${lf} == - || ${pfolders[i]} == "${first}" ]] && lf=${pfolders[i]}
+    done
     run=false
     [[ $'\n'${SES_LIVE}$'\n' == *$'\n'"${id}"$'\n'* ]] && run=true
-    ses_row "${e}" "${iso}" "${label}" "${key}" "${id}" "${kind}" "${run}" "${pfolders[i]:--}" "${last:--}" "${h}" - "${f}" "${bz[j - 1]}"
+    ses_row "${e}" "${iso}" "${label}" "${key}" "${id}" "${kind}" "${run}" "${lf}" "${last:--}" "${h}" - "${f}" "${bz[j - 1]}"
     [[ ${found} == *" ${kind}="* ]] || found+="${kind}=${e} "
   done < <(ses_claude_meta "${bp[@]}")
 }
@@ -345,15 +371,16 @@ ses_claude_floor() {
   printf '%s' "${floor}"
 }
 
-# One home, in batches, newest mtime first, until ses_claude_floor says the rest cannot matter.
 ses_claude_home() {   # <home> <launch folder>...
-  local h=$1 label key s m z f floor need found=" " pdirs=() pfolders=() bm=() bz=() bp=()
+  local h=$1 label key s m z f floor need found=" " pdirs=() pfolders=() udirs=() bm=() bz=() bp=()
   shift
+  [[ -d ${h}/projects && ! -L ${h}/projects ]] || return 0
   label=$(home_label "${h}") key=main
   [[ ${h} == "${MAIN_DIR}" ]] || key=${h##*/}
   for f in "$@"; do
     s=$(ses_slug "${f}") || continue
     [[ -d ${h}/projects/${s} && ! -L ${h}/projects/${s} ]] || continue
+    [[ " ${udirs[*]-} " == *" ${h}/projects/${s} "* ]] || udirs+=("${h}/projects/${s}")
     pdirs+=("${h}/projects/${s}") pfolders+=("${f}")
   done
   ((${#pdirs[@]})) || return 0
@@ -370,7 +397,7 @@ ses_claude_home() {   # <home> <launch folder>...
     ((${#bp[@]} < 48)) && continue
     ses_claude_batch
     bm=() bz=() bp=()
-  done < <(find "${pdirs[@]}" -maxdepth 1 -type f -name '*.jsonl' -exec stat "${SES_STATF[@]}" {} + 2> /dev/null | sort -rn)
+  done < <(find "${udirs[@]}" -maxdepth 1 -type f -name '*.jsonl' -exec stat "${SES_STATF[@]}" {} + 2> /dev/null | sort -rn)
   ((${#bp[@]} == 0)) || ses_claude_batch
 }
 
@@ -385,13 +412,16 @@ ses_claude_scan() {
   return 0
 }
 
-# The latest reset among the spent buckets of a quota row, as "in 2h13m (9:30pm)".
+# The latest reset among the spent buckets of a quota row that bind TARGET_MODEL (as rank_rows reads
+# them: the premium bucket only for the model it names), as "in 2h13m (9:30pm)".
 ses_claude_free() {
-  local sl wl pv sa wa pa t=0
-  IFS=$'\t' read -r _ _ _ _ sl _ wl _ _ pv _ _ _ sa wa pa _ <<< "$1"
+  local sl wl pl pv sa wa pa m p t=0
+  IFS=$'\t' read -r _ _ _ _ sl _ wl _ pl pv _ _ _ sa wa pa _ <<< "$1"
+  m=$(lower "${TARGET_MODEL}") p=$(lower "${PREMIUM_LABEL}") pl=$(lower "${pl}")
+  [[ ${m} == *"${p}"* ]] || p=${pl}
   [[ ${sl} == 0 && ${sa} =~ ^[0-9]+$ ]] && ((sa > t)) && t=${sa}
   [[ ${wl} == 0 && ${wa} =~ ^[0-9]+$ ]] && ((wa > t)) && t=${wa}
-  [[ ${pv} == 0 && ${pa} =~ ^[0-9]+$ ]] && ((pa > t)) && t=${pa}
+  [[ ${pv} == 0 && ${pl} != - && ${pl} == "${p}" && ${m} == *"${p}"* && ${pa} =~ ^[0-9]+$ ]] && ((pa > t)) && t=${pa}
   if ((t)); then printf '%s (%s)' "$(in_reset "${t}")" "$(clock_when "${t}")"; else printf 'at a time no reading gave'; fi
 }
 
@@ -405,20 +435,20 @@ ses_claude_offer() {   # <label> <id> <folder>
   fi
 }
 
-# Stay-only routing: a dead credential or a spent bucket stops with the command that moves the session by
-# hand; anything not read fresh (no row, an old row, a failed probe) reopens on the same account.
+# A dead credential or a spent bucket stops with the command that opens the session elsewhere by hand;
+# anything not read fresh (no row, an old row, a failed probe) reopens on the same account.
 ses_claude_route() {   # <label> <home> <id> <folder>
-  local o row note obs tier
+  local o row rname note obs tier
   for o in ${SES_OPTS[@]+"${SES_OPTS[@]}"}; do [[ ${o} == --model=* ]] && TARGET_MODEL=${o#--model=}; done
   ensure_snapshot live
   (($(snapshot_age) > TTL)) && ses_refresh
   row=$(snapshot_rows 2> /dev/null | awk -F'\t' -v n="$1" -v slot="$([[ $2 == "${MAIN_DIR}" ]] && printf 1)" '
     slot && $11 == 1 { a = $0 } $2 == n { r = $0 } END { print (a != "" ? a : r) }')
-  IFS=$'\t' read -r _ _ _ _ _ _ _ _ _ _ _ _ obs _ _ _ note <<< "${row}"
+  IFS=$'\t' read -r _ rname _ _ _ _ _ _ _ _ _ _ obs _ _ _ note <<< "${row}"
   case ${note:-} in
     'logged out'* | 'token expired'* | 'token rejected'* | 'token file unreadable'*)
       ses_say "$1: ${note} (if that is wrong, run: claude-usage refresh)"
-      ses_claude_offer "$1" "$3" "$4"; exit 1 ;;
+      ses_claude_offer "${rname:-$1}" "$3" "$4"; exit 1 ;;
   esac
   if [[ -z ${row} || -n ${note:-} || ! ${obs:-} =~ ^[0-9]+$ ]] || (($(date +%s) - obs > TTL)); then
     ses_say "headroom on $1 is unknown (${note:-no fresh reading}); reopening there anyway"
@@ -427,7 +457,7 @@ ses_claude_route() {   # <label> <home> <id> <folder>
   tier=$(rank_rows <<< "${row}" | cut -f1)
   [[ ${tier} == 2 ]] || return 0
   ses_say "$1 has no headroom for ${TARGET_MODEL}; it frees up $(ses_claude_free "${row}")"
-  ses_claude_offer "$1" "$3" "$4"
+  ses_claude_offer "${rname:-$1}" "$3" "$4"
   exit 1
 }
 
@@ -470,6 +500,7 @@ SES_CODEX_AWK='BEGIN {
     if ((getline line < f) > 0 && index(line, "\"type\":\"session_meta\"")) {
       c = "?"
       if (match(line, /"cwd":"([^"\\]|\\.)*"/)) c = substr(line, RSTART + 7, RLENGTH - 8)
+      if (c ~ /\t/) c = "?"
       print c "\t" f
     }
     close(f)
@@ -484,15 +515,13 @@ ses_codex_raw_here() {
   ses_here "${p}"
 }
 
-# Kinds from Codex's SessionSource: cli, vscode and the atlas and chatgpt clients are interactive (the
-# rollout crate's INTERACTIVE_SESSION_SOURCES); exec, mcp and internal runs are headless; subagents are
-# never listed; anything else is unknown.
+# Interactive sources are the rollout crate's INTERACTIVE_SESSION_SOURCES; subagents are never listed.
 ses_codex_file() {   # <path> <label> <key> <home>
   local f=$1 cwd id src tag iso e kind
   { IFS= read -r cwd; IFS= read -r id; IFS= read -r src; IFS= read -r tag; } < <(head -n 1 "${f}" | jq -r "${SES_JQ_DEF}"'
     select(type == "object" and .type == "session_meta" and (.payload | type) == "object") | .payload
     | (.cwd | safe), (.id | safe),
-      (.source | if type == "object" then (keys[0] + ":" + (.[keys[0]] | if type == "string" then . else "" end)) else . end | safe),
+      (.source | if type == "object" and length > 0 then (keys[0] + ":" + (.[keys[0]] | if type == "string" then . else "" end)) else . end | safe),
       (if (.creator_account_id | type) == "string" and .creator_account_id != "" then 1 else 0 end)' 2> /dev/null)
   [[ ${id:-} =~ ${SES_ID_RE} ]] && ses_here "${cwd:--}" || return 0
   case ${src} in
@@ -504,7 +533,7 @@ ses_codex_file() {   # <path> <label> <key> <home>
   { IFS= read -r iso; IFS= read -r e; } < <(tail -c 65536 "${f}" | jq -R -r -n "${SES_JQ_DEF}"'
     [inputs | fromjson? | objects | .timestamp | strings] | last // "-" | safe | ., (if . == "-" then "-" else (epoch // "-") end)' 2> /dev/null)
   [[ ${e:-} =~ ^[0-9]+$ ]] || { e=$(ses_mtime "${f}"); iso=-; }
-  ses_row "${e:-0}" "${iso:--}" "$2" "$3" "${id}" "${kind}" null "${SES_DIR}" "${SES_DIR}" "$4" "${tag}" "${f}" "$(($(wc -c < "${f}")))"
+  ses_row "${e:-0}" "${iso:--}" "$2" "$3" "${id}" "${kind}" null "${SES_DIR}" "${SES_DIR}" "$4" "${tag:-0}" "${f}" "$(($(wc -c < "${f}")))"
 }
 
 # Every rollout of every home whose session_meta names <dir>. Bound: one first line per rollout, plus one
@@ -545,15 +574,14 @@ ses_codex_offer() {
   fi
 }
 
-# Same-account only. A note is read before the numbers: a blocked row can still carry them.
+# Same-account only; a non-transient note was refused before this.
 ses_codex_route() {   # <label> <row>
   local wl wr rl rr cr un seen note t=0
   IFS=$'\t' read -r _ _ _ _ wl wr rl rr cr un seen _ note <<< "$2"
-  if [[ -z $2 ]] || { [[ -n ${note} ]] && transient "${note}"; } || [[ ! ${seen} =~ ^[0-9]+$ ]] || (($(date +%s) - seen > TTL)); then
+  if [[ -z $2 || -n ${note} || ! ${seen} =~ ^[0-9]+$ ]] || (($(date +%s) - seen > TTL)); then
     ses_say "headroom on $1 is unknown (${note:-no fresh reading}); reopening there anyway"
     return 0
   fi
-  [[ -z ${note} ]] || { ses_say "$1: ${note}"; ses_codex_offer "$1"; exit 1; }
   case $(eligibility "${wl}" "${rl}" "${cr}" "${un}") in
     0) return 0 ;;
     1) ses_say "$1 answers on credits only now: this session spends credits"; return 0 ;;
@@ -566,7 +594,8 @@ ses_codex_route() {   # <label> <row>
 }
 
 # The thread must be checkable by Codex's own resume account check (it skips untagged threads and
-# non-ChatGPT logins) and must name one rollout in its home (Codex picks among several by its own rule).
+# non-ChatGPT logins; the login is as the last reading saw it, at most TTL old) and must name one rollout,
+# plain or compressed, in its home (Codex picks among several by its own rule).
 ses_codex_guard() {   # <label> <home> <id> <tagged> <row> <all rows>
   local manual n email
   manual=$(ses_manual - "$2" "${SES_DIR}" "$3")
@@ -577,7 +606,7 @@ ses_codex_guard() {   # <label> <home> <id> <tagged> <row> <all rows>
     ses_say "no ChatGPT login is confirmed on $1, so Codex cannot check the thread belongs to it"
   else
     n=$({ awk -F'\t' -v h="$2" -v i="$3" '$10 == h && $5 == i { print $12 }' <<< "$6"
-      find "$2/sessions/" -type f -name "rollout-*$3*.jsonl" 2> /dev/null; } | sort -u | grep -c .)
+      find "$2/sessions/" -type f \( -name "rollout-*$3*.jsonl" -o -name "rollout-*$3*.jsonl.zst" \) 2> /dev/null; } | sort -u | grep -c .)
     ((n == 1)) && return 0
     ses_say "thread ${3:0:8} has ${n} rollouts on $1, and Codex picks which one opens"
   fi
@@ -586,7 +615,8 @@ ses_codex_guard() {   # <label> <home> <id> <tagged> <row> <all rows>
 }
 
 ses_codex_open() {
-  local all rows pick e iso label key id kind run folder last home tag rest row envcmd
+  local all rows pick e iso label key id kind run folder last home tag rest row note envcmd
+  # A key or endpoint in the environment would stand in for the home's ChatGPT login, which the check needs.
   unset OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL CODEX_REFRESH_TOKEN_URL_OVERRIDE
   all=$(ses_codex_scan_all)
   rows=$(ses_codex_dedupe <<< "${all}")
@@ -596,11 +626,18 @@ ses_codex_open() {
   (($(snapshot_age) > TTL)) && ses_refresh
   row=$(awk -F'\t' -v n="${label}" -v slot="$([[ ${key} == main ]] && printf 1)" '
     slot && $12 == 1 { a = $0 } $2 == n { r = $0 } END { print (a != "" ? a : r) }' "${SNAPSHOT}" 2> /dev/null)
+  IFS=$'\t' read -r _ _ _ _ _ _ _ _ _ _ _ _ note <<< "${row}"
+  if [[ -n ${note:-} ]] && ! transient "${note}"; then
+    ses_say "${label}: ${note} (if that is wrong, run: codex-usage refresh)"
+    ses_codex_offer "${label}"
+    exit 1
+  fi
   ses_codex_guard "${label}" "${home}" "${id}" "${tag}" "${row}" "${all}"
   ses_codex_route "${label}" "${row}"
   ses_say "reopening thread ${id:0:8} (last active $(ses_ago "${e}")) on ${label}; Codex sessions are not checked for a running copy"
   [[ ${key} == main ]] && ses_say "main is a slot: Codex refuses the thread if ~/.codex now holds another login"
   IFS=$'\t' read -r -a envcmd <<< "$(env_for "${home}")"
   cd -P -- "${SES_DIR}" || exit 1
+  # --enable configures only an app-server this command embeds; a running daemon would skip the check.
   exec "${envcmd[@]}" codex resume --no-daemon --enable cli_resume_account_check ${SES_OPTS[@]+"${SES_OPTS[@]}"} "${id}"
 }

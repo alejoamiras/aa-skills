@@ -40,7 +40,7 @@ Each skill directory has a `README.md` explaining the concepts (blueprint and ha
 | [`bin/env-exec`](bin/env-exec) | Host half of **keyed runs** (my-stack → Keyed runs): an agent files `request` for a command that needs 1Password secrets and `wait`s on it; the owner approves on the Mac. No secret touches disk or an argv. |
 | [`bin/op-remote`](bin/op-remote) | Mac half of keyed runs: shows exactly what a request will run (commit, argv, secret refs), and only on `y` streams the `op read` values over ssh into that one process. `create` builds the request template's 1Password item from its `# op:` directives. |
 
-`install.sh` symlinks `bin/*` into `~/.local/bin`. `claude-usage`, `codex-usage` and `gemini-usage` share `lib/usage.sh`, which each finds beside its real path through that link; their `last` and `resume-last` load `lib/sessions.sh` from the same place.
+`install.sh` symlinks `bin/*` into `~/.local/bin`. `claude-usage`, `codex-usage` and `gemini-usage` share `lib/usage.sh`, which each finds beside its real path through that link; the `last` and `resume-last` of `claude-usage` and `codex-usage` load `lib/sessions.sh` from the same place.
 
 The `codex`, `claude` and `kimi` consult scripts share `lib/consult.sh` (the memo line, the consult dirs under `~/.cache/consult`, which survive a restart, session and follow-up checks, the trailer), and gemini's run script takes its consult dirs from it. Each reaches it through its skill dir's physical path, so those skills run from a clone of this repository, not from a skill dir copied out alone; they refuse a `lib/consult.sh` that is missing, a symlink or another user's.
 

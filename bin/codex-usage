@@ -101,7 +101,7 @@ UNKNOWN='?'   # rejected by valid_name, so no real account can collide with it
 # quote, or a tab are all disqualifying.
 valid_name() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* ]]; }
 
-# Cached JSON never invokes the CLI; user services may lack it on PATH.
+# Cached JSON and last never invoke the CLI (user services may lack it on PATH); resume-last checks for it.
 [[ ${1:-} == --json && ${2:-} == --cached || ${1:-} == last || ${1:-} == resume-last ]] || command -v codex > /dev/null || die "codex CLI not on PATH"
 [[ ${1:-} == last || ${1:-} == resume-last ]] || command -v jq > /dev/null || die "codex-usage: jq is required"
 
