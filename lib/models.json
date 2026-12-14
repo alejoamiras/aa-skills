@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "defaults": {
+    "codex": {
+      "consult": { "model": "gpt-6.2-astra", "effort": "xhigh" },
+      "image": { "model": "gpt-5.6-luna", "effort": "low" }
+    },
+    "claude": {
+      "consult": { "model": "fable", "effort": "xhigh" }
+    },
+    "kimi": {
+      "consult": { "effort": "max" }
+    },
+    "gemini": {
+      "consult": { "effort": "high" },
+      "worker": { "model": "gemini-4-carbon", "effort": "high" }
+    },
+    "orchy": {
+      "lead": { "model": "opus" }
+    },
+    "protocol": {
+      "claude_leg": { "model": "opus" },
+      "codex_leg": { "model": "gpt-6.2-sol" },
+      "gemini_leg": { "model": "neon" },
+      "recon": { "model": "sonnet" },
+      "recon_check": { "model": "gpt-6.1-terra" }
+    }
+  },
+  "best_for": {
+    "implement": [
+      { "family": "claude", "note": "very good at implementing", "as_of": "2026-12-14" },
+      { "family": "codex", "model": "gpt-6.3-astra", "note": "very good at implementing", "as_of": "2026-12-14", "needs": "Codex CLI >= 0.177.1" },
+      { "family": "gemini", "model": "gemini-4-neon", "note": "faster at implementing", "as_of": "2026-12-14", "needs": "the gemini skill's worker: Linux and a director started with --dangerously-skip-permissions" }
+    ],
+    "research": [
+      { "family": "claude", "note": "very good at researching", "as_of": "2026-12-14" }
+    ],
+    "video-edit": [
+      { "family": "codex", "model": "gpt-6.3-astra", "note": "best at video editing", "as_of": "2026-12-14", "needs": "Codex CLI >= 0.177.1" }
+    ],
+    "motion-video": [
+      { "family": "claude", "note": "very good at motion video", "as_of": "2026-12-14" }
+    ],
+    "3d": [
+      { "family": "codex", "model": "gpt-6.3-astra", "note": "best at 3D modelling", "as_of": "2026-12-14", "needs": "Codex CLI >= 0.177.1" }
+    ]
+  }
+}
