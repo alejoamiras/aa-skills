@@ -5,6 +5,7 @@
 #   clu mail               claude on the one roster account whose name has "mail"
 #   clu mail -p "…"        every argument after the account goes to claude
 #   clu -p "…"             a leading option means: best account, all args to claude
+#   clu resume-last [dir]  reopen this folder's newest own session on its account
 #
 # clu adds --dangerously-skip-permissions unless the arguments set a permission
 # mode; `claude-usage run`, which leads, workers and consults use, never does.
@@ -12,13 +13,21 @@
 # other install's claude-usage.
 unset CDPATH
 here=$(cd "$(dirname "$0")" && pwd)
-acct=()
-if [[ ${1:-} == -- ]]; then acct=(--); shift
-elif [[ -n ${1:-} && $1 != -* ]]; then acct=("$1"); shift; fi
+cu=claude-usage
+[[ -x ${here}/claude-usage ]] && cu=${here}/claude-usage
+# resume-last [dir] [-- options]: claude-usage checks everything before `--`; the bypass joins the rest.
+if [[ ${1:-} == resume-last ]]; then
+  shift; lead=(resume-last)
+  while (($#)) && [[ $1 != -- ]]; do lead+=("$1"); shift; done
+  [[ ${1:-} == -- ]] && shift
+  lead+=(--)
+else
+  lead=(run)
+  if [[ ${1:-} == -- ]]; then lead+=(--); shift
+  elif [[ -n ${1:-} && $1 != -* ]]; then lead+=("$1"); shift; fi
+fi
 bypass=(--dangerously-skip-permissions)
 for a in "$@"; do
   case $a in --dangerously-skip-permissions | --permission-mode | --permission-mode=*) bypass=() ;; esac
 done
-cu=claude-usage
-[[ -x ${here}/claude-usage ]] && cu=${here}/claude-usage
-exec "${cu}" run "${acct[@]}" "${bypass[@]}" "$@"
+exec "${cu}" "${lead[@]}" "${bypass[@]}" "$@"
