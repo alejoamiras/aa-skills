@@ -794,8 +794,8 @@ o=$(CLAUDE_PID=$s3 AC launch --light acc-a9 acc auto 2>&1 || true); grep -q "(pi
 CLAUDE_PID=$s2 AC unlock >/dev/null; ORCHY_HOME="$HB" "$ORCHY" unlock >/dev/null; kill "$sw"; wait "$sw" 2>/dev/null || true
 for f in "$T"/cap/*/leads/*.started; do read -r p _ < "$f"; kill "$p" 2>/dev/null || true; done; for f in "$MOCK_DIR"/gc.*; do kill "$(cat "$f")" 2>/dev/null || true; done
 wait "$pgp" || { tail -n 20 "$T/page.log"; fail "page smoke"; }; pgp=
-# no project names, home paths or roster names anywhere in the skills. Roster names are private, so they are read from the
-# roots, never written here; from the roots and not from claude-usage, which is mocked
+# no project names, home paths or roster names anywhere in the skills. Roster names are private: read from the roots,
+# never written here, and not asked of claude-usage, which is mocked
 NAME='^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
 roster_name() { [[ $1 =~ $NAME && $1 != main ]] && printf '|%s' "${1//./\\.}"; return 0; }
 canary() { # canary <claude accounts root> <codex accounts root> <skipped dir> <path>...: the lines carrying such text outside that dir; 0 some, 1 none, 2 could not look
@@ -807,7 +807,7 @@ canary() { # canary <claude accounts root> <codex accounts root> <skipped dir> <
   done; shift 3
   # roster_re's boundary: a dot or a hyphen ends a name, so one before a full stop or inside a key derived from it still matches
   [ -z "$names" ] || re="$re|(^|[^A-Za-z0-9_])(${names#|})(\$|[^A-Za-z0-9_])"
-  # -a: grep prints no matching line from a file that holds a NUL
+  # -a keeps grep from suppressing matches in binary files
   hits=$(grep -rnaE --include='*.md' --include='*.sh' --include='*.py' --include='*.js' --include='*.ts' --include='*.json' --include='*.cjs' \
     --include='*.yml' --include='*.jq' --include=gh -e "$re" -- "$@") || rc=$?; [ "$rc" -le 1 ] || return 2
   while IFS= read -r line; do [[ -z $line || $line == "$skip"* ]] || out+=$line$'\n'; done <<<"$hits"
