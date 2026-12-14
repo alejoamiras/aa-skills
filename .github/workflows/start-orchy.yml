@@ -9,6 +9,7 @@ permissions:
 
 # skills/start-orchy/page/smoke.sh: tests/smoke-orchy.sh runs it, and its render check skips here: that needs
 # puppeteer in ./node_modules, and this repo installs no npm packages.
+# tests/smoke-orchy-canary.sh: tests/smoke-orchy.sh runs it first.
 
 jobs:
   changes:
