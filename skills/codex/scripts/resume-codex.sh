@@ -16,8 +16,7 @@
 #                started with; without that record, $CODEX_MODEL, else
 #                gpt-6.2-astra. A UUID-only resume of a session on any
 #                other model must therefore name its model here. The CLI
-#                floor is checked for the model the resume runs: this
-#                argument when given, else the recorded one.
+#                floor is checked for that resolved model.
 #
 # The session is resumed in the CODEX_HOME recorded by run-codex.sh
 # (<codex-dir>/codex_home) — sessions live under the home that created them, so
@@ -133,6 +132,9 @@ fi
 consult_followup "$CODEX_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$CODEX_DIR/response-$N.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
+# Every turn appends to this one log, so the 400 hint reads only the bytes this turn adds.
+LOG_OFFSET=0
+[[ -f "$LOG_FILE" ]] && LOG_OFFSET=$(wc -c < "$LOG_FILE")
 
 echo "Resuming codex session $SID (model=${MODEL:-config default}, effort=$EFFORT, home=${CODEX_HOME:-~/.codex})..." >&2
 echo "Output dir: $CODEX_DIR" >&2
@@ -165,7 +167,7 @@ if [[ $EXIT -ne 0 ]]; then
   echo "ERROR: codex exec resume exited with status $EXIT" >&2
   echo "--- log tail ---" >&2
   tail -50 "$LOG_FILE" >&2
-  consult_codex_hint "$LOG_FILE"
+  consult_codex_hint "$LOG_FILE" "$LOG_OFFSET"
 fi
 
 consult_trailer CODEX "$CODEX_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"

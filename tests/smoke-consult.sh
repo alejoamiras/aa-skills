@@ -72,6 +72,7 @@ done
 m=$(cat "$s/mode/codex" 2> /dev/null)
 [[ $m == silent ]] && exit 0
 printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
+[[ $m == fail ]] && exit 1
 [[ $m == unsupported ]] && { echo '{"type":"error","message":"The model is not supported when using Codex with a ChatGPT account."}'; exit 1; }
 if [[ $m == image ]]; then printf png > "$dir/image-1.png" && echo SAVED_PATH=image-1.png > "$out"; else echo "codex answer" > "$out"; fi
 STUB
@@ -231,7 +232,19 @@ cs_mode codex unsupported
 cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high read-only gpt-6.3-astra > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex run: a 400 at the floor names the rollout and the fallback" sh -c '[ "$0" -eq 1 ] && grep -qxF "HINT: Codex CLI 0.177.1 meets gpt-6.3-astra'\''s floor (0.177.1), so this account cannot run it yet: it is outside the model'\''s staged rollout, or its plan lacks the model. Pass gpt-6.2-astra instead." "$1"' \
   "$rc" "$S/e"
+cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high read-only gpt-6.2-sll > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex run: a 400 on an unknown slug points at the slug, not a rollout" sh -c '[ "$0" -eq 1 ] && grep -q "^HINT: this CLI and account cannot run gpt-6.2-sll. .*the slug" "$1"' "$rc" "$S/e"
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D63" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a 400 at the floor names the rollout and the fallback" sh -c '[ "$0" -eq 1 ] && grep -qF "HINT: Codex CLI 0.177.1 meets gpt-6.3-astra" "$1"' "$rc" "$S/e"
+cs_mode codex fail
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D63" high gpt-6.2-astra > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a later failure without the 400 prints no hint from an earlier turn's" sh -c '[ "$0" -eq 1 ] && ! grep -q "^HINT:" "$1"' "$rc" "$S/e"
 cs_mode codex ""
+cs_mode codex-version 0.177.0
+n=$(ls "$S/tmp" | wc -l)
+cs_call CODEX_MODEL=gpt-6.3-astra "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a UUID alone on CODEX_MODEL=gpt-6.3-astra is refused on CLI 0.177.0, making no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: gpt-6.3-astra needs Codex CLI >= 0.177.1 (found 0.177.0)" "$2" && [ "$(ls "$3" | wc -l)" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$S/tmp" "$n"
 cs_mode codex-version ""
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
