@@ -93,10 +93,14 @@ ss_dead() { local i; for ((i = 0; i < 100; i++)); do [ -d "/proc/$1" ] || return
 ss_back() { jq --arg i "$1" '(.schedules[] | select(.id == $i)).since = "2026-01-05T00:00:00Z"' "$C" > "$T/c.json" && mv "$T/c.json" "$C"; }
 ss_lane() { SCH list --json | jq -r --arg i "$1" '.schedules[] | select(.id == $i) | .lane'; }   # its due slot's lane
 ls=${due:0:10}; ls=harden-security-${ls//-/}   # a run's lane names its slot's UTC date
+ss_leads() { jq "$1" "$C" > "$T/c.json" && mv "$T/c.json" "$C"; }   # rewrite orchy.json's leads
+# a config with no lead or panel model renders and launches the defaults
+ss_leads 'del(.leads.model, .leads.codex_model)'
 o=$(PATH="$T/aw:$PATH" SCH start sec); [[ $o =~ ^started\ sec:\ ($ls-[0-9]{12})\ on\ atlas$ ]] || ss_fail "start: $o"; k=${BASH_REMATCH[1]}
 grep -qxF "$k" "$MOCK_DIR/begun.log" || ss_fail "no started record when its worktree was asked for: $(cat "$MOCK_DIR/begun.log" 2>&1)"
 grep -qF "the harden skill's \`security\` focus at effort \`high\`" "$H/prompts/$k.md" && grep -qxF 'FINDINGS: critical=<n> high=<n> medium=<n> low=<n>' "$H/prompts/$k.md" \
   && grep -qF '`gemini_model` `off`' "$H/prompts/$k.md" && grep -qxF 'GEMINI: <answered N of M calls | unavailable (<reason>)>' "$H/prompts/$k.md" \
+  && grep -qF '`claude_model` `opus`, `codex_model` `gpt-6.2-sol`' "$H/prompts/$k.md" && tail -n 1 "$MOCK_DIR/cu.log" | grep -qF -- '--model opus ' \
   || ss_fail "the rendered prompt: $(cat "$H/prompts/$k.md")"
 # the fan-out's exclusions travel beside the prompt, which names only their path
 [ "$(cat "$H/prompts/$k.never.json")" = '{"never":["cedar"]}' ] && grep -qF -- "--exclude-from $H/prompts/$k.never.json" "$H/prompts/$k.md" || ss_fail "the never file: $(cat "$H/prompts/$k.never.json" 2>&1)"
@@ -158,16 +162,20 @@ jq -e '.status == "skipped" and .key == null and (.reason | startswith("this ses
 
 # --- a FIFO planted at each name the run's report may take refuses the launch at once, nothing read from it
 # b2's fresh worktree stands (the mock's done removes nothing), and stops neither this run nor b3
+# false reads as unset, an empty string stays empty
+ss_leads '.leads.model = false | .leads.codex_model = ""'
 SCH add f bugs low Sun 15:00 UTC >/dev/null; ss_back f; m=$(date +%s); lf=$(ss_lane f); for d in 0 60; do mkfifo "$H/reports/$lf-$(date -u -d "@$((m + d))" +%Y%m%d%H%M).md"; done
 o=$(timeout 20 "$ORCHY" schedule start f) && [[ $o =~ ^skipped\ f:\ reports/$lf-[0-9]{12}\.md\ is\ not\ a\ regular\ file$ ]] || ss_fail "a FIFO report: $o"
 rm -f "$H"/reports/harden-bugs-*.md
+grep -qF '`claude_model` `opus`, `codex_model` ``' "$H/prompts/$lf"-*.md || ss_fail "false or an empty model: $(cat "$H/prompts/$lf"-*.md)"
 
 # --- the only heavy account has no 5-hour window: judged on its week; skip_filed and a set gemini_model reach the prompt
 { ss_row atlas 85 none; ss_row beacon 10; ss_row cedar 90; } | jq -s . > "$MOCK_DIR/cu/rows.json"
-SCH add b3 bugs max Sat 14:00 Asia/Tokyo --skip-filed >/dev/null; ss_back b3; jq '.leads.gemini_model = "neon"' "$C" > "$T/c.json" && mv "$T/c.json" "$C"
+SCH add b3 bugs max Sat 14:00 Asia/Tokyo --skip-filed >/dev/null; ss_back b3; ss_leads '.leads.gemini_model = "neon" | .leads.model = "opus[1m]" | .leads.codex_model = "null"'
 o=$(SCH start b3); [[ $o =~ ^started\ b3:\ (harden-bugs-[0-9]{8}-[0-9]{12})\ on\ atlas$ ]] || ss_fail "the account with no 5-hour window: $o"; kb=${BASH_REMATCH[1]}
 grep -qF '## Already tracked' "$H/prompts/$kb.md" && grep -qxF 'FINDINGS: blocker=<n> critical=<n> major=<n> minor=<n>' "$H/prompts/$kb.md" \
-  && grep -qF '`gemini_model` `neon`' "$H/prompts/$kb.md" || ss_fail "the skip_filed prompt, or gemini_model neon: $(cat "$H/prompts/$kb.md")"
+  && grep -qF '`gemini_model` `neon`' "$H/prompts/$kb.md" && grep -qF '`claude_model` `opus[1m]`, `codex_model` `null`' "$H/prompts/$kb.md" \
+  && tail -n 1 "$MOCK_DIR/cu.log" | grep -qF -- '--model opus\[1m\] ' || ss_fail "the skip_filed prompt, or gemini_model neon: $(cat "$H/prompts/$kb.md")"
 jq -e '.window.start.session_window == "none"' <<<"$(ss_rec b3)" >/dev/null || ss_fail "the start reading: $(ss_rec b3)"
 
 # --- a resume landing while a settle reads the run's files waits for it, so the resumed run never keeps what that settle read

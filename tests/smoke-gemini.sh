@@ -95,7 +95,7 @@ gm_t "config: a link to a file holding api gives exit 2, no stdout, no dir, and 
 # its name, then runs the real one. With only relative entries, an empty PATH would find them there. Every call below
 # runs the script itself, so its first line picks the interpreter.
 mkdir -p "$S/planted" || { echo "FAIL  fixture setup: a dir of planted tools"; exit 1; }
-for c in bash dirname getent cut head env id; do
+for c in bash dirname getent cut head env id jq; do
   printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/planted-ran" "$(command -v "$c")" > "$S/planted/$c" && chmod +x "$S/planted/$c" ||
     { echo "FAIL  fixture setup: plant $c"; exit 1; }
 done
