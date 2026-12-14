@@ -41,11 +41,13 @@ This skill ships with two helper scripts under `~/.agents/skills/claude/scripts/
 4. The script's stdout ends with four lines you must capture:
 
    ```
-   CLAUDE_DIR=/…/claude-XXXXXXXX
+   CLAUDE_DIR=~/.cache/consult/claude-XXXXXXXX
    SESSION_ID=<uuid>
-   RESPONSE_FILE=/…/claude-XXXXXXXX/response.md
-   LOG_FILE=/…/claude-XXXXXXXX/log.json
+   RESPONSE_FILE=~/.cache/consult/claude-XXXXXXXX/response.md
+   LOG_FILE=~/.cache/consult/claude-XXXXXXXX/log.json
    ```
+
+   The dir lives under `~/.cache/consult` (mode 700), so a conversation can be resumed after a restart; `claude-usage prune --delete` removes it 30 days after its last turn, and nothing else does.
 
 5. **Echo the SESSION_ID and CLAUDE_DIR back in your reply to the user** so a later turn can resume even after the shell that ran the script is gone.
 
@@ -81,7 +83,7 @@ A Claude Code session can hand a task to a different roster account to spare its
 - **How**: `CLAUDE_ACCOUNT=other CLAUDE_CONSULT_ROLE=worker run-claude.sh <prompt-file> <cwd> <effort> <read-only|web-read> <model>`.
   - `other` resolves to the best roster account except the caller's own, and fails rather than fall back to it.
   - `worker` swaps the reviewer preamble for a delegated-task one; nothing else changes.
-  - `read-only` for codebase research, with `<cwd>` set to the repo. `web-read` for web research, with `<cwd>` set to an empty `mktemp -d`: WebSearch plus WebFetch on any domain, no file tools.
+  - `read-only` for codebase research, with `<cwd>` set to the repo. `web-read` for web research, with `<cwd>` set to one fixed empty dir, `mkdir -p -m 700 ~/.cache/claude-web-cwd` (a temp-dir cwd would be gone after a restart, and resume-claude.sh refuses a recorded cwd that no longer exists): WebSearch plus WebFetch on any domain, no file tools.
   - A session keeps its sandbox for life: run-claude.sh records it per session id, and resume-claude.sh refuses records that disagree.
   - Pick the model the task needs (`sonnet` for a research fan-out). Run several with `run_in_background`, then read each `RESPONSE_FILE`.
 - **Limits**: each worker starts with no context, so brief it fully. It cannot write. Results come back as files, not task notifications. Accounts are ranked for the model you pass (run-claude.sh hands it to `claude-usage` as `CLAUDE_USAGE_MODEL`): Fable work skips an account with no Fable left. Setup-token accounts cannot read `/usage`, so `claude-usage` reads their headroom from the rate-limit headers of one 1-token Fable request, at most once per TTL. `other` skips every alias of the caller's account (same email or organization). A token that was never measured is picked only after every account with measured headroom.

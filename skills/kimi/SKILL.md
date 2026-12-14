@@ -55,16 +55,18 @@ If the user wants hard enforcement, they can add deny rules to `~/.kimi-code/con
 4. The script's stdout ends with five lines you must capture:
 
    ```
-   KIMI_DIR=/var/folders/.../kimi-XXXXXXXX
+   KIMI_DIR=~/.cache/consult/kimi-XXXXXXXX
    SESSION_ID=<opaque id>
-   RESPONSE_FILE=/var/folders/.../kimi-XXXXXXXX/response.md
-   LOG_FILE=/var/folders/.../kimi-XXXXXXXX/log.txt
+   RESPONSE_FILE=~/.cache/consult/kimi-XXXXXXXX/response.md
+   LOG_FILE=~/.cache/consult/kimi-XXXXXXXX/log.txt
    FILES_CHANGED=none|DETECTED|unknown
    ```
 
+   The dir lives under `~/.cache/consult` (mode 700), so a conversation can be resumed after a restart; `claude-usage prune --delete` removes it 30 days after its last turn, and nothing else does.
+
 5. **Echo the SESSION_ID and KIMI_DIR back in your reply to the user**, e.g.:
 
-   > Kimi session: `session_019e...` (files in `/var/folders/.../kimi-XXXXXXXX`)
+   > Kimi session: `session_019e...` (files in `~/.cache/consult/kimi-XXXXXXXX`)
 
    That puts them in the conversation transcript so a later turn can resume even after the Bash shell that ran the script is gone.
 
