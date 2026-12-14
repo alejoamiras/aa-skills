@@ -132,9 +132,9 @@ fi
 consult_followup "$CODEX_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$CODEX_DIR/response-$N.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
-# Every turn appends to this one log, so the 400 hint reads only the bytes this turn adds.
+# Every turn appends to this one log, so the 400 hint reads only the bytes this turn adds; an unreadable size skips it.
 LOG_OFFSET=0
-[[ -f "$LOG_FILE" ]] && LOG_OFFSET=$(wc -c < "$LOG_FILE")
+[[ -f "$LOG_FILE" ]] && { LOG_OFFSET=$(wc -c < "$LOG_FILE" 2> /dev/null) || LOG_OFFSET=""; }
 
 echo "Resuming codex session $SID (model=${MODEL:-config default}, effort=$EFFORT, home=${CODEX_HOME:-~/.codex})..." >&2
 echo "Output dir: $CODEX_DIR" >&2
@@ -167,7 +167,7 @@ if [[ $EXIT -ne 0 ]]; then
   echo "ERROR: codex exec resume exited with status $EXIT" >&2
   echo "--- log tail ---" >&2
   tail -50 "$LOG_FILE" >&2
-  consult_codex_hint "$LOG_FILE" "$LOG_OFFSET"
+  [[ -z "$LOG_OFFSET" ]] || consult_codex_hint "$LOG_FILE" "$LOG_OFFSET"
 fi
 
 consult_trailer CODEX "$CODEX_DIR" "$SID" "$RESPONSE_FILE" "$LOG_FILE"

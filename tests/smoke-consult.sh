@@ -216,7 +216,7 @@ gpt-6.2-sol|yes|0.165.0|0.166.0|gpt-6.1-sol (CLI >= 0.159.1; below that, gpt-6-a
 gpt-6.2-astra|no|0.165.0|0.166.0|gpt-6-astra
 gpt-6.3-astra|yes|0.177.0|0.177.1|gpt-6.2-astra (CLI >= 0.166.0; below that, gpt-6-astra)
 ROWS
-# The last row's run left a dir that records gpt-6.3-astra: a resume checks the model it runs, the argument over the record.
+# The last row's run left a dir that records gpt-6.3-astra.
 D63=$(cs_key CODEX_DIR "$S/o")
 rm -f "$S/calls/"*
 cs_mode codex-version 0.177.0
@@ -235,11 +235,15 @@ cs_t "codex run: a 400 at the floor names the rollout and the fallback" sh -c '[
 cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high read-only gpt-6.2-sll > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex run: a 400 on an unknown slug points at the slug, not a rollout" sh -c '[ "$0" -eq 1 ] && grep -q "^HINT: this CLI and account cannot run gpt-6.2-sll. .*the slug" "$1"' "$rc" "$S/e"
 cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D63" > "$S/o" 2> "$S/e"; rc=$?
-cs_t "codex resume: a 400 at the floor names the rollout and the fallback" sh -c '[ "$0" -eq 1 ] && grep -qF "HINT: Codex CLI 0.177.1 meets gpt-6.3-astra" "$1"' "$rc" "$S/e"
+cs_t "codex resume: a 400 at the floor names the rollout and the fallback" sh -c '[ "$0" -eq 1 ] && grep -qxF "HINT: Codex CLI 0.177.1 meets gpt-6.3-astra'\''s floor (0.177.1), so this account cannot run it yet: it is outside the model'\''s staged rollout, or its plan lacks the model. Pass gpt-6.2-astra instead." "$1"' "$rc" "$S/e"
 cs_mode codex fail
 cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D63" high gpt-6.2-astra > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex resume: a later failure without the 400 prints no hint from an earlier turn's" sh -c '[ "$0" -eq 1 ] && ! grep -q "^HINT:" "$1"' "$rc" "$S/e"
 cs_mode codex ""
+chmod 200 "$D63/log.jsonl"
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D63" high gpt-6.2-astra > "$S/o" 2> "$S/e"; rc=$?
+chmod 600 "$D63/log.jsonl"
+cs_t "codex resume: a log it cannot read does not stop the turn" sh -c '[ "$0" -eq 0 ] && grep -qx "codex answer" "$(sed -n "s/^RESPONSE_FILE=//p" "$1")"' "$rc" "$S/o"
 cs_mode codex-version 0.177.0
 n=$(ls "$S/tmp" | wc -l)
 cs_call CODEX_MODEL=gpt-6.3-astra "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"; rc=$?

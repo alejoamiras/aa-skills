@@ -82,7 +82,7 @@ If you only have the dir (the SESSION_ID scrolled out of context), pass an empty
 ~/.claude/skills/codex/scripts/resume-codex.sh "" <followup-prompt-file> <codex-dir> xhigh
 ```
 
-A resume stays on the model its session started with: `run-codex.sh` records it in `<codex-dir>/model` and `resume-codex.sh` reads it back, so the examples above need no model argument. A resume picks its model in this order: the fifth argument, the dir's `model` record, `$CODEX_MODEL`, then `gpt-6.2-astra`. A UUID-only resume, or a dir with no record, falls through to the last two, so pass the model as the fifth argument there if the session ran on anything else. A fifth argument holds for that turn only: the next resume reads the record again. Both scripts check that model's CLI floor.
+A resume stays on the model its session started with: `run-codex.sh` records it in `<codex-dir>/model` and `resume-codex.sh` reads it back, so the examples above need no model argument. A resume picks its model in this order: the fifth argument, the dir's `model` record, `$CODEX_MODEL`, then `gpt-6.2-astra`. A UUID-only resume, or a dir with no record, falls through to the last two, so pass the model as the fifth argument there if the session ran on anything else. Where the dir already records a model, a fifth argument holds for that turn only: the next resume reads the record again. Where it records none, the first resume writes its model as the record. Both scripts check that model's CLI floor.
 
 Do not run `resume-codex.sh` in parallel against the same `<codex-dir>` — the numbered-suffix selection isn't atomic. Sequential resumes are fine.
 
