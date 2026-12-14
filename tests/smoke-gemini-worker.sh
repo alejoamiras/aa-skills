@@ -56,7 +56,7 @@ REPO="$S/repo" WT1="$S/repo/.claude/worktrees/w1" WT2="$S/repo/.claude/worktrees
   echo '{"access_token":"ya.SmokeAccessPieceAlphaBravo"}' > "$LOGIN" &&
   mkdir -p "$S/tree/skills/gemini/engines" "$S/tree/skills/gemini/scripts" "$S/tree/lib" &&
   cp "$ROOT/skills/gemini/engines/agy" "$S/tree/skills/gemini/engines/agy" && cp -R "$ROOT/skills/gemini/shims" "$S/tree/skills/gemini/shims" &&
-  cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$S/tree/lib/"; } ||
+  cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$S/tree/lib/"; } ||
   { echo "FAIL  fixture setup: the stub, the home and the tree"; exit 1; }
 cat > "$S/tree/skills/gemini/engines/agy.ts" << EOF || { echo "FAIL  fixture setup: the harness"; exit 1; }
 // The real pump core, auth and usage with the smoke's home, short limits and real signals. The stub records itself first

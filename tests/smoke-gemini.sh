@@ -10,15 +10,16 @@ export LC_ALL=C
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 S="$(mktemp -d)" && S="$(cd "$S" && pwd -P)" || { echo "FAIL  fixture setup: a temp dir"; exit 1; }
 trap '[ -n "${KEEP:-}" ] && echo "kept $S" || rm -rf "$S"' EXIT
-# The stub copies the caller's stderr file at entry, so a trailer printed after the engine starts cannot pass.
+# The skill sits in a tree of its own, lib/ beside skills/, as in a clone. The stub copies the caller's stderr file at entry, so a trailer printed after the engine starts cannot pass.
 export HOME="$S/home" TMPDIR="$S/tmp" GM_CALLS="$S/calls" GM_ERR="$S/e" GM_SNAP="$S/snap"
 RUN="$HOME/.claude/skills/gemini/scripts/run-gemini.sh"
 RES="$HOME/.claude/skills/gemini/scripts/resume-gemini.sh"
 FET="$HOME/.claude/skills/gemini/scripts/fetch-gemini.sh"
-ENG="$S/skill/engines/api"
+ENG="$S/tree/skills/gemini/engines/api"
 P="$S/prompt.md"
-{ mkdir -p "$HOME/.agents" "$HOME/.claude/skills" "$TMPDIR" "$S/caller/rel" "$S/other" "$S/skill/engines" &&
-  cp -R "$ROOT/skills/gemini/scripts" "$S/skill/scripts" && ln -s "$S/skill" "$HOME/.claude/skills/gemini" &&
+{ mkdir -p "$HOME/.agents" "$HOME/.claude/skills" "$TMPDIR" "$S/caller/rel" "$S/other" "$S/tree/skills/gemini/engines" &&
+  cp -R "$ROOT/skills/gemini/scripts" "$S/tree/skills/gemini/scripts" && ln -s "$S/tree/skills/gemini" "$HOME/.claude/skills/gemini" &&
+  mkdir "$S/tree/lib" && cp "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$S/tree/lib/" &&
   printf 'Review this.\nSecond line.\n' > "$P"; } || { echo "FAIL  fixture setup: the scripts tree, HOME and the prompt"; exit 1; }
 FAIL=0
 
@@ -37,7 +38,7 @@ STUB
 chmod 755 "$ENG" || { echo "FAIL  fixture setup: make the stub executable"; exit 1; }
 # The scripts run it under env -i, so it reads its answers from files beside it: auth.out and auth.rc for auth, and
 # mode (answer, tool or partial) for a consult, whose argv, cwd and environment it records in calls.
-AGY="$S/skill/engines"
+AGY="$S/tree/skills/gemini/engines"
 cat > "$AGY/agy" << 'STUB' || { echo "FAIL  fixture setup: write the agy stub"; exit 1; }
 #!/bin/bash
 PATH=/usr/bin:/bin

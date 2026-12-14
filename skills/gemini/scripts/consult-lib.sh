@@ -28,6 +28,20 @@ gc_effort() {
   exit 2
 }
 
+# Prints default $1 (<group>.<role>.<model|effort>) from the repository's lib/models.json; called after gc_path. The lib
+# entry must not be a link before cd -P resolves it, the dir and its models.sh must be yours, and models.sh a regular,
+# readable, executable file. A refusal is one ERROR: line and status 2.
+gc_default() {
+  local d="$GC_SKILL/../../lib" r
+  if [[ ! -L $d ]] && d=$(cd -P -- "$d" 2> /dev/null && pwd -P) && r="$d/models.sh" &&
+    [[ -O $d && -f $r && ! -L $r && -r $r && -x $r && -O $r ]]; then
+    "$r" "$1"
+    return
+  fi
+  echo "ERROR: lib/models.sh is missing, a symlink, not executable or not yours: pass the effort explicitly" >&2
+  return 2
+}
+
 # By identity, so a link or a hard link to the key file or the login is refused too; $2, if given, is the error line.
 gc_secret() {
   local h

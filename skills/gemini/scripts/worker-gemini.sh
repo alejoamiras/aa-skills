@@ -5,6 +5,7 @@
 # worker's log, which every command here reads. On the subscription agy runs with the subscription home as HOME.
 #
 #   worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>]
+#       (the model and effort default to gemini.worker.* in lib/models.json)
 #       exit 0 ready, printing GEMINI_WORKER, GEMINI_WORKER_LOG and GEMINI_WORKER_ATTACH · 2 refused, nothing
 #       started · 4 the pump or agy died first, or neither was ready within 30 s (removed, its last log lines shown)
 #   worker-gemini.sh send <slug> <file>
@@ -296,9 +297,17 @@ gw_state_dir() {
   mkdir -m 700 -- "${state}" || gw_die 2 "cannot create ${state}"
 }
 
+# Prints default $1 (<group>.<role>.<model|effort>) from lib/models.json, whose lib/ this script trusts as it trusts
+# director.sh; a refusal is one line and exit 2.
+gw_default() {
+  local r="${HERE}/../../../lib/models.sh"
+  [[ -f ${r} && -r ${r} && -x ${r} ]] || gw_die 2 "lib/models.sh is missing or not executable: pass --model and --effort"
+  "${r}" "$1"
+}
+
 # --- start ----------------------------------------------------------------------------------------------------------
 gw_start() {
-  local wt="" slug="" model=gemini-4-carbon effort=high cap="" v
+  local wt="" slug="" model effort cap="" v
   while (($#)); do
     case "$1" in
       --name | --model | --effort | --cap) (($# >= 2)) || gw_die 2 "$1 needs a value" ;;
@@ -322,6 +331,9 @@ gw_start() {
   gw_check_worktree "${wt}"
   [[ -n ${slug} ]] || slug="${GW_WT##*/}"
   gw_valid_slug "${slug}" || gw_die 2 "invalid worker name: ${slug} (lowercase letters, digits, '-' and '_'; pass --name)"
+  # Unset, not empty, takes the default: an explicit empty --model or --effort is a caller's mistake, refused below.
+  model=${model-$(gw_default gemini.worker.model)} || exit 2
+  effort=${effort-$(gw_default gemini.worker.effort)} || exit 2
   [[ ${model} =~ ^[a-z0-9][a-z0-9.-]*$ ]] || gw_die 2 "the model must match ^[a-z0-9][a-z0-9.-]*\$, got: ${model}"
   case "${effort}" in low | medium | high) ;; *) gw_die 2 "the effort must be low, medium or high, got: ${effort}" ;; esac
   if [[ -n ${cap} ]] && ! { [[ ${cap} =~ ^[1-9][0-9]{0,15}$ ]] && ((cap <= 9007199254740991)); }; then

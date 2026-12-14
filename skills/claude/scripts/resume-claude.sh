@@ -14,10 +14,12 @@
 #                refuses to run if they do not. If claude-dir is omitted, a fresh
 #                dir is created with the same metadata, so it too can be resumed
 #                later with "" as the id; the session then resumes in $PWD.
-#   effort       Optional. Defaults to xhigh.
+#   effort       Optional. Defaults to claude.consult.effort in lib/models.json.
 #   model        Optional. Defaults to $CLAUDE_MODEL, else the model recorded in
-#                <claude-dir>/model, else fable — so a session that fell back to
-#                opus stays on opus unless you say otherwise.
+#                <claude-dir>/model, else claude.consult.model in lib/models.json —
+#                so a session that fell back to opus stays on opus unless you say
+#                otherwise. An empty record stays empty: the table is read only
+#                when no record exists.
 #
 # The isolation flags (--safe-mode --restricted --strict-mcp-config, and the
 # tool set of the session's sandbox) do not persist in a session and are
@@ -58,7 +60,7 @@ SID="${1-}"
 PROMPT_FILE="${2:-}"
 [[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-claude.sh <session-id-or-empty> <prompt-file> [claude-dir] [effort] [model]" >&2; exit 2; }
 CLAUDE_DIR="${3:-}"
-EFFORT="${4:-xhigh}"
+EFFORT="${4:-$(consult_model claude.consult.effort)}" || exit 2
 MODEL_ARG="${5:-}"
 
 if [[ ! -f "$PROMPT_FILE" ]]; then
@@ -77,7 +79,7 @@ CWD="$PWD"
 if [[ -n "${CLAUDE_ACCOUNTS_ROOT:-}" && "$CLAUDE_ACCOUNTS_ROOT" != /* ]]; then
   export CLAUDE_ACCOUNTS_ROOT="$PWD/$CLAUDE_ACCOUNTS_ROOT"
 fi
-MODEL="fable"
+unset MODEL  # set only by a record, so an inherited MODEL never stands in for one
 SANDBOX=""  # only ever read back from the records, never inherited
 if [[ -z "$CLAUDE_DIR" ]]; then
   CLAUDE_DIR=$(consult_dir claude)
@@ -94,6 +96,7 @@ else
     [[ -n "$SANDBOX" ]] || { echo "ERROR: empty sandbox record: $CLAUDE_DIR/sandbox" >&2; exit 2; }
   fi
 fi
+MODEL="${MODEL_ARG:-${CLAUDE_MODEL:-${MODEL-$(consult_model claude.consult.model)}}}" || exit 2
 REGISTERED=""
 REGISTRY_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/claude-consult/sessions/$SID"
 if [[ -f "$REGISTRY_FILE" ]]; then
@@ -111,7 +114,6 @@ case "$SANDBOX" in
   *) echo "ERROR: unrecognised sandbox record for $SID: $SANDBOX" >&2; exit 2 ;;
 esac
 printf '%s' "$SANDBOX" > "$CLAUDE_DIR/sandbox"
-MODEL="${MODEL_ARG:-${CLAUDE_MODEL:-$MODEL}}"
 if [[ ! -d "$CWD" ]]; then
   echo "ERROR: recorded cwd no longer exists: $CWD" >&2
   exit 2

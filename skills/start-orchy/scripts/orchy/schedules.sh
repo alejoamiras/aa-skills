@@ -40,7 +40,9 @@ sc_reading() { # <roster key>: its cached headroom reading as JSON, or null
   echo "${r:-null}"
 }
 sc_prompt() { # <entry> <lane> <key>: prompts/<key>.md from templates/harden-spawn.md and the run's prompts/<key>.never.json, or nothing
-  local f b sk no t l n
+  local f b sk no t l n cm xm
+  # before the first file is written, so a start that cannot name its models spends nothing
+  cm=$(cfg_or leads.model orchy.lead.model) && xm=$(cfg_or leads.codex_model protocol.codex_leg.model) || return 1
   f=$(jq -r .focus <<<"$1")
   case $f in security) b="critical high medium low";; bugs) b="blocker critical major minor";; *) b="architectural structural local cosmetic";; esac
   if [ "$(jq -r .skip_filed <<<"$1")" = true ]; then sk="Findings already filed: run Phase 6's match step, which writes nothing; a verified finding that an open issue or a draft or triage advisory already tracks goes under \`## Already tracked\` with that number, and stays out of the findings and the counts."
@@ -55,8 +57,8 @@ sc_prompt() { # <entry> <lane> <key>: prompts/<key>.md from templates/harden-spa
     || { rm -f "$t"; echo "refused: cannot write prompts/$3.never.json" >&2; return 1; }
   # the template by its absolute path: render tries a bare name in the working directory first
   if "$0" render "$SCRIPTS/../templates/harden-spawn.md" LANE="$2" KEY="$3" WORKTREE="$WT_ROOT/$2" BRANCH="$(cfg '.worktrees.branch_prefix // "worktree-"')$2" \
-    TRUNK="$TRUNK" ORCHY_HOME="$H" FOCUS="$f" EFFORT="$(jq -r .effort <<<"$1")" CLAUDE_MODEL="$(cfg '.leads.model // "opus"')" \
-    CODEX_MODEL="$(cfg '.leads.codex_model // "gpt-6.2-sol"')" GEMINI_MODEL="$(cfg '.leads.gemini_model // "off"')" SKIP_FILED="$sk" BUCKETS="${b// /=<n> }=<n>" DATE="$(date -u +%F)" NEVER_OPEN="$no" \
+    TRUNK="$TRUNK" ORCHY_HOME="$H" FOCUS="$f" EFFORT="$(jq -r .effort <<<"$1")" CLAUDE_MODEL="$cm" \
+    CODEX_MODEL="$xm" GEMINI_MODEL="$(cfg '.leads.gemini_model // "off"')" SKIP_FILED="$sk" BUCKETS="${b// /=<n> }=<n>" DATE="$(date -u +%F)" NEVER_OPEN="$no" \
     > "$t" 3>&- 4>&- && mv -fT "$t" "$H/prompts/$3.md"; then return 0; fi
   rm -f "$t"; echo "refused: templates/harden-spawn.md did not render into prompts/$3.md" >&2; return 1
 }

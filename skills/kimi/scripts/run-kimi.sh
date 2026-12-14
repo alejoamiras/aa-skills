@@ -5,7 +5,7 @@
 #   prompt-file  Required. Path to a file containing the prompt for kimi.
 #   cwd          Optional. Defaults to $PWD. The script cds there (kimi has no
 #                -C flag; the workspace is the process working directory).
-#   effort       Optional. Defaults to max. Exported as KIMI_MODEL_THINKING_EFFORT
+#   effort       Optional. Defaults to kimi.consult.effort in lib/models.json. Exported as KIMI_MODEL_THINKING_EFFORT
 #                (kimi's forced thinking-effort override). Valid: off|low|high|max
 #                (models can restrict the set; kimi warns on unsupported values).
 #   model        Optional. Defaults to $KIMI_MODEL, else empty = the account's
@@ -50,7 +50,7 @@ fi
 PROMPT_FILE="${1:-}"
 [[ -n "$PROMPT_FILE" ]] || { echo "usage: run-kimi.sh <prompt-file> [cwd] [effort] [model]" >&2; exit 2; }
 CWD="${2:-$PWD}"
-EFFORT="${3:-max}"
+EFFORT="${3:-$(consult_model kimi.consult.effort)}" || exit 2
 MODEL="${4:-${KIMI_MODEL:-}}"
 MODEL_ARGS=()
 [[ -n "$MODEL" ]] && MODEL_ARGS=(-m "$MODEL")
