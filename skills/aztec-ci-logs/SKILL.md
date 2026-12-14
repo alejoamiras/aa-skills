@@ -22,14 +22,14 @@ The dashboard sits behind Google sign-in. Two routes reach a log, and both take 
 id=0123456789abcdef; f=$(mktemp)
 if curl -fsS --connect-timeout 5 -m 120 -o "$f" "https://ci.aztec-labs.com:8443/$id.txt"; then
   head -8 "$f"
-  grep -oE 'https?://ci\.aztec-labs\.com/[[:alnum:]_.-]+' "$f" | sort -u
+  grep -oE 'https?://[^[:space:][:cntrl:]]+' "$f" | sort -u | grep -E '^https?://ci\.aztec-labs\.com/([0-9a-f]{16}|[0-9]{1,32})$'
   grep -niE 'error|fail|panic|timed out' "$f" | head -40
 else echo "direct port failed: use the MCP route"; fi
 ```
 
 - Success: the whole log is in `$f`, as text with terminal colour codes. The header's `Status:` is the exit code of the log's command.
-- Failure, whatever the cause (no such log, a host the port does not trust, a network error): do not read `$f`, and go to route 2, which tells a missing log from a closed port. The port takes no credential, so never add one.
-- The links are the nested logs. Take each one's id and validate it before reading it.
+- Failure, whatever the cause (no such log, a host the port does not trust, a network error): do not read `$f`, and go to route 2. The port takes no credential, so never add one.
+- The links printed are the nested logs: whole link targets on the dashboard's host whose path is exactly one id.
 - The keyword hits are where to look, not the answer: `0 errors` matches too. When they do not explain the failure, read the last lines of the log, then the nested log of the command that failed.
 
 ## Route 2: the `aztec-ci` MCP server (anywhere else)
