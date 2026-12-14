@@ -148,7 +148,7 @@ The owner chose a plaintext key file for this one key (AGENTS.md → Defaults): 
 
 ## Owner setup (once, per machine)
 
-1. ElevenLabs plan: the free tier works for testing (built-in voices only, non-commercial, attribution required). **Starter** ($6/month as of 2026-10) adds a commercial licence and Voice Library voices over the API.
+1. ElevenLabs plan: the free tier works for testing (built-in voices only, non-commercial, attribution required). **Starter** (\$6/month as of 2026-10) adds a commercial licence and Voice Library voices over the API.
 2. Create a key at elevenlabs.io → Settings → API keys: Text to Speech **Access**, everything else **No Access**, a monthly quota of about 50,000 characters.
 3. With the key on the clipboard: `mkdir -p ~/.config/elevenlabs && (umask 077; printf 'ELEVENLABS_API_KEY=%s\n' "$(pbpaste)" > ~/.config/elevenlabs/.env)`. On Linux, replace `pbpaste` with your clipboard tool, or create the file by hand with `umask 077`.
 4. With a voice id on the clipboard (Voices → a voice's menu → Copy voice ID): `printf 'ELEVENLABS_VOICE_ID=%s\n' "$(pbpaste)" >> ~/.config/elevenlabs/.env`.

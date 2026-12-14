@@ -60,7 +60,8 @@ p=$(command -v uuidgen) && ln -s "$p" "$S/bin/uuidgen"
 cat > "$S/bin/codex" << 'STUB' || { echo "FAIL  fixture setup: the codex stub"; exit 1; }
 #!/usr/bin/env bash
 s="${BASH_SOURCE[0]%/bin/*}"
-[[ $1 == --version ]] && { echo version >> "$s/calls/codex.version"; echo "codex-cli 0.169.0"; exit 0; }
+v=$(cat "$s/mode/codex-version" 2> /dev/null)
+[[ $1 == --version ]] && { echo "${v:-0.169.0}" >> "$s/calls/codex.version"; echo "codex-cli ${v:-0.169.0}"; exit 0; }
 printf '%s\n' "$@" > "$s/calls/codex.argv"
 cat > "$s/calls/codex.stdin"
 sid=0c0dec00-0000-4000-8000-000000000001 out="" dir="" prev=""
@@ -193,6 +194,21 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home log.jsonl model p
   cs_refusals codex "$D" "$U"
 fi
 cs_failed codex silent 1 "an exit 0 with no answer"
+for m in gpt-6.2-sol gpt-6.2-astra; do
+  a=()
+  [ "$m" = gpt-6.2-sol ] && a=(high read-only "$m")
+  rm -f "$S/calls/"*
+  cs_mode codex-version 0.165.0
+  cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" ${a[@]+"${a[@]}"} > "$S/o" 2> "$S/e"; rc=$?
+  cs_t "codex run refuses $m on CLI 0.165.0, naming the floor, before any prompt" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+    grep -qF "ERROR: $4 needs Codex CLI >= 0.166.0 (found 0.165.0): run '\''codex update'\''" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv" "$m"
+  rm -f "$S/calls/"*
+  cs_mode codex-version 0.166.0
+  cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" ${a[@]+"${a[@]}"} > "$S/o" 2> "$S/e"; rc=$?
+  cs_t "codex run: $m runs on CLI 0.166.0" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1")" = 0.166.0 ] && [ "$(grep -A 1 -xF -- -m "$2" | tail -n 1)" = "$3" ]' \
+    "$rc" "$S/calls/codex.version" "$S/calls/codex.argv" "$m"
+done
+cs_mode codex-version ""
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex image"

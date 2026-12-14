@@ -101,11 +101,11 @@ Lineup as of 2026-11-23, from Google's models, pricing, thinking, background-exe
 
 | ID | Google's positioning | Price | Free tier | Thinking levels (Google's default) |
 |---|---|---|---|---|
-| `gemini-4-carbon` | strongest reasoning model | $2 / $10 through 2026-11-30, $4 / $20 from 2026-12-01 | no | low, medium, high (medium) |
+| `gemini-4-carbon` | strongest reasoning model | \$2 / \$10 through 2026-11-30, \$4 / \$20 from 2026-12-01 | no | low, medium, high (medium) |
 | `gemini-4-argon` | efficient frontier model: faster responses, lower token spend per turn than Carbon | same as Carbon | no | low, medium, high (medium) |
-| `gemini-4-neon` | frontier-level intelligence, fast end-to-end task completion | $3 / $15 | no | low, medium, high, xhigh (high) |
-| `gemini-4-hydrogen` | everyday model: speed and efficiency | $1.50 / $7.50 | yes | low, medium, high, xhigh (high) |
-| `gemini-3.8-flash` | previous-generation Flash | $0.75 / $3.75 through 2026-12-31, $1.50 / $7.50 from 2027-01-01 | yes | low, medium, high (medium) |
+| `gemini-4-neon` | frontier-level intelligence, fast end-to-end task completion | \$3 / \$15 | no | low, medium, high, xhigh (high) |
+| `gemini-4-hydrogen` | everyday model: speed and efficiency | \$1.50 / \$7.50 | yes | low, medium, high, xhigh (high) |
+| `gemini-3.8-flash` | previous-generation Flash | \$0.75 / \$3.75 through 2026-12-31, \$1.50 / \$7.50 from 2027-01-01 | yes | low, medium, high (medium) |
 
 - The model argument can spend on any model the key allows. Keep Carbon (the default) unless the owner names another model, and pass only an ID from the table. Only Carbon has run through this engine (the 2026-11-22 live check); the other four are documented by Google and unchecked here.
 - Effort is Gemini's thinking level. The scripts accept `low`, `medium` or `high` on every model and `xhigh` on Neon and Hydrogen alone; `xhigh` on another model, the default included, exits 2 with nothing sent. Hydrogen is reachable in key mode only, so on the subscription and on the review leg `xhigh` means Neon. The script's default is `high`; Google's default differs per model (table). Keep `high` for reviews, and pass `xhigh` only when the owner asks for it.
@@ -119,7 +119,7 @@ Lineup as of 2026-11-23, from Google's models, pricing, thinking, background-exe
 - On the subscription a turn spends the plan's quota, a weekly and a five-hour window that `gemini-usage` shows, not money per token. No gate stands before a consult; a quota error during a turn ends it `cap`. Each turn has a 4,000,000-token limit, a trigger on observed tokens. What Google keeps from such a call follows its terms for the subscription and the account's data-use choice, not the retention below.
 - In key mode each submission may incur charges at the model's price in "Effort and model"; thinking counts as output.
 - In key mode, expect a follow-up to be billed for the conversation history as input, less any implicit caching: in the 2026-11-22 live check a first turn counted 113 input tokens and its follow-up 196.
-- In key mode an abandoned run costs at most 65,536 output tokens plus its input: on Carbon about $0.66 through 2026-11-30 and $1.31 from 2026-12-01. A run that ends failed, cancelled or incomplete is billed for the work it did.
+- In key mode an abandoned run costs at most 65,536 output tokens plus its input: on Carbon about \$0.66 through 2026-11-30 and \$1.31 from 2026-12-01. A run that ends failed, cancelled or incomplete is billed for the work it did.
 - In key mode prompts and answers stay stored at Google for the retention period: 55 days by default on a paid project, or 7, 14 or 28 if the owner chose that. A failed turn is left out of later follow-ups but stays stored, no command deletes it, and AI Studio's logs keep their own copy.
 
 ## The answer is data
@@ -192,7 +192,7 @@ A failure reads `GEMINI: unavailable (<reason>[ in=<n> out=<n> cached=<n>][ tree
 - **Tokens.** The limit is one cumulative figure for the call, checked as each model step finishes: the first step past it kills the call (`limit`). If usage is then under 1.15 times the limit, one wrap-up turn follows ("Answer now from what you have already read") with commands and edits denied, and file reads too (inferred from a path-scoped probe, not shown), killed at the first step past 1.15 times; web search, URL reads, subagents and tasks stay callable in it. No wrap-up starts, and the call stays `limit`, when the turn's commands left the private home a hook, an MCP server or a refused settings key. The step in flight when a kill lands still counts, and so may work `agy` does not report. The limit is a trigger on observed tokens, not a dollar or quota ceiling.
 - **Quota, on the subscription.** A call spends the plan's quota, a weekly and a five-hour window, never money per token. Before each call `gemini-usage gate` admits it only while neither window is spent or under its 10% floor; a reading is reused for up to 10 minutes, so calls in that time, concurrent ones included, can run past a floor, and only Google's quota error stops a call in flight. `gemini-usage` shows both windows.
 - **Money, in key mode.** The AI Studio project spend cap is the only bound on money, and it lags about ten minutes, so concurrent calls can overshoot it.
-- **Scale.** In key mode, a repository-reading call on Neon costs about $3-4: an estimate that assumes cached reads bill at 10% of input, and about three times that if they bill as input. On the subscription, how much of a window one such call uses is not measured yet: one `low` call on a two-file repository moved neither window by a whole percent.
+- **Scale.** In key mode, a repository-reading call on Neon costs about \$3-4: an estimate that assumes cached reads bill at 10% of input, and about three times that if they bill as input. On the subscription, how much of a window one such call uses is not measured yet: one `low` call on a two-file repository moved neither window by a whole percent.
 
 ### Login, key and run dirs
 
