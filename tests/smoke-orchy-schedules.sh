@@ -187,6 +187,17 @@ timeout 60 bash -c 'until [ -e "$1" ]; do sleep 0.05; done' _ "$T/in" || ss_fail
 read -r pid _ < "$H/leads/$kb.started"; ss_dead "$pid"; "$ORCHY" snapshot >/dev/null 2>&1
 jq -e '.status == "started" and .marker == null' <<<"$(ss_rec b3)" >/dev/null || ss_fail "a resume during a settle kept that settle's result: $(ss_rec b3)"
 
+# --- a copy of the skill whose lib/ has the reader but no table: with no leads model set, nothing starts or is spent
+{ mkdir -p "$T/tree/skills" "$T/tree/lib" && cp -R "$K" "$T/tree/skills/" && cp "$HERE/lib/models.sh" "$T/tree/lib/"; } || ss_fail "the copied tree"
+OC="$T/tree/skills/start-orchy/scripts/orchy.sh"; ss_leads 'del(.leads.model)'; n=$(wc -l < "$MOCK_DIR/cu.log")
+SCH add nt security low Wed 08:00 UTC >/dev/null; ss_back nt
+want='refused: lib/models.json is missing, a link, unreadable or not yours'
+o=$("$OC" schedule start nt 2>&1) && ss_fail "a start with no table: $o"
+[ "$o" = "$want" ] && [ -z "$(find "$H/runs" -path "*/nt/*" -name '*.json')" ] || ss_fail "a start with no table spent its slot or said more: $o"
+o=$("$OC" resume "$kb" "${kb%-*}" atlas "$("$ORCHY" session-id "$kb")" 2>&1) && ss_fail "a resume with no table: $o"
+[ "$o" = "$want" ] && [ "$(wc -l < "$MOCK_DIR/cu.log")" = "$n" ] || ss_fail "a resume with no table started a lead or said more: $o"
+SCH remove nt >/dev/null; ss_leads '.leads.model = "opus"'
+
 # --- the reader's shape, pinned: times, epochs and the dates and stamps in lanes and keys vary per run
 SCH list --json | jq -S '.schedules |= map(select(.id == "sec" or .id == "b"))
   | walk(if type == "string" and test("^20[0-9-]{8}T[0-9:]{8}Z$") then "T" elif type == "string" and startswith("harden-") then sub("-[0-9]{8}"; "-D")

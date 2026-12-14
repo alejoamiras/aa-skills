@@ -75,3 +75,35 @@ test("the reader prints every best_for kind as the table holds it", () => {
     expect(r.stdout.toString(), kind).toBe(entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
   }
 });
+
+// Every script default that names a model or an effort, by the key its line reads. A site that loses its call, or that
+// writes a default value back next to it, fails here.
+const SITES: [string, string[]][] = [
+  ["skills/codex/scripts/run-codex.sh", ["codex.consult.effort", "codex.consult.model"]],
+  ["skills/codex/scripts/resume-codex.sh", ["codex.consult.effort", "codex.consult.model"]],
+  ["skills/codex/scripts/image-codex.sh", ["codex.image.effort", "codex.image.model"]],
+  ["skills/claude/scripts/run-claude.sh", ["claude.consult.effort", "claude.consult.model"]],
+  ["skills/claude/scripts/resume-claude.sh", ["claude.consult.effort", "claude.consult.model"]],
+  ["skills/kimi/scripts/run-kimi.sh", ["kimi.consult.effort"]],
+  ["skills/kimi/scripts/resume-kimi.sh", ["kimi.consult.effort"]],
+  ["skills/gemini/scripts/run-gemini.sh", ["gemini.consult.effort"]],
+  ["skills/gemini/scripts/worker-gemini.sh", ["gemini.worker.model", "gemini.worker.effort"]],
+  ["skills/start-orchy/scripts/orchy/leads.sh", ["orchy.lead.model"]],
+  ["skills/start-orchy/scripts/orchy/schedules.sh", ["orchy.lead.model", "protocol.codex_leg.model"]],
+];
+const READ = /\b(?:consult_model|gc_default|gw_default|cfg_or [a-z_.]+) ([a-z_]+\.[a-z_]+\.(?:model|effort))\b/g;
+
+test("each script default is read through the table, with no default value beside it", () => {
+  const values = [...new Set(leaves.map((l) => l.value as string))];
+  for (const [file, keys] of SITES) {
+    const lines = readFileSync(join(ROOT, file), "utf8").split("\n");
+    for (const key of keys) {
+      const hits = lines.filter((l) => [...l.matchAll(READ)].some((m) => m[1] === key));
+      expect(hits.length, `${file} reads ${key}`).toBeGreaterThan(0);
+      for (const line of hits)
+        for (const v of values) expect(new RegExp(`(^|[^\\w.-])${v.replace(/\./g, "\\.")}($|[^\\w.-])`).test(line), `${file}: ${line}`).toBe(false);
+    }
+    const read = lines.flatMap((l) => [...l.matchAll(READ)].map((m) => m[1]));
+    expect([...new Set(read)].sort(), `${file} reads no key this list leaves out`).toEqual([...keys].sort());
+  }
+});
