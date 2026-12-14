@@ -14,7 +14,8 @@ export HOME="$S/home" CLAUDE_ACCOUNTS_ROOT="$S/accounts" XDG_CACHE_HOME="$S/cach
 export TMPDIR="$S/tmp" CALLS="$S/calls" CLAUDE_USAGE_MODEL=sonnet
 export PATH="$S/bin:$ROOT/bin:$PATH"
 unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_ACCOUNT
-mkdir -p "$HOME/.claude" "$TMPDIR" "$S/bin" "$S/w"
+mkdir -p "$HOME/.claude" "$TMPDIR" "$S/bin" "$S/w" "$S/jq"
+ln -s "$(command -v jq)" "$S/jq/jq"
 FAIL=0
 
 cls_t() { local label="$1"; shift; if "$@" >/dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
@@ -80,7 +81,7 @@ P="$S/w/proj"; mkdir -p "$P"
 cls_tx "$A" "$P" "$(cls_id 1)" interactive 90
 cls_tx "$B" "$P" "$(cls_id 2)" interactive 30
 touch "$S/mark"; sleep 1
-PATH="/usr/bin:/bin" "$CU" last "$P" > "$S/last1" 2> "$S/last1.err"; rc=$?
+PATH="$S/jq:/usr/bin:/bin" "$CU" last "$P" > "$S/last1" 2> "$S/last1.err"; rc=$?
 cls_t "last: exit 0 with no claude on PATH" test "$rc" = 0
 cls_t "last: the newer account comes first" sh -c 'grep -A1 "^ACCOUNT" "$1" | tail -1 | grep -q "^bravo .*00000002"' _ "$S/last1"
 cls_t "last: one row per account" sh -c 'test "$(grep -c "interactive" "$1")" = 2' _ "$S/last1"

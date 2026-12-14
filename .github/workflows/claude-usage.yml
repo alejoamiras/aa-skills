@@ -58,6 +58,7 @@ jobs:
         run: docker pull -q "$IMAGE" && docker tag "$IMAGE" bash:3.2
       - run: bash tests/smoke-claude-usage.sh
       - run: bash tests/smoke-claude-sessions.sh
+      - run: bash tests/smoke-codex-usage.sh
 
   smoke-macos:
     needs: changes
@@ -72,6 +73,7 @@ jobs:
       - run: checks/stock-macos.sh jq -- bash tests/smoke-claude-usage.sh
       - run: checks/stock-macos.sh jq -- bash tests/smoke-gemini-usage.sh
       - run: checks/stock-macos.sh jq -- bash tests/smoke-claude-sessions.sh
+      - run: checks/stock-macos.sh jq -- bash tests/smoke-codex-usage.sh
 
   claude-usage-status:
     needs: [changes, smoke, smoke-macos]

@@ -9,3 +9,5 @@ description: Continues this Claude Code conversation on another claude-usage acc
 2. Before relaying it, name in one line what stops at /exit: background agents or shells still running, Monitors, cron jobs, artifact watches. If work is in flight, ask whether to wait for it first.
 3. In a start-orchy orchestrator, use `/pause-orchy handoff to <account>` instead: it releases the seat first and prints the same line; `/start-orchy` in the carried session re-arms the loop and the Monitor.
 4. Relay the output verbatim in a code block. Never run the printed line yourself: it must run after this session exits, or the two copies of the conversation drift apart.
+
+After a reboot, the owner finds a folder's last session with `claude-usage last` and reopens it with `clu resume-last`, on the account that ran it. When that account is spent, it prints a `clu =<key> --resume <id>` line to run instead. It refuses a session that is still running; `codex-usage resume-last` cannot tell.
