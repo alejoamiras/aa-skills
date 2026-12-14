@@ -168,7 +168,7 @@ claude_prune() {
       f=$(find -P "${d}" -mmin -20160 -print -quit 2> /dev/null) && [[ -z ${f} ]] || continue
       [[ $'\n'${LIVE_SIDS} == *$'\n'"${d##*/}"$'\n'* ]] && continue
       if (($1)); then
-        claude_live_sids || return 0
+        claude_live_sids || return "${rc}"
         [[ $'\n'${LIVE_SIDS} == *$'\n'"${d##*/}"$'\n'* ]] && continue
       fi
       printf '%s\n' "${d}"

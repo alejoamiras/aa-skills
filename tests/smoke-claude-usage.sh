@@ -712,7 +712,7 @@ if [ "$(id -u)" -ne 0 ]; then
   rund prune --delete > /dev/null 2>&1; rc=$?; chmod 700 "$U/-p/$SA/locked"
   t "prune --delete: a removal that fails exits 1" test "$rc" -eq 1
 else echo "skip  prune: unreadable registries and a failed removal (running as uid 0)"; fi
-t "prune: a relative HOME exits 2" sh -c 'cd "$1" && env -u CLAUDE_ACCOUNTS_ROOT HOME=. "$0" prune; [ $? -eq 2 ]' "$CU_BIN" "$TH"
+t "prune: a relative HOME exits 2 and lists nothing" sh -c 'out=$(cd "$1" && env -u CLAUDE_ACCOUNTS_ROOT HOME=. "$0" prune 2> /dev/null); [ $? -eq 2 ] && [ -z "$out" ]' "$CU_BIN" "$TH"
 tn "prune: an unknown argument is a usage error" rund prune --bogus
 NOCL=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -e "$d/claude" ] || printf '%s\n' "$d"; done | paste -sd: -)
 t "prune: runs with no claude on PATH" sh -c '! PATH="$2" command -v claude && env -u CLAUDE_ACCOUNTS_ROOT HOME="$1" PATH="$2" "$0" prune' "$CU_BIN" "$TH" "$NOCL"
