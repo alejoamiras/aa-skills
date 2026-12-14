@@ -24,7 +24,7 @@ if curl -fsS --connect-timeout 5 -m 120 -o "$f" "https://ci.aztec-labs.com:8443/
   head -8 "$f" | cat -v
   grep -v '^Parent Log:' "$f" | grep -oE 'https?://[^][:space:][:cntrl:]()<>"]+' | sort -u |
     grep -E '^https?://ci\.aztec-labs\.com/([0-9a-f]{16}|[0-9]{1,32})$' || true
-  grep -niE 'error|fail|panic|timed out' "$f" | cat -v | head -40
+  grep -niE 'error|fail|panic|timed out' "$f" | cat -v | head -40 || true
 else echo "direct port failed: use the MCP route"; fi
 ```
 
@@ -39,7 +39,7 @@ else echo "direct port failed: use the MCP route"; fi
 - One tool: `read_log(log_id, offset = 0)` returns `{text, next_offset}`. A page is 6 KiB; pass `next_offset` back as `offset` until it is null.
 - The server serves one read at a time, for everyone. Never read two logs in parallel; on "Another log read is in progress" wait and retry, and on "The live log changed during this read" retry the same offset.
 - "Access denied." means the sign-in was not an Aztec Google Workspace account. "Log not found." means no log has that id.
-- A long log is hundreds of pages. When you can start a subagent that has this tool, hand it the paging on a cheap model and ask for the failing command, the first error and the quoted lines. Otherwise page in order yourself and stop as soon as the diagnosis is supported.
+- When you can start a subagent that has this tool, hand it the paging on a cheap model and ask for the failing command, the first error and the quoted lines. Otherwise page in order yourself and stop as soon as the diagnosis is supported.
 - Server missing: it is added once per account with `claude mcp add --transport http --scope user aztec-ci https://ci.aztec-labs.com/mcp`, or `codex mcp add aztec-ci --url https://ci.aztec-labs.com/mcp`. Server asking to authenticate: stop and ask the user to sign in, `/mcp` → `aztec-ci` in Claude Code, `codex mcp login aztec-ci` in Codex.
 
 ## Rules
