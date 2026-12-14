@@ -326,44 +326,49 @@ cs_codex() { cs_ok && [ "$(cs_arg "$S/calls/codex.argv" -m)" = "$1" ] && grep -q
 # cs_claude <model> <effort>: the last claude call got that model, and that effort as flag and environment.
 cs_claude() { cs_ok && [ "$(cs_arg "$S/calls/claude.argv" --model)" = "$1" ] && [ "$(cs_arg "$S/calls/claude.argv" --effort)" = "$2" ] &&
   [ "$(cat "$S/calls/claude.effort")" = "$2" ]; }
-cs_claude_empty() { grep -qxF -- --model "$S/calls/claude.argv" && cs_claude "" xhigh; }
+# cs_claude_empty <effort>: the last claude call got an empty --model, and that effort.
+cs_claude_empty() { grep -qxF -- --model "$S/calls/claude.argv" && cs_claude "" "$1"; }
+# The defaults the repository's table gives; the overrides below are names no table holds, so each case tells them apart.
+cs_tbl() { "$ROOT/lib/models.sh" "$1"; }
+CM=$(cs_tbl codex.consult.model) CE=$(cs_tbl codex.consult.effort) IM=$(cs_tbl codex.image.model) IE=$(cs_tbl codex.image.effort) &&
+  LM=$(cs_tbl claude.consult.model) LE=$(cs_tbl claude.consult.effort) KE=$(cs_tbl kimi.consult.effort) || { echo "FAIL  fixture setup: read the table"; exit 1; }
 cs_def "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"
-cs_t "defaults: codex run sends gpt-6.2-astra at xhigh" cs_codex gpt-6.2-astra xhigh
+cs_t "defaults: codex run sends the table's codex.consult model and effort" cs_codex "$CM" "$CE"
 cs_def CODEX_MODEL= "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" "" ""
-cs_t "defaults: an empty effort, sandbox, model and CODEX_MODEL fall through to the defaults" cs_codex gpt-6.2-astra xhigh
-cs_def CODEX_MODEL=gpt-6.2-sol "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"
-cs_t "defaults: CODEX_MODEL overrides the model alone, the effort stays xhigh" cs_codex gpt-6.2-sol xhigh
-cs_def "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" low read-only gpt-6.2-sol
-cs_t "defaults: an explicit effort and model win" cs_codex gpt-6.2-sol low
+cs_t "defaults: an empty effort, sandbox, model and CODEX_MODEL fall through to the defaults" cs_codex "$CM" "$CE"
+cs_def CODEX_MODEL=gpt-env-1 "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"
+cs_t "defaults: CODEX_MODEL overrides the model alone, the effort stays the table's" cs_codex gpt-env-1 "$CE"
+cs_def "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" low read-only gpt-arg-1
+cs_t "defaults: an explicit effort and model win" cs_codex gpt-arg-1 low
 cs_def "$SK/codex/scripts/resume-codex.sh" "$U" "$P"
-cs_t "defaults: a UUID-only codex resume sends gpt-6.2-astra at xhigh" cs_codex gpt-6.2-astra xhigh
+cs_t "defaults: a UUID-only codex resume sends the table's model and effort" cs_codex "$CM" "$CE"
 if [ -n "${CXD:-}" ]; then
-  printf gpt-6.2-sol > "$CXD/model"
-  cs_def CODEX_MODEL=gpt-6.2-astra "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CXD"
-  cs_t "defaults: a codex resume's recorded model beats CODEX_MODEL" cs_codex gpt-6.2-sol xhigh
+  printf gpt-recorded-1 > "$CXD/model"
+  cs_def CODEX_MODEL=gpt-env-1 "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CXD"
+  cs_t "defaults: a codex resume's recorded model beats CODEX_MODEL" cs_codex gpt-recorded-1 "$CE"
 fi
 cs_mode codex image
 cs_def "$SK/codex/scripts/image-codex.sh" "$P" "$S/out"
 cs_mode codex ""
-cs_t "defaults: codex image sends gpt-5.6-luna at low" cs_codex gpt-5.6-luna low
+cs_t "defaults: codex image sends the table's codex.image model and effort" cs_codex "$IM" "$IE"
 cs_def "$SK/claude/scripts/run-claude.sh" "$P" "$S/plain"
-cs_t "defaults: claude run sends fable at xhigh" cs_claude fable xhigh
+cs_t "defaults: claude run sends the table's claude.consult model and effort" cs_claude "$LM" "$LE"
 (cd "$S/plain" && cs_def "$SK/claude/scripts/resume-claude.sh" "$U" "$P")
-cs_t "defaults: a claude resume with no recorded model sends fable at xhigh" cs_claude fable xhigh
+cs_t "defaults: a claude resume with no recorded model sends the table's" cs_claude "$LM" "$LE"
 if [ -n "${CLD:-}" ]; then
-  printf opus > "$CLD/model"
+  printf claude-recorded-1 > "$CLD/model"
   cs_def "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD"
-  cs_t "defaults: a claude resume's recorded model beats the default" cs_claude opus xhigh
-  cs_def CLAUDE_MODEL=sonnet "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD"
-  cs_t "defaults: CLAUDE_MODEL beats a claude resume's recorded model" cs_claude sonnet xhigh
+  cs_t "defaults: a claude resume's recorded model beats the default" cs_claude claude-recorded-1 "$LE"
+  cs_def CLAUDE_MODEL=claude-env-1 "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD"
+  cs_t "defaults: CLAUDE_MODEL beats a claude resume's recorded model" cs_claude claude-env-1 "$LE"
   : > "$CLD/model"
   cs_def "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD"
-  cs_t "defaults: an existing empty claude record still sends an empty --model" cs_claude_empty
+  cs_t "defaults: an existing empty claude record still sends an empty --model" cs_claude_empty "$LE"
 fi
 cs_def "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo"
-cs_t "defaults: kimi run exports effort max" sh -c '[ "$(cat "$1")" = 0 ] && [ "$(cat "$0")" = max ]' "$S/calls/kimi.effort" "$S/rc"
+cs_t "defaults: kimi run exports the table's kimi.consult effort" sh -c '[ "$(cat "$1")" = 0 ] && [ "$(cat "$0")" = "$2" ]' "$S/calls/kimi.effort" "$S/rc" "$KE"
 cs_def "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P"
-cs_t "defaults: kimi resume exports effort max" sh -c '[ "$(cat "$1")" = 0 ] && [ "$(cat "$0")" = max ]' "$S/calls/kimi.effort" "$S/rc"
+cs_t "defaults: kimi resume exports the table's kimi.consult effort" sh -c '[ "$(cat "$1")" = 0 ] && [ "$(cat "$0")" = "$2" ]' "$S/calls/kimi.effort" "$S/rc" "$KE"
 
 # --- the table -------------------------------------------------------------------------
 # A copied tree, lib/ beside skills/ as in a clone: what a call that names nothing sends is its table's, and a table that
@@ -391,7 +396,7 @@ cs_t "table: with none, a UUID-only codex resume starts nothing" cs_nothing "ERR
 if [ -n "${CLD:-}" ]; then
   : > "$CLD/model"
   cs_def "$MT/claude/scripts/resume-claude.sh" "" "$P" "$CLD" xhigh
-  cs_t "table: with none, an existing empty claude record and a named effort still send an empty --model" cs_claude_empty
+  cs_t "table: with none, an existing empty claude record and a named effort still send an empty --model" cs_claude_empty xhigh
 fi
 mv "$S/mt/models.off" "$S/mt/lib/models.json" || { echo "FAIL  fixture setup: restore the table"; exit 1; }
 

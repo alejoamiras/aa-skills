@@ -244,8 +244,9 @@ L1="$SR/w1/log.ndjson"
 gws_t "start: exit 0 with exactly the three trailer lines" sh -c '[ "$0" = 0 ] && [ "$(cat "$1")" = "$(printf "GEMINI_WORKER=w1\nGEMINI_WORKER_LOG=%s\nGEMINI_WORKER_ATTACH=tmux -L %s attach -t =gemini-w1" "$2" "$3")" ]' "$rc" "$S/d1.out" "$L1" "$SOCK"
 gws_t "start: a private state dir, and the session tagged with its director and worktree" sh -c '[ "$(stat -c %a "$0")" = 700 ] && [ "$(tmux -L "$1" show-options -qv -t =gemini-w1: @gemini_owner)" = "$2" ] && [ "$(tmux -L "$1" show-options -qv -t =gemini-w1: @gemini_dir)" = "$3" ]' "$SR/w1" "$SOCK" "$D1" "$WT1"
 R1="$HOME/stub/$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$L1").json"
-gws_t "defaults: a start with no --model or --effort runs gemini-4-carbon at high" jq -e '(.args | index("--model")) as $m | (.args | index("--effort")) as $e |
-  .args[$m + 1] == "gemini-4-carbon" and .args[$e + 1] == "high"' "$R1"
+gws_t "defaults: a start with no --model or --effort runs the table's gemini.worker model and effort" jq -e \
+  --arg wm "$("$ROOT/lib/models.sh" gemini.worker.model)" --arg we "$("$ROOT/lib/models.sh" gemini.worker.effort)" \
+  '(.args | index("--model")) as $m | (.args | index("--effort")) as $e | .args[$m + 1] == $wm and .args[$e + 1] == $we' "$R1"
 gws_t "env: agy sees no CLAUDE_* name, no director secret and no contaminated server's variable" jq -e '(.envNames | map(select(startswith("CLAUDE") or . == "LEAK")) | length == 0) and (.env | tostring | contains("director-secret") | not)' "$R1"
 # Every collector must succeed, then none of its output may hold a piece of the canary ($0, the pieces file).
 CANARY_CHECK='o=$(tmux -L "$1" capture-pane -p -S - -t "=$2:") && g=$(tmux -L "$1" show-environment -g) && e=$(tmux -L "$1" show-environment -t "=$2") &&

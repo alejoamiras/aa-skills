@@ -31,6 +31,7 @@ jobs:
               - 'lib/usage.sh'
               - 'skills/claude/scripts/**'
               - 'lib/consult.sh'
+              - 'lib/models.*'
               - 'tests/smoke-claude-usage.sh'
               - 'tests/**'
               - 'checks/**'
