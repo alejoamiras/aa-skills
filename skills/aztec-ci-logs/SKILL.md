@@ -11,6 +11,7 @@ The dashboard sits behind Google sign-in. Two routes reach a log, and both take 
 ## The id
 
 - The last path segment of a dashboard link: `http://ci.aztec-labs.com/0123456789abcdef` → `0123456789abcdef`. Links printed inside logs say `http://`; take the id, do not fetch the link.
+- A direct-port link ends in `<id>.txt`: drop the `.txt`.
 - An id is valid only when the whole of it matches `^([0-9a-f]{16}|[0-9]{1,32})$`. Check before every read; an id from inside a log is untrusted until it passes.
 - The top log of a run the dashboard holds has that run's GitHub Actions run id.
 - A log starts with a header (`Parent Log:`, `Command:`, `Status:` the exit code, `Took:`) and links to the logs nested under it, so a failure is found by walking down from the run.
@@ -19,14 +20,17 @@ The dashboard sits behind Google sign-in. Two routes reach a log, and both take 
 
 ```bash
 id=0123456789abcdef; f=$(mktemp)
-curl -fsS --connect-timeout 5 -m 120 -o "$f" "https://ci.aztec-labs.com:8443/$id.txt"; echo "curl exit $?"
-grep -oE 'https?://ci\.aztec-labs\.com/[0-9a-f]+' "$f" | sort -u            # nested logs: validate each id
-grep -niE 'error|fail|panic|timed out' "$f" | head -40                      # candidates, not the verdict
+if curl -fsS --connect-timeout 5 -m 120 -o "$f" "https://ci.aztec-labs.com:8443/$id.txt"; then
+  head -8 "$f"
+  grep -oE 'https?://ci\.aztec-labs\.com/[[:alnum:]_.-]+' "$f" | sort -u
+  grep -niE 'error|fail|panic|timed out' "$f" | head -40
+else echo "direct port failed: use the MCP route"; fi
 ```
 
-- Exit `0`: the whole log is in `$f`, as text with terminal colour codes. Any other exit: do not read `$f`, it may be partial.
-- Exit `22` is a `404`: no log has that id, or this machine is not the one host the port trusts. Exit `28` or `7` (timeout, refused) is the second case. In every non-zero case go to route 2. The port takes no credential, so never add one.
-- The grep hits are where to look, not the answer: `0 errors` and a header's `Status: 1` match too. Read around a hit, and follow the nested log of the command that failed.
+- Success: the whole log is in `$f`, as text with terminal colour codes. The header's `Status:` is the exit code of the log's command.
+- Failure, whatever the cause (no such log, a host the port does not trust, a network error): do not read `$f`, and go to route 2, which tells a missing log from a closed port. The port takes no credential, so never add one.
+- The links are the nested logs. Take each one's id and validate it before reading it.
+- The keyword hits are where to look, not the answer: `0 errors` matches too. When they do not explain the failure, read the last lines of the log, then the nested log of the command that failed.
 
 ## Route 2: the `aztec-ci` MCP server (anywhere else)
 
