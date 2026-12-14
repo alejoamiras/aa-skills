@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Smoke test for the gemini skill's consult scripts: skills/gemini/scripts beside two stub engines, a temp HOME and
-# TMPDIR. The stub engines/agy answers auth with key unless a case says otherwise, so every key-mode case runs as today.
-# The real api launcher is staged only beside a synthetic api.ts; the real agy launcher only in agy_stage's tree,
-# beside the real engine with a staged home and a stand-in agy.
+# Smoke test for the gemini skill's consult scripts: skills/gemini/scripts beside two stub engines and lib/consult.sh, a
+# temp HOME and TMPDIR. Consult dirs land under HOME's .cache/consult. The stub engines/agy answers auth with key unless
+# a case says otherwise, so every key-mode case runs as today. The real api launcher is staged only beside a synthetic
+# api.ts; the real agy launcher only in agy_stage's tree, beside the real engine with a staged home and a stand-in agy.
 # shellcheck disable=SC2016 # literal $… in sh -c bodies
 set -uo pipefail
 export LC_ALL=C
@@ -19,13 +19,15 @@ ENG="$S/tree/skills/gemini/engines/api"
 P="$S/prompt.md"
 { mkdir -p "$HOME/.agents" "$HOME/.claude/skills" "$TMPDIR" "$S/caller/rel" "$S/other" "$S/tree/skills/gemini/engines" &&
   cp -R "$ROOT/skills/gemini/scripts" "$S/tree/skills/gemini/scripts" && ln -s "$S/tree/skills/gemini" "$HOME/.claude/skills/gemini" &&
-  mkdir "$S/tree/lib" && cp "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$S/tree/lib/" &&
+  mkdir "$S/tree/lib" && cp "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$ROOT/lib/consult.sh" "$S/tree/lib/" &&
   printf 'Review this.\nSecond line.\n' > "$P"; } || { echo "FAIL  fixture setup: the scripts tree, HOME and the prompt"; exit 1; }
 FAIL=0
 
 gm_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 gm_tn() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "FAIL  $label (expected failure)"; FAIL=1; else echo "ok    $label"; fi; }
 gm_key() { sed -n "s/^$1=//p" "$2"; }
+CR="$HOME/.cache/consult"
+gm_dirs() { ls -A "$CR" 2> /dev/null | wc -l; }
 
 cat > "$ENG" << 'STUB' || { echo "FAIL  fixture setup: write the stub"; exit 1; }
 #!/usr/bin/env bash
@@ -60,17 +62,17 @@ gm_auth() { printf '%s' "$1" > "$AGY/auth.out" && printf '%s' "$2" > "$AGY/auth.
 { chmod 755 "$AGY/agy" && gm_auth key 0 && echo answer > "$AGY/mode"; } || { echo "FAIL  fixture setup: the agy stub's answers"; exit 1; }
 
 # --- refusals before the per-call dir exists ------------------------------------
-N0=$(ls -A "$TMPDIR" | wc -l)
+N0=$(gm_dirs)
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "config: none gives exit 2, no stdout, no dir, 'no engine configured'" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qx "ERROR: no engine configured" "$4"' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e"
+gm_t "config: none gives exit 2, no stdout, no dir, 'no engine configured'" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qx "ERROR: no engine configured" "$4"' "$rc" "$S/o" "$CR" "$N0" "$S/e"
 echo stub > "$HOME/.agents/gemini-engine" || { echo "FAIL  fixture setup: the stub config"; exit 1; }
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "config: 'stub' gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$TMPDIR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
+gm_t "config: 'stub' gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$CR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
 echo api > "$HOME/.agents/gemini-engine" || { echo "FAIL  fixture setup: the api config"; exit 1; }
 # No table: a run that needs the default effort stops before the engine, its auth or a dir.
 { mv "$S/tree/lib/models.json" "$S/models.off" && rm -f "$AGY/auth.called"; } || { echo "FAIL  fixture setup: hide the table"; exit 1; }
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "table: none gives exit 2, one ERROR line, no stdout, no dir, no auth, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(wc -l < "$4")" -eq 1 ] && grep -q "^ERROR: lib/models.json is missing" "$4" && [ ! -e "$5" ] && [ ! -e "$6" ] && [ ! -e "$7" ]' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e" "$GM_CALLS" "$AGY/calls" "$AGY/auth.called"
+gm_t "table: none gives exit 2, one ERROR line, no stdout, no dir, no auth, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(wc -l < "$4")" -eq 1 ] && grep -q "^ERROR: lib/models.json is missing" "$4" && [ ! -e "$5" ] && [ ! -e "$6" ] && [ ! -e "$7" ]' "$rc" "$S/o" "$CR" "$N0" "$S/e" "$GM_CALLS" "$AGY/calls" "$AGY/auth.called"
 mv "$S/models.off" "$S/tree/lib/models.json" || { echo "FAIL  fixture setup: restore the table"; exit 1; }
 # label:the one stderr line's first word or reason:arguments
 for c in "zero arguments:usage:" "five arguments:usage:$P . high gemini-x extra" "a shifted call (p.md low):cwd:$P low" \
@@ -78,24 +80,24 @@ for c in "zero arguments:usage:" "five arguments:usage:$P . high gemini-x extra"
   args="${c#*:}"
   # shellcheck disable=SC2086 # the case's words are its arguments
   (cd "$S/caller" && "$RUN" ${args#*:}) > "$S/o" 2> "$S/e"; rc=$?
-  gm_t "usage: ${c%%:*} gives exit 2, one line naming its reason, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(wc -l < "$4")" -eq 1 ] && grep -qw "$5" "$4"' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e" "${args%%:*}"
+  gm_t "usage: ${c%%:*} gives exit 2, one line naming its reason, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(wc -l < "$4")" -eq 1 ] && grep -qw "$5" "$4"' "$rc" "$S/o" "$CR" "$N0" "$S/e" "${args%%:*}"
 done
 { mv "$ENG" "$S/real-stub" && ln -s "$S/real-stub" "$ENG"; } || { echo "FAIL  fixture setup: link the stub"; exit 1; }
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "engine: a symlinked engines/api gives exit 2, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ]' "$rc" "$S/o" "$TMPDIR" "$N0"
+gm_t "engine: a symlinked engines/api gives exit 2, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ]' "$rc" "$S/o" "$CR" "$N0"
 { rm "$ENG" && mv "$S/real-stub" "$ENG"; } || { echo "FAIL  fixture setup: unlink the stub"; exit 1; }
 KEY="$HOME/.config/gemini/.env"
 # Refused by identity before any read, so its content does not matter.
 { mkdir -p "${KEY%/*}" && echo placeholder > "$KEY"; } || { echo "FAIL  fixture setup: the key file"; exit 1; }
 (cd "$S/caller" && "$RUN" "$KEY") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "key file: run refuses it as a prompt with exit 2, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qx "ERROR: refusing the key file as a prompt: never send a secret to Gemini" "$4"' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e"
+gm_t "key file: run refuses it as a prompt with exit 2, no stdout, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qx "ERROR: refusing the key file as a prompt: never send a secret to Gemini" "$4"' "$rc" "$S/o" "$CR" "$N0" "$S/e"
 { rm "$HOME/.agents/gemini-engine" && ln "$KEY" "$HOME/.agents/gemini-engine"; } || { echo "FAIL  fixture setup: a config hard-linked to the key file"; exit 1; }
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "config: a hard link to the key file is refused unread: exit 2, its one line naming the config, no dir, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(cat "$4")" = "ERROR: refusing $5: it is the key file or the subscription login" ] && [ ! -e "$6" ]' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e" "$HOME/.agents/gemini-engine" "$GM_CALLS"
+gm_t "config: a hard link to the key file is refused unread: exit 2, its one line naming the config, no dir, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(cat "$4")" = "ERROR: refusing $5: it is the key file or the subscription login" ] && [ ! -e "$6" ]' "$rc" "$S/o" "$CR" "$N0" "$S/e" "$HOME/.agents/gemini-engine" "$GM_CALLS"
 { rm "$HOME/.agents/gemini-engine" && echo api > "$S/engine-word" && ln -s "$S/engine-word" "$HOME/.agents/gemini-engine"; } ||
   { echo "FAIL  fixture setup: a linked config"; exit 1; }
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "config: a link to a file holding api gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$TMPDIR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
+gm_t "config: a link to a file holding api gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$CR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
 { rm "$HOME/.agents/gemini-engine" && echo api > "$HOME/.agents/gemini-engine"; } || { echo "FAIL  fixture setup: the api config"; exit 1; }
 # Each tool the scripts could run before they filter PATH, the interpreter included, planted in the caller's cwd: it logs
 # its name, then runs the real one. With only relative entries, an empty PATH would find them there. Every call below
@@ -134,9 +136,9 @@ gm_t "run: the engine ran in the caller's cwd, not [cwd]" sh -c '[ "$(sed -n 1p 
   cat "$P" >> "$S/want"; } || { echo "FAIL  fixture setup: the expected prompt"; exit 1; }
 gm_t "run: prompt.md is the preamble, the reviewer line, a blank line, then the prompt" cmp -s "$S/want" "$D/prompt.md"
 gm_t "run: the only records are effort (the table's gemini.consult by default) and model (empty by default)" sh -c '[ "$(ls -A "$0" | paste -sd" " -)" = "effort id.txt log.txt model prompt.md response.md" ] && [ "$(cat "$0/effort")" = "$1" ] && [ ! -s "$0/model" ]' "$D" "$("$ROOT/lib/models.sh" gemini.consult.effort)"
-(cd "$S/caller" && TMPDIR=rel "$RUN" "$P" "" low gemini-4-carbon) > "$S/o" 2> "$S/e"; rc=$?
+(cd "$S/caller" && "$RUN" "$P" "" low gemini-4-carbon) > "$S/o" 2> "$S/e"; rc=$?
 D=$(gm_key GEMINI_DIR "$S/o")
-gm_t "run: a relative TMPDIR still gives an absolute dir and argv" sh -c '[ "$0" -eq 0 ] && case $1 in "$2"/gemini-*) ;; *) exit 1 ;; esac && [ "$(sed -n 2p "$3")" = "$1" ]' "$rc" "$D" "$S/caller/rel" "$GM_CALLS"
+gm_t "run: the dir sits under HOME's .cache/consult, mode 700, named in the argv" sh -c '[ "$0" -eq 0 ] && case $1 in "$2"/gemini-*) ;; *) exit 1 ;; esac && [ "$(sed -n 2p "$3")" = "$1" ] && ls -ld "$2" | grep -q "^drwx------ "' "$rc" "$D" "$CR" "$GM_CALLS"
 gm_t "run: explicit effort and model are recorded" sh -c '[ "$(cat "$0/effort")" = low ] && [ "$(cat "$0/model")" = gemini-4-carbon ]' "$D"
 (cd "$S/caller" && "$RUN" "$P" "" xhigh gemini-4-hydrogen) > "$S/o" 2> "$S/e"; rc=$?
 gm_t "run: xhigh on gemini-4-hydrogen reaches the engine, recorded" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/effort")" = xhigh ] && [ "$(cat "$1/model")" = gemini-4-hydrogen ]' "$rc" "$(gm_key GEMINI_DIR "$S/o")"
@@ -213,6 +215,16 @@ gm_t "run, resume: a prompt file named - is read as a file, not as stdin" sh -c 
 
 { echo keep > "$S/sentinel" && ln -s "$S/sentinel" "$D/log-3.txt" && ln -s "$S/nowhere" "$D/response-4.md" && echo x > "$D/.response-5.md.x"; } ||
   { echo "FAIL  fixture setup: links in turns 3 and 4"; exit 1; }
+# gm_restart: a run's dir outlives an emptied TMPDIR, its resume answers the next turn there, and the turn renews the
+# dir's age, which the prune reads.
+gm_restart() {
+  local d
+  (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> /dev/null && d=$(gm_key GEMINI_DIR "$S/o") && [ -n "$d" ] || return 1
+  find "$TMPDIR" -mindepth 1 -delete && touch -t 202001010000 "$d" || return 1
+  (cd "$S/caller" && "$RES" "$d" "$P") > /dev/null 2>&1 && [ "$(cat "$d/response-1.md")" = "answer 1" ] &&
+    [ -n "$(find "$d" -prune -mmin -60)" ]
+}
+gm_t "restart: with TMPDIR emptied, a run's dir is resumed in place and its age renewed" gm_restart
 (cd "$S/caller" && "$RES" "$D" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "resume: a symlinked log-3, a dangling response-4 take their slots, a temp name does not" test "$rc" -eq 0 -a "$(gm_key LOG_FILE "$S/o")" = "$D/log-5.txt"
 gm_t "resume: the sentinel behind log-3.txt is unchanged" sh -c '[ "$(cat "$0")" = keep ]' "$S/sentinel"
@@ -232,6 +244,12 @@ D3=$(gm_key GEMINI_DIR "$S/o")
 gm_t "resume: turn 6 left pending exits 3" test "$rc" -eq 3 -a "$(gm_key LOG_FILE "$S/o")" = "$D/log-6.txt"
 (cd "$S/caller" && "$RES" "$D" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "resume: refused while turn 6 is pending, with the fetch line, claiming nothing" sh -c "$REFUSED"' && [ ! -e "$4/followup-7.md" ]' "$rc" "$S/o" "$S/e" "run fetch-gemini.sh $D" "$D"
+# A collect that finds the turn still pending only appends to its log, adding no entry: the fetch's touch renews the age.
+{ cp "$ENG" "$S/eng-collect" && printf '#!/usr/bin/env bash\necho "poll 2: in_progress"\n' > "$ENG" && touch -t 202001010000 "$D"; } ||
+  { echo "FAIL  fixture setup: a still-pending collect"; exit 1; }
+(cd "$S/caller" && "$FET" "$D") > /dev/null 2>&1; rc=$?
+gm_t "fetch: a collect still pending exits 3 and renews the dir's age" sh -c '[ "$0" -eq 3 ] && [ -n "$(find "$1" -prune -mmin -60)" ]' "$rc" "$D"
+cp "$S/eng-collect" "$ENG" || { echo "FAIL  fixture setup: the collecting stub"; exit 1; }
 rm -f "$GM_CALLS" "$GM_SNAP"
 (cd "$S/caller" && "$FET" "$D") > "$S/o" 2> "$S/e"; rc=$?
 printf 'GEMINI_DIR=%s\nRESPONSE_FILE=%s\nLOG_FILE=%s\nENGINE=api\n' "$D" "$D/response-6.md" "$D/log-6.txt" > "$S/want-t"
@@ -332,9 +350,10 @@ gm_t "launcher: no inherited or cwd preload ran" test ! -e "$S/preload-ran"
 gm_t "launcher: only PATH and XDG_CONFIG_HOME reach api.ts" sh -c '[ "$(sed -n 1p "$0")" = "PATH XDG_CONFIG_HOME" ]' "$S/po"
 gm_t "launcher: the probe ran in an empty dir that is gone afterwards" sh -c 'd=$(sed -n 2p "$0"); [ "$(sed -n 3p "$0")" = 0 ] && case $d in /*/gemini-api.*) [ ! -e "$d" ] ;; *) exit 1 ;; esac' "$S/po"
 
+gm_t "key mode: no script made anything under TMPDIR" sh -c '[ -z "$(ls -A "$0")" ]' "$TMPDIR"
+
 # --- the subscription -------------------------------------------------------------------------------------------------
 [ "$(uname -s)" = Linux ] || { echo "skip  the subscription: Linux only"; exit "$FAIL"; }
-gm_dirs() { ls -A "$TMPDIR" | wc -l; }
 rm -f "$HOME/.agents/gemini-engine" "$GM_CALLS" || { echo "FAIL  fixture setup: drop the engine config"; exit 1; }
 gm_auth subscription 0 || { echo "FAIL  fixture setup: the subscription answer"; exit 1; }
 (cd "$S/caller" && PATH=".:$PATH" "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
@@ -389,7 +408,8 @@ gm_t "sub fetch: the unrecorded turn 3 exits 2, no engine" sh -c "$REFUSED"' && 
 command -v bun > /dev/null && command -v jq > /dev/null || { echo "skip  the real launcher: bun or jq missing"; exit "$FAIL"; }
 # shellcheck source=fixtures/agy-leg.sh
 . "$ROOT/tests/fixtures/agy-leg.sh"
-{ agy_stage "$S/agy" "$ROOT" sub && cp "$ROOT/skills/gemini/scripts/"{run,resume,fetch}-gemini.sh "$ROOT/skills/gemini/scripts/consult-lib.sh" "${AGY_RUN%/*}/"; } ||
+{ agy_stage "$S/agy" "$ROOT" sub && cp "$ROOT/skills/gemini/scripts/"{run,resume,fetch}-gemini.sh "$ROOT/skills/gemini/scripts/consult-lib.sh" "${AGY_RUN%/*}/" &&
+  cp "$ROOT/lib/consult.sh" "${AGY_RUN%/*}/../../../lib/"; } ||
   { echo "FAIL  fixture setup: the staged tree"; exit 1; }
 SR="${AGY_RUN%/*}"
 (cd "$S/pcaller" && HOME="$AGY_HOME" PATH=".:$PATH" "$SR/run-gemini.sh" "$P") > "$S/o" 2> "$S/e"; rc=$?
@@ -405,4 +425,5 @@ DX=$(gm_key GEMINI_DIR "$S/o")
 (cd "$S/pcaller" && HOME="$AGY_HOME" "$SR/resume-gemini.sh" "$DX" "$P") > /dev/null 2>&1; rc2=$?
 gm_t "real launcher: xhigh on gemini-4-neon reaches agy as --model gemini-4-neon --effort xhigh, at turn 0 and on its resume" sh -c '[ "$0" -eq 0 ] && [ "$1" -eq 0 ] && [ "$(ls "$2"/agy/home/stub/*[0-9].json | wc -l)" -eq 2 ] && for r in "$2"/agy/home/stub/*[0-9].json; do jq -e "(.args | index(\"--model\")) as \$m | (.args | index(\"--effort\")) as \$e | .args[\$m + 1] == \"gemini-4-neon\" and .args[\$e + 1] == \"xhigh\"" "$r" || exit 1; done' "$rc" "$rc2" "$DX"
 
+gm_t "subscription: no script made anything under TMPDIR" sh -c '[ -z "$(ls -A "$0")" ]' "$TMPDIR"
 exit "$FAIL"

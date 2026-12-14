@@ -24,6 +24,16 @@ GC_SKILL="$(cd "$GC_SKILL" && pwd -P)"
 . "$GC_SKILL/scripts/consult-lib.sh"
 gc_path
 [[ -n "$EFFORT" ]] || EFFORT=$(gc_default gemini.consult.effort) || exit 2
+# The skill dir is a link into the clone, so lib/ is reached through GC_SKILL's physical path. A skill dir copied out of
+# the clone would reach whatever sits two levels up, so only a regular file of this user's is sourced.
+CONSULT_LIB="$(cd -P -- "$GC_SKILL/../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
+if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/consult.sh" || ! -r "$CONSULT_LIB/consult.sh" ||
+  ! -O "$CONSULT_LIB/consult.sh" ]]; then
+  echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
+  exit 2
+fi
+# shellcheck source=SCRIPTDIR/../../../lib/consult.sh
+. "$CONSULT_LIB/consult.sh"
 # Before any turn file exists: the engine would refuse to send a secret, but the copy would stay behind.
 gc_open "$PROMPT_FILE"
 # Checked, never entered or recorded: it catches a shifted call such as `run-gemini.sh p.md low`.
@@ -41,8 +51,7 @@ if [[ $GC_AUTH == subscription ]]; then
   esac
 fi
 
-GEMINI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gemini-XXXXXXXX")" || { echo "ERROR: cannot create a dir under ${TMPDIR:-/tmp}" >&2; exit 2; }
-GEMINI_DIR="$(cd "$GEMINI_DIR" && pwd -P)"
+GEMINI_DIR="$(consult_dir gemini)"
 RESPONSE_FILE="$GEMINI_DIR/response.md"
 LOG_FILE="$GEMINI_DIR/log.txt"
 # Reviewers never touch the shared memory; the owner's AGENTS.md tells sessions to.

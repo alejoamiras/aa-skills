@@ -55,6 +55,8 @@ done
 if [[ ! -e "$RESPONSE_FILE" && ! -e "$ENDED" ]]; then
   [[ $GC_NAME == api && -e "$GEMINI_DIR/id$NS.txt" ]] || { echo "$NO_OUTCOME" >&2; exit 2; }
   gc_api
+  # A collect appends to the turn's log until the answer lands: the touch keeps the dir's age its last turn.
+  touch -c -- "$GEMINI_DIR"
   echo "$TRAILER" >&2
   "$GC_ENGINE" "$GEMINI_DIR" "$N" collect < /dev/null >> "$LOG_FILE" 2>&1 || true
 fi

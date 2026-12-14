@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # The consult steps shared by the codex, claude and kimi skills' run-*.sh and resume-*.sh (and image-codex.sh), each of
-# which sources this file through its own physical dir. Bash 3.2 syntax: the scripts run on stock macOS too. Every
-# refusal is exit 2 with no trailer, as the scripts document.
+# which sources this file through its own physical dir; the gemini skill's run-gemini.sh and claude-usage's prune use its
+# consult dirs. Bash 3.2 syntax: the scripts run on stock macOS too. Every refusal is exit 2 with no trailer, as the
+# scripts document.
 
 # A consult's prompt opens with it: reviewers and workers never touch the shared memory the owner's AGENTS.md tells
 # sessions to use.
@@ -14,12 +15,59 @@ consult_preamble() {
   cat "$1"
 }
 
-# Prints the path of a new dir $1-XXXXXXXX under ${TMPDIR:-/tmp}, absolute since the scripts cd before writing into it,
-# with one trailing slash dropped (stock macOS sets one) and the template after -- so no TMPDIR reads as options.
+# Succeeds when $1 is a real dir of this user's, mode 700, with no ACL. Trailing slashes go first: with one, -L follows
+# a link. ls -l's mode: characters 2-10 are the permission bits; the 11th is blank, or . for an SELinux context alone;
+# + marks an ACL and ? one ls could not read, and macOS prints @ for extended attributes, which hides +, so there only
+# ls -e's extra lines show an ACL. Any other mark is refused.
+consult_private() {
+  local d=$1 m="" e
+  while [[ $d == ?*/ ]]; do d=${d%/}; done
+  [[ -L $d || ! -d $d || ! -O $d ]] && return 1
+  m=$(ls -ld -- "$d" 2> /dev/null) && [[ ${m:1:9} == rwx------ ]] || return 1
+  case ${m:10:1} in
+    ' ' | .) return 0 ;;
+    @) e=$(ls -lde -- "$d" 2> /dev/null) && [[ $e != *$'\n'* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# Sets CONSULT_ROOT to the physical path of ~/.cache/consult, made mode 700 when $1 is make. Consult dirs live there, not
+# in TMPDIR, so a conversation can be resumed after a restart empties the temp dir. Returns 1 when the root is missing
+# and $1 is not make; 2, with one ERROR: line, when HOME is not absolute or the root fails consult_private.
+consult_root() {
+  local r
+  [[ ${HOME:-} == /* ]] || { echo "ERROR: HOME is not an absolute path: ${HOME:-}" >&2; return 2; }
+  r="${HOME%/}/.cache/consult"
+  if [[ ${1:-} == make ]]; then
+    mkdir -p -- "${HOME%/}/.cache" 2> /dev/null
+    mkdir -m 700 -- "$r" 2> /dev/null
+    [[ -e $r || -L $r ]] || { echo "ERROR: cannot create $r" >&2; return 2; }
+  elif [[ ! -e $r && ! -L $r ]]; then
+    return 1
+  fi
+  consult_private "$r" || { echo "ERROR: $r must be a directory of yours, mode 700, with no ACL" >&2; return 2; }
+  CONSULT_ROOT=$(cd -P -- "$r" && pwd -P) || { echo "ERROR: cannot enter $r" >&2; return 2; }
+}
+
 consult_dir() {
-  local t="${TMPDIR:-/tmp}"
-  [[ $t == /* ]] || t="${PWD%/}/$t"
-  mktemp -d -- "${t%/}/$1-XXXXXXXX"
+  consult_root make || return 2
+  mktemp -d -- "$CONSULT_ROOT/$1-XXXXXXXX" 2> /dev/null || { echo "ERROR: cannot make a dir under $CONSULT_ROOT" >&2; return 2; }
+}
+
+# Prints each consult dir untouched for over $1 days; when $2 is 1, removes it right after its own tests and prints it
+# after: a reader slow to drain stdout must not stretch the gap between test and removal. Only real dirs directly under
+# the root, named as the consult scripts name them, are candidates. Ages are in minutes, not -mtime's whole days.
+# Returns 1 when a removal fails, 2 when the root is unsafe.
+consult_prune() {
+  local rc=0 d f re='/(codex|codex-img|claude|kimi|gemini)-[A-Za-z0-9]{8}$'
+  consult_root || { rc=$?; ((rc == 1)) && return 0; return 2; }
+  for d in "$CONSULT_ROOT"/*; do
+    [[ $d =~ $re && -d $d && ! -L $d ]] || continue
+    f=$(find -P "$d" -prune -mmin +$(($1 * 1440)) 2> /dev/null) && [[ -n $f ]] || continue
+    if (($2)); then rm -rf -- "$d" || { rc=1; continue; }; fi
+    echo "$d"
+  done
+  return "$rc"
 }
 
 # Prints default $1 (<group>.<role>.<model|effort>) from lib/models.json, through the models.sh beside this file, checked
@@ -72,6 +120,9 @@ consult_followup() {
   done
   [[ "$2" -ef "$1/followup-$N.md" ]] && { echo "ERROR: the prompt file is this run's own followup-$N.md" >&2; exit 2; }
   consult_preamble "$2" > "$1/followup-$N.md"
+  # A retried turn overwrites its followup-N.md, which adds no entry to the dir: the touch keeps the dir's age its last
+  # turn. -c: a dir a prune just removed is not made again as a file.
+  touch -c -- "$1"
 }
 
 # Refuses model $1 (exit 2) on a Codex CLI below its floor, where the CLI's 400 reads like an entitlement problem ("not

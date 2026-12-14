@@ -50,15 +50,17 @@ The scripts do the whole flow in a single shell process — the per-invocation t
 4. The script's stdout ends with four lines you must capture:
 
    ```
-   CODEX_DIR=/var/folders/.../codex-XXXXXXXX
+   CODEX_DIR=~/.cache/consult/codex-XXXXXXXX
    SESSION_ID=<uuid>
-   RESPONSE_FILE=/var/folders/.../codex-XXXXXXXX/response.md
-   LOG_FILE=/var/folders/.../codex-XXXXXXXX/log.jsonl
+   RESPONSE_FILE=~/.cache/consult/codex-XXXXXXXX/response.md
+   LOG_FILE=~/.cache/consult/codex-XXXXXXXX/log.jsonl
    ```
+
+   The dir lives under `~/.cache/consult` (mode 700), so a conversation can be resumed after a restart; `claude-usage prune --delete` removes it 30 days after its last turn, and nothing else does.
 
 5. **Echo the SESSION_ID and CODEX_DIR back in your reply to the user**, e.g.:
 
-   > Codex session: `019e0913-...` (files in `/var/folders/.../codex-XXXXXXXX`)
+   > Codex session: `019e0913-...` (files in `~/.cache/consult/codex-XXXXXXXX`)
 
    That puts them in the conversation transcript so a later turn can resume even after the Bash shell that ran the script is gone.
 

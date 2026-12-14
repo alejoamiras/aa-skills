@@ -45,6 +45,12 @@
 #                                Accounts keep their own sessions: --resume <id>
 #                                or --continue first copies the session in from
 #                                whichever account holds its newest copy
+#                                On the default roster, with a private
+#                                XDG_RUNTIME_DIR and no CLAUDE_CODE_TMPDIR set,
+#                                points CLAUDE_CODE_TMPDIR at ~/.cache/claude-tmp
+#                                so session scratch survives a restart; a launch
+#                                without XDG_RUNTIME_DIR keeps the temp dir.
+#                                Warns when ~/.cache has under 10 GiB free
 #   claude-usage handoff [name|other]
 #                                inside a Claude Code session: the line that
 #                                continues it on that account (default: other)
@@ -54,6 +60,11 @@
 #   claude-usage add <name> --login [email]
 #                                one-time interactive browser login instead
 #   claude-usage show <name>     full /usage text, incl. what's burning the quota
+#   claude-usage prune [--delete]
+#                                list consult dirs (~/.cache/consult) idle for
+#                                30 days, and Claude session dirs idle for 14
+#                                that no live session registers; --delete
+#                                removes them. Nothing else ever deletes them
 #   claude-usage list            configured accounts
 #   claude-usage remove <name>   forget an account (logs it out first)
 #   claude-usage rename <a> <b>  relabel a roster account, credentials untouched
@@ -104,6 +115,10 @@ USAGE_LIB=$(f=${BASH_SOURCE[0]}
   dirname "${f}")/../lib/usage.sh
 # shellcheck source=SCRIPTDIR/../lib/usage.sh
 . "${USAGE_LIB}" || exit 1
+# shellcheck source=SCRIPTDIR/../lib/consult.sh
+. "${USAGE_LIB%/*}/consult.sh" || exit 1
+# shellcheck source=SCRIPTDIR/../lib/claude-run.sh
+. "${USAGE_LIB%/*}/claude-run.sh" || exit 1
 TOOL=claude-usage
 RESERVED=(best other)
 RESERVED_IN="run and resolve"
@@ -187,7 +202,7 @@ UNKNOWN='?'   # rejected by valid_name, so no real account can collide with it
 valid_name() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* && $1 != *.lock ]]; }
 
 # Cached JSON never invokes the CLI; user services may lack it on PATH.
-[[ ${1:-} == --json && ${2:-} == --cached ]] || command -v claude > /dev/null || die "claude CLI not on PATH"
+[[ ${1:-} == prune || (${1:-} == --json && ${2:-} == --cached) ]] || command -v claude > /dev/null || die "claude CLI not on PATH"
 
 # Every account dir, as "<name>\t<config-dir>".
 account_rows() {
@@ -1860,64 +1875,6 @@ newest_of() {
   [[ -n ${best} ]] && printf '%s' "${best}"
 }
 
-# --resume <id> and --continue only see the sessions of the account claude runs
-# on. Copies the newest copy of the session into <home> unless <home> already
-# holds it, and turns --continue into --resume <id>; leaves argv in RUN_ARGS.
-# Transcripts only grow, so a copy on <home> that is not a prefix of the newer
-# one holds turns that exist nowhere else and is kept. The sidecar dir goes
-# first: a cut-short copy leaves <home>'s transcript older, and the next run
-# copies again.
-carry_session() {
-  local home=$1 i id="" at=-1 key h f src dst tmp="" files=()
-  shift
-  RUN_ARGS=("$@")
-  for ((i = 0; i < $#; i++)); do
-    case ${RUN_ARGS[i]} in
-      --) break ;;
-      --resume | -r) id=${RUN_ARGS[i + 1]:-} ;;
-      --resume=*) id=${RUN_ARGS[i]#--resume=} ;;
-      --continue | -c) at=${i} ;;
-    esac
-  done
-  if [[ ${id} =~ ${SESSION_ID_RE} ]]; then
-    at=-1
-    files=("${home}"/projects/*/"${id}".jsonl)
-    while IFS= read -r h; do
-      [[ ${h} == "${home}" ]] || files+=("${h}"/projects/*/"${id}".jsonl)
-    done < <(session_homes)
-  elif ((at >= 0)); then
-    # Claude Code truncates and hashes keys over 200 characters; those are left
-    # to its own lookup on this account.
-    key=$(pwd -P)
-    key=${key//[^A-Za-z0-9]/-}
-    ((${#key} > 200)) && return 0
-    while IFS= read -r h; do
-      for f in "${h}/projects/${key}"/*.jsonl; do
-        [[ $(basename "${f}" .jsonl) =~ ${SESSION_ID_RE} ]] || continue
-        if [[ ${h} == "${home}" ]]; then files=("${f}" ${files[@]+"${files[@]}"}); else files+=("${f}"); fi
-      done
-    done < <(session_homes)
-  fi
-  ((${#files[@]})) || return 0
-  src=$(newest_of "${files[@]}") || return 0
-  [[ ${src} == "${home}"/* ]] && return 0
-  id=$(basename "${src}" .jsonl)
-  ((at >= 0)) && RUN_ARGS=("${RUN_ARGS[@]:0:at}" --resume "${id}" "${RUN_ARGS[@]:at+1}")
-  dst="${home}/projects/$(basename "$(dirname "${src}")")"
-  if [[ -f ${dst}/${id}.jsonl ]] && ! head -c "$(wc -c < "${dst}/${id}.jsonl")" "${src}" | cmp -s - "${dst}/${id}.jsonl"; then
-    printf 'claude-usage: kept session %s as it is here: it has turns the newer copy on %s lacks\n' \
-      "${id:0:8}" "$(home_label "${src}")" >&2
-    return 0
-  fi
-  if ! mkdir -p "${dst}" ||
-    { [[ -d ${src%.jsonl} ]] && ! { mkdir -p "${dst}/${id}" && cp -Rp "${src%.jsonl}/." "${dst}/${id}/"; }; } ||
-    ! { tmp=$(mktemp "${dst}/.${id}.XXXXXX") && cp -p "${src}" "${tmp}" && mv -f "${tmp}" "${dst}/${id}.jsonl"; }; then
-    [[ -n ${tmp} ]] && rm -f "${tmp}"
-    die "could not copy session ${id} into $(home_label "${home}/")"
-  fi
-  printf 'claude-usage: carried session %s from %s\n' "${id:0:8}" "$(home_label "${src}")" >&2
-}
-
 # The session must exit before the printed line runs: run copies it at launch,
 # and a session still writing would leave two copies drifting apart.
 cmd_handoff() {
@@ -1971,8 +1928,10 @@ cmd_run() {
     export CLAUDE_CONFIG_DIR="${dir}"
   fi
 
-  # Before any token is exported: the refresher must not inherit it.
+  # Before any token is exported: the refresher must not inherit it, nor the temp root, which its probes would litter.
   [[ -f ${SNAPSHOT} ]] && spawn_refresh_if_stale
+  claude_tmp_env
+  durable_space_warn
   if is_token "${key}"; then
     days=$(token_days_left "${key}")
     [[ ${days} == -* ]] && die "${label}: token expired — mint a new one (claude setup-token), then: claude-usage add ${label}"
@@ -2015,6 +1974,7 @@ case "${1:-table}" in
   rename)     shift; cmd_rename "$@" ;;
   list|ls)    cmd_list ;;
   show)       shift; cmd_show "$@" ;;
+  prune)      shift; cmd_prune "$@" ;;
   -h|--help)  sed -n '2,/^$/p' "$0" | sed 's/^#\{1,\} \{0,1\}//;s/^#$//' ;;
   *)          die "unknown command: $1 (try --help)" ;;
 esac
