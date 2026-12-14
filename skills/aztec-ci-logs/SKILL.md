@@ -22,9 +22,9 @@ The dashboard sits behind Google sign-in. Two routes reach a log, and both take 
 id=0123456789abcdef; f=$(mktemp)
 if curl -fsS --connect-timeout 5 -m 120 -o "$f" "https://ci.aztec-labs.com:8443/$id.txt"; then
   head -8 "$f" | cat -v
-  grep -v '^Parent Log:' "$f" | grep -oE 'https?://[^][:space:][:cntrl:]()<>"]+' | sort -u |
+  grep -av '^Parent Log:' "$f" | grep -aoE 'https?://[^][:space:][:cntrl:]()<>"]+' | sort -u |
     grep -E '^https?://ci\.aztec-labs\.com/([0-9a-f]{16}|[0-9]{1,32})$' || true
-  grep -niE 'error|fail|panic|timed out' "$f" | cat -v | head -40 || true
+  grep -aniE 'error|fail|panic|timed out' "$f" | cat -v | head -40 || true
 else echo "direct port failed: use the MCP route"; fi
 ```
 
