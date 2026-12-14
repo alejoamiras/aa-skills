@@ -7,6 +7,7 @@
 # failure prints one ERROR: line on stderr and nothing on stdout, and exits 2, so no caller starts a CLI on a half-read
 # default.
 unset CDPATH
+LC_ALL=C  # the key and kind patterns' ranges are ASCII
 
 mr_err() {
   echo "ERROR: $*" >&2
@@ -27,8 +28,9 @@ if ! command -v jq > /dev/null 2>&1; then
   mr_err "jq is needed to read the default $k from lib/models.json: install jq, or pass the model and effort explicitly"
 fi
 
-# $0 holds a slash whenever this file is executed by path, as every caller does; dirname is not needed on PATH.
-d=$(cd -P -- "${0%/*}" 2> /dev/null && pwd -P) || mr_err "cannot resolve the dir of lib/models.sh"
+# Builtins only, so no tool on PATH decides where the table is.
+case $0 in */*) d=${0%/*} d=${d:-/} ;; *) d=. ;; esac
+d=$(cd -P -- "$d" 2> /dev/null && pwd -P) || mr_err "cannot resolve the dir of lib/models.sh"
 [[ -O $d ]] || mr_err "lib/ is not owned by you, so lib/models.json is not read"
 f="$d/models.json"
 [[ -f $f && ! -L $f && -r $f && -O $f ]] || mr_err "lib/models.json is missing, a link, unreadable or not yours"
@@ -60,7 +62,7 @@ try (
     else
       (.best_for // {}) as $b
       | if ($b | type) != "object" then bad("has a best_for that is not an object")
-        elif ($b | has($k) | not) then bad("has no best_for kind \($k); the kinds are: \($b | keys_unsorted | join(", "))")
+        elif ($b | has($k) | not) then bad("has no best_for kind \($k); the kinds are: \([$b | keys_unsorted[] | select(test("\\A[a-z0-9][a-z0-9-]*\\z"))] | join(", "))")
         elif ($b[$k] | type) != "array" or ($b[$k] | length) == 0 then bad("has no entries for best_for kind \($k)")
         else [$b[$k][] | if entry_ok then "=" + tojson else bad("has a malformed best_for entry under \($k)") end] | .[] end
     end
@@ -76,5 +78,6 @@ if [[ $mode == key ]]; then
   [[ $out != *$'\n'* ]] || mr_err "lib/models.json gave more than one value for $k"
   printf '%s\n' "${out#=}"
 else
-  printf '%s\n' "$out" | sed 's/^=//'
+  out=${out//$'\n'=/$'\n'}
+  printf '%s\n' "${out#=}"
 fi

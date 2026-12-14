@@ -81,6 +81,8 @@ if [[ -n "${CLAUDE_ACCOUNTS_ROOT:-}" && "$CLAUDE_ACCOUNTS_ROOT" != /* ]]; then
 fi
 unset MODEL  # set only by a record, so an inherited MODEL never stands in for one
 SANDBOX=""  # only ever read back from the records, never inherited
+# No dir means no record: resolve the model before the fresh dir exists, so a refusal leaves nothing behind.
+[[ -n "$CLAUDE_DIR" ]] || MODEL="${MODEL_ARG:-${CLAUDE_MODEL:-$(consult_model claude.consult.model)}}" || exit 2
 if [[ -z "$CLAUDE_DIR" ]]; then
   CLAUDE_DIR=$(consult_dir claude)
   printf '%s' "$SID" > "$CLAUDE_DIR/session_id"

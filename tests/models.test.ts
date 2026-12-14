@@ -96,7 +96,7 @@ const READ = /\b(?:consult_model|gc_default|gw_default|cfg_or [a-z_.]+) ([a-z_]+
 test("each script default is read through the table, with no default value beside it", () => {
   const values = [...new Set(leaves.map((l) => l.value as string))];
   for (const [file, keys] of SITES) {
-    const lines = readFileSync(join(ROOT, file), "utf8").split("\n");
+    const lines = readFileSync(join(ROOT, file), "utf8").split("\n").filter((l) => !/^\s*#/.test(l));
     for (const key of keys) {
       const hits = lines.filter((l) => [...l.matchAll(READ)].some((m) => m[1] === key));
       expect(hits.length, `${file} reads ${key}`).toBeGreaterThan(0);

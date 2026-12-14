@@ -44,7 +44,7 @@ cat > "$AGY/agy" << 'STUB' || { echo "FAIL  fixture setup: write the agy stub"; 
 PATH=/usr/bin:/bin
 h="${BASH_SOURCE[0]%/*}"
 case $1 in
-  auth) printf '%s\n' "$(< "$h/auth.out")"; exit "$(< "$h/auth.rc")" ;;
+  auth) : > "$h/auth.called"; printf '%s\n' "$(< "$h/auth.out")"; exit "$(< "$h/auth.rc")" ;;
   consult)
     { pwd -P; printf '%s\n' "$@" "WORKER_PATH=${WORKER_PATH-}" "HOME=${HOME-unset}" "GM_CALLS=${GM_CALLS-unset}"; } > "$h/calls"
     s=""; [ "$3" = 0 ] || s="-$3"
@@ -68,9 +68,9 @@ echo stub > "$HOME/.agents/gemini-engine" || { echo "FAIL  fixture setup: the st
 gm_t "config: 'stub' gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$TMPDIR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
 echo api > "$HOME/.agents/gemini-engine" || { echo "FAIL  fixture setup: the api config"; exit 1; }
 # No table: a run that needs the default effort stops before the engine, its auth or a dir.
-mv "$S/tree/lib/models.json" "$S/models.off" || { echo "FAIL  fixture setup: hide the table"; exit 1; }
+{ mv "$S/tree/lib/models.json" "$S/models.off" && rm -f "$AGY/auth.called"; } || { echo "FAIL  fixture setup: hide the table"; exit 1; }
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
-gm_t "table: none gives exit 2, one ERROR line, no stdout, no dir, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(wc -l < "$4")" -eq 1 ] && grep -q "^ERROR: lib/models.json is missing" "$4" && [ ! -e "$5" ] && [ ! -e "$6" ]' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e" "$GM_CALLS" "$AGY/calls"
+gm_t "table: none gives exit 2, one ERROR line, no stdout, no dir, no auth, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(wc -l < "$4")" -eq 1 ] && grep -q "^ERROR: lib/models.json is missing" "$4" && [ ! -e "$5" ] && [ ! -e "$6" ] && [ ! -e "$7" ]' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e" "$GM_CALLS" "$AGY/calls" "$AGY/auth.called"
 mv "$S/models.off" "$S/tree/lib/models.json" || { echo "FAIL  fixture setup: restore the table"; exit 1; }
 # label:the one stderr line's first word or reason:arguments
 for c in "zero arguments:usage:" "five arguments:usage:$P . high gemini-x extra" "a shifted call (p.md low):cwd:$P low" \

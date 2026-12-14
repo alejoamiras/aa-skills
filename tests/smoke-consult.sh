@@ -378,21 +378,27 @@ cs_t "defaults: kimi resume exports the table's kimi.consult effort" sh -c '[ "$
   jq '.defaults.codex.consult = {model: "gpt-9.9-sentinel", effort: "minimal"}' "$ROOT/lib/models.json" > "$S/mt/lib/models.json"; } ||
   { echo "FAIL  fixture setup: the table's tree"; exit 1; }
 MT="$S/mt/skills"
-cs_nothing() { [ "$(cat "$S/rc")" = 2 ] && [ ! -s "$S/o" ] && [ "$(wc -l < "$S/e")" -eq 1 ] && grep -qx -- "$1" "$S/e" && [ -z "$(ls -A "$S/calls")" ]; }
+# cs_nothing <line>: exit 2, that one stderr line, no stdout, no CLI call, and no dir made under TMPDIR since cs_tmp
+cs_tmp() { TMPN=$(ls -A "$S/tmp" | wc -l); }
+cs_nothing() { [ "$(cat "$S/rc")" = 2 ] && [ ! -s "$S/o" ] && [ "$(wc -l < "$S/e")" -eq 1 ] && grep -qxF -- "$1" "$S/e" && [ -z "$(ls -A "$S/calls")" ] &&
+  [ "$(ls -A "$S/tmp" | wc -l)" -eq "$TMPN" ]; }
 cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
 cs_t "table: a call that names nothing sends the table's model and effort" cs_codex gpt-9.9-sentinel minimal
 mv "$S/bin/jq" "$S/jq.off" || { echo "FAIL  fixture setup: hide jq"; exit 1; }
-cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
+cs_tmp; cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
 cs_t "table: with no jq, a call that needs a default names the fix and starts nothing" cs_nothing \
   "ERROR: jq is needed to read the default codex.consult.effort from lib/models.json: install jq, or pass the model and effort explicitly"
 cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain" high read-only gpt-6.2-sol
 cs_t "table: with no jq, a call that names its effort and model runs" cs_codex gpt-6.2-sol high
 mv "$S/jq.off" "$S/bin/jq" || { echo "FAIL  fixture setup: restore jq"; exit 1; }
 mv "$S/mt/lib/models.json" "$S/mt/models.off" || { echo "FAIL  fixture setup: hide the table"; exit 1; }
-cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
+cs_tmp; cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
 cs_t "table: with none, a call that needs a default starts nothing" cs_nothing "ERROR: lib/models.json is missing, a link, unreadable or not yours"
-cs_def "$MT/codex/scripts/resume-codex.sh" "$U" "$P"
-cs_t "table: with none, a UUID-only codex resume starts nothing" cs_nothing "ERROR: lib/models.json is missing, a link, unreadable or not yours"
+# The effort is named, so each resume reaches its model lookup.
+cs_tmp; cs_def "$MT/codex/scripts/resume-codex.sh" "$U" "$P" "" high
+cs_t "table: with none, a UUID-only codex resume that names its effort starts nothing and makes no dir" cs_nothing "ERROR: lib/models.json is missing, a link, unreadable or not yours"
+cs_tmp; cs_def "$MT/claude/scripts/resume-claude.sh" "$U" "$P" "" xhigh
+cs_t "table: with none, a UUID-only claude resume that names its effort starts nothing and makes no dir" cs_nothing "ERROR: lib/models.json is missing, a link, unreadable or not yours"
 if [ -n "${CLD:-}" ]; then
   : > "$CLD/model"
   cs_def "$MT/claude/scripts/resume-claude.sh" "" "$P" "$CLD" xhigh

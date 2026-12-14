@@ -25,7 +25,10 @@ sm_refused() {
 
 # --- a good table
 sm_lib good
-sm_t "a default prints its one value" sh -c '[ "$("$0"/lib/models.sh codex.consult.model)" = gpt-6.2-astra ]' "$T/good"
+sm_t "a default prints its one value" sh -c '[ "$("$0"/lib/models.sh codex.consult.model)" = "$(jq -r .defaults.codex.consult.model "$0"/lib/models.json)" ]' "$T/good"
+sm_t "run as bash models.sh from inside lib/, it finds its table" sh -c 'cd "$0/lib" && [ "$(bash models.sh codex.consult.model)" = "$(jq -r .defaults.codex.consult.model models.json)" ]' "$T/good"
+mkdir -p "$T/onlyjq" && ln -s "$(command -v jq)" "$T/onlyjq/jq"
+sm_t "best needs jq and nothing else on PATH" sh -c '[ "$(PATH="$1" "$0"/lib/models.sh best research)" = "$(jq -c ".best_for.research[]" "$0"/lib/models.json)" ]' "$T/good" "$T/onlyjq"
 "$T/good/lib/models.sh" best implement > "$T/best" 2> "$T/err"
 sm_objects() { # <file>: three lines, each one JSON object with a family
   [ "$(wc -l < "$1" | tr -d ' ')" = 3 ] && jq -e -n '[inputs] | length == 3 and all(.[]; type == "object" and (.family | type == "string"))' "$1" > /dev/null &&
@@ -59,6 +62,8 @@ sm_t "an effort outside the list" sm_refused "$T/eff" "is not an effort" codex.c
 sm_lib entry '.best_for.research[0].family = "gpt"'
 sm_t "a malformed best_for entry" sm_refused "$T/entry" "malformed best_for entry under research" best research
 sm_lib empty '.best_for.research = []'
+sm_lib nul '.best_for["x\u0000y"] = []'
+sm_t "a kind name that breaks the kind pattern stays out of the list, which stays one line" sm_refused "$T/nul" "the kinds are: implement, research, video-edit, motion-video, 3d" best nope
 sm_t "a kind with no entries" sm_refused "$T/empty" "no entries for best_for kind research" best research
 
 # --- the table's place

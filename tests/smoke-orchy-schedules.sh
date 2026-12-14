@@ -193,8 +193,8 @@ jq -e '.status == "started" and .marker == null' <<<"$(ss_rec b3)" >/dev/null ||
 OC="$T/tree/skills/start-orchy/scripts/orchy.sh"; ss_leads 'del(.leads.model)'; n=$(wc -l < "$MOCK_DIR/cu.log")
 SCH add nt security low Wed 08:00 UTC >/dev/null; ss_back nt
 want='refused: lib/models.json is missing, a link, unreadable or not yours'
-o=$("$OC" schedule start nt 2>&1) && ss_fail "a start with no table: $o"
-[ "$o" = "$want" ] && [ -z "$(find "$H/runs" -path "*/nt/*" -name '*.json')" ] || ss_fail "a start with no table spent its slot or said more: $o"
+rc=0; o=$("$OC" schedule start nt 2>&1) || rc=$?
+[ "$rc" = 2 ] && [ "$o" = "$want" ] && [ -z "$(find "$H/runs" -path "*/nt/*" -name '*.json')" ] || ss_fail "a start with no table spent its slot or said more: $o"
 o=$("$OC" resume "$kb" "${kb%-*}" atlas "$("$ORCHY" session-id "$kb")" 2>&1) && ss_fail "a resume with no table: $o"
 [ "$o" = "$want" ] && [ "$(wc -l < "$MOCK_DIR/cu.log")" = "$n" ] || ss_fail "a resume with no table started a lead or said more: $o"
 SCH remove nt >/dev/null; ss_leads '.leads.model = "opus"'

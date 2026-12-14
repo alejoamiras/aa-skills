@@ -117,7 +117,7 @@ cfg() { jq -r "$1" "$CFG"; }
 # missing, null or false, the default <key> from lib/models.json. Any failure is one refused: line and status 1.
 cfg_or() {
   local v r="$SCRIPTS/../../../lib/models.sh"
-  v=$(jq -r --arg p "$1" '(getpath($p | split(".")) // empty) | "=" + tostring' "$CFG" 2>/dev/null) ||
+  v=$(jq -rs --arg p "$1" 'if length == 1 then .[0] else error end | (getpath($p | split(".")) // empty) | "=" + tostring' "$CFG" 2>/dev/null) ||
     { echo "refused: orchy.json has no readable $1" >&2; return 1; }
   [ -z "$v" ] || { printf '%s\n' "${v#=}"; return 0; }
   [[ -f $r && -r $r && -x $r ]] || { echo "refused: orchy.json sets no $1 and lib/models.sh is missing or not executable" >&2; return 1; }
