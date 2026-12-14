@@ -25,6 +25,7 @@ The real files live **here**; `~/.claude/skills/<name>` and `~/.agents/skills/<n
 | [`my-stack`](skills/my-stack/) | Project scaffolding: Bun, Biome, CI/CD conventions, supply-chain hardening, branch and release shapes |
 | [`run-isolation`](skills/run-isolation/) | Make a repo's local services/tests parallel-safe across many agents — shared `~/.agents` port registry, process-group teardown |
 | [`wallet-sdk`](skills/wallet-sdk/) | `@aztec/wallet-sdk` integration patterns for dApp frontends + wallet extensions |
+| [`aztec-ci-logs`](skills/aztec-ci-logs/) | Reads logs from the Aztec CI dashboard (`ci.aztec-labs.com`) by id: the direct port on a machine the CI network trusts, the `aztec-ci` MCP server anywhere else. Only for Aztec's own CI |
 
 Each skill directory has a `README.md` explaining the concepts (blueprint and harden include pipeline diagrams) and a `SKILL.md` with the exact protocol the agent follows. The README is the explainer; SKILL.md is the source of truth.
 
