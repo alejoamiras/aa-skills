@@ -28,6 +28,7 @@ jobs:
               - 'lib/director.sh'
               - 'lib/agy-repo.sh'
               - 'lib/models.*'
+              - 'lib/consult.sh'
               - 'bin/agent-worktree'
               - 'bin/gemini-usage'
               - 'lib/usage.sh'

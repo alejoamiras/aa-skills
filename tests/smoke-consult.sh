@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for the codex, claude and kimi skills' consult scripts (run-*.sh, resume-*.sh, image-codex.sh), each run
-# through a skills dir linked the way install.sh links it, under env -i with a temp HOME, TMPDIR and XDG_STATE_HOME.
+# through a skills dir linked the way install.sh links it, under env -i with a temp HOME, TMPDIR and XDG_STATE_HOME. Consult
+# dirs land under the fixture HOME's .cache/consult, never in TMPDIR.
 # PATH holds stub codex, claude and kimi beside the named system tools alone: no caller variable, real CLI,
 # codex-usage or claude-usage is reachable, so no login or account is.
 # shellcheck disable=SC2016 # literal $… in sh -c bodies
@@ -26,13 +27,15 @@ cs_call() {
 }
 cs_mode() { printf '%s' "$2" > "$S/mode/$1"; }
 cs_files() { [ "$(ls "$1" | tr '\n' ' ')" = "$2 " ]; }
-# cs_placed <stdout> <key> <call>: silent when the dir the trailer's <key> names is a real dir under the fixture's TMPDIR,
-# where every script must put it on every platform; otherwise a FAIL line naming <call>.
+CR="$S/home/.cache/consult"
+cs_dirs() { ls "$CR" 2> /dev/null | wc -l; }
+# cs_placed <stdout> <key> <call>: silent when the dir the trailer's <key> names is a real dir directly under the fixture's
+# consult root, where every script must put it on every platform; otherwise a FAIL line naming <call>.
 cs_placed() {
   local d
   d=$(cs_key "$2" "$1")
-  [[ $d == "$S/tmp/"?* && $(cd "$d" 2> /dev/null && pwd -P) == "$d" ]] && return 0
-  echo "FAIL  $3: its trailer's dir '$d' is not one under the fixture's TMPDIR"; FAIL=1; return 1
+  [[ $d == "$CR/"?* && ${d%/*} == "$CR" && $(cd "$d" 2> /dev/null && pwd -P) == "$d" ]] && return 0
+  echo "FAIL  $3: its trailer's dir '$d' is not one under the fixture's consult root"; FAIL=1; return 1
 }
 # cs_turn <stdout> <exit> <keys> <dir> <id> <response> <log> <answer>: exit 0, stdout ending in exactly those keys in that
 # order, the dir a directory, and the id, response and log as given, the response holding the answer.
@@ -50,7 +53,7 @@ cs_turn() {
   ln -s "$ROOT/skills/claude" "$S/home/.agents/skills/claude" && ln -s "$S/home/.agents/skills/claude" "$SK/claude" &&
   printf png > "$S/ref.png" && printf 'Review this.\nSecond line.\n' > "$P" && { printf "You are a subagent. Don't run memo.\n\n"; cat "$P"; } > "$S/sent.md"; } ||
   { echo "FAIL  fixture setup: dirs, skill links and the prompt"; exit 1; }
-for c in bash cat head tail grep tr sort wc mktemp mkdir cp find awk diff git jq basename dirname; do
+for c in bash cat head tail grep tr sort wc mktemp mkdir cp find awk diff git jq basename dirname ls rm touch; do
   p=$(command -v "$c") && [[ $p == /* ]] && ln -s "$p" "$S/bin/$c" || { echo "FAIL  fixture setup: $c is not on PATH"; exit 1; }
 done
 # Optional: run-claude.sh falls back to /proc on Linux, and stock macOS has it.
@@ -141,11 +144,11 @@ cs_consult() {
 # follow-up, and no prompt reaching the CLI (run-codex.sh asks its version first).
 cs_refusals() {
   local k="$1" x="$SK/$1/scripts" n rc
-  n=$(ls "$S/tmp" | wc -l)
+  n=$(cs_dirs)
   rm -f "$S/calls/"*
   cs_call "$x/run-$k.sh" "$S/missing.md" "$S/plain" > "$S/o" 2> "$S/e"; rc=$?
   cs_t "$k run refuses a missing prompt file, and makes no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && grep -q "^ERROR: prompt file not found: " "$2" &&
-    [ "$(ls "$3" | wc -l)" -eq "$4" ] && [ ! -e "$5" ]' "$rc" "$S/o" "$S/e" "$S/tmp" "$n" "$S/calls/$k.argv"
+    [ "$(ls "$3" | wc -l)" -eq "$4" ] && [ ! -e "$5" ]' "$rc" "$S/o" "$S/e" "$CR" "$n" "$S/calls/$k.argv"
   cs_call "$x/resume-$k.sh" "$3" "$P" "$2" > "$S/o" 2> "$S/e"; rc=$?
   cs_t "$k resume refuses an id its dir does not record" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && grep -q "^ERROR: session id mismatch: " "$2" &&
     [ ! -e "$3/followup-3.md" ] && [ ! -e "$4" ]' "$rc" "$S/o" "$S/e" "$2" "$S/calls/$k.argv"
@@ -410,11 +413,11 @@ mv "$S/mt/models.off" "$S/mt/lib/models.json" || { echo "FAIL  fixture setup: re
 # cs_usage <script> [first argument]: exit 2, one stderr line that is the script's usage, no stdout, CLI call or new dir.
 cs_usage() {
   local n rc
-  n=$(ls "$S/tmp" | wc -l)
+  n=$(cs_dirs)
   rm -f "$S/calls/"*
   cs_call "$SK/$1" "${@:2}" > "$S/o" 2> "$S/e"; rc=$?
   [ "$rc" -eq 2 ] && [ ! -s "$S/o" ] && [ "$(wc -l < "$S/e")" -eq 1 ] && grep -q "^usage: ${1##*/} <" "$S/e" &&
-    [ -z "$(ls "$S/calls")" ] && [ "$(ls "$S/tmp" | wc -l)" -eq "$n" ]
+    [ -z "$(ls "$S/calls")" ] && [ "$(cs_dirs)" -eq "$n" ]
 }
 for f in codex/scripts/run-codex.sh codex/scripts/resume-codex.sh codex/scripts/image-codex.sh claude/scripts/run-claude.sh \
   claude/scripts/resume-claude.sh kimi/scripts/run-kimi.sh kimi/scripts/resume-kimi.sh; do
@@ -426,24 +429,80 @@ for f in "codex/scripts/resume-codex.sh $U" "claude/scripts/resume-claude.sh $U"
   cs_t "${g##*/} refuses its first argument alone with its usage line alone" cs_usage "$g" "${f#* }"
 done
 
-# --- TMPDIR and the cwd ---------------------------------------------------------------
-cs_call TMPDIR="$S/tmp/" "$SK/claude/scripts/run-claude.sh" "$P" "$S/plain" > "$S/o" 2> "$S/e"; rc=$?
-cs_placed "$S/o" CLAUDE_DIR "claude run, TMPDIR with a trailing slash"
-cs_t "claude run: a TMPDIR that ends in a slash, as stock macOS sets it, gives trailer paths with no //" sh -c '[ "$0" -eq 0 ] &&
-  ! grep -q // "$1"' "$rc" "$S/o"
-mkdir "$S/-rel"
-(cd "$S" && cs_call TMPDIR=-rel "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/plain") > "$S/o" 2> "$S/e"; rc=$?
-cs_t "kimi run: a relative TMPDIR that starts with a dash holds the run's dir, named absolute" sh -c '[ "$0" -eq 0 ] &&
-  d=$(sed -n "s/^KIMI_DIR=//p" "$1") && [ "${d%/kimi-*}" = "$2" ] && [ -s "$d/response.md" ]' "$rc" "$S/o" "$S/-rel"
-# mktemp is shadowed so nothing is made under /.
-cs_dir_root() {
-  (. "$ROOT/lib/consult.sh" && mktemp() { echo "$3"; } && cd / && [ "$(TMPDIR=rel consult_dir k)" = /rel/k-XXXXXXXX ])
+# --- the consult root and the cwd ---------------------------------------------------
+# A restart empties the temp dir: a run's dir, aged as if idle, still resumes, and the turn renews its age.
+cs_restart() {
+  local d rc
+  cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" > "$S/o" 2> "$S/e" || return 1
+  d=$(cs_key CODEX_DIR "$S/o") && [ -n "$d" ] && find "$S/tmp" -mindepth 1 -delete && touch -t 202001010000 "$d" || return 1
+  cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
+  [ "$rc" -eq 0 ] && [ -s "$d/response-1.md" ] && [ -n "$(find "$d" -prune -mtime -1)" ]
 }
-cs_t "lib: a relative TMPDIR joins a cwd of / with one slash" cs_dir_root
-n=$(ls "$S/tmp" | wc -l)
+cs_t "root: a run resumes after the temp dir is emptied, and the turn renews the dir's age" cs_restart
+cs_t "root: no script makes anything under TMPDIR" sh -c '[ -z "$(ls -A "$0")" ]' "$S/tmp"
+# cs_refused <label> [env assignment…]: a codex run exits 2 with one ERROR: line and no stdout.
+cs_refused() {
+  local rc label="$1"
+  shift
+  cs_call "$@" "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" > "$S/o" 2> "$S/e"; rc=$?
+  cs_t "root: $label is refused with exit 2, one ERROR: line and no trailer" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+    [ "$(grep -c "^ERROR: " "$2")" -eq 1 ]' "$rc" "$S/o" "$S/e"
+}
+{ mkdir -p "$S/h-link/.cache" "$S/h-group/.cache/consult" "$S/h-out" "$S/bin-mk" && chmod 700 "$S/h-out" && chmod 750 "$S/h-group/.cache/consult" &&
+  ln -s "$S/h-out" "$S/h-link/.cache/consult" && for c in "$S/bin/"*; do ln -s "$c" "$S/bin-mk/${c##*/}"; done &&
+  rm "$S/bin-mk/mktemp" && printf '#!%s\ncase "$*" in *"/.cache/consult/"*) exit 1 ;; esac\nexec %s "$@"\n' "$(readlink "$S/bin/bash")" \
+    "$(readlink "$S/bin/mktemp")" > "$S/bin-mk/mktemp" && chmod 755 "$S/bin-mk/mktemp"; } || { echo "FAIL  fixture setup: the refused roots"; exit 1; }
+cs_refused "a consult root that is a link" HOME="$S/h-link"
+cs_refused "a consult root with group access" HOME="$S/h-group"
+cs_refused "a relative HOME" HOME=rel
+cs_refused "a mktemp that fails under the root" PATH="$S/bin-mk"
+cs_t "root: the link's target and the group-readable root stay empty" sh -c '[ -z "$(ls -A "$0")" ] && [ -z "$(ls -A "$1")" ]' "$S/h-out" \
+  "$S/h-group/.cache/consult"
+# The prune lists only real dirs named as consult_dir names them and idle past the window, and removes only those.
+# cs_aged <seconds> <path>...: sets each path's mtime that many seconds back, with GNU or BSD date.
+cs_aged() {
+  local t s
+  t=$(($(date +%s) - $1)) && shift && s=$(date -d "@$t" +%Y%m%d%H%M.%S 2> /dev/null || date -r "$t" +%Y%m%d%H%M.%S) &&
+    touch -t "$s" "$@"
+}
+cs_prune() {
+  local h="$S/h-prune" r out w=$((30 * 86400))
+  r="$h/.cache/consult"
+  { mkdir -p "$r" "$S/prune-out" && chmod 700 "$r" &&
+    mkdir "$r/codex-AAAAAAAA" "$r/kimi-BBBBBBBB" "$r/gemini-DDDDDDDD" "$r/keep" "$r/backup-12345678" "$r/codex-AAAA" &&
+    ln -s "$S/prune-out" "$r/codex-CCCCCCCC" && cs_aged $((w + 3600)) "$r/codex-AAAAAAAA" "$r/keep" "$r/backup-12345678" \
+    "$r/codex-AAAA" "$S/prune-out" && cs_aged $((w - 3600)) "$r/gemini-DDDDDDDD"; } || return 1
+  out=$(HOME="$h" bash -c '. "$0/lib/consult.sh" && consult_prune 30 0' "$ROOT") && [ "$out" = "$r/codex-AAAAAAAA" ] &&
+    [ -d "$r/codex-AAAAAAAA" ] && out=$(HOME="$h" bash -c '. "$0/lib/consult.sh" && consult_prune 30 1' "$ROOT") &&
+    [ "$out" = "$r/codex-AAAAAAAA" ] && [ ! -e "$r/codex-AAAAAAAA" ] && [ -d "$r/kimi-BBBBBBBB" ] && [ -d "$r/keep" ] &&
+    [ -d "$r/gemini-DDDDDDDD" ] && [ -d "$r/backup-12345678" ] && [ -d "$r/codex-AAAA" ] && [ -L "$r/codex-CCCCCCCC" ] &&
+    [ -d "$S/prune-out" ] && [ -z "$(HOME="$S/none" bash -c '. "$0/lib/consult.sh" && consult_prune 30 1' "$ROOT")" ]
+}
+cs_t "lib: the prune lists, and with its flag removes, only a consult dir idle past the window: never one just inside it, another name or a link" cs_prune
+# cs_acl_add <dir>: adds an ACL entry that leaves the mode bits at 700 and puts ls's + mark after them (Linux or macOS).
+cs_acl_add() { setfacl -m "u:$(id -un):---" "$1" 2> /dev/null || chmod +a "$(id -un) deny delete" "$1" 2> /dev/null; }
+# cs_acl <name> <mark>: a root carrying an ACL, plus on macOS an extended attribute when mark is @, which ls then prints
+# in place of +, is refused, and nothing is made in it.
+cs_acl() {
+  local h="$S/h-$1"
+  mkdir -p "$h/.cache/consult" && chmod 700 "$h/.cache/consult" && cs_acl_add "$h/.cache/consult" || return 1
+  if [ "$2" = @ ]; then xattr -w com.example.smoke 1 "$h/.cache/consult" || return 1; fi
+  case $(ls -ld "$h/.cache/consult") in "drwx------$2"*) ;; *) return 1 ;; esac
+  HOME="$h" bash -c '. "$0/lib/consult.sh" && consult_dir codex' "$ROOT" > "$S/o" 2> "$S/e"
+  [ $? -eq 2 ] && [ ! -s "$S/o" ] && grep -q '^ERROR: .*no ACL' "$S/e" && [ -z "$(ls -A "$h/.cache/consult")" ]
+}
+if mkdir "$S/acl-probe" && cs_acl_add "$S/acl-probe"; then
+  cs_t "lib: a consult root carrying an ACL is refused, and nothing is made in it" cs_acl acl +
+  if [ "$(uname -s)" = Darwin ]; then
+    cs_t "lib: on macOS, a root carrying an ACL and an extended attribute (ls prints @) is refused too" cs_acl acl-xattr @
+  fi
+else
+  echo "skip  lib: a consult root carrying an ACL (neither setfacl nor chmod +a sets one here)"
+fi
+n=$(cs_dirs)
 mkdir "$S/gone" && (cd "$S/gone" && rmdir "$S/gone" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_gone "$P") > "$S/o" 2> "$S/e"; rc=$?
-cs_t "kimi resume: from a removed cwd, exit 2 saying so and nothing made under TMPDIR" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
-  grep -q "^ERROR: the current directory cannot be resolved" "$2" && [ "$(ls "$3" | wc -l)" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$S/tmp" "$n"
+cs_t "kimi resume: from a removed cwd, exit 2 saying so and no new consult dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: the current directory cannot be resolved" "$2" && [ "$(ls "$3" | wc -l)" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$CR" "$n"
 
 # --- CDPATH ------------------------------------------------------------------------
 # cs_cdpath: with CDPATH naming a dir that holds decoys of the same names, a relative cwd (run-claude.sh, run-kimi.sh),
@@ -457,7 +516,7 @@ cs_cdpath() {
     [ "$(cat "$(cs_key KIMI_DIR "$S/o")/cwd")" = "$S/plain" ] &&
     (cd "$S" && cs_call "$c" "$SK/codex/scripts/image-codex.sh" "$P" out) > "$S/o" 2> "$S/e" && cs_placed "$S/o" CODEX_DIR "CDPATH: codex image" &&
     [ "$(cs_key OUT_DIR "$S/o")" = "$S/out" ] &&
-    (cd "$S/tmp" && cs_call "$c" "$SK/claude/scripts/resume-claude.sh" "" "$P" "${CLD##*/}") > "$S/o" 2> "$S/e" &&
+    (cd "$CR" && cs_call "$c" "$SK/claude/scripts/resume-claude.sh" "" "$P" "${CLD##*/}") > "$S/o" 2> "$S/e" &&
     [ "$(cs_key CLAUDE_DIR "$S/o")" = "$CLD" ]
 }
 cs_t "CDPATH: a relative cwd, out-dir or claude-dir names the caller's own dir, never a CDPATH entry" cs_cdpath

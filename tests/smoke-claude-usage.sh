@@ -617,7 +617,7 @@ mkdir -p "$Z/projects/p"; touch "$Z/projects/p/99999999-2222-3333-4444-555555555
 "$RESC" 99999999-2222-3333-4444-555555555555 "$S/prompt" > /dev/null 2>&1
 t "reviewer: a UUID-only resume finds the account by its transcript" grep -q "^dir=$Z .*--resume 99999999" <(last)
 CLAUDE_CODE_OAUTH_TOKEN=stray CLAUDE_ACCOUNTS_ROOT="$S/empty" XDG_CACHE_HOME="$S/cache2" "$RUNC" "$S/prompt" "$S/repo" low > /dev/null 2> "$S/fb.err"; rc=$?
-CD=$(ls -td "$TMPDIR"/claude-* | head -1)
+CD=$(ls -td "$HOME"/.cache/consult/claude-* | head -1)
 t "reviewer: no best account falls back to ~/.claude, stray creds stripped" sh -c '[ "$1" -eq 0 ] && grep -q "^dir=unset token=unset" "$2" && grep -q "^NOTE: claude-usage found no best account" "$3" && [ "$(cat "$4/account")" = main ]' _ "$rc" <(last) "$S/fb.err" "$CD"
 tn "reviewer: an unknown CLAUDE_ACCOUNT is a usage error" env CLAUDE_ACCOUNT=nobody "$RUNC" "$S/prompt" "$S/repo" low
 
