@@ -122,6 +122,14 @@ cls_t "odd: a last record with no cwd or time keeps the kind" grep -q '00000084 
 CR="$S/w/col"; mkdir -p "$CR/.claude/worktrees/x-y" "$CR/.claude/worktrees/x_y"
 cls_tx "$A" "$CR/.claude/worktrees/x-y" "$(cls_id 85)" interactive 5 "$CR/.claude/worktrees/x_y"
 cls_t "odd: folders sharing a project dir open where the session started" sh -c '"$1" last "$2" | grep -q "00000085 .*(opens in $3)"' _ "$CU" "$CR/.claude/worktrees/x_y" "$CR/.claude/worktrees/x-y"
+ln -s "$CR" "$S/w/col-alias"; cls_tx "$A" "$CR/.claude/worktrees/x-y" "$(cls_id 86)" interactive 4 "$CR/.claude/worktrees/x_y"
+F86="$A/projects/${CR//[^A-Za-z0-9]/-}--claude-worktrees-x-y/$(cls_id 86).jsonl"
+sed -i.bak "1s#$CR/#$S/w/col-alias/#" "$F86"; rm -f "$F86.bak"; cls_touch "$F86" $((NOW - 240))
+cls_t "odd: a recorded alias of the launch folder opens there too" sh -c '"$1" last "$2" | grep -q "00000086 .*(opens in $3)"' _ "$CU" "$CR/.claude/worktrees/x_y" "$CR/.claude/worktrees/x-y"
+JR="$S/r.jsonl:x"; mkdir -p "$JR/jj"; cls_tx "$JR/jj" "$OD" "$(cls_id 87)" interactive 3
+cls_t "odd: an accounts root named like a transcript" sh -c 'CLAUDE_ACCOUNTS_ROOT="$1" "$2" last "$3" | grep -q "00000087 .*interactive"' _ "$JR" "$CU" "$OD"
+NL="$S/w/nl"; mkdir -p "$NL" "$NL"$'\n'; ln -s "$NL"$'\n' "$S/w/nl-link"; cls_tx "$A" "$NL" "$(cls_id 88)" interactive 3
+cls_t "odd: a folder name ending in a newline is refused, never read as its sibling" sh -c '"$1" last "$2" > /dev/null 2>&1; test $? = 2' _ "$CU" "$S/w/nl-link"
 
 # --- folders: one slug for two paths, odd names, nested cwd, a symlinked spelling --------------------------
 mkdir -p "$S/w/p-q" "$S/w/p/q" "$S/w/it's a dir"
@@ -228,7 +236,10 @@ mkdir -p "$B/sessions"; jq -n --arg i "$(cls_id 61)" --argjson p "$!" --arg s "$
 rm -f "$CALLS"
 cls_t "refuse: a session still running" sh -c '"$1" resume-last "$2" 2> "$3"; test $? = 1 && grep -q "is running" "$3" && test ! -e "$4"' _ "$CU" "$LV" "$S/lv.err" "$CALLS"
 cls_t "last: a running session shows as running" sh -c '"$1" last "$2" | grep -q "00000061 .*running"' _ "$CU" "$LV"
-rm -f "$B/sessions/$!.json"
+rm -f "$B/sessions/$!.json"; mkdir -p "$S/reg"; ln -s "$S/reg" "$A/sessions"
+jq -n --arg i "$(cls_id 61)" --argjson p "$!" --arg s "$st" '{sessionId: $i, pid: $p, procStart: $s}' > "$S/reg/$!.json"
+cls_t "refuse: a running session registered through a linked sessions dir" sh -c '"$1" resume-last "$2" 2> /dev/null; test $? = 1 && test ! -e "$3"' _ "$CU" "$LV" "$CALLS"
+rm -f "$A/sessions" "$S/reg/$!.json"
 cls_tx "$A" "$LV" "$(cls_id 62)" interactive 1
 cls_t "refuse: a session that starts running during the wait" sh -c '
   lock=$(dirname "$5")/refresh.lock; mkdir "$lock"; touch -t 200001010000 "$5"

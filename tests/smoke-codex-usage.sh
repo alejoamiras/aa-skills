@@ -145,6 +145,9 @@ rm -f "$PL/sessions/2026/12/14/rollout-2026-12-14T09-00-00-$(cx_id 22).jsonl"*
 printf 'zst' > "$PL/sessions/2026/12/14/rollout-2026-12-14T08-00-00-$(cx_id 22).jsonl.zst"
 cx_t "guard: a compressed rollout of the thread counts too" sh -c '"$1" resume-last "$2" 2> "$3"; test $? = 1 && grep -q "has 2 rollouts" "$3"' _ "$CX" "$G" "$S/g4.err"
 cx_t "guard: none of them started codex" test ! -e "$CALLS"
+mv "$PL/sessions/2026/12/14/rollout-2026-12-14T08-00-00-$(cx_id 22).jsonl.zst" "$PL/sessions/2026/12/14/rollout-2026-12-14T10-00-00-$(cx_id 22).jsonl.zst"
+cx_t "guard: a rollout beside its own compressed copy is one history" sh -c '"$1" resume-last "$2" 2>/dev/null; grep -q "argv=resume .* $3\$" "$4"' _ "$CX" "$G" "$(cx_id 22)" "$CALLS"
+rm -f "$CALLS"
 for bad in "-C /x" "--cd=/x" "--remote x" "--last" "x"; do
   # shellcheck disable=SC2086 # each case is one or two words
   cx_t "refuse: -- $bad exits 2" sh -c '"$1" resume-last "$2" -- $3 2>/dev/null; test $? = 2' _ "$CX" "$P" "$bad"

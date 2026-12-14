@@ -80,7 +80,10 @@ ses_main() {
   command -v jq > /dev/null || ses_fail "jq is required"
   dir=${dir:-.}
   [[ -d ${dir} ]] || ses_fail "not a folder: ${dir}"
-  SES_DIR=$(cd -P -- "${dir}" 2> /dev/null && pwd -P) || ses_fail "cannot enter: ${dir}"
+  # The x keeps $( ) from stripping a newline that ends the folder's own name.
+  SES_DIR=$(cd -P -- "${dir}" 2> /dev/null && pwd -P && printf x) || ses_fail "cannot enter: ${dir}"
+  SES_DIR=${SES_DIR%x}
+  SES_DIR=${SES_DIR%$'\n'}
   [[ ${SES_DIR} != *[[:cntrl:]]* ]] || ses_fail "the folder's path holds a control character"
   if [[ ${SES_CMD} == last ]]; then ses_last; else "ses_${SES_TOOL}_open"; fi
 }
@@ -213,13 +216,13 @@ ses_claude_folders() {
   return 0
 }
 
-# Ids of sessions running now in any home (Claude Code registers each in sessions/<pid>.json).
+# Ids of sessions running now in any home (Claude Code registers each in sessions/<pid>.json). Links are
+# followed: a registry read through one can only make resume-last refuse.
 ses_claude_live() {
   local h f sid pid start
   while IFS= read -r h; do
-    [[ -d ${h}/sessions && ! -L ${h}/sessions ]] || continue
     for f in "${h}"/sessions/*.json; do
-      [[ -f ${f} && ! -L ${f} ]] || continue
+      [[ -f ${f} ]] || continue
       { IFS= read -r sid; IFS= read -r pid; IFS= read -r start; } < <(jq -r \
         '(.sessionId // "-" | tostring), (.pid // "-" | tostring), (.procStart // "-" | tostring)' "${f}" 2> /dev/null)
       alive_as "${pid:-}" "${start:-}" && printf '%s\n' "${sid}"
@@ -267,11 +270,14 @@ SES_JQ_TAILS='def str(k): if (k | type) == "string" then (k | safe) else null en
   end;
   .out // empty) | join("\t")'
 
+# grep -H, with the file name ended by \001: neither a path here nor JSON text holds that byte.
+ses_grep_named() { LC_ALL=C grep -a -H --null "$@" 2> /dev/null | LC_ALL=C tr '\000' '\001'; }
+
 # "K\t<path>\t<assistant>\t<last entrypoint>" per file, from raw matches over its whole bytes: jq over
 # whole transcripts would be the scan's whole cost, and neither key nests in Claude Code's records.
 ses_claude_marks() {
-  LC_ALL=C grep -a -o -H -E '"type":"assistant"|"entrypoint":"[^"]*"' "$@" 2> /dev/null | awk '
-    { i = index($0, ".jsonl:\""); if (!i) next; p = substr($0, 1, i + 5); t = substr($0, i + 7); seen[p] = 1
+  ses_grep_named -o -E '"type":"assistant"|"entrypoint":"[^"]*"' "$@" | awk '
+    { i = index($0, "\001"); if (!i) next; p = substr($0, 1, i - 1); t = substr($0, i + 1); seen[p] = 1
       if (t == "\"type\":\"assistant\"") a[p] = 1
       else { sub(/^"entrypoint":"/, "", t); sub(/"$/, "", t); e[p] = t } }
     END { for (p in seen) printf "K\t%s\t%d\t%s\n", p, a[p], (p in e && e[p] != "" ? e[p] : "-") }'
@@ -280,8 +286,8 @@ ses_claude_marks() {
 # "G\t<path>\t<1 when human>" per top-level turnOrigin. Only prompt records carry one, so grep hands jq
 # about 1% of the bytes, and jq keeps a nested copy from deciding the kind.
 ses_claude_origins() {
-  LC_ALL=C grep -a -H -F '"turnOrigin":"' "$@" 2> /dev/null | jq -R -r 'split(".jsonl:") | (.[0] + ".jsonl") as $p
-    | .[1:] | join(".jsonl:") | fromjson? | objects | .turnOrigin | strings
+  ses_grep_named -F '"turnOrigin":"' "$@" | jq -R -r 'split("\u0001") | .[0] as $p
+    | .[1:] | join("\u0001") | fromjson? | objects | .turnOrigin | strings
     | "G\t\($p)\t\(if . == "human" then 1 else 0 end)"' 2> /dev/null
 }
 
@@ -350,7 +356,8 @@ ses_claude_batch() {
     # Folders whose names differ only in punctuation share a project dir: the one it started in wins.
     lf=-
     for ((i = 0; i < ${#pdirs[@]}; i++)); do
-      [[ ${f%/*} == "${pdirs[i]}" ]] && [[ ${lf} == - || ${pfolders[i]} == "${first}" ]] && lf=${pfolders[i]}
+      [[ ${f%/*} == "${pdirs[i]}" ]] || continue
+      [[ ${lf} == - || ${pfolders[i]} == "${first}" || (${first} == /* && -d ${first} && ${first} -ef ${pfolders[i]}) ]] && lf=${pfolders[i]}
     done
     run=false
     [[ $'\n'${SES_LIVE}$'\n' == *$'\n'"${id}"$'\n'* ]] && run=true
@@ -594,8 +601,8 @@ ses_codex_route() {   # <label> <row>
 }
 
 # The thread must be checkable by Codex's own resume account check (it skips untagged threads and
-# non-ChatGPT logins; the login is as the last reading saw it, at most TTL old) and must name one rollout,
-# plain or compressed, in its home (Codex picks among several by its own rule).
+# non-ChatGPT logins; the login is as the last reading saw it, up to 6 TTL old after a failed refresh) and
+# must name one rollout, plain or compressed, in its home (Codex picks among several by its own rule).
 ses_codex_guard() {   # <label> <home> <id> <tagged> <row> <all rows>
   local manual n email
   manual=$(ses_manual - "$2" "${SES_DIR}" "$3")
@@ -606,7 +613,8 @@ ses_codex_guard() {   # <label> <home> <id> <tagged> <row> <all rows>
     ses_say "no ChatGPT login is confirmed on $1, so Codex cannot check the thread belongs to it"
   else
     n=$({ awk -F'\t' -v h="$2" -v i="$3" '$10 == h && $5 == i { print $12 }' <<< "$6"
-      find "$2/sessions/" -type f \( -name "rollout-*$3*.jsonl" -o -name "rollout-*$3*.jsonl.zst" \) 2> /dev/null; } | sort -u | grep -c .)
+      find "$2/sessions/" -type f \( -name "rollout-*$3*.jsonl" -o -name "rollout-*$3*.jsonl.zst" \) 2> /dev/null; } |
+      sed 's/\.zst$//' | sort -u | grep -c .)
     ((n == 1)) && return 0
     ses_say "thread ${3:0:8} has ${n} rollouts on $1, and Codex picks which one opens"
   fi
