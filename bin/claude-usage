@@ -226,8 +226,8 @@ token_expiry() {
 lower() { tr '[:upper:]' '[:lower:]' <<< "$1"; }
 
 # Account query -> directory key, "main" for the slot. Exact names win; any
-# other query must be part of exactly one roster name, so `clu proton` reaches
-# work-proton without the prefix.
+# other query must be part of exactly one roster name, so `clu mail` reaches
+# work-mail without the prefix.
 resolve_key() {
   local q="$1" key lq dir name n=0 found="" all=""
   [[ ${q} == main ]] && { printf 'main'; return 0; }

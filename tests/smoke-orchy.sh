@@ -791,10 +791,20 @@ o=$(CLAUDE_PID=$s3 AC launch --light acc-a9 acc auto 2>&1 || true); grep -q "(pi
 CLAUDE_PID=$s2 AC unlock >/dev/null; ORCHY_HOME="$HB" "$ORCHY" unlock >/dev/null; kill "$sw"; wait "$sw" 2>/dev/null || true
 for f in "$T"/cap/*/leads/*.started; do read -r p _ < "$f"; kill "$p" 2>/dev/null || true; done; for f in "$MOCK_DIR"/gc.*; do kill "$(cat "$f")" 2>/dev/null || true; done
 wait "$pgp" || { tail -n 20 "$T/page.log"; fail "page smoke"; }; pgp=
-# no project names, home paths or roster names anywhere in the skills
-if grep -rnE 'nulo|Nulo|program-2|program2|/mnt/user-data|/Users/|martu|proton|icloud|GzKw77' "$K" "$HERE/skills/pause-orchy" "$HERE/skills/my-stack" \
-  "$HERE/tests/orchy-release-profile.test.ts" "$HERE/tests/live-orchy-release.sh" "$HERE/tests/mocks/orchy/release" --include='*.md' --include='*.sh' \
-  --include='*.py' --include='*.js' --include='*.ts' --include='*.json' --include='*.cjs' --include='*.yml' --include='*.jq' --include=gh | grep -v 'page/fixtures' ; then
+# no project names, home paths or roster names anywhere in the skills. Roster names are private, so none is written here:
+# every key and label is read from the machine's two rosters (a runner has none) and matched as a whole name
+canary() { # canary <claude accounts root> <codex accounts root> <path>...: the lines carrying project-specific text
+  local a=$1 b=$2 r d names re='nulo|Nulo|program-2|program2|/mnt/user-data|/Users/|GzKw77'; shift 2
+  names=$({ for r in "$a" "$b"; do for d in "$r"/*/; do [ ! -d "$d" ] || basename "$d"; done; [ ! -r "$r/labels.conf" ] || cut -d= -f2- "$r/labels.conf"; done; } \
+    | { grep -E '^[A-Za-z0-9._-]+$' || true; } | { grep -vx main || true; } | sort -u | sed 's/[.]/\\./g' | paste -sd'|' -)
+  [ -z "$names" ] || re="$re|(^|[^A-Za-z0-9_])($names)(\$|[^A-Za-z0-9_])"
+  grep -rnE "$re" "$@" --include='*.md' --include='*.sh' --include='*.py' --include='*.js' --include='*.ts' --include='*.json' --include='*.cjs' \
+    --include='*.yml' --include='*.jq' --include=gh | grep -v 'page/fixtures'; }
+mkdir -p "$T/ros/acct-zz" "$T/planted"; echo 'acct-zz=zz.label' > "$T/ros/labels.conf"
+printf '%s\n' 'CLAUDE_ACCOUNT=acct-zz' 'on zz.label today' 'acct-zzz and zzxlabel are no account' > "$T/planted/a.md"
+[ "$(canary "$T/ros" "$T/no-roster" "$T/planted" | wc -l)" -eq 2 ] || fail "the canary did not match exactly the roster key and the label"
+if canary "${CLAUDE_ACCOUNTS_ROOT:-$HOME/.claude-accounts}" "${CODEX_ACCOUNTS_ROOT:-$HOME/.codex-accounts}" "$K" "$HERE/skills/pause-orchy" "$HERE/skills/my-stack" \
+  "$HERE/tests/orchy-release-profile.test.ts" "$HERE/tests/live-orchy-release.sh" "$HERE/tests/mocks/orchy/release"; then
   fail "project-specific text in the skill"; fi
 [ ! -e "$MOCK_DIR/locked.log" ] || fail "a call held holds.lock: $(cat "$MOCK_DIR/locked.log")"
 echo "smoke-orchy: ok"

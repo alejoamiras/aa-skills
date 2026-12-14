@@ -216,11 +216,11 @@ tn "add: lockfile-shaped name refused" "$CU" add evil.lock
 
 # --- token accounts -----------------------------------------------------------
 TOK="sk-ant-oat01-Zq9_canaryTOKEN-$(printf 'a1B2%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)"
-TA="$CLAUDE_ACCOUNTS_ROOT/tok-proton"
-printf 'Your OAuth token (valid for 1 year):\n\n  %s\n\nStore it securely.\n' "$TOK" | "$CU" add tok-proton > "$S/add.out" 2>&1
+TA="$CLAUDE_ACCOUNTS_ROOT/tok-one"
+printf 'Your OAuth token (valid for 1 year):\n\n  %s\n\nStore it securely.\n' "$TOK" | "$CU" add tok-one > "$S/add.out" 2>&1
 t "add: setup-token output on stdin is saved" grep -qx "$TOK" "$TA/oauth-token"
 t "add: token file is 0600" test "$(ls -l "$TA/oauth-token" | cut -c1-10)" = "-rw-------"
-t "add: one success line with the expiry month" grep -q '^✓ tok-proton saved (token, expires ~[0-9]\{4\}-[0-9]\{2\})$' "$S/add.out"
+t "add: one success line with the expiry month" grep -q '^✓ tok-one saved (token, expires ~[0-9]\{4\}-[0-9]\{2\})$' "$S/add.out"
 "$CU" add tok-arg "$TOK" > "$S/arg.out" 2>&1; rc=$?
 t "add: a token passed as an argument is refused" test "$rc" -ne 0 -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-arg"
 echo "not a token" | "$CU" add tok-junk > "$S/junk.out" 2>&1; rc=$?
@@ -228,16 +228,16 @@ t "add: junk on stdin is refused and creates nothing" test "$rc" -ne 0 -a ! -e "
 printf '%s' "$TOK" | "$CU" add tok-two > /dev/null 2>&1
 
 "$CU" refresh
-{ cat "$S/add.out" "$S/arg.out" "$S/junk.out"; "$CU" list; "$CU" --json; "$CU"; "$CU" statusline; "$CU" best; "$CU" show tok-proton; } > "$S/all.out" 2>&1
+{ cat "$S/add.out" "$S/arg.out" "$S/junk.out"; "$CU" list; "$CU" --json; "$CU"; "$CU" statusline; "$CU" best; "$CU" show tok-one; } > "$S/all.out" 2>&1
 tn "token: never printed by add/list/json/table/statusline/best/show" grep -q canaryTOKEN "$S/all.out"
-t "token: list marks it with days left" grep -q 'tok-proton .*(token, 36[45]d left)' <("$CU" list)
+t "token: list marks it with days left" grep -q 'tok-one .*(token, 36[45]d left)' <("$CU" list)
 t "token: table shows its expiry" grep -q 'token 36[45]d' <("$CU")
-t "token: json carries days left" grep -q '"account":"tok-proton".*"plan":"token".*"token_days_left":36[45]' <("$CU" --json)
+t "token: json carries days left" grep -q '"account":"tok-one".*"plan":"token".*"token_days_left":36[45]' <("$CU" --json)
 
 # --- run: credentials, env precedence, stack ----------------------------------
-CLAUDE_CODE_OAUTH_TOKEN=stray ANTHROPIC_API_KEY=stray CLAUDE_CODE_USE_BEDROCK=1 "$CU" run tok-proton -p hi 2> "$S/run.err"
+CLAUDE_CODE_OAUTH_TOKEN=stray ANTHROPIC_API_KEY=stray CLAUDE_CODE_USE_BEDROCK=1 "$CU" run tok-one -p hi 2> "$S/run.err"
 t "run token: the account's token reaches claude" grep -q "^dir=$TA token=$TOK apikey=unset bedrock=unset argv=-p hi\$" <(last)
-t "run token: one stderr line, token not in it" sh -c 'test "$(wc -l < "$1")" -eq 1 && grep -q "^claude-usage: tok-proton — token, 36[45]d left" "$1" && ! grep -q canaryTOKEN "$1"' _ "$S/run.err"
+t "run token: one stderr line, token not in it" sh -c 'test "$(wc -l < "$1")" -eq 1 && grep -q "^claude-usage: tok-one — token, 36[45]d left" "$1" && ! grep -q canaryTOKEN "$1"' _ "$S/run.err"
 CLAUDE_CODE_OAUTH_TOKEN=stray ANTHROPIC_API_KEY=stray "$CU" run aaa-late --model haiku 2> /dev/null
 t "run login: stray credentials are stripped" grep -q "^dir=$CLAUDE_ACCOUNTS_ROOT/aaa-late token=unset apikey=unset bedrock=unset argv=--model haiku\$" <(last)
 A="$CLAUDE_ACCOUNTS_ROOT/aaa-late"
@@ -263,7 +263,7 @@ t "stack: a skill gone from the slot is pruned" test ! -L "$Z/skills/beta"
 clu soon -p a 2> /dev/null
 t "resolve: a unique part of a name" grep -q "^dir=$Z .*argv=--dangerously-skip-permissions -p a\$" <(last)
 clu tok > /dev/null 2> "$S/amb.err"; rc=$?
-t "resolve: ambiguous lists the candidates and fails" sh -c '[ "$1" -ne 0 ] && grep -q "tok-proton" "$2" && grep -q "tok-two" "$2"' _ "$rc" "$S/amb.err"
+t "resolve: ambiguous lists the candidates and fails" sh -c '[ "$1" -ne 0 ] && grep -q "tok-one" "$2" && grep -q "tok-two" "$2"' _ "$rc" "$S/amb.err"
 tn "resolve: no match fails" clu nobody -p x
 CLAUDE_USAGE_MODEL=sonnet clu -p "say ok" 2> /dev/null
 t "clu: a leading option means best + passthrough" grep -q "^dir=$Z .*argv=--dangerously-skip-permissions -p say ok\$" <(last)
@@ -300,7 +300,7 @@ tn "handoff: refuses outside a session" env -u CLAUDE_CODE_SESSION_ID "$CU" hand
 # --- ranking, rename, expiry --------------------------------------------------
 touch "$A/spent" "$Z/spent"
 "$CU" refresh
-t "best: a token wins once every known account is spent" grep -q '^tok-proton (token account' <("$CU" best)
+t "best: a token wins once every known account is spent" grep -q '^tok-one (token account' <("$CU" best)
 mkdir -p "$S/other-root/only" "$S/other-root/spent-one"; ahead 2 > "$S/other-root/spent-one/reset"; touch "$S/other-root/spent-one/spent"
 CLAUDE_ACCOUNTS_ROOT="$S/other-root" "$CU" refresh
 tn "other: a spent alternative is refused, not used as a fallback" env CLAUDE_ACCOUNTS_ROOT="$S/other-root" CLAUDE_CONFIG_DIR="$S/other-root/only" "$CU" resolve other
@@ -311,7 +311,7 @@ CLAUDE_ACCOUNTS_ROOT="$S/other-root" "$CU" refresh
 t "other: after the rename the selector works again" env CLAUDE_ACCOUNTS_ROOT="$S/other-root" CLAUDE_CONFIG_DIR="$S/other-root/only" "$CU" resolve other
 t "literal: =<key> reaches a renamed account by its key" test "$(CLAUDE_ACCOUNTS_ROOT="$S/other-root" "$CU" resolve =other)" = other
 tn "literal: =<key> refuses an unknown key" "$CU" resolve =nobody
-"$CU" rename tok-proton tp > /dev/null
+"$CU" rename tok-one tp > /dev/null
 "$CU" run tp -p r 2> /dev/null
 t "rename: the token stays with the account" grep -q "^dir=$TA token=$TOK .*argv=-p r\$" <(last)
 T2="$CLAUDE_ACCOUNTS_ROOT/tok-two"
@@ -600,7 +600,7 @@ echo $(( $(date +%s) - 10 * 86400 )) > "$TA/oauth-token.added"
 CLAUDE_ACCOUNT=tp2 "$RUNC" "$S/prompt" "$S/repo" low read-only haiku > "$S/rv.out" 2> /dev/null
 CD=$(sed -n 's/^CLAUDE_DIR=//p' "$S/rv.out")
 t "reviewer: CLAUDE_ACCOUNT reaches the token account" grep -q "^dir=$TA token=$TOK .*--safe-mode" <(last)
-t "reviewer: the account is recorded for resume" test "$(cat "$CD/account")" = tok-proton
+t "reviewer: the account is recorded for resume" test "$(cat "$CD/account")" = tok-one
 CLAUDE_ACCOUNT=soon "$RESC" "" "$S/prompt" "$CD" low > /dev/null 2>&1
 t "reviewer: resume stays on the recorded account" grep -q "^dir=$TA token=$TOK .*--resume $(cat "$CD/session_id")" <(last)
 mkdir -p "$S/nouuid"; printf '#!/bin/sh\nexit 127\n' > "$S/nouuid/uuidgen"; chmod +x "$S/nouuid/uuidgen"
