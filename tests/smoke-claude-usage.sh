@@ -35,7 +35,6 @@ acct=$(basename "${CLAUDE_CONFIG_DIR:-main}")
 plan=$(cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plan" 2>/dev/null || echo max)
 org=$(cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/org" 2>/dev/null || echo "org-$acct")
 [[ $1 == --version ]] && { echo "9.9.9 (Claude Code)"; exit 0; }
-[[ $1 == auth && -f ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/authhang ]] && sleep 5   # an auth check that times out
 [[ $1 == auth ]] && { printf '{\n  "loggedIn": true,\n  "email": "%s@x",\n  "orgId": "%s",\n  "subscriptionType": "%s"\n}\n' "$acct" "$org" "$plan"; exit 0; }
 if [[ " $* " == *" /usage "* ]]; then
   echo "$acct" >> "$CALLS.usage"
@@ -526,14 +525,6 @@ t "no window: each account's status line shows its own Fable headroom and no oth
 nw > "$S/nw.table"; nw show tk-nw > "$S/nw.show"
 t "no window: the table cell reads none, and the legend says why" sh -c 'grep -qE "tk-nw +│[^│]*│ none +│" "$1" && grep -q "session none = no 5-hour window" "$1"' _ "$S/nw.table"
 t "no window: show says the plan has none" grep -qx 'Current session: none (no 5-hour window on this plan)' "$S/nw.show"
-
-# An auth check that times out is a failed probe, not a logout, and best still never picks the account.
-RK="$S/ah-root"; mkdir -p "$RK/ah-best" "$RK/ah-ok"; ahead 2 > "$RK/ah-ok/reset"
-ah() { env CLAUDE_ACCOUNTS_ROOT="$RK" XDG_CACHE_HOME="$S/cache-ah" CLAUDE_USAGE_TIMEOUT=1 "$CU" "$@"; }
-ah refresh; t "auth timeout: the idle account is best before" test "$(ah resolve best 2>/dev/null)" = ah-best
-touch "$RK/ah-best/authhang"; ah refresh; ah --json --cached > "$S/ah.json"
-t "auth timeout: noted as a failed check, never as logged out" grep -q '"account":"ah-best".*"note":"no usage data (auth check failed)"' "$S/ah.json"
-t "auth timeout: best skips the account whose check failed" test "$(ah resolve best 2>/dev/null)" = ah-ok
 
 # --- account-home config: onboarding seed, prepare, reservations ---------------
 PR="$S/prep-root"; mkdir -p "$PR"/{pa,pb,pd,pe} "$S/trusted/sub" "$S/trusted/sub2" "$S/trusted-evil" "$S/trusted/a#b"

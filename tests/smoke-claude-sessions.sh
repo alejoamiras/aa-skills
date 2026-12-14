@@ -28,12 +28,13 @@ acct=$(basename "${CLAUDE_CONFIG_DIR:-main}")
 [[ $1 == --version ]] && { echo "9.9.9 (Claude Code)"; exit 0; }
 if [[ $1 == auth ]]; then
   [[ -f $d/loggedout ]] && { printf '{\n  "loggedIn": false\n}\n'; exit 1; }
+  [[ -f $d/authhang ]] && sleep 5
   printf '{\n  "loggedIn": true,\n  "email": "%s@x",\n  "orgId": "org-%s",\n  "subscriptionType": "max"\n}\n' "$acct" "$acct"; exit 0
 fi
 if [[ " $* " == *" /usage "* ]]; then
   echo "$acct" >> "$CALLS.usage"
   echo "You are currently using your subscription to power your Claude Code usage"
-  w=50; [[ -f $d/spent ]] && w=100
+  w=$(cat "$d/week" 2>/dev/null || echo 50); [[ -f $d/spent ]] && w=100
   r=$(cat "$d/reset" 2>/dev/null || echo "Jan 1, 5pm")
   printf '\nCurrent session: 0%% used · resets %s (UTC)\nCurrent week (all models): %s%% used · resets %s (UTC)\n' "$r" "$w" "$r"
   printf 'Current week (Sonnet): 0%% used · resets %s (UTC)\n' "$r"
@@ -209,6 +210,14 @@ awk -F'\t' -v OFS='\t' '$2 == "charlie" { $17 = "no usage data (auth check faile
 rm -f "$CALLS"
 "$CU" resume-last "$SP" 2> "$S/un.err"
 cls_t "unknown: a failed probe stays and warns" sh -c 'grep -q "headroom on charlie is unknown (no usage data" "$1" && grep -q "argv=--resume $2" "$3"' _ "$S/un.err" "$(cls_id 51)" "$CALLS"
+
+# An auth check that times out is a failed probe, not a logout, and best never picks the account.
+RK="$S/ah-root"; mkdir -p "$RK/ah-best" "$RK/ah-ok"; echo 70 > "$RK/ah-ok/week"
+ah() { env CLAUDE_ACCOUNTS_ROOT="$RK" XDG_CACHE_HOME="$S/cache-ah" CLAUDE_USAGE_TIMEOUT=1 "$CU" "$@"; }
+ah refresh; cls_t "auth timeout: the idle account is best before" test "$(ah resolve best 2>/dev/null)" = ah-best
+touch "$RK/ah-best/authhang"; ah refresh; ah --json --cached > "$S/ah.json"
+cls_t "auth timeout: noted as a failed check, never as logged out" grep -q '"account":"ah-best".*"note":"no usage data (auth check failed)"' "$S/ah.json"
+cls_t "auth timeout: best skips the account whose check failed" test "$(ah resolve best 2>/dev/null)" = ah-ok
 
 # --- refusals: each starts nothing ---------------------------------------------------------------------------
 LV="$S/w/live"; mkdir -p "$LV"
