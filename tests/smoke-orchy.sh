@@ -798,28 +798,28 @@ wait "$pgp" || { tail -n 20 "$T/page.log"; fail "page smoke"; }; pgp=
 # (a runner has none); the roots are read as directories because claude-usage is mocked
 NAME='^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
 roster_name() { [[ $1 =~ $NAME && $1 != main ]] && printf '|%s' "${1//./\\.}"; return 0; }
-canary() { # canary <claude accounts root> <codex accounts root> <path>...: the lines carrying such text; 0 some, 1 none, 2 could not look
-  local r d k l names='' hits rc=0 re='nulo|Nulo|program-2|program2|/mnt/user-data|/Users/|GzKw77'
+canary() { # canary <claude accounts root> <codex accounts root> <skipped dir> <path>...: the lines carrying such text outside that dir; 0 some, 1 none, 2 could not look
+  local r d k l labels line names='' hits out='' rc=0 skip=${3%/}/ re='nulo|Nulo|program-2|program2|/mnt/user-data|/Users/|GzKw77'
   for r in "$1" "$2"; do [ -e "$r" ] || continue; [ -d "$r" ] && [ -r "$r" ] && [ -x "$r" ] || return 2
     for d in "$r"/*/; do [ ! -d "$d" ] || { k=${d%/}; names+=$(roster_name "${k##*/}"); }; done
-    [ -e "$r/labels.conf" ] || continue; [ -f "$r/labels.conf" ] && [ -r "$r/labels.conf" ] || return 2
-    # k is emptied first: a read that fails without assigning would loop on the key the directories left
-    while k=''; IFS='=' read -r k l || [ -n "$k" ]; do [[ $k =~ $NAME && $k != main && -d $r/$k ]] || continue; names+=$(roster_name "$l"); done < "$r/labels.conf"
-  done; shift 2
+    [ -e "$r/labels.conf" ] || continue; labels=$(cat "$r/labels.conf") || return 2
+    while IFS='=' read -r k l; do [[ $k =~ $NAME && $k != main && -d $r/$k ]] || continue; names+=$(roster_name "$l"); done <<<"$labels"
+  done; shift 3
   # a dot or a hyphen ends a name, so one before a full stop or inside a key derived from it still matches
   [ -z "$names" ] || re="$re|(^|[^A-Za-z0-9_])(${names#|})(\$|[^A-Za-z0-9_])"
   # -a: a NUL anywhere in a file would otherwise turn its matches into one line on stderr
   hits=$(grep -rnaE --include='*.md' --include='*.sh' --include='*.py' --include='*.js' --include='*.ts' --include='*.json' --include='*.cjs' \
     --include='*.yml' --include='*.jq' --include=gh -e "$re" -- "$@") || rc=$?; [ "$rc" -le 1 ] || return 2
-  hits=$(sed '\|^[^:]*/page/fixtures/|d' <<<"$hits") || return 2; [ -n "$hits" ] || return 1; printf '%s\n' "$hits"; }
+  while IFS= read -r line; do [[ -z $line || $line == "$skip"* ]] || out+=$line$'\n'; done <<<"$hits"
+  [ -n "$out" ] || return 1; printf '%s' "$out"; }
 PL="$T/planted"; mkdir -p "$T/ros/acct-zz" "$PL/page/fixtures" "$PL/page/fixtures-kept"; echo acct-zz | tee "$PL/page/fixtures/f.md" > "$PL/page/fixtures-kept/g.md"
-printf 'acct-zz\n\0\n' > "$PL/n.md"; printf '%s\n' 'acct-zz=zz.label' 'main=slot.label' 'acct-gone=gone.label' '=nokey.label' '../planted=up.label' 'acct-zz' > "$T/ros/labels.conf"
-printf '%s\n' 'CLAUDE_ACCOUNT=acct-zz' 'it ran on zz.label.' 'acct-zzz, zzxlabel, slot.label, gone.label, nokey.label and up.label name no account' \
+printf 'acct-zz\n\0\n' > "$PL/n.md"; printf '%s\n' 'acct-zz=zz.label' 'main=slot.label' 'acct-gone=gone.label' '=nokey.label' '../planted=up.label' 'acct-zz' 'lone.label' > "$T/ros/labels.conf"
+printf '%s\n' 'CLAUDE_ACCOUNT=acct-zz' 'it ran on zz.label.' 'acct-zzz, zzxlabel, slot.label, gone.label, nokey.label, up.label and lone.label name no account' \
   'a/page/fixtures/b holds acct-zz' > "$PL/a.md"
 want=$(printf '%s\n' "$PL/a.md:1:CLAUDE_ACCOUNT=acct-zz" "$PL/a.md:2:it ran on zz.label." "$PL/a.md:4:a/page/fixtures/b holds acct-zz" "$PL/n.md:1:acct-zz" "$PL/page/fixtures-kept/g.md:1:acct-zz" | sort)
-o=$(canary "$T/ros" "$T/no-roster" "$PL" | sort) && [ "$o" = "$want" ] || fail "the canary did not match exactly a roster key and a label outside the page fixtures: $o"
-rc=0; canary "$T/ros" "$T/no-roster" "$PL" "$T/absent" > /dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || fail "a scan that could not read a path passed for a verdict ($rc)"
-rc=0; canary "${ROSTERS[@]}" "$K" "$HERE/skills/pause-orchy" "$HERE/skills/my-stack" "$HERE/tests/orchy-release-profile.test.ts" "$HERE/tests/live-orchy-release.sh" \
+o=$(canary "$T/ros" "$T/no-roster" "$PL/page/fixtures" "$PL" | sort) && [ "$o" = "$want" ] || fail "the canary did not match exactly a roster key and a label outside the page fixtures: $o"
+rc=0; canary "$T/ros" "$T/no-roster" "$PL/page/fixtures" "$PL" "$T/absent" > /dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || fail "a scan that could not read a path passed for a verdict ($rc)"
+rc=0; canary "${ROSTERS[@]}" "$K/page/fixtures" "$K" "$HERE/skills/pause-orchy" "$HERE/skills/my-stack" "$HERE/tests/orchy-release-profile.test.ts" "$HERE/tests/live-orchy-release.sh" \
   "$HERE/tests/mocks/orchy/release" || rc=$?
 case $rc in 1) ;; 0) fail "project-specific text or a roster name in the skill";; *) fail "the leak canary could not read a roster or a scanned file";; esac
 [ ! -e "$MOCK_DIR/locked.log" ] || fail "a call held holds.lock: $(cat "$MOCK_DIR/locked.log")"
