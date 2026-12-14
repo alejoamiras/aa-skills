@@ -270,7 +270,8 @@ SES_JQ_TAILS='def str(k): if (k | type) == "string" then (k | safe) else null en
   end;
   .out // empty) | join("\t")'
 
-# grep -H, with the file name ended by \001: neither a path here nor JSON text holds that byte.
+# grep -H, with the file name ended by \001: JSON text never holds that byte, and ses_claude_scan skips a
+# home whose path holds any control character.
 ses_grep_named() { LC_ALL=C grep -a -H --null "$@" 2> /dev/null | LC_ALL=C tr '\000' '\001'; }
 
 # "K\t<path>\t<assistant>\t<last entrypoint>" per file, from raw matches over its whole bytes: jq over
@@ -414,7 +415,7 @@ ses_claude_scan() {
   SES_LIVE=$(ses_claude_live)
   while IFS= read -r f; do folders+=("${f}"); done < <(ses_claude_folders)
   while IFS= read -r h; do
-    [[ -d ${h} ]] && ses_claude_home "${h}" "${folders[@]}"
+    [[ -d ${h} && ${h} != *[[:cntrl:]]* ]] && ses_claude_home "${h}" "${folders[@]}"
   done < <(session_homes)
   return 0
 }
@@ -601,8 +602,9 @@ ses_codex_route() {   # <label> <row>
 }
 
 # The thread must be checkable by Codex's own resume account check (it skips untagged threads and
-# non-ChatGPT logins; the login is as the last reading saw it, up to 6 TTL old after a failed refresh) and
-# must name one rollout, plain or compressed, in its home (Codex picks among several by its own rule).
+# non-ChatGPT logins; the login is as the last reading saw it, which failed refreshes can keep for about
+# 7 TTL) and must name one rollout, plain or compressed, in its home (Codex picks among several by its own
+# rule).
 ses_codex_guard() {   # <label> <home> <id> <tagged> <row> <all rows>
   local manual n email
   manual=$(ses_manual - "$2" "${SES_DIR}" "$3")
