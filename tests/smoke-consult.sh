@@ -445,6 +445,17 @@ cs_retry() {
   bash -c '. "$0/lib/consult.sh" && consult_followup "$1" "$2"' "$ROOT" "$S/retry" "$P" && [ -n "$(find "$S/retry" -prune -mmin -60)" ]
 }
 cs_t "lib: a retried follow-up, which overwrites its file, still renews the dir's age" cs_retry
+# cs_marks: with ls reporting a mark after the mode, a 700 dir passes only with no mark or an SELinux context's dot.
+cs_marks() {
+  local m ok=""
+  mkdir -p "$S/marks/bin" "$S/marks/d" && chmod 700 "$S/marks/d" || return 1
+  for m in ' ' . + '?' %; do
+    printf '#!/bin/sh\necho "drwx------%s 2 u u 6 x $3"\n' "$m" > "$S/marks/bin/ls" && chmod +x "$S/marks/bin/ls" || return 1
+    PATH="$S/marks/bin:$PATH" bash -c '. "$0/lib/consult.sh" && consult_private "$1"' "$ROOT" "$S/marks/d" && ok="${ok}[${m}]"
+  done
+  [ "$ok" = "[ ][.]" ]
+}
+cs_t "lib: a private dir passes with no mark or a context dot, never with an ACL, an unreadable one or another mark" cs_marks
 cs_t "root: no script makes anything under TMPDIR" sh -c '[ -z "$(ls -A "$0")" ]' "$S/tmp"
 # cs_refused <label> [env assignment…]: a codex run exits 2 with one ERROR: line and no stdout.
 cs_refused() {

@@ -631,7 +631,8 @@ CT="$TH/.cache/claude-tmp" XR="$TH/run"
   : > "$TH/runsock/cc-socks" && mkdir -m 500 "$TH/runro/cc-socks" && mkdir -m 755 "$TH/run755" && mkdir -m 600 "$TH/run600" &&
   ln -s "$XR" "$TH/runlink"; } || { echo "FAIL  fixture setup: the default roster"; exit 1; }
 rund() { env -u CLAUDE_ACCOUNTS_ROOT HOME="$TH" XDG_CACHE_HOME="$S/cache-dr" "$CU" "$@"; }
-lastt() { tail -1 "$CALLS.tmpdir"; }
+# Each read leaves a - behind, so a launch that records nothing reads as -, never as the last one's value.
+lastt() { tail -1 "$CALLS.tmpdir"; echo - >> "$CALLS.tmpdir"; }
 XDG_RUNTIME_DIR="$XR" rund run d1 -p x > /dev/null 2> "$S/ct.err"
 t "temp root: with a private XDG_RUNTIME_DIR, the default roster gets ~/.cache/claude-tmp, mode 700" sh -c '[ "$(tail -1 "$0")" = "$1" ] && case $(ls -ld "$1") in drwx------*) ;; *) exit 1 ;; esac' "$CALLS.tmpdir" "$CT"
 rund run d1 -p x > /dev/null 2>&1
@@ -647,14 +648,15 @@ XDG_RUNTIME_DIR="$XR" CLAUDE_CODE_TMPDIR="$TH/mine" env HOME="$TH" CLAUDE_ACCOUN
 t "temp root: another accounts root keeps the temp dir, or its caller's own value" test "$a|$(lastt)" = "unset|$TH/mine"
 XDG_RUNTIME_DIR="$XR" CLAUDE_CODE_TMPDIR="$CT/." env HOME="$TH" CLAUDE_ACCOUNTS_ROOT="$TH/alt" "$CU" run a1 -p x > /dev/null 2> "$S/ct.err"
 t "temp root: another accounts root drops a value naming the managed root, with one line" sh -c '[ "$(tail -1 "$0")" = unset ] && grep -q "^claude-usage: dropped CLAUDE_CODE_TMPDIR" "$1"' "$CALLS.tmpdir" "$S/ct.err"
-# 30 two-byte characters: under 80 characters, over 80 bytes.
+# 30 two-byte characters: under 80 characters, over 80 bytes, counted in a UTF-8 locale where one is installed.
+U8=$(for l in C.UTF-8 en_US.UTF-8; do [ "$(LC_ALL=$l bash -c 'v=é; echo ${#v}' 2> /dev/null)" = 1 ] && echo "$l" && break; done)
 LH="$TH/$(printf 'é%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30)" && mkdir -p "$LH/.claude-accounts/d1" || exit 1
-XDG_RUNTIME_DIR="$XR" env -u CLAUDE_ACCOUNTS_ROOT HOME="$LH" XDG_CACHE_HOME="$S/cache-dr" "$CU" run d1 -p x > /dev/null 2>&1
+XDG_RUNTIME_DIR="$XR" LC_ALL="${U8:-C}" env -u CLAUDE_ACCOUNTS_ROOT HOME="$LH" XDG_CACHE_HOME="$S/cache-dr" "$CU" run d1 -p x > /dev/null 2>&1
 t "temp root: a root over 80 bytes keeps the temp dir" test "$(lastt)" = unset
-# The low one's device name ends in %, as a network share's can.
+# Device names with a %, and the low one's with a number and a capacity-like field too, as a network share's can.
 for d in dflow:1024 dfhigh:20000000 dfneg:-2048; do
   mkdir -p "$S/${d%%:*}" &&
-  printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "srv:/v%% y 100 99 %s 99%% /"\n' "${d#*:}" > "$S/${d%%:*}/df" &&
+  printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "srv:/v%% 20000000 50%% x 100 99 %s 99%% /"\n' "${d#*:}" > "$S/${d%%:*}/df" &&
     chmod +x "$S/${d%%:*}/df" || { echo "FAIL  fixture setup: df stubs"; exit 1; }
 done
 XDG_RUNTIME_DIR="$XR" PATH="$S/dflow:$PATH" rund run d1 -p hi --output-format json > "$S/ct.out" 2> "$S/ct.err"
@@ -712,6 +714,9 @@ if [ "$(id -u)" -ne 0 ]; then
   rund prune --delete > /dev/null 2>&1; rc=$?; chmod 700 "$U/-p/$SA/locked"
   t "prune --delete: a removal that fails exits 1" test "$rc" -eq 1
 else echo "skip  prune: unreadable registries and a failed removal (running as uid 0)"; fi
+t "prune: a registered live pid whose start time cannot be read skips every Claude dir" bash -c 'proc_start() { :; }; alive_as() { false; }
+  H=$1; session_homes() { echo "$H"; }; printf "{\"pid\":%s,\"procStart\":\"x\"}\n" $$ > "$1/sessions/live.json"; ACCOUNTS_ROOT=$1/none
+  . "$0/lib/claude-run.sh"; claude_live_sids; r=$?; rm -f "$1/sessions/live.json"; [ $r -eq 1 ]' "$ROOT" "$TH/.claude"
 t "prune: a relative HOME exits 2 and lists nothing" sh -c 'out=$(cd "$1" && env -u CLAUDE_ACCOUNTS_ROOT HOME=. "$0" prune 2> /dev/null); [ $? -eq 2 ] && [ -z "$out" ]' "$CU_BIN" "$TH"
 tn "prune: an unknown argument is a usage error" rund prune --bogus
 NOCL=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -e "$d/claude" ] || printf '%s\n' "$d"; done | paste -sd: -)

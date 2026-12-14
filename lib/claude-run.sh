@@ -74,11 +74,9 @@ claude_default_roster() {
   [[ -d ${d} ]] && [[ $(cd -P -- "${d}" 2> /dev/null && pwd -P) == "${ACCOUNTS_ROOT}" ]]
 }
 
-# Points CLAUDE_CODE_TMPDIR at a private dir under ~/.cache for the exec'd claude, so its sessions' scratch and
-# background-task output survive a restart. Only on the default roster, only when the caller has not set it (an
-# alternate roster drops a value naming this root, whose prune cannot see that roster's sessions), and only when
-# XDG_RUNTIME_DIR is private: Claude then keeps its peer socket there, while without it the socket would follow
-# CLAUDE_CODE_TMPDIR and peers would stop seeing each other. Stderr only: callers parse claude's stdout.
+# Points CLAUDE_CODE_TMPDIR at the managed root so a session's scratch survives a restart. Another roster drops a value
+# naming it: its prune cannot see that roster's sessions. Only with a private XDG_RUNTIME_DIR, where Claude then keeps
+# its peer socket; without one the socket would follow CLAUDE_CODE_TMPDIR, out of its peers' sight. Stderr only.
 claude_tmp_env() {
   local r x=${XDG_RUNTIME_DIR:-} p t=${CLAUDE_CODE_TMPDIR:-}
   [[ ${HOME:-} == /* ]] || return 0
@@ -104,14 +102,14 @@ claude_tmp_env() {
 
 # One stderr line when the filesystem holding ~/.cache has less than DURABLE_FLOOR_KIB free.
 durable_space_warn() {
-  local d="${HOME%/}/.cache" w f prev="" kib=""
+  local d="${HOME%/}/.cache" w f kib=""
   [[ -d ${d} ]] || d=${HOME}
   read -r -a f <<< "$(df -Pk -- "${d}" 2> /dev/null | sed -n 2p)"
-  # Available is the number just before the capacity's N%: spaces or a % in a device name only shift fields. It is
-  # negative on a disk filled past its reserve.
-  for w in ${f[@]+"${f[@]}"}; do
-    [[ ${w} =~ ^[0-9]+%$ && ${prev} =~ ^-?[0-9]+$ ]] && { kib=${prev}; break; }
-    prev=${w}
+  # The first total, used, available, N% run: a device name may hold spaces, numbers or a %. Available is negative on
+  # a disk filled past its reserve.
+  for ((w = 3; w < ${#f[@]}; w++)); do
+    [[ ${f[w]} =~ ^[0-9]+%$ && ${f[w - 1]} =~ ^-?[0-9]+$ && ${f[w - 2]} =~ ^[0-9]+$ && ${f[w - 3]} =~ ^[0-9]+$ ]] &&
+      { kib=${f[w - 1]}; break; }
   done
   [[ -n ${kib} ]] && ((kib < DURABLE_FLOOR_KIB)) || return 0
   printf 'claude-usage: %d MiB free under %s, below the %d GiB floor: see claude-usage prune\n' \
@@ -141,7 +139,12 @@ claude_live_sids() {
       fi
       { IFS= read -r pid; IFS= read -r start; IFS= read -r sid; } <<< "${out}"
       [[ -n ${pid} && -n ${start} ]] || { echo "claude-usage: ${f} has no pid and procStart, so no Claude dir is pruned" >&2; return 1; }
-      alive_as "${pid}" "${start}" || continue
+      if ! alive_as "${pid}" "${start}"; then
+        # A live pid whose start time cannot be read could be this very session.
+        [[ ${pid} =~ ^[0-9]+$ && -z $(proc_start "${pid}") ]] && kill -0 "${pid}" 2> /dev/null &&
+          { echo "claude-usage: cannot read the start time of live pid ${pid}, so no Claude dir is pruned" >&2; return 1; }
+        continue
+      fi
       [[ ${sid} =~ ${SESSION_ID_RE} ]] || { echo "claude-usage: live ${f} has no session id, so no Claude dir is pruned" >&2; return 1; }
       LIVE_SIDS="${LIVE_SIDS}${sid}"$'\n'
     done
@@ -149,10 +152,11 @@ claude_live_sids() {
 }
 
 # Prints each Claude session dir under the managed root, <root>/claude-<uid>/<slug>/<session id>, with nothing in it
-# touched for 14 days and no live session registering its id; removes it too when $1 is 1, after reading the live
-# sessions again. Every level must be a real dir. Returns 1 when a removal fails, 2 when the root is unsafe.
+# touched for 14 days and no live session registering its id; when $1 is 1, removes it after reading the live sessions
+# again, and prints it after, as consult_prune does. Every level must be a real dir. Returns 1 when a removal fails, 2
+# when the root is unsafe.
 claude_prune() {
-  local r u s d f rc=0
+  local r u s d f g rc=0
   r=$(claude_tmp_root)
   [[ ${HOME:-} == /* ]] || { echo "ERROR: HOME is not an absolute path: ${HOME:-}" >&2; return 2; }
   claude_default_roster || { echo "claude-usage: Claude dirs are pruned on the default roster only" >&2; return 0; }
@@ -163,6 +167,7 @@ claude_prune() {
   [[ -d ${u} && ! -L ${u} ]] && claude_live_sids || return 0
   for s in "${u}"/*; do
     [[ -d ${s} && ! -L ${s} ]] || continue
+    g=0
     for d in "${s}"/*; do
       [[ -d ${d} && ! -L ${d} && ${d##*/} =~ ${SESSION_ID_RE} ]] || continue
       f=$(find -P "${d}" -mmin -20160 -print -quit 2> /dev/null) && [[ -z ${f} ]] || continue
@@ -171,10 +176,10 @@ claude_prune() {
         claude_live_sids || return "${rc}"
         [[ $'\n'${LIVE_SIDS} == *$'\n'"${d##*/}"$'\n'* ]] && continue
       fi
+      if (($1)); then rm -rf -- "${d}" && g=1 || { rc=1; continue; }; fi
       printf '%s\n' "${d}"
-      if (($1)); then rm -rf -- "${d}" || rc=1; fi
     done
-    if (($1)); then rmdir -- "${s}" 2> /dev/null; fi
+    if ((g)); then rmdir -- "${s}" 2> /dev/null; fi
   done
   return "${rc}"
 }
