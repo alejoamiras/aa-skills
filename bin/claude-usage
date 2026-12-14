@@ -713,14 +713,14 @@ token_row() {
 }
 
 probe() {
-  local name="$1" dir="$2" auth email plan usage line org obs
+  local name="$1" dir="$2" auth email plan usage line org obs note=""
   local s_left s_reset w_left w_reset p_label p_left p_reset key s_at w_at p_at
 
   obs=$(date +%s)
   auth=$(run_claude "${dir}" auth status --json 2> /dev/null)
   if [[ ${auth} != *'"loggedIn": true'* ]]; then
-    printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t0\t-\t%s\t-\t-\t-\tlogged out — run: claude-usage add %s --login (or paste a setup-token)\n' \
-      "${NEVER}" "${name}" "${obs}" "${name}"
+    [[ ${auth} == *'"loggedIn": false'* ]] && note="logged out — run: claude-usage add ${name} --login (or paste a setup-token)"
+    printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t0\t-\t%s\t-\t-\t-\t%s\n' "${NEVER}" "${name}" "${obs}" "${note:-no usage data (auth check failed)}"
     return
   fi
 
