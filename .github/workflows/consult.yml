@@ -28,6 +28,7 @@ jobs:
               - 'skills/claude/scripts/**'
               - 'skills/kimi/scripts/**'
               - 'lib/consult.sh'
+              - 'lib/models.*'
               - 'tests/smoke-consult.sh'
               - 'tests/**'
               - 'checks/**'
@@ -47,6 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/smoke-consult.sh
+      - run: bash tests/smoke-models.sh
 
   smoke-macos:
     needs: changes
@@ -59,6 +61,7 @@ jobs:
           persist-credentials: false
       # bash 3.2 and the BSD userland only, as on a fresh Mac: no Homebrew coreutils, flock, timeout or bash 5.
       - run: checks/stock-macos.sh jq -- bash tests/smoke-consult.sh
+      - run: checks/stock-macos.sh jq -- bash tests/smoke-models.sh
 
   consult-status:
     needs: [changes, smoke, smoke-macos]

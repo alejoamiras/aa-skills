@@ -31,6 +31,7 @@ jobs:
               - 'skills/start-orchy/**'
               - 'skills/pause-orchy/**'
               - 'skills/my-stack/**'
+              - 'lib/models.*'
               - 'tests/**'
               - 'checks/**'
               - '.github/workflows/start-orchy.yml'

@@ -22,6 +22,19 @@ consult_dir() {
   mktemp -d -- "${t%/}/$1-XXXXXXXX"
 }
 
+# Prints default $1 (<group>.<role>.<model|effort>) from lib/models.json, through the models.sh beside this file, checked
+# as the scripts check this file. A refusal is one ERROR: line and status 2, for the caller's `|| exit 2`.
+consult_model() {
+  local d r
+  d=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" 2> /dev/null && pwd -P) || d=""
+  r="$d/models.sh"
+  if [[ -z $d || ! -O $d || ! -f $r || -L $r || ! -r $r || ! -x $r || ! -O $r ]]; then
+    echo "ERROR: lib/models.sh is missing, a symlink, not executable or not yours: pass the model and effort explicitly" >&2
+    return 2
+  fi
+  "$r" "$1"
+}
+
 # Sets SID to $2, else to the id that dir $3 records, refused unless it matches pattern $4 ($5 names that shape) and,
 # when $3 records an id, is that id. $1 is the trailer's prefix, naming the dir in the refusal.
 # shellcheck disable=SC2034 # SID is read by the sourcing scripts

@@ -12,7 +12,8 @@ unset CDPATH
 [[ $# -ge 1 && $# -le 4 && -n "$1" ]] || { echo "usage: run-gemini.sh <prompt-file> [cwd] [effort] [model]" >&2; exit 2; }
 PROMPT_FILE="$1"
 CWD="${2:-$PWD}"
-EFFORT="${3:-high}"
+# Empty means gemini.consult.effort in lib/models.json, read once the PATH is filtered.
+EFFORT="${3:-}"
 # Empty means the engine's default model.
 MODEL="${4:-}"
 
@@ -22,6 +23,7 @@ GC_SKILL="$(cd "$GC_SKILL" && pwd -P)"
 # shellcheck source=SCRIPTDIR/consult-lib.sh
 . "$GC_SKILL/scripts/consult-lib.sh"
 gc_path
+[[ -n "$EFFORT" ]] || EFFORT=$(gc_default gemini.consult.effort) || exit 2
 # Before any turn file exists: the engine would refuse to send a secret, but the copy would stay behind.
 gc_open "$PROMPT_FILE"
 # Checked, never entered or recorded: it catches a shifted call such as `run-gemini.sh p.md low`.

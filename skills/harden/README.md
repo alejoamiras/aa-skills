@@ -62,7 +62,7 @@ Effort scales **agent intelligence and depth, never phase composition** — all 
 
 The coordinator deliberately switches family at `max`+: the map phase becomes Claude-heavy there, so a Codex judge at the reduce stage catches what Anthropic-family models share as blind spots.
 
-> **Models:** the top-tier slot the table calls Fable runs on the model you pick at Phase 0 — **Opus 5.5** (default) or **Fable 5.1** (opt-in: slower and more expensive). Sonnet and Haiku are aliases that track the newest of each. The Codex legs run on the model you pick at Phase 0 too — **GPT-6.2 Sol** (default: OpenAI's everyday tier) or **GPT-6.3 Astra** (opt-in: strongest; OpenAI's 2026-12-14 estimate of its local messages per five hours on Plus, 18–150, is close to Sol's 17–180, at four times Sol's credits per token).
+> **Models:** the top-tier slot the table calls Fable runs on the model you pick at Phase 0 — **Opus 5.5** or **Fable 5.1** (slower and more expensive), the default being `protocol.claude_leg.model` in `lib/models.json`. Sonnet and Haiku are aliases that track the newest of each. The Codex legs run on the model you pick at Phase 0 too — **GPT-6.2 Sol** (OpenAI's everyday tier) or **GPT-6.3 Astra** (strongest; OpenAI's 2026-12-14 estimate of its local messages per five hours on Plus, 18–150, is close to Sol's 17–180, at four times Sol's credits per token), the default being `protocol.codex_leg.model`.
 
 ## Severity, per focus
 

@@ -8,7 +8,7 @@
 #   prompt-file  Required. Path to a file containing the prompt for Claude.
 #   cwd          Optional. Defaults to $PWD. Claude has no -C flag; the script
 #                cd's there (and records it for resume-claude.sh).
-#   effort       Optional. Defaults to xhigh. Passed via --effort AND
+#   effort       Optional. Defaults to claude.consult.effort in lib/models.json. Passed via --effort AND
 #                CLAUDE_CODE_EFFORT_LEVEL, because the env var outranks the flag
 #                and an inherited value would silently override it.
 #   sandbox      Optional. read-only (default): Read/Grep/Glob confined to cwd
@@ -18,8 +18,8 @@
 #                to leak. There is no writing mode: a writing reviewer would
 #                combine Claude's edit rights with Codex's escalated sandbox,
 #                which is exactly the blast radius a consult must not have.
-#   model        Optional. Defaults to $CLAUDE_MODEL, else fable (Claude's
-#                top-tier alias). Pass opus while Fable is unavailable.
+#   model        Optional. Defaults to $CLAUDE_MODEL, else claude.consult.model
+#                in lib/models.json. Pass opus while Fable is unavailable.
 #
 # Env: CLAUDE_ACCOUNT  Optional, default "best". A `claude-usage` roster account
 #                     (any unique part of its name), "best" for whichever has
@@ -74,9 +74,9 @@ fi
 PROMPT_FILE="${1:-}"
 [[ -n "$PROMPT_FILE" ]] || { echo "usage: run-claude.sh <prompt-file> [cwd] [effort] [sandbox] [model]" >&2; exit 2; }
 CWD="${2:-$PWD}"
-EFFORT="${3:-xhigh}"
+EFFORT="${3:-$(consult_model claude.consult.effort)}" || exit 2
 SANDBOX="${4:-read-only}"
-MODEL="${5:-${CLAUDE_MODEL:-fable}}"
+MODEL="${5:-${CLAUDE_MODEL:-$(consult_model claude.consult.model)}}" || exit 2
 
 if [[ ! -f "$PROMPT_FILE" ]]; then
   echo "ERROR: prompt file not found: $PROMPT_FILE" >&2

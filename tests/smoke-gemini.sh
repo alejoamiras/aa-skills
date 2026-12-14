@@ -10,15 +10,16 @@ export LC_ALL=C
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 S="$(mktemp -d)" && S="$(cd "$S" && pwd -P)" || { echo "FAIL  fixture setup: a temp dir"; exit 1; }
 trap '[ -n "${KEEP:-}" ] && echo "kept $S" || rm -rf "$S"' EXIT
-# The stub copies the caller's stderr file at entry, so a trailer printed after the engine starts cannot pass.
+# The skill sits in a tree of its own, lib/ beside skills/, as in a clone. The stub copies the caller's stderr file at entry, so a trailer printed after the engine starts cannot pass.
 export HOME="$S/home" TMPDIR="$S/tmp" GM_CALLS="$S/calls" GM_ERR="$S/e" GM_SNAP="$S/snap"
 RUN="$HOME/.claude/skills/gemini/scripts/run-gemini.sh"
 RES="$HOME/.claude/skills/gemini/scripts/resume-gemini.sh"
 FET="$HOME/.claude/skills/gemini/scripts/fetch-gemini.sh"
-ENG="$S/skill/engines/api"
+ENG="$S/tree/skills/gemini/engines/api"
 P="$S/prompt.md"
-{ mkdir -p "$HOME/.agents" "$HOME/.claude/skills" "$TMPDIR" "$S/caller/rel" "$S/other" "$S/skill/engines" &&
-  cp -R "$ROOT/skills/gemini/scripts" "$S/skill/scripts" && ln -s "$S/skill" "$HOME/.claude/skills/gemini" &&
+{ mkdir -p "$HOME/.agents" "$HOME/.claude/skills" "$TMPDIR" "$S/caller/rel" "$S/other" "$S/tree/skills/gemini/engines" &&
+  cp -R "$ROOT/skills/gemini/scripts" "$S/tree/skills/gemini/scripts" && ln -s "$S/tree/skills/gemini" "$HOME/.claude/skills/gemini" &&
+  mkdir "$S/tree/lib" && cp "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$S/tree/lib/" &&
   printf 'Review this.\nSecond line.\n' > "$P"; } || { echo "FAIL  fixture setup: the scripts tree, HOME and the prompt"; exit 1; }
 FAIL=0
 
@@ -37,13 +38,13 @@ STUB
 chmod 755 "$ENG" || { echo "FAIL  fixture setup: make the stub executable"; exit 1; }
 # The scripts run it under env -i, so it reads its answers from files beside it: auth.out and auth.rc for auth, and
 # mode (answer, tool or partial) for a consult, whose argv, cwd and environment it records in calls.
-AGY="$S/skill/engines"
+AGY="$S/tree/skills/gemini/engines"
 cat > "$AGY/agy" << 'STUB' || { echo "FAIL  fixture setup: write the agy stub"; exit 1; }
 #!/bin/bash
 PATH=/usr/bin:/bin
 h="${BASH_SOURCE[0]%/*}"
 case $1 in
-  auth) printf '%s\n' "$(< "$h/auth.out")"; exit "$(< "$h/auth.rc")" ;;
+  auth) : > "$h/auth.called"; printf '%s\n' "$(< "$h/auth.out")"; exit "$(< "$h/auth.rc")" ;;
   consult)
     { pwd -P; printf '%s\n' "$@" "WORKER_PATH=${WORKER_PATH-}" "HOME=${HOME-unset}" "GM_CALLS=${GM_CALLS-unset}"; } > "$h/calls"
     s=""; [ "$3" = 0 ] || s="-$3"
@@ -66,6 +67,11 @@ echo stub > "$HOME/.agents/gemini-engine" || { echo "FAIL  fixture setup: the st
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "config: 'stub' gives exit 2, no stdout, no dir, and names the file" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && grep -qF "$4" "$5"' "$rc" "$S/o" "$TMPDIR" "$N0" "$HOME/.agents/gemini-engine" "$S/e"
 echo api > "$HOME/.agents/gemini-engine" || { echo "FAIL  fixture setup: the api config"; exit 1; }
+# No table: a run that needs the default effort stops before the engine, its auth or a dir.
+{ mv "$S/tree/lib/models.json" "$S/models.off" && rm -f "$AGY/auth.called"; } || { echo "FAIL  fixture setup: hide the table"; exit 1; }
+(cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "table: none gives exit 2, one ERROR line, no stdout, no dir, no auth, no engine" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(ls -A "$2" | wc -l)" -eq "$3" ] && [ "$(wc -l < "$4")" -eq 1 ] && grep -q "^ERROR: lib/models.json is missing" "$4" && [ ! -e "$5" ] && [ ! -e "$6" ] && [ ! -e "$7" ]' "$rc" "$S/o" "$TMPDIR" "$N0" "$S/e" "$GM_CALLS" "$AGY/calls" "$AGY/auth.called"
+mv "$S/models.off" "$S/tree/lib/models.json" || { echo "FAIL  fixture setup: restore the table"; exit 1; }
 # label:the one stderr line's first word or reason:arguments
 for c in "zero arguments:usage:" "five arguments:usage:$P . high gemini-x extra" "a shifted call (p.md low):cwd:$P low" \
   "effort max:effort:$P . max" "xhigh on the default model:effort:$P . xhigh" "model A/b:model:$P . high A/b"; do
@@ -95,7 +101,7 @@ gm_t "config: a link to a file holding api gives exit 2, no stdout, no dir, and 
 # its name, then runs the real one. With only relative entries, an empty PATH would find them there. Every call below
 # runs the script itself, so its first line picks the interpreter.
 mkdir -p "$S/planted" || { echo "FAIL  fixture setup: a dir of planted tools"; exit 1; }
-for c in bash dirname getent cut head env id; do
+for c in bash dirname getent cut head env id jq; do
   printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/planted-ran" "$(command -v "$c")" > "$S/planted/$c" && chmod +x "$S/planted/$c" ||
     { echo "FAIL  fixture setup: plant $c"; exit 1; }
 done
@@ -127,7 +133,7 @@ gm_t "run: the engine ran in the caller's cwd, not [cwd]" sh -c '[ "$(sed -n 1p 
 { printf '%s\n%s\n\n' "You are a subagent. Don't run memo." "You are consulted as an independent reviewer. You cannot read files or run commands: judge only the material below, and say what is missing instead of guessing." > "$S/want" &&
   cat "$P" >> "$S/want"; } || { echo "FAIL  fixture setup: the expected prompt"; exit 1; }
 gm_t "run: prompt.md is the preamble, the reviewer line, a blank line, then the prompt" cmp -s "$S/want" "$D/prompt.md"
-gm_t "run: the only records are effort (high by default) and model (empty by default)" sh -c '[ "$(ls -A "$0" | paste -sd" " -)" = "effort id.txt log.txt model prompt.md response.md" ] && [ "$(cat "$0/effort")" = high ] && [ ! -s "$0/model" ]' "$D"
+gm_t "run: the only records are effort (the table's gemini.consult by default) and model (empty by default)" sh -c '[ "$(ls -A "$0" | paste -sd" " -)" = "effort id.txt log.txt model prompt.md response.md" ] && [ "$(cat "$0/effort")" = "$1" ] && [ ! -s "$0/model" ]' "$D" "$("$ROOT/lib/models.sh" gemini.consult.effort)"
 (cd "$S/caller" && TMPDIR=rel "$RUN" "$P" "" low gemini-4-carbon) > "$S/o" 2> "$S/e"; rc=$?
 D=$(gm_key GEMINI_DIR "$S/o")
 gm_t "run: a relative TMPDIR still gives an absolute dir and argv" sh -c '[ "$0" -eq 0 ] && case $1 in "$2"/gemini-*) ;; *) exit 1 ;; esac && [ "$(sed -n 2p "$3")" = "$1" ]' "$rc" "$D" "$S/caller/rel" "$GM_CALLS"
@@ -180,6 +186,11 @@ printf 'abc' > "$1/id$s.txt"
 printf 'answer %s\n' "$2" > "$1/response$s.md"
 echo "OK: turn $2"
 STUB
+# An explicit effort never reads the table.
+mv "$S/tree/lib/models.json" "$S/models.off" || { echo "FAIL  fixture setup: hide the table"; exit 1; }
+(cd "$S/caller" && "$RUN" "$P" "" medium) > "$S/o" 2> "$S/e"; rc=$?
+gm_t "table: none, with an explicit effort, still answers and records that effort" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/effort")" = medium ]' "$rc" "$(gm_key GEMINI_DIR "$S/o")"
+mv "$S/models.off" "$S/tree/lib/models.json" || { echo "FAIL  fixture setup: restore the table"; exit 1; }
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> /dev/null
 D=$(gm_key GEMINI_DIR "$S/o")
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> /dev/null

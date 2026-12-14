@@ -113,6 +113,18 @@ cmd=${1:-help}; shift || true
 case "$cmd" in help|-h|--help) usage 0;; home) echo "$H"; exit 0;; esac
 [ -f "$CFG" ] || { echo "orchy: no $CFG (run /start-orchy in the repo first)" >&2; exit 1; }
 cfg() { jq -r "$1" "$CFG"; }
+# cfg_or <path> <key>: orchy.json's value at the dotted <path> as written ("", "null" and opus[1m] too), else, when it is
+# missing, null or false, the default <key> from lib/models.json. Any failure is one refused: line and status 1.
+cfg_or() {
+  local v r="$SCRIPTS/../../../lib/models.sh"
+  v=$(jq -rs --arg p "$1" 'if length == 1 then .[0] else error end | (getpath($p | split(".")) // empty) | "=" + tostring' "$CFG" 2>/dev/null) ||
+    { echo "refused: orchy.json has no readable $1" >&2; return 1; }
+  [ -z "$v" ] || { printf '%s\n' "${v#=}"; return 0; }
+  [[ -f $r && -r $r && -x $r ]] || { echo "refused: orchy.json sets no $1 and lib/models.sh is missing or not executable" >&2; return 1; }
+  # the reader prints nothing on stdout when it fails and nothing on stderr when it succeeds
+  v=$("$r" "$2" 2>&1) || { echo "refused: ${v#ERROR: }" >&2; return 1; }
+  printf '%s\n' "$v"
+}
 lcl() { [ -f "$LOCAL" ] && jq -r "$1" "$LOCAL" || echo ""; }
 # shellcheck disable=SC2034  # read by the sourced parts
 TRUNK=$(cfg '.trunk // "main"')

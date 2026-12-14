@@ -173,6 +173,8 @@ MERGE_MANAGED='def arr: if type == "array" then . else [] end;
   . as $o | $m[0] as $n | ($o * $n)
   | if $n.permissions.allow then .permissions.allow = (($o.permissions.allow | arr) as $a | $a + ($n.permissions.allow - $a)) else . end
   | if $n.hooks then .hooks = reduce ($n.hooks | keys[]) as $k (($o.hooks | if type == "object" then . else {} end); .[$k] = ((.[$k] | arr) as $a | $a + ($n.hooks[$k] - $a))) else . end'
+command -v jq > /dev/null 2>&1 ||
+  echo "warn    jq not found: any script that reads a default model or effort from lib/models.json needs it (README: lib/models.json)"
 MANAGED="${REPO_DIR}/claude/settings.managed.json"
 SETTINGS="${CLAUDE_DIR}/settings.json"
 if [ ! -f "${MANAGED}" ]; then

@@ -37,7 +37,7 @@ Run it in the foreground, never as a background task: `start` checks that it des
 ~/.claude/skills/gemini/scripts/worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>]
 ```
 
-- Defaults: the name is the worktree's basename, the model `gemini-4-carbon`, the effort `high`, and no cap.
+- Defaults: the name is the worktree's basename, the model and effort `gemini.worker.model` and `gemini.worker.effort` in `lib/models.json` (`lib/models.sh gemini.worker.model` prints one), and no cap. An explicit empty `--model` or `--effort` is refused, never defaulted.
 - A name is lowercase letters, digits, `-` and `_`, with no dot. Pass `--name` when the basename has one.
 - `--cap` ends the worker after the turn that reaches that many tokens. Pass it when the owner gives a budget. Without it, nothing ends the worker on tokens, and on the subscription no quota gate stands before its turns (README.md, Spend).
 - Exit codes:

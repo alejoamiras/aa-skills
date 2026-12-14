@@ -28,7 +28,7 @@ Never read the owner's config (`~/.agents/gemini-auth`, `~/.agents/gemini-engine
 
 Three scripts under `~/.claude/skills/gemini/scripts/` (also linked at `~/.agents/skills/gemini/scripts/`):
 
-- `run-gemini.sh <prompt-file> [cwd] [effort] [model]` starts a conversation. An empty argument takes its default: `$PWD`, `high`, `gemini-4-carbon`. `cwd` is only checked to be a directory; Gemini never sees it.
+- `run-gemini.sh <prompt-file> [cwd] [effort] [model]` starts a conversation. An empty argument takes its default: `$PWD`, `gemini.consult.effort` in `lib/models.json` (`lib/models.sh gemini.consult.effort` prints it), and the engines' `gemini-4-carbon`. `cwd` is only checked to be a directory; Gemini never sees it.
 - `resume-gemini.sh <gemini-dir> <prompt-file>` sends a follow-up. Effort, model and auth stay as turn 0 recorded them.
 - `fetch-gemini.sh <gemini-dir>` reports the newest turn in any state and, in key mode, collects it if it is still pending. It submits nothing, so it never bills or spends quota.
 
@@ -108,7 +108,7 @@ Lineup as of 2026-11-23, from Google's models, pricing, thinking, background-exe
 | `gemini-3.8-flash` | previous-generation Flash | \$0.75 / \$3.75 through 2026-12-31, \$1.50 / \$7.50 from 2027-01-01 | yes | low, medium, high (medium) |
 
 - The model argument can spend on any model the key allows. Keep Carbon (the default) unless the owner names another model, and pass only an ID from the table. Only Carbon has run through this engine (the 2026-11-22 live check); the other four are documented by Google and unchecked here.
-- Effort is Gemini's thinking level. The scripts accept `low`, `medium` or `high` on every model and `xhigh` on Neon and Hydrogen alone; `xhigh` on another model, the default included, exits 2 with nothing sent. Hydrogen is reachable in key mode only, so on the subscription and on the review leg `xhigh` means Neon. The script's default is `high`; Google's default differs per model (table). Keep `high` for reviews, and pass `xhigh` only when the owner asks for it.
+- Effort is Gemini's thinking level. The scripts accept `low`, `medium` or `high` on every model and `xhigh` on Neon and Hydrogen alone; `xhigh` on another model, the default included, exits 2 with nothing sent. Hydrogen is reachable in key mode only, so on the subscription and on the review leg `xhigh` means Neon. The script's default is `gemini.consult.effort` in `lib/models.json`; Google's default differs per model (table). Keep `high` for reviews, and pass `xhigh` only when the owner asks for it.
 - Pass concrete model IDs, never an alias. The engine withholds an answer when the served model is not the requested ID (or that ID with a version suffix such as `-001`); an alias Google reports under another ID fails that check, and retrying it is not worth it. On 2026-11-22 a request for `gemini-4-carbon` was served as exactly `gemini-4-carbon`, with no suffix, so the default model passed the check as of that date.
 - Never pass an ID Google serves as another model: the turn is submitted, so it may be charged, and its answer is withheld. As of 2026-11-23 those are `gemini-3.5-flash` (served as `gemini-3.6-flash`), `gemini-3.7-flash` (as `gemini-3.8-flash`), and from 2026-12-01 `gemini-2.5-pro` (as `gemini-3.8-flash`) and `gemini-2.5-flash` (as `gemini-3.5-flash-lite`).
 - Whether `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite` or `gemini-3.1-pro-preview` work here is unknown: the background-execution page does not name them.

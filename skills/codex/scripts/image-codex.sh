@@ -10,10 +10,10 @@
 #   out-dir      Required. Directory the images land in (created if missing).
 #                Codex runs there under a workspace-write sandbox, so it can
 #                write nothing outside it.
-#   effort       Optional. Defaults to low — the reasoning model only drives
-#                the image tool; higher effort buys nothing here.
-#   model        Optional. Defaults to $CODEX_IMAGE_MODEL, else gpt-5.6-luna
-#                (fast tier; verified to reach image_gen 2026-09-03).
+#   effort       Optional. Defaults to codex.image.effort in lib/models.json:
+#                the reasoning model only drives the image tool, so effort buys nothing.
+#   model        Optional. Defaults to $CODEX_IMAGE_MODEL, else codex.image.model
+#                in lib/models.json (a fast tier that reaches image_gen).
 #   ref-image    Optional, repeatable. Local images attached to the prompt:
 #                style references, or the edit target of an "edit" request.
 #
@@ -48,8 +48,8 @@ fi
 PROMPT_FILE="${1:-}" OUT_DIR="${2:-}"
 [[ -n "$PROMPT_FILE" && -n "$OUT_DIR" ]] ||
   { echo "usage: image-codex.sh <prompt-file> <out-dir> [effort] [model] [ref-image ...]" >&2; exit 2; }
-EFFORT="${3:-low}"
-MODEL="${4:-${CODEX_IMAGE_MODEL:-gpt-5.6-luna}}"
+EFFORT="${3:-$(consult_model codex.image.effort)}" || exit 2
+MODEL="${4:-${CODEX_IMAGE_MODEL:-$(consult_model codex.image.model)}}" || exit 2
 shift 4 2>/dev/null || shift $#
 REF_IMAGES=("$@")
 

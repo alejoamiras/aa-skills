@@ -10,13 +10,13 @@
 #                so prior turns are preserved. If both session-id and codex-dir
 #                are supplied, the script verifies they match and refuses to run
 #                if they do not. If codex-dir is omitted, a fresh dir is created.
-#   effort       Optional. Defaults to xhigh.
+#   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
 #   model        Optional. Defaults to the model run-codex.sh recorded in
 #                <codex-dir>/model, so a session stays on the model it
 #                started with; without that record, $CODEX_MODEL, else
-#                gpt-6.2-astra. A UUID-only resume of a session on any
-#                other model must therefore name its model here. The CLI
-#                floor is checked for that resolved model.
+#                codex.consult.model in lib/models.json. A UUID-only resume
+#                of a session on any other model must therefore name its
+#                model here. The CLI floor is checked for that resolved model.
 #
 # The session is resumed in the CODEX_HOME recorded by run-codex.sh
 # (<codex-dir>/codex_home) — sessions live under the home that created them, so
@@ -49,7 +49,7 @@ SID="${1-}"
 PROMPT_FILE="${2:-}"
 [[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-codex.sh <session-id-or-empty> <prompt-file> [codex-dir] [effort] [model]" >&2; exit 2; }
 CODEX_DIR="${3:-}"
-EFFORT="${4:-xhigh}"
+EFFORT="${4:-$(consult_model codex.consult.effort)}" || exit 2
 MODEL="${5:-}"
 # A roster home carries AGENTS.md but no config.toml, so a global
 # project_doc_max_bytes never reaches it and instructions silently truncate at
@@ -71,7 +71,7 @@ fi
 # switched a Sol session to Astra would change the reviewer mid-conversation.
 # Resolved before a fresh dir exists, so a floor refusal leaves none behind.
 [[ -z "$MODEL" && -n "$CODEX_DIR" && -s "$CODEX_DIR/model" ]] && MODEL=$(cat "$CODEX_DIR/model")
-MODEL="${MODEL:-${CODEX_MODEL:-gpt-6.2-astra}}"
+MODEL="${MODEL:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 consult_codex_floor "$MODEL"
 [[ -n "$CODEX_DIR" ]] || CODEX_DIR=$(consult_dir codex)
 

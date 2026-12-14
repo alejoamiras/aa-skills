@@ -14,7 +14,8 @@
 #                and the current directory, resolved past links, is used as cwd;
 #                both the id and that cwd are recorded there, so it can be
 #                resumed later with "". A supplied dir is never given either.
-#   effort       Optional. Defaults to max (KIMI_MODEL_THINKING_EFFORT override).
+#   effort       Optional. Defaults to kimi.consult.effort in lib/models.json (the
+#                KIMI_MODEL_THINKING_EFFORT override).
 #   model        Optional. Defaults to $KIMI_MODEL, else the config default_model.
 #
 # Output: same structured trailer as run-kimi.sh (last 5 lines of stdout):
@@ -43,7 +44,7 @@ SID="${1-}"
 PROMPT_FILE="${2:-}"
 [[ -n "$PROMPT_FILE" ]] || { echo "usage: resume-kimi.sh <session-id-or-empty> <prompt-file> [kimi-dir] [effort] [model]" >&2; exit 2; }
 KIMI_DIR="${3:-}"
-EFFORT="${4:-max}"
+EFFORT="${4:-$(consult_model kimi.consult.effort)}" || exit 2
 MODEL="${5:-${KIMI_MODEL:-}}"
 MODEL_ARGS=()
 [[ -n "$MODEL" ]] && MODEL_ARGS=(-m "$MODEL")

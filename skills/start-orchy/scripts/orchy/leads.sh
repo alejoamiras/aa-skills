@@ -78,7 +78,7 @@ orchy_launch() { # orchy_launch launch|resume <arg>...
 }
 launch_spawn() {
   d="$WT_ROOT/$w"; [ -d "$d" ] || { echo "orchy: no worktree $d" >&2; exit 3; }
-  model=$(cfg '.leads.model // "opus"'); l1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo "?")
+  model=$(cfg_or leads.model orchy.lead.model) || exit 1; l1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo "?")
   case "$(cfg '.leads.permission_mode // "auto"')" in
     auto) perm=(--permission-mode auto --permission-prompts none);;
     bypass) perm=(--dangerously-skip-permissions);;
