@@ -134,7 +134,7 @@ RESPONSE_FILE="$CODEX_DIR/response-$N.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
 # Every turn appends to this one log, so the 400 hint reads only the bytes this turn adds; an unreadable size skips it.
 LOG_OFFSET=0
-[[ -f "$LOG_FILE" ]] && { LOG_OFFSET=$(wc -c < "$LOG_FILE" 2> /dev/null) || LOG_OFFSET=""; }
+[[ -f "$LOG_FILE" ]] && { LOG_OFFSET=$(wc -c 2> /dev/null < "$LOG_FILE") || LOG_OFFSET=""; }
 
 echo "Resuming codex session $SID (model=${MODEL:-config default}, effort=$EFFORT, home=${CODEX_HOME:-~/.codex})..." >&2
 echo "Output dir: $CODEX_DIR" >&2
