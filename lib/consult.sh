@@ -61,6 +61,40 @@ consult_followup() {
   consult_preamble "$2" > "$1/followup-$N.md"
 }
 
+# Refuses model $1 (exit 2) on a Codex CLI below its floor, where the CLI's 400 reads like an entitlement problem ("not
+# supported when using Codex with a ChatGPT account"). An unreadable version or a sort without -V lets the call through;
+# a prerelease compares as its release, as Codex's own catalog request does. 6.3 Astra's floor is the help center's 0.177.1
+# for ChatGPT sign-in, not the catalog's 0.177.0. No line names an update command: updating is the owner's call.
+consult_codex_floor() {
+  local floor="" older="" v oldest=""
+  case $1 in
+    gpt-6.3-astra) floor=0.177.1 older="gpt-6.2-astra (CLI >= 0.166.0; below that, gpt-6-astra)" ;;
+    gpt-6.2-astra) floor=0.166.0 older=gpt-6-astra ;;
+    gpt-6.2-sol) floor=0.166.0 older="gpt-6.1-sol (CLI >= 0.159.1; below that, gpt-6-astra)" ;;
+    gpt-6.1-sol) floor=0.159.1 older=gpt-6-astra ;;
+  esac
+  v=$(codex --version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+  [[ -n $floor && -n $v ]] && oldest=$(printf '%s\n' "$floor" "$v" | sort -V 2> /dev/null | head -n 1 || true)
+  if [[ -n $oldest && $oldest != "$floor" ]]; then
+    echo "ERROR: $1 needs Codex CLI >= $floor (found $v): update the Codex CLI to >= $floor, or pass $older" >&2
+    exit 2
+  fi
+  if [[ -n $oldest ]]; then # set only when sort -V compared both versions
+    CONSULT_HINT="HINT: Codex CLI $v meets $1's floor ($floor), so this account cannot run it yet: it is outside the model's staged rollout, or its plan lacks the model. Pass ${older%% (*} instead."
+  else
+    CONSULT_HINT="HINT: this CLI and account cannot run $1. Check the Codex CLI version (found ${v:-unknown}; updating it is the owner's call), the slug, and whether the account's plan includes the model."
+  fi
+}
+
+# Prints CONSULT_HINT when codex log $1, from byte offset $2 on, holds the "not supported" 400. Error events only: a
+# consult that read this repository quotes the same text in its tool output. grep reads to the end, so no SIGPIPE.
+consult_codex_hint() {
+  if tail -c "+$((${2:-0} + 1))" "$1" 2> /dev/null |
+    grep -E '^\{"type":"(error|turn\.failed)".*not supported when using Codex with a ChatGPT account' > /dev/null; then
+    echo "$CONSULT_HINT" >&2
+  fi
+}
+
 # The trailer's first four lines, stdout's last once the CLI has run: $1_DIR, SESSION_ID, RESPONSE_FILE, LOG_FILE.
 consult_trailer() {
   echo "$1_DIR=$2"
