@@ -42,15 +42,15 @@ If the user wants hard enforcement, they can add deny rules to `~/.kimi-code/con
 
    Use `mktemp` if you need a path: `mktemp -t kimi-prompt-XXXX`. Keep it under 200KB — the prompt travels as a CLI argument, and kimi can read repo files itself; point it at paths instead of pasting blobs.
 
-2. Run the helper. Default thinking effort is `max` — keep it unless the user asks otherwise:
+2. Run the helper. The default thinking effort is `kimi.consult.effort` in `lib/models.json` (`lib/models.sh kimi.consult.effort` prints it) — keep it unless the user asks otherwise:
 
    ```bash
-   ~/.claude/skills/kimi/scripts/run-kimi.sh <prompt-file> <cwd> max kimi-code/k3
+   ~/.claude/skills/kimi/scripts/run-kimi.sh <prompt-file> <cwd> "" kimi-code/k3
    ```
 
-   Arguments are positional: `<prompt-file>` (required), `<cwd>` (defaults to `$PWD`; kimi has no `-C` flag, the script cds there), `<effort>` (defaults to `max`), `<model>` (defaults to the account's `default_model`). **Pass `kimi-code/k3` explicitly** — K3 is the flagship (1M context, always-thinking) and the strongest reviewer. If kimi errors that the model/alias is unavailable (K3 needs a paid tier; alias names come from `kimi login` provisioning — check `kimi provider list`), retry once with the model argument omitted to use the account default, and tell the user which model actually answered.
+   Arguments are positional: `<prompt-file>` (required), `<cwd>` (defaults to `$PWD`; kimi has no `-C` flag, the script cds there), `<effort>` (an empty one takes `kimi.consult.effort`), `<model>` (defaults to the account's `default_model`). **Pass `kimi-code/k3` explicitly** — K3 is the flagship (1M context, always-thinking) and the strongest reviewer. If kimi errors that the model/alias is unavailable (K3 needs a paid tier; alias names come from `kimi login` provisioning — check `kimi provider list`), retry once with the model argument omitted to use the account default, and tell the user which model actually answered.
 
-3. Kimi calls can take several minutes at `max` effort. Run in the background (`run_in_background: true`) if you have other work; otherwise accept a long foreground wait.
+3. Kimi calls can take several minutes at the default effort. Run in the background (`run_in_background: true`) if you have other work; otherwise accept a long foreground wait.
 
 4. The script's stdout ends with five lines you must capture:
 
@@ -79,7 +79,7 @@ If the SESSION_ID scrolled out of context but you still have KIMI_DIR, the id is
 If kimi's response is unclear, seems wrong, or you want to push back, **resume the same session** rather than starting fresh — kimi retains its prior reasoning.
 
 ```bash
-~/.claude/skills/kimi/scripts/resume-kimi.sh <session-id> <followup-prompt-file> <kimi-dir> max
+~/.claude/skills/kimi/scripts/resume-kimi.sh <session-id> <followup-prompt-file> <kimi-dir>
 ```
 
 Pass the same `<kimi-dir>` you got back from the first call so follow-up files (`response-1.md`, `followup-1.md`, `log-1.txt`, …) accumulate in one place and the run reuses the original cwd. The script auto-numbers suffixes so prior turns aren't overwritten. If both `<session-id>` and `<kimi-dir>` are passed, the script verifies they match and refuses to run on mismatch, which prevents writing follow-up artifacts into an unrelated prior run's directory.
@@ -87,7 +87,7 @@ Pass the same `<kimi-dir>` you got back from the first call so follow-up files (
 If you only have the dir (the SESSION_ID scrolled out of context), pass an empty string for the session id and the script will read it from `<kimi-dir>/session_id`:
 
 ```bash
-~/.claude/skills/kimi/scripts/resume-kimi.sh "" <followup-prompt-file> <kimi-dir> max
+~/.claude/skills/kimi/scripts/resume-kimi.sh "" <followup-prompt-file> <kimi-dir>
 ```
 
 Do not run `resume-kimi.sh` in parallel against the same `<kimi-dir>` — the numbered-suffix selection isn't atomic. Sequential resumes are fine.
@@ -96,7 +96,7 @@ Resume whenever you disagree with kimi, need clarification, want to point out an
 
 ## Thinking effort and model
 
-Always run kimi at `max` thinking effort — that's what the helper scripts default to (exported as `KIMI_MODEL_THINKING_EFFORT`, kimi's forced override), and what the third positional argument controls. The whole point of asking kimi is to get its strongest critique; lower effort defeats the purpose. Valid levels: `off` | `low` | `high` | `max` (some models accept a narrower set; the env override forces it regardless).
+Always run kimi at the table's `kimi.consult.effort`, its strongest thinking effort — that's what the helper scripts default to (exported as `KIMI_MODEL_THINKING_EFFORT`, kimi's forced override), and what the third positional argument controls. The whole point of asking kimi is to get its strongest critique; lower effort defeats the purpose. Valid levels: `off` | `low` | `high` | `max` (some models accept a narrower set; the env override forces it regardless).
 
 Model selection (fourth positional on run, fifth on resume, or `$KIMI_MODEL`):
 
@@ -104,7 +104,7 @@ Model selection (fourth positional on run, fifth on resume, or `$KIMI_MODEL`):
 - Account default (empty model argument) — the login-managed `default_model`, typically `kimi-code/kimi-for-coding` (Moonshot's rolling coding alias, K2.7-Code-class). The fallback when K3 is unavailable.
 - Aliases are provisioned by `kimi login` into `~/.kimi-code/config.toml`; list them with `kimi provider list` if a name errors.
 
-Only deviate from K3-at-max when the user asks or when the account can't access it.
+Only deviate from K3 at the default effort when the user asks or when the account can't access it.
 
 ## Writing the prompt
 
@@ -176,4 +176,4 @@ These mirror the codex skill's rules — they exist because past sessions invent
 
 4. **Never run `kimi login` or any auth flow yourself.** If kimi reports no model configured / auth errors, tell the user to run `! kimi login` (device-code flow) and wait.
 
-5. **Model/effort discipline**: `kimi-code/k3` at `max` effort per this skill; deviate only on explicit user request or documented unavailability fallback (and say so). Overrides go through the positional arguments (or `$KIMI_MODEL`), never by editing the scripts ad hoc.
+5. **Model/effort discipline**: `kimi-code/k3` at the default effort (`kimi.consult.effort`) per this skill; deviate only on explicit user request or documented unavailability fallback (and say so). Overrides go through the positional arguments (or `$KIMI_MODEL`), never by editing the scripts ad hoc.

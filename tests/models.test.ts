@@ -107,3 +107,22 @@ test("each script default is read through the table, with no default value besid
     expect([...new Set(read)].sort(), `${file} reads no key this list leaves out`).toEqual([...keys].sort());
   }
 });
+
+// Each protocol default, by the documents that run the reader for it where the protocol picks a model. The test can
+// prove only that the call is written there; whether it drives the decision is the review's to check.
+const PROTOCOL_READERS: [string, string[]][] = [
+  ["protocol.claude_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md"]],
+  ["protocol.codex_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/SKILL.md", "skills/explainer/SKILL.md"]],
+  ["protocol.gemini_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/SKILL.md"]],
+  ["protocol.recon.model", ["skills/blueprint/SKILL.md", "skills/start-orchy/templates/common-brief.md"]],
+  ["protocol.recon_check.model", ["skills/blueprint/SKILL.md"]],
+  ["orchy.lead.model", ["skills/start-orchy/SKILL.md"]],
+];
+
+test("every default in the table has a reader, so the table holds nothing that nobody reads", () => {
+  for (const [key, files] of PROTOCOL_READERS)
+    for (const file of files)
+      expect(new RegExp(`models\\.sh"? ${key.replace(/\./g, "\\.")}\\b`).test(readFileSync(join(ROOT, file), "utf8")), `${file} runs the reader for ${key}`).toBe(true);
+  const read = new Set([...SITES.flatMap(([, keys]) => keys), ...PROTOCOL_READERS.map(([key]) => key)]);
+  expect(leaves.map((l) => l.key).filter((k) => !read.has(k)), "defaults no site or document reads").toEqual([]);
+});

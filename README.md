@@ -44,6 +44,17 @@ Each skill directory has a `README.md` explaining the concepts (blueprint and ha
 
 The `codex`, `claude` and `kimi` consult scripts share `lib/consult.sh` (the memo line, session and follow-up checks, the trailer), which each reaches through its skill dir's physical path, so those skills run from a clone of this repository, not from a skill dir copied out alone; they refuse a `lib/consult.sh` that is missing, a symlink or another user's.
 
+## Default models: `lib/models.json`
+
+One table says which model and effort each script uses when the caller names none, which model each protocol role defaults to, and what the owner says each model is good at.
+
+- `lib/models.sh <group>.<role>.<model|effort>` prints one default (`lib/models.sh codex.consult.model`). A script reads it only when it needs it: an explicit argument wins, then the script's environment override (`CODEX_MODEL`, `CODEX_IMAGE_MODEL`, `CLAUDE_MODEL`), then a resume's recorded model, then the table. An empty argument or variable falls through.
+- Reading a default needs `jq`. A table that is missing, a link, another user's, not one valid version-1 JSON document, or without the key stops the call with one `ERROR:` line before any CLI starts. A call that names its model and effort never reads it.
+- Blueprint, harden, start-orchy and the explainer read `protocol.*` where they pick a model: the recommended option, and the choice when nobody can be asked. Their efforts are rules in the skill text, not table entries.
+- `lib/models.sh best <kind>` prints the owner's notes for a kind of work (`implement`, `research`, `video-edit`, `motion-video`, `3d`), one JSON object per line. A lead reads them before it picks a worker: `L=$(cd -P ~/.claude/skills/blueprint/../../lib && pwd -P) && "$L/models.sh" best implement`. The best_for entries are the owner's tentative advice; a lead names its pick, and why, in its brief.
+- Not in the table: the Gemini consult model (the engines' `gemini-4-carbon`), `claude-usage`'s probe and ranking models, the explainer's narration model, the Codex CLI floors (`lib/consult.sh`) and each script's list of valid values.
+- `tests/models.test.ts` parses the table with strict `JSON.parse`, checks each family's effort words, and checks that every default has a reader.
+
 ## Install
 
 ```sh

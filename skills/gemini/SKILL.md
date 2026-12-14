@@ -28,7 +28,7 @@ Never read the owner's config (`~/.agents/gemini-auth`, `~/.agents/gemini-engine
 
 Three scripts under `~/.claude/skills/gemini/scripts/` (also linked at `~/.agents/skills/gemini/scripts/`):
 
-- `run-gemini.sh <prompt-file> [cwd] [effort] [model]` starts a conversation. An empty argument takes its default: `$PWD`, `high`, `gemini-4-carbon`. `cwd` is only checked to be a directory; Gemini never sees it.
+- `run-gemini.sh <prompt-file> [cwd] [effort] [model]` starts a conversation. An empty argument takes its default: `$PWD`, `gemini.consult.effort` in `lib/models.json` (`lib/models.sh gemini.consult.effort` prints it), and the engines' `gemini-4-carbon`. `cwd` is only checked to be a directory; Gemini never sees it.
 - `resume-gemini.sh <gemini-dir> <prompt-file>` sends a follow-up. Effort, model and auth stay as turn 0 recorded them.
 - `fetch-gemini.sh <gemini-dir>` reports the newest turn in any state and, in key mode, collects it if it is still pending. It submits nothing, so it never bills or spends quota.
 

@@ -7,6 +7,6 @@ Ships two helper scripts: `scripts/run-kimi.sh` (fresh session — prompt file i
 Two differences from the codex skill worth knowing:
 
 - **No read-only sandbox.** `kimi -p` auto-approves tool calls (including writes), so the scripts fingerprint `git status` before/after and report `FILES_CHANGED` in the trailer, and every prompt opens with an explicit reviewer/no-writes contract. Hard enforcement is possible via `[[permission.rules]]` deny rules in `~/.kimi-code/config.toml` if you want it.
-- **Effort is an env override, not a flag.** The scripts export `KIMI_MODEL_THINKING_EFFORT` (default `max`); the model defaults to `kimi-code/k3` per the skill's conventions, falling back to the login-managed account default.
+- **Effort is an env override, not a flag.** The scripts export `KIMI_MODEL_THINKING_EFFORT` (default: `kimi.consult.effort` in `lib/models.json`); the model defaults to `kimi-code/k3` per the skill's conventions, falling back to the login-managed account default.
 
 Invocation, model, and effort conventions live in [`SKILL.md`](SKILL.md).

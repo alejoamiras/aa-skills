@@ -28,15 +28,15 @@ This skill ships with two helper scripts under `~/.agents/skills/claude/scripts/
 
 1. Write the prompt to a file via `mktemp` (`mktemp -t claude-prompt-XXXX`) — never a fixed path (see "Hard rules").
 
-2. Run the helper. Default reasoning effort is `xhigh` — keep it unless the user or the calling protocol says otherwise:
+2. Run the helper. The default reasoning effort is `claude.consult.effort` in `lib/models.json` (`lib/models.sh claude.consult.effort` prints it) — keep it unless the user or the calling protocol says otherwise:
 
    ```bash
-   ~/.agents/skills/claude/scripts/run-claude.sh <prompt-file> <cwd> xhigh read-only
+   ~/.agents/skills/claude/scripts/run-claude.sh <prompt-file> <cwd>
    ```
 
-   Arguments are positional and identical to `run-codex.sh`: `<prompt-file>` (required), `<cwd>` (defaults to `$PWD`), `<effort>` (`low | medium | high | xhigh | max`, defaults to `xhigh`), `<sandbox>` (`read-only`, or `web-read` for web research with no file access), `<model>` (defaults to `fable`).
+   Arguments are positional and identical to `run-codex.sh`: `<prompt-file>` (required), `<cwd>` (defaults to `$PWD`), `<effort>` (`low | medium | high | xhigh | max`, defaults to `claude.consult.effort`), `<sandbox>` (`read-only`, or `web-read` for web research with no file access), `<model>` (defaults to `$CLAUDE_MODEL`, else `claude.consult.model`).
 
-3. Calls take minutes at `xhigh` on a real review. Run in the background if you have other work; otherwise accept a long foreground wait.
+3. Calls take minutes at the default effort on a real review. Run in the background if you have other work; otherwise accept a long foreground wait.
 
 4. The script's stdout ends with four lines you must capture:
 
@@ -58,16 +58,16 @@ If the SESSION_ID scrolled out of context but you still have CLAUDE_DIR, the id 
 If Claude's response is unclear, seems wrong, or you want to push back, **resume the same session** rather than starting fresh — Claude retains its prior reasoning.
 
 ```bash
-~/.agents/skills/claude/scripts/resume-claude.sh <session-id> <followup-prompt-file> <claude-dir> xhigh
+~/.agents/skills/claude/scripts/resume-claude.sh <session-id> <followup-prompt-file> <claude-dir>
 ```
 
 Pass the same `<claude-dir>` you got back from the first call: follow-up files (`response-1.md`, `followup-1.md`, `log-1.json`, …) accumulate there, and the run resumes in the cwd and on the model recorded by the first call (so a session that fell back to `opus` stays on `opus`). If both `<session-id>` and `<claude-dir>` are passed, the script verifies they match and refuses on mismatch. Only the dir? Pass `""` as the session id. If Claude answers under a different session id the script exits 1 and reports the id it actually used — treat that as a fresh session, not a continuation. Don't resume the same dir in parallel — the numbered-suffix selection isn't atomic.
 
 ## Reasoning effort and model
 
-Standalone consults run at `xhigh` — the whole point of asking is the strongest critique. A calling protocol may pin lower deliberately (blueprint pins `high` for every foreign-reviewer round); respect the caller's level, never silently bump it. The script sets `--effort` and `CLAUDE_CODE_EFFORT_LEVEL` together because the env var outranks the flag.
+Standalone consults run at the table's `claude.consult.effort`, the strongest — the whole point of asking is the strongest critique. A calling protocol may pin lower deliberately (blueprint pins `high` for every foreign-reviewer round); respect the caller's level, never silently bump it. The script sets `--effort` and `CLAUDE_CODE_EFFORT_LEVEL` together because the env var outranks the flag.
 
-The model defaults to **`fable`** (Claude's top-tier alias — Fable 5.1 today), overridable via the fifth positional argument or `CLAUDE_MODEL`; `resume-claude.sh` reuses whatever the first call ran on unless told otherwise. Pass `opus` while Fable is unavailable. `sonnet`/`haiku` are for smoke-testing the plumbing, not for reviews. Check the CLI is logged in with `claude auth status` before a long unattended run.
+The model defaults to `claude.consult.model` in `lib/models.json` (Claude's top-tier alias; `lib/models.sh claude.consult.model` prints it), overridable via the fifth positional argument or `CLAUDE_MODEL`; `resume-claude.sh` reuses whatever the first call ran on unless told otherwise. Pass `opus` while Fable is unavailable. `sonnet`/`haiku` are for smoke-testing the plumbing, not for reviews. Check the CLI is logged in with `claude auth status` before a long unattended run.
 
 ## Which account
 
