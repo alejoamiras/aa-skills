@@ -10,9 +10,10 @@ SES_TAIL=262144
 SES_JQ_DEF='def safe: if type == "string" and (explode | all(. >= 32 and . != 127)) then . else "-" end;
   def epoch: sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch null;'
 
-ses_fail() { printf 'ERROR: %s %s: %s\n' "${TOOL}" "${SES_CMD}" "$*" >&2; exit 2; }
-ses_say() { printf '%s: %s\n' "${TOOL}" "$*" >&2; }
 ses_clean() { printf '%s' "$1" | tr -d '\000-\037\177'; }
+ses_fail() { printf 'ERROR: %s %s: %s\n' "${TOOL}" "${SES_CMD}" "$(ses_clean "$*")" >&2; exit 2; }
+# Messages carry labels and folders read from disk: no control character reaches the terminal.
+ses_say() { printf '%s: %s\n' "${TOOL}" "$(ses_clean "$*")" >&2; }
 ses_mtime() { stat -c %Y -- "$1" 2> /dev/null || stat -f %m -- "$1" 2> /dev/null; }
 ses_ago() { local a; a=$(elapsed "$1"); case ${a} in now | '<1m') printf 'just now' ;; *) printf '%s ago' "${a}" ;; esac; }
 
@@ -120,7 +121,6 @@ ses_last() {
 
 # Newest first; then per account its newest interactive and newest unknown session (every kind with --all).
 ses_listed() {
-  [[ -n ${1-x} ]] || return 0
   sort -t $'\t' -k1,1nr -k2,2r | awk -F'\t' -v all="${SES_ALL}" \
     'NF && (all || $6 == "interactive" || $6 == "unknown") && !seen[$10 SUBSEP $6]++'
 }
@@ -230,11 +230,62 @@ ses_claude_tail() {
 }
 
 ses_claude_first_cwd() {
-  local c
-  c=$(head -c 65536 "$1" | jq -R -r -n "${SES_JQ_DEF}"'first(inputs | fromjson? | objects | .cwd | strings) // "-" | safe' 2> /dev/null)
-  [[ ${c:--} != - ]] || c=$(LC_ALL=C grep -a -F '"cwd":' "$1" |
-    jq -R -r -n "${SES_JQ_DEF}"'first(inputs | fromjson? | objects | .cwd | strings) // "-" | safe' 2> /dev/null)
-  printf '%s' "${c:--}"
+  LC_ALL=C grep -a -F '"cwd":' "$1" |
+    jq -R -r -n "${SES_JQ_DEF}"'first(inputs | fromjson? | objects | .cwd | strings) // "-" | safe' 2> /dev/null
+}
+
+# Each file's bytes, framed by a line "\001<path>": JSON text never holds a raw control character, so no
+# transcript byte can forge a frame. One jq reads a whole batch: its start-up, not parsing, is the cost.
+ses_claude_frames() {   # <head|tail> <path>...
+  local how=$1 f
+  shift
+  for f in "$@"; do printf '\001%s\n' "${f}"; "${how}" -c 32768 "${f}"; printf '\n'; done
+}
+
+# "<path>\t<first cwd>" per file, from its head.
+SES_JQ_HEADS='foreach (inputs, "\u0001") as $l ({f: null, c: null, out: null};
+  if ($l | startswith("\u0001")) then {out: (if .f then [.f, (.c // "-")] else null end), f: $l[1:], c: null}
+  elif .c != null then .out = null
+  else (try ($l | fromjson) catch null) as $r | .out = null
+    | .c = (if ($r | type) == "object" and ($r.cwd | type) == "string" then ($r.cwd | safe) else null end) end;
+  .out // empty) | join("\t")'
+
+# "<path>\t<last cwd>\t<last entrypoint>\t<last timestamp>\t<its epoch>" per file, from its tail.
+SES_JQ_TAILS='def str(k): if (k | type) == "string" then (k | safe) else null end;
+  foreach (inputs, "\u0001") as $l ({f: null, c: null, e: null, t: null, out: null};
+  if ($l | startswith("\u0001")) then
+    {out: (if .f then [.f, (.c // "-"), (.e // "-"), (.t // "-"), ((.t // "-") | epoch // "-" | tostring)] else null end),
+     f: $l[1:], c: null, e: null, t: null}
+  else (try ($l | fromjson) catch null) as $r | .out = null
+    | if ($r | type) == "object" then .c = (str($r.cwd) // .c) | .e = (str($r.entrypoint) // .e) | .t = (str($r.timestamp) // .t) else . end
+  end;
+  .out // empty) | join("\t")'
+
+# "<path>\t<assistant>\t<human>\t<turnOrigin>\t<last entrypoint>" per file, over its whole bytes. Grep, not
+# jq: these keys are top-level in Claude Code's records, and a raw (unescaped) match cannot come from
+# inside a string value.
+ses_claude_marks() {
+  LC_ALL=C grep -a -o -H -E '"type":"assistant"|"turnOrigin":"[a-z_]+"|"entrypoint":"[^"]*"' "$@" 2> /dev/null | awk '
+    { i = index($0, ".jsonl:\""); if (!i) next; p = substr($0, 1, i + 5); t = substr($0, i + 7); seen[p] = 1
+      if (t == "\"type\":\"assistant\"") a[p] = 1
+      else if (t == "\"turnOrigin\":\"human\"") h[p] = 1
+      else if (index(t, "\"turnOrigin\":") == 1) o[p] = 1
+      else { sub(/^"entrypoint":"/, "", t); sub(/"$/, "", t); e[p] = t } }
+    END { for (p in seen) printf "%s\t%d\t%d\t%d\t%s\n", p, a[p], h[p], o[p], (p in e && e[p] != "" ? e[p] : "-") }'
+}
+
+# One line per file, in the order given: path first last entry iso epoch assistant human origin.
+ses_claude_meta() {
+  { printf 'O\t%s\n' "$@"
+    ses_claude_frames head "$@" | jq -R -r -n "${SES_JQ_DEF}${SES_JQ_HEADS}" 2> /dev/null | sed 's/^/H	/'
+    ses_claude_frames tail "$@" | jq -R -r -n "${SES_JQ_DEF}${SES_JQ_TAILS}" 2> /dev/null | sed 's/^/T	/'
+    ses_claude_marks "$@" | sed 's/^/K	/'; } | awk -F'\t' '
+    $1 == "O" { ord[++n] = $2; next } $1 == "H" { hc[$2] = $3; next }
+    $1 == "T" { tc[$2] = $3; te[$2] = $4; ti[$2] = $5; tt[$2] = $6; next }
+    $1 == "K" { ka[$2] = $3; kh[$2] = $4; ko[$2] = $5; ke[$2] = $6 }
+    END { for (i = 1; i <= n; i++) { p = ord[i]; e = (p in te && te[p] != "-") ? te[p] : (p in ke ? ke[p] : "-")
+      printf "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\n", p, (p in hc ? hc[p] : "-"), (p in tc ? tc[p] : "-"), e,
+        (p in ti ? ti[p] : "-"), (p in tt ? tt[p] : "-"), ka[p], kh[p], ko[p] } }'
 }
 
 # Whether this copy of a session wins over copies of the same id in other homes: the later last
@@ -256,37 +307,47 @@ ses_claude_wins() {   # <home> <id> <iso> <size>
   return 0
 }
 
-# One transcript -> its row, or nothing when it is not a session of <dir> worth listing.
-ses_claude_file() {   # <path> <mtime> <launch folder> <home> <label> <key>
-  local f=$1 last entry iso e first tokens kind size id run=false
-  { IFS= read -r last; IFS= read -r entry; IFS= read -r iso; IFS= read -r e; } < <(ses_claude_tail "${f}")
-  first=$(ses_claude_first_cwd "${f}")
-  ses_here "${first}" || ses_here "${last:--}" || return 0
-  # Grep, not jq, over the whole file: both keys are top-level in Claude Code's records, and a raw
-  # (unescaped) match cannot come from inside a string value.
-  tokens=$(LC_ALL=C grep -a -o -E '"type":"assistant"|"turnOrigin":"[a-z_]+"' "${f}" | sort -u)
-  [[ ${tokens} == *'"type":"assistant"'* ]] || return 0
-  [[ ${entry:--} != - ]] || entry=$(LC_ALL=C grep -a -o -E '"entrypoint":"[^"]*"' "${f}" | tail -1 | cut -d'"' -f4)
-  case ${entry} in
-    sdk-*) kind=headless ;;
-    cli)
-      if [[ ${tokens} == *'"turnOrigin":"human"'* ]]; then kind=interactive
-      elif [[ ${tokens} == *'"turnOrigin":'* ]]; then kind=crew
-      else kind=unknown; fi ;;
-    *) kind=unknown ;;
-  esac
-  [[ ${e:-} =~ ^[0-9]+$ ]] || e=$2 iso=-
-  size=$(($(wc -c < "${f}")))
-  id=${f##*/} id=${id%.jsonl}
-  ses_claude_wins "$4" "${id}" "${iso}" "${size}" || return 0
-  [[ $'\n'${SES_LIVE}$'\n' == *$'\n'"${id}"$'\n'* ]] && run=true
-  ses_row "${e}" "${iso}" "$5" "$6" "${id}" "${kind}" "${run}" "$3" "${last:--}" "$4" - "${f}" "${size}"
+# Rows for one batch of a home's transcripts (bm/bz/bp: mtime, size, path, newest first). Runs in
+# ses_claude_home's scope: it reads that function's pdirs, pfolders, h, label and key and adds to found.
+ses_claude_batch() {
+  local j=0 f first last entry iso e asst human origin kind id i run
+  while IFS=$'\t' read -r f first last entry iso e asst human origin; do
+    j=$((j + 1))
+    ((asst)) || continue
+    [[ ${first} != - ]] || first=$(ses_claude_first_cwd "${f}")
+    [[ ${last} != - && ${iso} != - ]] || { IFS= read -r last; IFS= read -r entry; IFS= read -r iso; IFS= read -r e; } < <(ses_claude_tail "${f}")
+    ses_here "${first:--}" || ses_here "${last:--}" || continue
+    case ${entry:--} in
+      sdk-*) kind=headless ;;
+      cli) if ((human)); then kind=interactive; elif ((origin)); then kind=crew; else kind=unknown; fi ;;
+      *) kind=unknown ;;
+    esac
+    [[ ${e:-} =~ ^[0-9]+$ ]] || e=${bm[j - 1]} iso=-
+    id=${f##*/} id=${id%.jsonl}
+    ses_claude_wins "${h}" "${id}" "${iso}" "${bz[j - 1]}" || continue
+    for ((i = 0; i < ${#pdirs[@]}; i++)); do [[ ${f%/*} == "${pdirs[i]}" ]] && break; done
+    run=false
+    [[ $'\n'${SES_LIVE}$'\n' == *$'\n'"${id}"$'\n'* ]] && run=true
+    ses_row "${e}" "${iso}" "${label}" "${key}" "${id}" "${kind}" "${run}" "${pfolders[i]:--}" "${last:--}" "${h}" - "${f}" "${bz[j - 1]}"
+    [[ ${found} == *" ${kind}="* ]] || found+="${kind}=${e} "
+  done < <(ses_claude_meta "${bp[@]}")
 }
 
-# One home, newest mtime first. A transcript's content is never newer than its last write, so the walk
-# stops once every kind it needs is found and the next file is older than the oldest of those.
+# The oldest last-active time among the kinds still needed, or nothing while one is missing. A
+# transcript's content is never newer than its last write, so a file older than that cannot change rows.
+ses_claude_floor() {
+  local kind s floor=""
+  for kind in ${need}; do
+    [[ ${found} == *" ${kind}="* ]] || return 0
+    s=${found#*" ${kind}="} s=${s%% *}
+    [[ -z ${floor} || ${s} -lt ${floor} ]] && floor=${s}
+  done
+  printf '%s' "${floor}"
+}
+
+# One home, in batches, newest mtime first, until ses_claude_floor says the rest cannot matter.
 ses_claude_home() {   # <home> <launch folder>...
-  local h=$1 label key s i m f row kind need floor found=" " pdirs=() pfolders=()
+  local h=$1 label key s m z f floor need found=" " pdirs=() pfolders=() bm=() bz=() bp=()
   shift
   label=$(home_label "${h}") key=main
   [[ ${h} == "${MAIN_DIR}" ]] || key=${h##*/}
@@ -299,27 +360,23 @@ ses_claude_home() {   # <home> <launch folder>...
   need="interactive unknown"
   [[ ${SES_CMD} == resume-last ]] && need=interactive
   ((SES_ALL)) && need="interactive unknown crew headless"
-  while IFS=$'\t' read -r m f; do
-    floor=""
-    for kind in ${need}; do
-      [[ ${found} == *" ${kind}="* ]] || { floor=""; break; }
-      s=${found#*" ${kind}="} s=${s%% *}
-      [[ -z ${floor} || ${s} -lt ${floor} ]] && floor=${s}
-    done
-    [[ -n ${floor} && ${m} -lt ${floor} ]] && break
+  while IFS=$'\t' read -r m z f; do
     s=${f##*/}; [[ ${s%.jsonl} =~ ${SES_ID_RE} ]] || continue
-    for ((i = 0; i < ${#pdirs[@]}; i++)); do [[ ${f%/*} == "${pdirs[i]}" ]] && break; done
-    row=$(ses_claude_file "${f}" "${m}" "${pfolders[i]}" "${h}" "${label}" "${key}") || continue
-    [[ -n ${row} ]] || continue
-    printf '%s\n' "${row}"
-    IFS=$'\t' read -r s _ _ _ _ kind _ <<< "${row}"
-    [[ ${found} == *" ${kind}="* ]] || found+="${kind}=${s} "
+    if ((${#bp[@]} == 0)); then
+      floor=$(ses_claude_floor)
+      [[ -n ${floor} && ${m} -lt ${floor} ]] && return 0
+    fi
+    bm+=("${m}") bz+=("${z}") bp+=("${f}")
+    ((${#bp[@]} < 48)) && continue
+    ses_claude_batch
+    bm=() bz=() bp=()
   done < <(find "${pdirs[@]}" -maxdepth 1 -type f -name '*.jsonl' -exec stat "${SES_STATF[@]}" {} + 2> /dev/null | sort -rn)
+  ((${#bp[@]} == 0)) || ses_claude_batch
 }
 
 ses_claude_scan() {
   local h folders=() f
-  if stat -c %Y / > /dev/null 2>&1; then SES_STATF=(-c '%Y	%n'); else SES_STATF=(-f '%m	%N'); fi
+  if stat -c %Y / > /dev/null 2>&1; then SES_STATF=(-c '%Y	%s	%n'); else SES_STATF=(-f '%m	%z	%N'); fi
   SES_LIVE=$(ses_claude_live)
   while IFS= read -r f; do folders+=("${f}"); done < <(ses_claude_folders)
   while IFS= read -r h; do
