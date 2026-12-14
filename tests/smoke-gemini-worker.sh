@@ -201,6 +201,12 @@ python3 -c "$DIRECTOR" "$FLAG" "$S/r" "$CLI" start "$WT1" --model "" & DIRS+=("$
 read -r -t 60 rc <> "$GWS_FIFO"
 kill "${DIRS[-1]}"
 gws_t "refuse: an explicit empty --model is refused, never replaced by the default" sh -c "$NONE"' && grep -q "the model must match" "$1"' "$rc" "$S/r.err" "$SOCK" "$SR"
+mv "$S/tree/lib/models.json" "$S/models.off"
+python3 -c "$DIRECTOR" "$FLAG" "$S/r" "$CLI" start "$WT1" & DIRS+=("$!")
+read -r -t 60 rc <> "$GWS_FIFO"
+kill "${DIRS[-1]}"
+mv "$S/models.off" "$S/tree/lib/models.json"
+gws_t "refuse: no table and no --model: exit 2, the reader's one ERROR line, no session, no state dir" sh -c "$NONE"' && grep -q "^ERROR: lib/models.json is missing" "$1"' "$rc" "$S/r.err" "$SOCK" "$SR"
 
 # --- two first calls at once ------------------------------------------------------------------------------------------
 # A mkdir that holds each create of the state root or .tui until the other call asks for the same dir, so both calls find
