@@ -5,7 +5,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd); K="$HERE/skills/start-orchy"; ORCHY="$K/
 T=$(mktemp -d -t orchy-smoke-XXXX); pgp=; sess=; trap '[ -z "$pgp" ] || kill "$pgp" 2>/dev/null || true; [ -z "$sess" ] || kill $sess 2>/dev/null || true; rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # first, before any cd: a relative accounts root is the caller's
-bash "$HERE/tests/smoke-orchy-canary.sh" > /dev/null || fail "leak canary"
+bash "$HERE/tests/smoke-orchy-canary.sh" || fail "leak canary"
 export PATH="$HERE/tests/mocks/orchy:$PATH" MOCK_DIR="$T/mock" ORCHY_CAPACITY_ROOT="$T/cap" ORCHY_HOME="$T/cap/home" ORCHY_REPO=example/app ORCHY_WATCH_SLEEP=1 ORCHY_PROFILE_DIR="$T/profile" ORCHY_ASKS_DIR="$T/asks" ORCHY_GITLEAKS=fake-gitleaks ORCHY_ACCOUNTS="$T/accounts.json"; mkdir -p "$MOCK_DIR"
 # the orchestrator session the seat records: a process named claude, so lock, launch and resume agree on it from any
 # subshell; python3 via a symlink, since a multicall coreutils (uutils) dispatches on the name and refuses a copied sleep
