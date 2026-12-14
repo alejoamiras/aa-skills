@@ -16,8 +16,7 @@
 #                and harden pass by default. Both need Codex CLI
 #                >= 0.166.0, OpenAI's published floor. The previous
 #                generation — gpt-6-astra (CLI >= 0.153.1), gpt-6.1-sol
-#                (>= 0.159.1) — and gpt-5.6-luna stay valid overrides.
-#                Pass a 5th arg or set $CODEX_MODEL to override per call.)
+#                (>= 0.159.1) — and gpt-5.6-luna stay valid overrides.)
 #
 # Env: CODEX_ACCOUNT  Optional. A `codex-usage` roster account to run on, or
 #                     "best" to let it pick the one with headroom. The run then
@@ -74,7 +73,8 @@ MODEL_ARGS=()
 # An older CLI gets a 400 for a newer model that reads like an entitlement problem
 # ("not supported when using Codex with a ChatGPT account"); name the real cause.
 # An unreadable version, or a sort without -V, lets the call through to that 400.
-# Floors are ChatGPT sign-in's, the only auth a consult runs on.
+# A prerelease compares as its release, as Codex's own catalog request does.
+# These floors are for ChatGPT sign-in.
 FLOOR="" NEEDS="" OLDER_MODEL=""
 case "$MODEL" in
   gpt-6.2-astra) FLOOR=0.166.0 NEEDS="Codex CLI >= 0.166.0" OLDER_MODEL=gpt-6-astra ;;

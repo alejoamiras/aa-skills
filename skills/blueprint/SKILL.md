@@ -29,7 +29,7 @@ Blueprint's ceremony is the plan's rigor, NOT agent headcount. Subagent fan-out 
 | Foreign-reviewer effort (every `/codex` — or `/claude` — call in this skill, and every Gemini call) | **`high`** (the Phase 0 `codex_model` via `/codex`; the Phase 0 `claude_model` via `/claude`; the Phase 0 `gemini_model` via `run-agy.sh`) | User asks for `xhigh`/`max` for the run — `xhigh` roughly doubles wall-clock per round on Astra for marginal review gain. Gemini stays at `high`, Neon included, though its scripts take `xhigh` there |
 | Parallel lanes | **Off**; the plan only assesses them | The owner approves the plan's lanes at the approval gate; at most 3 |
 | Codex and Gemini fix-loop rounds | Until clean, hard stop at 3 | Never — 3 rounds is a scope smell, surface instead |
-| Recon cross-model check | Off | User asks; then ONE codex pass at `gpt-6.1-terra` (cheap tier) re-testing the absence claims |
+| Recon cross-model check | Off | User asks; then ONE codex pass at `gpt-6.1-terra` (cheap tier; CLI ≥ 0.159.0) re-testing the absence claims |
 | Explainer (`explainer` skill) | **Off** — when on: one background worker, a foreign-reviewer script loop (≤ 3 rounds at `high` on the Phase 0 model), one TTS request (≤ 6,000 characters, cached) | The owner says yes to the Phase 0 question in their own message; never on a subagent's or loop's run |
 
 **Announce the budget shape** with the tier recommendation (0.5): "recon: 2 agents; code-review: off (per your Phase 0 answer)" — so the user can dial it before spend happens, not after. If the user gives a budget instruction ("keep it cheap", "go wide"), it overrides these defaults for the whole run; record it in `plan.md` next to `eli5_mode`.
