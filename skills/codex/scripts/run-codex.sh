@@ -13,12 +13,11 @@
 #                (gpt-6.2-astra became the default 2026-11-17, the day
 #                OpenAI shipped it as its frontier model. gpt-6.2-sol — the
 #                everyday tier, lighter on plan usage — is what blueprint
-#                and harden pass by default. Both need a Codex CLI newer
-#                than 0.160.0 (0.169.0 runs them). The previous
+#                and harden pass by default. Both need Codex CLI
+#                >= 0.166.0, OpenAI's published floor. The previous
 #                generation — gpt-6-astra (CLI >= 0.153.1), gpt-6.1-sol
-#                (>= 0.159.1) — and the GPT-5.6 family stay valid
-#                overrides. Pass a 5th arg or set $CODEX_MODEL to override
-#                per call.)
+#                (>= 0.159.1) — and gpt-5.6-luna stay valid overrides.
+#                Pass a 5th arg or set $CODEX_MODEL to override per call.)
 #
 # Env: CODEX_ACCOUNT  Optional. A `codex-usage` roster account to run on, or
 #                     "best" to let it pick the one with headroom. The run then
@@ -75,14 +74,11 @@ MODEL_ARGS=()
 # An older CLI gets a 400 for a newer model that reads like an entitlement problem
 # ("not supported when using Codex with a ChatGPT account"); name the real cause.
 # An unreadable version, or a sort without -V, lets the call through to that 400.
-# OpenAI publishes no floor for 6.2: 0.160.0 is refused and 0.169.0 runs it, so
-# FLOOR there is only the first version not known to fail, and UNSUPPORTED_HINT
-# covers the untested versions between. Floors are ChatGPT sign-in's, the only
-# auth a consult runs on.
+# Floors are ChatGPT sign-in's, the only auth a consult runs on.
 FLOOR="" NEEDS="" OLDER_MODEL=""
 case "$MODEL" in
-  gpt-6.2-astra) FLOOR=0.161.0 NEEDS="a Codex CLI newer than 0.160.0" OLDER_MODEL=gpt-6-astra ;;
-  gpt-6.2-*) FLOOR=0.161.0 NEEDS="a Codex CLI newer than 0.160.0" OLDER_MODEL="gpt-6.1-sol (CLI >= 0.159.1; below that, gpt-6-astra)" ;;
+  gpt-6.2-astra) FLOOR=0.166.0 NEEDS="Codex CLI >= 0.166.0" OLDER_MODEL=gpt-6-astra ;;
+  gpt-6.2-*) FLOOR=0.166.0 NEEDS="Codex CLI >= 0.166.0" OLDER_MODEL="gpt-6.1-sol (CLI >= 0.159.1; below that, gpt-6-astra)" ;;
   gpt-6.1-sol) FLOOR=0.159.1 NEEDS="Codex CLI >= 0.159.1" OLDER_MODEL=gpt-6-astra ;;
 esac
 CLI_VERSION=$(codex --version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)

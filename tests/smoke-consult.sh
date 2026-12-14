@@ -60,7 +60,8 @@ p=$(command -v uuidgen) && ln -s "$p" "$S/bin/uuidgen"
 cat > "$S/bin/codex" << 'STUB' || { echo "FAIL  fixture setup: the codex stub"; exit 1; }
 #!/usr/bin/env bash
 s="${BASH_SOURCE[0]%/bin/*}"
-[[ $1 == --version ]] && { echo version >> "$s/calls/codex.version"; echo "codex-cli 0.169.0"; exit 0; }
+v=$(cat "$s/mode/codex-version" 2> /dev/null)
+[[ $1 == --version ]] && { echo version >> "$s/calls/codex.version"; echo "codex-cli ${v:-0.169.0}"; exit 0; }
 printf '%s\n' "$@" > "$s/calls/codex.argv"
 cat > "$s/calls/codex.stdin"
 sid=0c0dec00-0000-4000-8000-000000000001 out="" dir="" prev=""
@@ -193,6 +194,16 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home log.jsonl model p
   cs_refusals codex "$D" "$U"
 fi
 cs_failed codex silent 1 "an exit 0 with no answer"
+# A 6.2 model's floor is OpenAI's published 0.166.0: one version below is refused before any prompt, the floor runs.
+rm -f "$S/calls/"*
+cs_mode codex-version 0.165.0
+cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high read-only gpt-6.2-sol > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex run refuses gpt-6.2-sol on CLI 0.165.0, naming the floor, before any prompt" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: gpt-6.2-sol needs Codex CLI >= 0.166.0 (found 0.165.0)" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv"
+cs_mode codex-version 0.166.0
+cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high read-only gpt-6.2-sol > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex run: gpt-6.2-sol runs on CLI 0.166.0" sh -c '[ "$0" -eq 0 ] && grep -qx gpt-6.2-sol "$1"' "$rc" "$S/calls/codex.argv"
+cs_mode codex-version ""
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex image"
