@@ -111,7 +111,7 @@ test("each script default is read through the table, with no default value besid
 // Each protocol default, by the documents that run the reader for it where the protocol picks a model. The test can
 // prove only that the call is written there; whether it drives the decision is the review's to check.
 const PROTOCOL_READERS: [string, string[]][] = [
-  ["protocol.claude_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md"]],
+  ["protocol.claude_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/explainer/SKILL.md"]],
   ["protocol.codex_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/SKILL.md", "skills/explainer/SKILL.md"]],
   ["protocol.gemini_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/SKILL.md"]],
   ["protocol.recon.model", ["skills/blueprint/SKILL.md", "skills/start-orchy/templates/common-brief.md"]],
