@@ -4,14 +4,15 @@
 # Usage: run-codex.sh <prompt-file> [cwd] [effort] [sandbox] [model]
 #   prompt-file  Required. Path to a file containing the prompt for codex.
 #   cwd          Optional. Defaults to $PWD. Passed to codex via -C.
-#   effort       Optional. Defaults to xhigh. Passed via -c model_reasoning_effort=...
+#   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
+#                Passed via -c model_reasoning_effort=...
 #   sandbox      Optional. Defaults to read-only. Passed via --sandbox, except
 #                approve-for-me, which becomes --approve-for-me: workspace-write
 #                plus a model auto-reviewer that may rerun a command outside
 #                the sandbox. Refused unless this machine opted in (see Env).
-#   model        Optional. Defaults to $CODEX_MODEL, else gpt-6.2-astra (the
-#                default since 2026-11-17). Blueprint and harden pass
-#                gpt-6.2-sol by default and gpt-6.3-astra on opt-in.
+#   model        Optional. Defaults to $CODEX_MODEL, else codex.consult.model
+#                in lib/models.json. Blueprint and harden pass their own
+#                (protocol.codex_leg.model there, or the owner's opt-in).
 #                consult_codex_floor (lib/consult.sh) refuses a model on a
 #                CLI below its floor and names the fallback to pass.
 #
@@ -57,9 +58,9 @@ fi
 PROMPT_FILE="${1:-}"
 [[ -n "$PROMPT_FILE" ]] || { echo "usage: run-codex.sh <prompt-file> [cwd] [effort] [sandbox] [model]" >&2; exit 2; }
 CWD="${2:-$PWD}"
-EFFORT="${3:-xhigh}"
+EFFORT="${3:-$(consult_model codex.consult.effort)}" || exit 2
 SANDBOX="${4:-read-only}"
-MODEL="${5:-${CODEX_MODEL:-gpt-6.2-astra}}"
+MODEL="${5:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 # A roster home carries AGENTS.md but no config.toml, so a global
 # project_doc_max_bytes never reaches it and instructions silently truncate at
 # Codex's 32 KiB default. Pass it per call so every home agrees.

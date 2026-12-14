@@ -365,6 +365,36 @@ cs_t "defaults: kimi run exports effort max" sh -c '[ "$(cat "$1")" = 0 ] && [ "
 cs_def "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P"
 cs_t "defaults: kimi resume exports effort max" sh -c '[ "$(cat "$1")" = 0 ] && [ "$(cat "$0")" = max ]' "$S/calls/kimi.effort" "$S/rc"
 
+# --- the table -------------------------------------------------------------------------
+# A copied tree, lib/ beside skills/ as in a clone: what a call that names nothing sends is its table's, and a table that
+# cannot give a value stops the call before any CLI runs, codex --version included.
+{ mkdir -p "$S/mt/skills" "$S/mt/lib" && cp -R "$ROOT/skills/codex" "$ROOT/skills/claude" "$S/mt/skills/" &&
+  cp "$ROOT/lib/consult.sh" "$ROOT/lib/models.sh" "$S/mt/lib/" &&
+  jq '.defaults.codex.consult = {model: "gpt-9.9-sentinel", effort: "minimal"}' "$ROOT/lib/models.json" > "$S/mt/lib/models.json"; } ||
+  { echo "FAIL  fixture setup: the table's tree"; exit 1; }
+MT="$S/mt/skills"
+cs_nothing() { [ "$(cat "$S/rc")" = 2 ] && [ ! -s "$S/o" ] && [ "$(wc -l < "$S/e")" -eq 1 ] && grep -qx -- "$1" "$S/e" && [ -z "$(ls -A "$S/calls")" ]; }
+cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
+cs_t "table: a call that names nothing sends the table's model and effort" cs_codex gpt-9.9-sentinel minimal
+mv "$S/bin/jq" "$S/jq.off" || { echo "FAIL  fixture setup: hide jq"; exit 1; }
+cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
+cs_t "table: with no jq, a call that needs a default names the fix and starts nothing" cs_nothing \
+  "ERROR: jq is needed to read the default codex.consult.effort from lib/models.json: install jq, or pass the model and effort explicitly"
+cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain" high read-only gpt-6.2-sol
+cs_t "table: with no jq, a call that names its effort and model runs" cs_codex gpt-6.2-sol high
+mv "$S/jq.off" "$S/bin/jq" || { echo "FAIL  fixture setup: restore jq"; exit 1; }
+mv "$S/mt/lib/models.json" "$S/mt/models.off" || { echo "FAIL  fixture setup: hide the table"; exit 1; }
+cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
+cs_t "table: with none, a call that needs a default starts nothing" cs_nothing "ERROR: lib/models.json is missing, a link, unreadable or not yours"
+cs_def "$MT/codex/scripts/resume-codex.sh" "$U" "$P"
+cs_t "table: with none, a UUID-only codex resume starts nothing" cs_nothing "ERROR: lib/models.json is missing, a link, unreadable or not yours"
+if [ -n "${CLD:-}" ]; then
+  : > "$CLD/model"
+  cs_def "$MT/claude/scripts/resume-claude.sh" "" "$P" "$CLD" xhigh
+  cs_t "table: with none, an existing empty claude record and a named effort still send an empty --model" cs_claude_empty
+fi
+mv "$S/mt/models.off" "$S/mt/lib/models.json" || { echo "FAIL  fixture setup: restore the table"; exit 1; }
+
 # --- usage -------------------------------------------------------------------------
 # cs_usage <script> [first argument]: exit 2, one stderr line that is the script's usage, no stdout, CLI call or new dir.
 cs_usage() {
