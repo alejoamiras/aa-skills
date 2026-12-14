@@ -29,6 +29,7 @@ jobs:
               - 'bin/codex-usage'
               - 'bin/gemini-usage'
               - 'lib/usage.sh'
+              - 'lib/sessions.sh'
               - 'skills/claude/scripts/**'
               - 'lib/consult.sh'
               - 'lib/models.*'
@@ -56,6 +57,8 @@ jobs:
           IMAGE: bash@sha256:0fd7cb8499c63a3c9345e7088a9cd83bb69f6e895e83833859aff838a0312091 # 3.2.57
         run: docker pull -q "$IMAGE" && docker tag "$IMAGE" bash:3.2
       - run: bash tests/smoke-claude-usage.sh
+      - run: bash tests/smoke-claude-sessions.sh
+      - run: bash tests/smoke-codex-usage.sh
 
   smoke-macos:
     needs: changes
@@ -69,6 +72,8 @@ jobs:
       # bash 3.2 and the BSD userland only, as on a fresh Mac: no Homebrew coreutils, flock, timeout or bash 5.
       - run: checks/stock-macos.sh jq -- bash tests/smoke-claude-usage.sh
       - run: checks/stock-macos.sh jq -- bash tests/smoke-gemini-usage.sh
+      - run: checks/stock-macos.sh jq -- bash tests/smoke-claude-sessions.sh
+      - run: checks/stock-macos.sh jq -- bash tests/smoke-codex-usage.sh
 
   claude-usage-status:
     needs: [changes, smoke, smoke-macos]

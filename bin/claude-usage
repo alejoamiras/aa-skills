@@ -52,13 +52,12 @@
 #                                without XDG_RUNTIME_DIR keeps the temp dir.
 #                                Warns when ~/.cache has under 10 GiB free
 #   claude-usage handoff [name|other]
-#                                inside a Claude Code session: the line that
-#                                continues it on that account (default: other)
-#                                once you /exit
+#                                inside a Claude Code session: the line that continues
+#                                it on that account (default: other) once you /exit
+#   claude-usage last|resume-last [dir]  list or reopen this folder's newest sessions (--help)
 #   claude-usage add <name>      store a `claude setup-token` token (pasted
 #                                hidden, or piped on stdin — never an argument)
-#   claude-usage add <name> --login [email]
-#                                one-time interactive browser login instead
+#   claude-usage add <name> --login [email]  one-time browser login instead
 #   claude-usage show <name>     full /usage text, incl. what's burning the quota
 #   claude-usage prune [--delete]
 #                                list consult dirs (~/.cache/consult) idle for
@@ -71,12 +70,10 @@
 #   claude-usage best            which account to use right now, and why
 #   claude-usage resolve <q>     the account key `run` would use (for scripts;
 #                                exit 1 = "best" is only the least-bad pick)
-#   other                        in run and resolve: the best account EXCEPT
-#                                the one this shell is on — for offloading
-#                                work; fails instead of falling back to it
-#   =<key>                       in run and resolve: that exact account key,
-#                                no name matching and no selector words (for
-#                                scripts that recorded a key)
+#   other                        in run and resolve: the best account EXCEPT this shell's,
+#                                for offloading work; fails instead of falling back to it
+#   =<key>                       in run and resolve: that exact account key, no name
+#                                matching or selector words (for scripts that recorded a key)
 #   claude-usage prepare <name> <dir> [--hold <id> <pid>]
 #                                trust <dir> for that account, only where this
 #                                session's own Claude Code trusts it or a parent;
@@ -201,8 +198,8 @@ UNKNOWN='?'   # rejected by valid_name, so no real account can collide with it
 # Code keeps beside a config dir; one can outlive the session that took it.
 valid_name() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* && $1 != *.lock ]]; }
 
-# Cached JSON never invokes the CLI; user services may lack it on PATH.
-[[ ${1:-} == prune || (${1:-} == --json && ${2:-} == --cached) ]] || command -v claude > /dev/null || die "claude CLI not on PATH"
+# Cached JSON, prune and last never invoke the CLI (user services may lack it on PATH); resume-last checks for it.
+[[ ${1:-} == prune || ${1:-} == last || ${1:-} == resume-last || (${1:-} == --json && ${2:-} == --cached) ]] || command -v claude > /dev/null || die "claude CLI not on PATH"
 
 # Every account dir, as "<name>\t<config-dir>".
 account_rows() {
@@ -713,14 +710,14 @@ token_row() {
 }
 
 probe() {
-  local name="$1" dir="$2" auth email plan usage line org obs
+  local name="$1" dir="$2" auth email plan usage line org obs note=""
   local s_left s_reset w_left w_reset p_label p_left p_reset key s_at w_at p_at
 
   obs=$(date +%s)
   auth=$(run_claude "${dir}" auth status --json 2> /dev/null)
   if [[ ${auth} != *'"loggedIn": true'* ]]; then
-    printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t0\t-\t%s\t-\t-\t-\tlogged out — run: claude-usage add %s --login (or paste a setup-token)\n' \
-      "${NEVER}" "${name}" "${obs}" "${name}"
+    [[ ${auth} == *'"loggedIn": false'* ]] && note="logged out — run: claude-usage add ${name} --login (or paste a setup-token)"
+    printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t0\t-\t%s\t-\t-\t-\t%s\n' "${NEVER}" "${name}" "${obs}" "${note:-no usage data (auth check failed)}"
     return
   fi
 
@@ -1949,7 +1946,7 @@ cmd_run() {
   fi
   ((rc == 1)) && what="${what}; nothing has headroom, this one frees up first"
   printf 'claude-usage: %s — %s\n' "${label}" "${what}" >&2
-  carry_session "${dir:-${MAIN_DIR}}" "$@"
+  if declare -F ses_before_exec > /dev/null; then ses_before_exec "$@"; else carry_session "${dir:-${MAIN_DIR}}" "$@"; fi
   exec claude ${RUN_ARGS[@]+"${RUN_ARGS[@]}"}
 }
 
@@ -1975,6 +1972,7 @@ case "${1:-table}" in
   list|ls)    cmd_list ;;
   show)       shift; cmd_show "$@" ;;
   prune)      shift; cmd_prune "$@" ;;
+  last | resume-last) . "${USAGE_LIB%/*}/sessions.sh" && ses_main claude "$@" ;;
   -h|--help)  sed -n '2,/^$/p' "$0" | sed 's/^#\{1,\} \{0,1\}//;s/^#$//' ;;
   *)          die "unknown command: $1 (try --help)" ;;
 esac

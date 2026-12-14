@@ -1,7 +1,7 @@
 {
   "files": {
-    "bin/claude-usage": 1980,
-    "bin/codex-usage": 894
+    "bin/claude-usage": 1978,
+    "bin/codex-usage": 892
   },
   "functions": {
     "bin/agent-worktree": {

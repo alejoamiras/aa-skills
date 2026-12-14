@@ -224,6 +224,9 @@ until_reset() {
   fi
 }
 
+# Elapsed since <epoch>, in until_reset's compact format.
+elapsed() { until_reset $(( 2 * $(date +%s) - $1 )); }
+
 # The same inside a sentence: "in 3d4h", or "now" once it has passed.
 in_reset() {
   local t; t=$(until_reset "$1")

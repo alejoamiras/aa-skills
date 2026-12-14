@@ -24,8 +24,7 @@
 #   codex-usage                 table for every account; a reset reads as the
 #                               time left (1d6h, 2h13m, 49m)
 #   codex-usage --exact [best|statusline]
-#                               resets as a date and time in this machine's zone:
-#                               unlike the time left, it stays true in a log
+#                               resets as a local wall time, which stays true in a log
 #   codex-usage --json          machine-readable (statusline, cron)
 #   codex-usage --json --cached the snapshot's rows only: never probes or
 #                               spawns a refresh (exit 1 with no snapshot)
@@ -37,6 +36,7 @@
 #   codex-usage rename <a> <b>  relabel a roster account, credentials untouched
 #   codex-usage best            which account to use right now, and why
 #   codex-usage home <name>     that account's CODEX_HOME; "best" picks for you
+#   codex-usage last|resume-last [dir]  list or reopen this folder's newest sessions (--help)
 #   codex-usage statusline      compact cached segment for statusline.sh
 #   codex-usage refresh         re-probe every account into the snapshot cache
 #
@@ -101,9 +101,9 @@ UNKNOWN='?'   # rejected by valid_name, so no real account can collide with it
 # quote, or a tab are all disqualifying.
 valid_name() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* ]]; }
 
-# Cached JSON never invokes the CLI; user services may lack it on PATH.
-[[ ${1:-} == --json && ${2:-} == --cached ]] || command -v codex > /dev/null || die "codex CLI not on PATH"
-command -v jq > /dev/null || die "codex-usage: jq is required"
+# Cached JSON and last never invoke the CLI (user services may lack it on PATH); resume-last checks for it.
+[[ ${1:-} == --json && ${2:-} == --cached || ${1:-} == last || ${1:-} == resume-last ]] || command -v codex > /dev/null || die "codex CLI not on PATH"
+[[ ${1:-} == last || ${1:-} == resume-last ]] || command -v jq > /dev/null || die "codex-usage: jq is required"
 
 # Every account dir, as "<name>\t<codex-home>".
 account_rows() {
@@ -114,9 +114,6 @@ account_rows() {
     printf '%s\t%s\n' "$(label_for "$(basename "${dir}")")" "${dir%/}"
   done
 }
-
-# Elapsed since <epoch>, in until_reset's compact format.
-elapsed() { until_reset $(( 2 * $(date +%s) - $1 )); }
 
 # Whether a reset shows as its wall time: on --exact, while it is still ahead.
 exact() { [[ ${TIMES} == exact && $1 =~ ^[0-9]+$ ]] && (($1 > $(date +%s))); }
@@ -889,6 +886,7 @@ case "${1:-table}" in
   rename)     shift; cmd_rename "$@" ;;
   list|ls)    cmd_list ;;
   show)       shift; cmd_show "$@" ;;
+  last | resume-last) . "${USAGE_LIB%/*}/sessions.sh" && ses_main codex "$@" ;;
   -h|--help)  sed -n '2,/^$/p' "$0" | sed 's/^#\{1,\} \{0,1\}//;s/^#$//' ;;
   *)          die "unknown command: $1 (try --help)" ;;
 esac
