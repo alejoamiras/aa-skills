@@ -656,7 +656,7 @@ t "temp root: a root over 80 bytes keeps the temp dir" test "$(lastt)" = unset
 # Device names with a %, and the low one's with a number and a capacity-like field too, as a network share's can.
 for d in dflow:1024 dfhigh:20000000 dfneg:-2048; do
   mkdir -p "$S/${d%%:*}" &&
-  printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "srv:/v%% 20000000 50%% x 100 99 %s 99%% /"\n' "${d#*:}" > "$S/${d%%:*}/df" &&
+  printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "srv:/v%% 25000000 5000000 20000000 20%% Full 100 99 %s 99%% /"\n' "${d#*:}" > "$S/${d%%:*}/df" &&
     chmod +x "$S/${d%%:*}/df" || { echo "FAIL  fixture setup: df stubs"; exit 1; }
 done
 XDG_RUNTIME_DIR="$XR" PATH="$S/dflow:$PATH" rund run d1 -p hi --output-format json > "$S/ct.out" 2> "$S/ct.err"
@@ -714,8 +714,8 @@ if [ "$(id -u)" -ne 0 ]; then
   rund prune --delete > /dev/null 2>&1; rc=$?; chmod 700 "$U/-p/$SA/locked"
   t "prune --delete: a removal that fails exits 1" test "$rc" -eq 1
 else echo "skip  prune: unreadable registries and a failed removal (running as uid 0)"; fi
-t "prune: a registered live pid whose start time cannot be read skips every Claude dir" bash -c 'proc_start() { :; }; alive_as() { false; }
-  H=$1; session_homes() { echo "$H"; }; printf "{\"pid\":%s,\"procStart\":\"x\"}\n" $$ > "$1/sessions/live.json"; ACCOUNTS_ROOT=$1/none
+t "prune: a registered live pid whose start time cannot be read at first skips every Claude dir" bash -c 'H=$1; session_homes() { echo "$H"; }
+  proc_start() { [ -e "$H/read$1" ] && echo x; : > "$H/read$1"; }; printf "{\"pid\":%s,\"procStart\":\"x\"}\n" $$ > "$1/sessions/live.json"; ACCOUNTS_ROOT=$1/none
   . "$0/lib/claude-run.sh"; claude_live_sids; r=$?; rm -f "$1/sessions/live.json"; [ $r -eq 1 ]' "$ROOT" "$TH/.claude"
 t "prune: a relative HOME exits 2 and lists nothing" sh -c 'out=$(cd "$1" && env -u CLAUDE_ACCOUNTS_ROOT HOME=. "$0" prune 2> /dev/null); [ $? -eq 2 ] && [ -z "$out" ]' "$CU_BIN" "$TH"
 tn "prune: an unknown argument is a usage error" rund prune --bogus

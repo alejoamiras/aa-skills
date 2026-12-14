@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # What `claude-usage run` does to the environment and argv before it execs claude, and `claude-usage prune`. Sourced by
 # bin/claude-usage after lib/usage.sh and lib/consult.sh; it uses that script's ACCOUNTS_ROOT, MAIN_DIR, SESSION_ID_RE,
-# session_homes, alive_as, newest_of, home_label and die. Bash 3.2 syntax: claude-usage runs on stock macOS too.
+# session_homes, proc_start, newest_of, home_label and die. Bash 3.2 syntax: claude-usage runs on stock macOS too.
 
 # --resume <id> and --continue only see the sessions of the account claude runs
 # on. Copies the newest copy of the session into <home> unless <home> already
@@ -105,11 +105,11 @@ durable_space_warn() {
   local d="${HOME%/}/.cache" w f kib=""
   [[ -d ${d} ]] || d=${HOME}
   read -r -a f <<< "$(df -Pk -- "${d}" 2> /dev/null | sed -n 2p)"
-  # The first total, used, available, N% run: a device name may hold spaces, numbers or a %. Available is negative on
-  # a disk filled past its reserve.
-  for ((w = 3; w < ${#f[@]}; w++)); do
-    [[ ${f[w]} =~ ^[0-9]+%$ && ${f[w - 1]} =~ ^-?[0-9]+$ && ${f[w - 2]} =~ ^[0-9]+$ && ${f[w - 3]} =~ ^[0-9]+$ ]] &&
-      { kib=${f[w - 1]}; break; }
+  # The first total, used, available, N% run followed by the absolute mount point: a device name may hold spaces,
+  # numbers, a % or such a run itself. Available is negative on a disk filled past its reserve.
+  for ((w = 3; w < ${#f[@]} - 1; w++)); do
+    [[ ${f[w]} =~ ^[0-9]+%$ && ${f[w + 1]} == /* && ${f[w - 1]} =~ ^-?[0-9]+$ && ${f[w - 2]} =~ ^[0-9]+$ &&
+      ${f[w - 3]} =~ ^[0-9]+$ ]] && { kib=${f[w - 1]}; break; }
   done
   [[ -n ${kib} ]] && ((kib < DURABLE_FLOOR_KIB)) || return 0
   printf 'claude-usage: %d MiB free under %s, below the %d GiB floor: see claude-usage prune\n' \
@@ -119,7 +119,7 @@ durable_space_warn() {
 # Sets LIVE_SIDS to the session ids that live processes register in sessions/*.json under every config dir. Fails, with
 # one stderr line, when a registry cannot be read whole: a session it hides could be live.
 claude_live_sids() {
-  local h f out pid start sid
+  local h f out pid start sid now
   LIVE_SIDS=""
   command -v jq > /dev/null || { echo "claude-usage: jq is missing, so no Claude dir is pruned" >&2; return 1; }
   # A dir that exists but cannot be both listed and searched would hide what it holds.
@@ -139,12 +139,15 @@ claude_live_sids() {
       fi
       { IFS= read -r pid; IFS= read -r start; IFS= read -r sid; } <<< "${out}"
       [[ -n ${pid} && -n ${start} ]] || { echo "claude-usage: ${f} has no pid and procStart, so no Claude dir is pruned" >&2; return 1; }
-      if ! alive_as "${pid}" "${start}"; then
-        # A live pid whose start time cannot be read could be this very session.
-        [[ ${pid} =~ ^[0-9]+$ && -z $(proc_start "${pid}") ]] && kill -0 "${pid}" 2> /dev/null &&
-          { echo "claude-usage: cannot read the start time of live pid ${pid}, so no Claude dir is pruned" >&2; return 1; }
+      [[ ${pid} =~ ^[0-9]+$ ]] || continue
+      # One reading decides: a second one could see a start time the first missed. A live pid whose start time cannot
+      # be read could be this very session; one that started at another time is a reused pid.
+      now=$(proc_start "${pid}")
+      if [[ -z ${now} ]]; then
+        kill -0 "${pid}" 2> /dev/null && { echo "claude-usage: cannot read the start time of live pid ${pid}, so no Claude dir is pruned" >&2; return 1; }
         continue
       fi
+      [[ ${now} == "$(tr -s ' ' <<< "${start}" | sed 's/^ //;s/ $//')" ]] || continue
       [[ ${sid} =~ ${SESSION_ID_RE} ]] || { echo "claude-usage: live ${f} has no session id, so no Claude dir is pruned" >&2; return 1; }
       LIVE_SIDS="${LIVE_SIDS}${sid}"$'\n'
     done
