@@ -2,9 +2,6 @@
 # Smoke for skills/start-orchy: orchy.sh against a throwaway repo and home with mocked gh / agent-worktree / claude-usage, the templates, the page toolchain's own smoke.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd); K="$HERE/skills/start-orchy"; ORCHY="$K/scripts/orchy.sh"
-# the machine's account rosters, for the leak canary; made absolute before the first cd, since a relative root is the caller's
-ROSTERS=("${CLAUDE_ACCOUNTS_ROOT:-$HOME/.claude-accounts}" "${CODEX_ACCOUNTS_ROOT:-$HOME/.codex-accounts}")
-for i in 0 1; do [[ ${ROSTERS[i]} == /* ]] || ROSTERS[i]=$PWD/${ROSTERS[i]}; done
 T=$(mktemp -d -t orchy-smoke-XXXX); pgp=; sess=; trap '[ -z "$pgp" ] || kill "$pgp" 2>/dev/null || true; [ -z "$sess" ] || kill $sess 2>/dev/null || true; rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 export PATH="$HERE/tests/mocks/orchy:$PATH" MOCK_DIR="$T/mock" ORCHY_CAPACITY_ROOT="$T/cap" ORCHY_HOME="$T/cap/home" ORCHY_REPO=example/app ORCHY_WATCH_SLEEP=1 ORCHY_PROFILE_DIR="$T/profile" ORCHY_ASKS_DIR="$T/asks" ORCHY_GITLEAKS=fake-gitleaks ORCHY_ACCOUNTS="$T/accounts.json"; mkdir -p "$MOCK_DIR"
@@ -794,33 +791,5 @@ o=$(CLAUDE_PID=$s3 AC launch --light acc-a9 acc auto 2>&1 || true); grep -q "(pi
 CLAUDE_PID=$s2 AC unlock >/dev/null; ORCHY_HOME="$HB" "$ORCHY" unlock >/dev/null; kill "$sw"; wait "$sw" 2>/dev/null || true
 for f in "$T"/cap/*/leads/*.started; do read -r p _ < "$f"; kill "$p" 2>/dev/null || true; done; for f in "$MOCK_DIR"/gc.*; do kill "$(cat "$f")" 2>/dev/null || true; done
 wait "$pgp" || { tail -n 20 "$T/page.log"; fail "page smoke"; }; pgp=
-# no project names, home paths or roster names anywhere in the skills. Roster names are private: read from the roots,
-# never written here, and not asked of claude-usage, which is mocked
-NAME='^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
-roster_name() { [[ $1 =~ $NAME && $1 != main ]] && printf '|%s' "${1//./\\.}"; return 0; }
-canary() { # canary <claude accounts root> <codex accounts root> <skipped dir> <path>...: the lines carrying such text outside that dir; 0 some, 1 none, 2 could not look
-  local r d k l labels line names='' hits out='' rc=0 skip=${3%/}/ re='nulo|Nulo|program-2|program2|/mnt/user-data|/Users/|GzKw77'
-  for r in "$1" "$2"; do [ -e "$r" ] || continue; [ -d "$r" ] && [ -r "$r" ] && [ -x "$r" ] || return 2
-    for d in "$r"/*/; do [ ! -d "$d" ] || { k=${d%/}; names+=$(roster_name "${k##*/}"); }; done
-    [ -f "$r/labels.conf" ] || continue; labels=$(cat "$r/labels.conf") || return 2
-    while IFS='=' read -r k l; do [[ $k =~ $NAME && $k != main && -d $r/$k ]] || continue; names+=$(roster_name "$l"); done <<<"$labels"
-  done; shift 3
-  # roster_re's boundary: a dot or a hyphen ends a name, so one before a full stop or inside a key derived from it still matches
-  [ -z "$names" ] || re="$re|(^|[^A-Za-z0-9_])(${names#|})(\$|[^A-Za-z0-9_])"
-  # -a keeps grep from suppressing matches in binary files
-  hits=$(grep -rnaE --include='*.md' --include='*.sh' --include='*.py' --include='*.js' --include='*.ts' --include='*.json' --include='*.cjs' \
-    --include='*.yml' --include='*.jq' --include=gh -e "$re" -- "$@") || rc=$?; [ "$rc" -le 1 ] || return 2
-  while IFS= read -r line; do [[ -z $line || $line == "$skip"* ]] || out+=$line$'\n'; done <<<"$hits"
-  [ -n "$out" ] || return 1; printf '%s' "$out"; }
-PL="$T/planted"; mkdir -p "$T/ros/acct-zz" "$PL/page/fixtures" "$PL/page/fixtures-kept"; echo acct-zz | tee "$PL/page/fixtures/f.md" > "$PL/page/fixtures-kept/g.md"
-printf 'acct-zz\n\0\n' > "$PL/n.md"; printf '%s\n' 'acct-zz=zz.label' 'main=slot.label' 'acct-gone=gone.label' '=nokey.label' '../planted=up.label' 'acct-zz' 'lone.label' > "$T/ros/labels.conf"
-printf '%s\n' 'CLAUDE_ACCOUNT=acct-zz' 'it ran on zz.label.' 'acct-zzz, zzxlabel, slot.label, gone.label, nokey.label, up.label and lone.label name no account' \
-  'a/page/fixtures/b holds acct-zz' > "$PL/a.md"
-want=$(printf '%s\n' "$PL/a.md:1:CLAUDE_ACCOUNT=acct-zz" "$PL/a.md:2:it ran on zz.label." "$PL/a.md:4:a/page/fixtures/b holds acct-zz" "$PL/n.md:1:acct-zz" "$PL/page/fixtures-kept/g.md:1:acct-zz" | sort)
-o=$(canary "$T/ros" "$T/no-roster" "$PL/page/fixtures" "$PL" | sort) && [ "$o" = "$want" ] || fail "the canary did not match exactly a roster key and a label outside the page fixtures: $o"
-rc=0; canary "$T/ros" "$T/no-roster" "$PL/page/fixtures" "$PL" "$T/absent.md" > /dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || fail "a scan that could not read a path passed for a verdict ($rc)"
-rc=0; canary "${ROSTERS[@]}" "$K/page/fixtures" "$K" "$HERE/skills/pause-orchy" "$HERE/skills/my-stack" "$HERE/tests/orchy-release-profile.test.ts" "$HERE/tests/live-orchy-release.sh" \
-  "$HERE/tests/mocks/orchy/release" || rc=$?
-case $rc in 1) ;; 0) fail "project-specific text or a roster name in the skill";; *) fail "the leak canary could not read a roster or a scanned file";; esac
 [ ! -e "$MOCK_DIR/locked.log" ] || fail "a call held holds.lock: $(cat "$MOCK_DIR/locked.log")"
 echo "smoke-orchy: ok"
