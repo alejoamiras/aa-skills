@@ -11,11 +11,11 @@ RUNC="$ROOT/skills/claude/scripts/run-claude.sh"
 RESC="$ROOT/skills/claude/scripts/resume-claude.sh"
 # Physical path: claude-usage canonicalises the accounts root (/var → /private/var).
 S="$(cd "$(mktemp -d)" && pwd -P)"
-trap '[ -n "${KEEP:-}" ] && echo "kept $S" || rm -rf "$S"' EXIT
+trap '[ -n "${KEEP:-}" ] && echo "kept $S ${TH:-}" || rm -rf "$S" ${TH:+"$TH"}' EXIT
 export HOME="$S/home" CLAUDE_ACCOUNTS_ROOT="$S/accounts" XDG_CACHE_HOME="$S/cache" XDG_STATE_HOME="$S/state" CLAUDE_USAGE_SKIP_MAIN=1
 export TMPDIR="$S/tmp" CALLS="$S/calls"
 export PATH="$S/bin:$ROOT/bin:$PATH"
-unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_ACCOUNT
+unset CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_ACCOUNT XDG_RUNTIME_DIR CLAUDE_CODE_TMPDIR
 mkdir -p "$HOME" "$TMPDIR"
 FAIL=0
 
@@ -52,6 +52,7 @@ if [[ " $* " == *" /usage "* ]]; then
   [[ -f $CLAUDE_CONFIG_DIR/fail ]] && exit 1; exit 0
 fi
 # A session: record what it ran with, one line per call.
+printf '%s\n' "${CLAUDE_CODE_TMPDIR-unset}" >> "$CALLS.tmpdir"
 printf 'dir=%s token=%s apikey=%s bedrock=%s argv=%s\n' "${CLAUDE_CONFIG_DIR-unset}" \
   "${CLAUDE_CODE_OAUTH_TOKEN-unset}" "${ANTHROPIC_API_KEY-unset}" "${CLAUDE_CODE_USE_BEDROCK-unset}" "$*" >> "$CALLS"
 if [[ " $* " == *" --output-format json "* ]]; then
@@ -620,6 +621,98 @@ CLAUDE_CODE_OAUTH_TOKEN=stray CLAUDE_ACCOUNTS_ROOT="$S/empty" XDG_CACHE_HOME="$S
 CD=$(ls -td "$HOME"/.cache/consult/claude-* | head -1)
 t "reviewer: no best account falls back to ~/.claude, stray creds stripped" sh -c '[ "$1" -eq 0 ] && grep -q "^dir=unset token=unset" "$2" && grep -q "^NOTE: claude-usage found no best account" "$3" && [ "$(cat "$4/account")" = main ]' _ "$rc" <(last) "$S/fb.err" "$CD"
 tn "reviewer: an unknown CLAUDE_ACCOUNT is a usage error" env CLAUDE_ACCOUNT=nobody "$RUNC" "$S/prompt" "$S/repo" low
+
+# --- run: the Claude temp root and the space warning --------------------------
+# A short physical HOME on the default roster: the root's length is capped for Claude's socket paths, and macOS's temp
+# dir is long. XR is a private runtime dir, as a login session's.
+TH=$(cd -P "$(mktemp -d /tmp/cu.XXXXXX)" && pwd -P) || { echo "FAIL  fixture setup: a short HOME"; exit 1; }
+CT="$TH/.cache/claude-tmp" XR="$TH/run"
+{ mkdir -p "$TH/.claude" "$TH/.claude-accounts/d1" "$TH/alt/a1" && mkdir -m 700 "$XR" && mkdir -m 755 "$TH/run755" &&
+  mkdir -m 700 "$TH/runsock" && : > "$TH/runsock/cc-socks"; } || { echo "FAIL  fixture setup: the default roster"; exit 1; }
+rund() { env -u CLAUDE_ACCOUNTS_ROOT HOME="$TH" XDG_CACHE_HOME="$S/cache-dr" "$CU" "$@"; }
+lastt() { tail -1 "$CALLS.tmpdir"; }
+XDG_RUNTIME_DIR="$XR" rund run d1 -p x > /dev/null 2> "$S/ct.err"
+t "temp root: with a private XDG_RUNTIME_DIR, the default roster gets ~/.cache/claude-tmp, mode 700" sh -c '[ "$(tail -1 "$0")" = "$1" ] && case $(ls -ld "$1") in drwx------*) ;; *) exit 1 ;; esac' "$CALLS.tmpdir" "$CT"
+rund run d1 -p x > /dev/null 2>&1
+t "temp root: without XDG_RUNTIME_DIR, the temp dir stays" test "$(lastt)" = unset
+XDG_RUNTIME_DIR="$TH/run755" rund run d1 -p x > /dev/null 2>&1; a=$(lastt)
+XDG_RUNTIME_DIR="$TH/runsock" rund run d1 -p x > /dev/null 2>&1
+t "temp root: a runtime dir open to others, or whose cc-socks is not a private dir, keeps the temp dir" test "$a $(lastt)" = "unset unset"
+XDG_RUNTIME_DIR="$XR" CLAUDE_CODE_TMPDIR="$TH/mine" rund run d1 -p x > /dev/null 2>&1; a=$(lastt)
+XDG_RUNTIME_DIR="$XR" CLAUDE_CODE_TMPDIR='' rund run d1 -p x > /dev/null 2>&1
+t "temp root: a caller's value, and an empty one, are kept" test "$a|$(lastt)" = "$TH/mine|"
+XDG_RUNTIME_DIR="$XR" env HOME="$TH" CLAUDE_ACCOUNTS_ROOT="$TH/alt" "$CU" run a1 -p x > /dev/null 2>&1; a=$(lastt)
+XDG_RUNTIME_DIR="$XR" CLAUDE_CODE_TMPDIR="$TH/mine" env HOME="$TH" CLAUDE_ACCOUNTS_ROOT="$TH/alt" "$CU" run a1 -p x > /dev/null 2>&1
+t "temp root: another accounts root keeps the temp dir, or its caller's own value" test "$a|$(lastt)" = "unset|$TH/mine"
+XDG_RUNTIME_DIR="$XR" CLAUDE_CODE_TMPDIR="$CT/." env HOME="$TH" CLAUDE_ACCOUNTS_ROOT="$TH/alt" "$CU" run a1 -p x > /dev/null 2> "$S/ct.err"
+t "temp root: another accounts root drops a value naming the managed root, with one line" sh -c '[ "$(tail -1 "$0")" = unset ] && grep -q "^claude-usage: dropped CLAUDE_CODE_TMPDIR" "$1"' "$CALLS.tmpdir" "$S/ct.err"
+# 30 two-byte characters: under 80 characters, over 80 bytes.
+LH="$TH/$(printf 'é%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30)"
+mkdir -p "$LH/.claude-accounts/d1" || { echo "FAIL  fixture setup: a long HOME"; exit 1; }
+XDG_RUNTIME_DIR="$XR" env -u CLAUDE_ACCOUNTS_ROOT HOME="$LH" XDG_CACHE_HOME="$S/cache-dr" "$CU" run d1 -p x > /dev/null 2>&1
+t "temp root: a root over 80 bytes keeps the temp dir" test "$(lastt)" = unset
+mkdir -p "$S/dflow" "$S/dfhigh" || { echo "FAIL  fixture setup: df stubs"; exit 1; }
+for d in dflow:1024 dfhigh:20000000; do
+  printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "/dev/x y 100 99 %s 99%% /"\n' "${d#*:}" > "$S/${d%%:*}/df" &&
+    chmod +x "$S/${d%%:*}/df" || { echo "FAIL  fixture setup: df stubs"; exit 1; }
+done
+XDG_RUNTIME_DIR="$XR" PATH="$S/dflow:$PATH" rund run d1 -p hi --output-format json > "$S/ct.out" 2> "$S/ct.err"
+t "warning: below the floor, one line naming the free space and prune; stdout is claude's JSON alone" sh -c 'grep -qx "claude-usage: 1 MiB free under $2/.cache, below the 10 GiB floor: see claude-usage prune" "$1" && [ "$(cat "$0")" = "{\"type\":\"result\",\"session_id\":\"11111111-2222-3333-4444-555555555555\",\"result\":\"ok\",\"is_error\":false}" ]' "$S/ct.out" "$S/ct.err" "$TH"
+PATH="$S/dfhigh:$PATH" rund run d1 -p x > /dev/null 2> "$S/ct.err"
+mkdir -p "$TH/nc/.claude-accounts/d1" || { echo "FAIL  fixture setup: a HOME with no .cache"; exit 1; }
+env -u CLAUDE_ACCOUNTS_ROOT HOME="$TH/nc" XDG_CACHE_HOME="$S/cache-dr" "$CU" run d1 -p x > /dev/null 2> "$S/ct.err2"
+t "warning: above the floor, and on a HOME with no .cache, run prints only its account line" sh -c '[ "$(wc -l < "$0")" -eq 1 ] && [ "$(wc -l < "$1")" -eq 1 ] && [ ! -e "$2/.cache" ]' "$S/ct.err" "$S/ct.err2" "$TH/nc"
+
+# --- prune ----------------------------------------------------------------------
+# aged_by <seconds> <path>...: sets the mtime of each path, and of everything under it, that many seconds back.
+aged_by() {
+  local t s
+  t=$(($(date +%s) - $1)) && shift && s=$(date -d "@$t" +%Y%m%d%H%M.%S 2> /dev/null || date -r "$t" +%Y%m%d%H%M.%S) &&
+    find "$@" -exec touch -h -t "$s" {} +
+}
+U="$CT/claude-$(id -u)" CO="$TH/.cache/consult" DAY=86400
+SA=aaaaaaaa-0000-0000-0000-000000000001 SB=aaaaaaaa-0000-0000-0000-000000000002 SC=aaaaaaaa-0000-0000-0000-000000000003
+SD=aaaaaaaa-0000-0000-0000-000000000004 SE=aaaaaaaa-0000-0000-0000-000000000005
+sleep 300 & PL=$!
+{ for s in "$SA" "$SB" "$SC" "$SD" "$SE" notasid; do mkdir -p "$U/-p/$s/tasks" && echo x > "$U/-p/$s/tasks/out"; done &&
+  mkdir -p "$S/outside/$SA" "$TH/.claude/sessions" "$TH/.claude-accounts/d1/sessions" && echo keep > "$S/outside/$SA/sentinel" &&
+  ln -s "$S/outside" "$U/linkslug" && mkdir -m 700 "$CO" && mkdir "$CO/codex-AAAAAAAA" "$CO/gemini-BBBBBBBB" &&
+  printf '{"pid":%s,"procStart":"%s","sessionId":"%s"}\n' "$PL" "$(pstart "$PL")" "$SD" > "$TH/.claude/sessions/$PL.json" &&
+  printf '{"pid":%s,"procStart":"%s","sessionId":"%s"}\n' "$PL" "$(pstart "$PL")" "$SE" > "$TH/.claude-accounts/d1/sessions/$PL.json" &&
+  aged_by $((14 * DAY + 3600)) "$U/-p/$SA" "$U/-p/$SC" "$U/-p/$SD" "$U/-p/$SE" "$U/-p/notasid" "$S/outside" &&
+  aged_by $((14 * DAY - 3600)) "$U/-p/$SB" && touch "$U/-p/$SC/tasks/out" &&
+  aged_by $((30 * DAY + 3600)) "$CO/codex-AAAAAAAA" && aged_by $((30 * DAY - 3600)) "$CO/gemini-BBBBBBBB"; } ||
+  { echo "FAIL  fixture setup: the prune trees"; exit 1; }
+printf '%s\n' "$CO/codex-AAAAAAAA" "$U/-p/$SA" > "$S/pr.want"
+rund prune > "$S/pr.out" 2> "$S/pr.err"; rc=$?
+t "prune: lists only what is idle past each window and not live, and deletes nothing" sh -c '[ "$0" -eq 0 ] && cmp -s "$1" "$2" && [ ! -s "$3" ] && [ -d "$4" ] && [ -d "$5" ]' "$rc" "$S/pr.want" "$S/pr.out" "$S/pr.err" "$CO/codex-AAAAAAAA" "$U/-p/$SA"
+rund prune --delete > "$S/pr.out" 2> "$S/pr.err"; rc=$?
+t "prune --delete: removes those two; keeps the dirs inside a window, a fresh file's, the live ones, a linked slug and other names" sh -c '[ "$0" -eq 0 ] && cmp -s "$1" "$2" && [ ! -e "$3" ] && [ ! -e "$4" ] && for d in "$5"/gemini-BBBBBBBB "$6/$7" "$6/$8" "$6/$9" "$6/${10}" "$6/notasid"; do [ -d "$d" ] || exit 1; done && [ -L "${11}" ] && grep -qx keep "${12}"' \
+  "$rc" "$S/pr.want" "$S/pr.out" "$CO/codex-AAAAAAAA" "$U/-p/$SA" "$CO" "$U/-p" "$SB" "$SC" "$SD" "$SE" "$U/linkslug" "$S/outside/$SA/sentinel"
+kill "$PL" 2> /dev/null; wait "$PL" 2> /dev/null
+printf '{"pid":%s,"procStart":"%s"}\n' $$ "$(pstart $$)" > "$TH/.claude/sessions/$$.json"
+aged_by $((30 * DAY + 3600)) "$CO/gemini-BBBBBBBB"
+rund prune > "$S/pr.out" 2> "$S/pr.err"; rc=$?
+t "prune: a live record with no session id skips every Claude dir, with one line; consults are still listed" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1")" = "$3/gemini-BBBBBBBB" ] && [ "$(wc -l < "$2")" -eq 1 ] && grep -q "has no session id" "$2"' "$rc" "$S/pr.out" "$S/pr.err" "$CO"
+rm -f "$TH/.claude/sessions/$$.json"
+mkdir -p "$S/badjq" && printf '#!/bin/sh\nexit 5\n' > "$S/badjq/jq" && chmod +x "$S/badjq/jq" || { echo "FAIL  fixture setup: a failing jq"; exit 1; }
+PATH="$S/badjq:$PATH" rund prune > "$S/pr.out" 2> "$S/pr.err"
+t "prune: a session file jq cannot read skips every Claude dir" sh -c '! grep -q claude-tmp "$0" && grep -q "cannot read" "$1"' "$S/pr.out" "$S/pr.err"
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 300 "$TH/.claude-accounts"
+  rund prune > "$S/pr.out" 2> "$S/pr.err"
+  chmod 700 "$TH/.claude-accounts"
+  t "prune: an accounts root that cannot be listed skips every Claude dir" sh -c '! grep -q claude-tmp "$0" && grep -q "cannot list" "$1"' "$S/pr.out" "$S/pr.err"
+else
+  echo "skip  prune: an accounts root that cannot be listed (running as uid 0)"
+fi
+env HOME="$TH" CLAUDE_ACCOUNTS_ROOT="$TH/alt" "$CU" prune > "$S/pr.out" 2> "$S/pr.err"
+t "prune: another accounts root lists consults only, saying so" sh -c '! grep -q claude-tmp "$0" && grep -q "default roster only" "$1"' "$S/pr.out" "$S/pr.err"
+chmod 750 "$CT"; rund prune > /dev/null 2> "$S/pr.err"; rc=$?; chmod 700 "$CT"
+t "prune: a Claude root open to its group exits 2 with an ERROR line" sh -c '[ "$0" -eq 2 ] && grep -q "^ERROR: .*claude-tmp must be" "$1"' "$rc" "$S/pr.err"
+tn "prune: an unknown argument is a usage error" rund prune --bogus
+NOCL=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -e "$d/claude" ] || printf '%s\n' "$d"; done | paste -sd: -)
+t "prune: runs with no claude on PATH" sh -c '! PATH="$2" command -v claude && env -u CLAUDE_ACCOUNTS_ROOT HOME="$1" PATH="$2" "$0" prune' "$CU_BIN" "$TH" "$NOCL"
 
 # --- codex-usage --json --cached ----------------------------------------------
 mkdir -p "$S/cxbin"; printf '#!/usr/bin/env bash\necho "$*" >> "%s/cx.calls"\nexit 1\n' "$S" > "$S/cxbin/codex"; chmod +x "$S/cxbin/codex"; : > "$S/cx.calls"

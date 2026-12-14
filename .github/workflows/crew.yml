@@ -27,6 +27,8 @@ jobs:
               - 'skills/crew/**'
               - 'bin/claude-usage'
               - 'lib/usage.sh'
+              - 'lib/claude-run.sh'
+              - 'lib/consult.sh'
               - 'lib/director.sh'
               - 'tests/smoke-crew.sh'
               - 'tests/**'
