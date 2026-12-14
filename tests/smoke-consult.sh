@@ -317,50 +317,53 @@ cs_t "kimi run: a model reaches the CLI after -m; a write in the cwd is FILES_CH
 
 # --- defaults ----------------------------------------------------------------------
 # What each script sends when the caller names no model or effort, and the order in which overrides win.
+# cs_def <call…>: one case, run fresh, so no capture an earlier call left can pass for it; its exit goes to $S/rc
+cs_def() { local rc=0; rm -f "$S/calls/"*; cs_call "$@" > "$S/o" 2> "$S/e" || rc=$?; echo "$rc" > "$S/rc"; }
+cs_ok() { [ "$(cat "$S/rc")" = 0 ]; }
 cs_arg() { grep -A 1 -xF -- "$2" "$1" | tail -n 1; }
 # cs_codex <model> <effort>: the last codex call ran with exactly that model and reasoning effort.
-cs_codex() { [ "$(cs_arg "$S/calls/codex.argv" -m)" = "$1" ] && grep -qx "model_reasoning_effort=$2" "$S/calls/codex.argv"; }
+cs_codex() { cs_ok && [ "$(cs_arg "$S/calls/codex.argv" -m)" = "$1" ] && grep -qx "model_reasoning_effort=$2" "$S/calls/codex.argv"; }
 # cs_claude <model> <effort>: the last claude call got that model, and that effort as flag and environment.
-cs_claude() { [ "$(cs_arg "$S/calls/claude.argv" --model)" = "$1" ] && [ "$(cs_arg "$S/calls/claude.argv" --effort)" = "$2" ] &&
+cs_claude() { cs_ok && [ "$(cs_arg "$S/calls/claude.argv" --model)" = "$1" ] && [ "$(cs_arg "$S/calls/claude.argv" --effort)" = "$2" ] &&
   [ "$(cat "$S/calls/claude.effort")" = "$2" ]; }
 cs_claude_empty() { grep -qxF -- --model "$S/calls/claude.argv" && cs_claude "" xhigh; }
-cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" > "$S/o" 2> "$S/e"
+cs_def "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"
 cs_t "defaults: codex run sends gpt-6.2-astra at xhigh" cs_codex gpt-6.2-astra xhigh
-cs_call CODEX_MODEL= "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" "" "" > "$S/o" 2> "$S/e"
+cs_def CODEX_MODEL= "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" "" ""
 cs_t "defaults: an empty effort, sandbox, model and CODEX_MODEL fall through to the defaults" cs_codex gpt-6.2-astra xhigh
-cs_call CODEX_MODEL=gpt-6.2-sol "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" > "$S/o" 2> "$S/e"
+cs_def CODEX_MODEL=gpt-6.2-sol "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"
 cs_t "defaults: CODEX_MODEL overrides the model alone, the effort stays xhigh" cs_codex gpt-6.2-sol xhigh
-cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" low read-only gpt-6.2-sol > "$S/o" 2> "$S/e"
+cs_def "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" low read-only gpt-6.2-sol
 cs_t "defaults: an explicit effort and model win" cs_codex gpt-6.2-sol low
-cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"
+cs_def "$SK/codex/scripts/resume-codex.sh" "$U" "$P"
 cs_t "defaults: a UUID-only codex resume sends gpt-6.2-astra at xhigh" cs_codex gpt-6.2-astra xhigh
 if [ -n "${CXD:-}" ]; then
   printf gpt-6.2-sol > "$CXD/model"
-  cs_call CODEX_MODEL=gpt-6.2-astra "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CXD" > "$S/o" 2> "$S/e"
+  cs_def CODEX_MODEL=gpt-6.2-astra "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CXD"
   cs_t "defaults: a codex resume's recorded model beats CODEX_MODEL" cs_codex gpt-6.2-sol xhigh
 fi
 cs_mode codex image
-cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"
+cs_def "$SK/codex/scripts/image-codex.sh" "$P" "$S/out"
 cs_mode codex ""
 cs_t "defaults: codex image sends gpt-5.6-luna at low" cs_codex gpt-5.6-luna low
-cs_call "$SK/claude/scripts/run-claude.sh" "$P" "$S/plain" > "$S/o" 2> "$S/e"
+cs_def "$SK/claude/scripts/run-claude.sh" "$P" "$S/plain"
 cs_t "defaults: claude run sends fable at xhigh" cs_claude fable xhigh
-(cd "$S/plain" && cs_call "$SK/claude/scripts/resume-claude.sh" "$U" "$P") > "$S/o" 2> "$S/e"
+(cd "$S/plain" && cs_def "$SK/claude/scripts/resume-claude.sh" "$U" "$P")
 cs_t "defaults: a claude resume with no recorded model sends fable at xhigh" cs_claude fable xhigh
 if [ -n "${CLD:-}" ]; then
   printf opus > "$CLD/model"
-  cs_call "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD" > "$S/o" 2> "$S/e"
+  cs_def "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD"
   cs_t "defaults: a claude resume's recorded model beats the default" cs_claude opus xhigh
-  cs_call CLAUDE_MODEL=sonnet "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD" > "$S/o" 2> "$S/e"
+  cs_def CLAUDE_MODEL=sonnet "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD"
   cs_t "defaults: CLAUDE_MODEL beats a claude resume's recorded model" cs_claude sonnet xhigh
   : > "$CLD/model"
-  cs_call "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD" > "$S/o" 2> "$S/e"
+  cs_def "$SK/claude/scripts/resume-claude.sh" "" "$P" "$CLD"
   cs_t "defaults: an existing empty claude record still sends an empty --model" cs_claude_empty
 fi
-cs_call "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo" > "$S/o" 2> "$S/e"
-cs_t "defaults: kimi run exports effort max" sh -c '[ "$(cat "$0")" = max ]' "$S/calls/kimi.effort"
-cs_call "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P" > "$S/o" 2> "$S/e"
-cs_t "defaults: kimi resume exports effort max" sh -c '[ "$(cat "$0")" = max ]' "$S/calls/kimi.effort"
+cs_def "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo"
+cs_t "defaults: kimi run exports effort max" sh -c '[ "$(cat "$1")" = 0 ] && [ "$(cat "$0")" = max ]' "$S/calls/kimi.effort" "$S/rc"
+cs_def "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P"
+cs_t "defaults: kimi resume exports effort max" sh -c '[ "$(cat "$1")" = 0 ] && [ "$(cat "$0")" = max ]' "$S/calls/kimi.effort" "$S/rc"
 
 # --- usage -------------------------------------------------------------------------
 # cs_usage <script> [first argument]: exit 2, one stderr line that is the script's usage, no stdout, CLI call or new dir.
