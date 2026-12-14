@@ -13,7 +13,7 @@ canary() {
   for r in "$1" "$2"; do [ -e "$r" ] || continue; [ -d "$r" ] && [ -r "$r" ] && [ -x "$r" ] || return 2
     for d in "$r"/*/; do [ ! -d "$d" ] || { k=${d%/}; names+=$(roster_name "${k##*/}"); }; done
     [ -f "$r/labels.conf" ] || continue; labels=$(cat "$r/labels.conf") || return 2
-    # "<key>=<label>" lines; only a roster directory's label names an account
+    # a label can outlive its account directory
     while IFS='=' read -r k l; do [[ $k =~ $NAME && $k != main && -d $r/$k ]] || continue; names+=$(roster_name "$l"); done <<<"$labels"
   done; shift 3
   # roster_re's boundary: a dot or a hyphen ends a name, so one before a full stop or inside a key derived from it still matches
@@ -25,7 +25,6 @@ canary() {
   [ -n "$out" ] || return 1; printf '%s' "$out"
 }
 
-# the canary itself, on a planted roster and tree
 PL="$T/planted"; mkdir -p "$T/ros/acct-zz" "$PL/page/fixtures" "$PL/page/fixtures-kept"; echo acct-zz | tee "$PL/page/fixtures/f.md" > "$PL/page/fixtures-kept/g.md"
 printf 'acct-zz\n\0\n' > "$PL/n.md"
 printf '%s\n' 'acct-zz=zz.label' 'main=slot.label' 'acct-gone=gone.label' '=nokey.label' '../planted=up.label' 'acct-zz' 'lone.label' > "$T/ros/labels.conf"

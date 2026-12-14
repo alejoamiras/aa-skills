@@ -9,6 +9,7 @@ permissions:
 
 # skills/start-orchy/page/smoke.sh: tests/smoke-orchy.sh runs it, and its render check skips here: that needs
 # puppeteer in ./node_modules, and this repo installs no npm packages.
+# tests/smoke-orchy-canary.sh: tests/smoke-orchy.sh runs it first.
 
 jobs:
   changes:
@@ -69,7 +70,6 @@ jobs:
           url: https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
           sha256: 9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c
           binary: gitleaks
-      - run: bash tests/smoke-orchy-canary.sh
       - run: bash tests/smoke-orchy.sh
 
   smoke-orchy-release:
