@@ -27,7 +27,9 @@ for path in sorted(glob.glob(f"{H}/leads/*.log")):
         # a Codex lead's thread.started is its session's start; its turns carry no price, so its tokens are not counted
         if (t == "system" and e.get("subtype") == "init") or t == "thread.started":
             if seg is None or (seg["sid"] and not seg["at"]): seg = new(legacy_lane(key), key, "")
-            seg["sid"] = seg["sid"] or e.get("session_id") or e.get("thread_id"); seg["codex"] = t == "thread.started"; continue
+            sid = e.get("thread_id" if t == "thread.started" else "session_id")
+            if isinstance(sid, str) and not seg["sid"]: seg["sid"], seg["codex"] = sid, t == "thread.started"
+            continue
         if seg is None: seg = new(legacy_lane(key), key, "")
         if t == "result": seg["result"] = e; seg["after"] = {}
         elif t == "assistant" and isinstance(e.get("message"), dict) and e["message"].get("usage"):

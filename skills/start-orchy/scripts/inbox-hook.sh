@@ -4,7 +4,7 @@
 # It runs after every tool call, so the common case (nothing new) must exit before reading stdin, locking or calling jq.
 # Hooks of parallel tool calls run concurrently: everything past the fast path holds a flock on the inbox itself.
 # --plain is `orchy.sh inbox`'s reader for a Codex lead, which has no hook: the same lock, lines and cursor, the notes as
-# plain text, up to 64 KiB a call.
+# plain text, up to 4 KiB a call, which a tool's output holds whole; the lead runs it until it prints nothing.
 set -u
 export LC_ALL=C   # byte lengths, not characters: the cursor is a byte offset
 plain=0; [ "${1:-}" = --plain ] && { plain=1; shift; }
@@ -20,7 +20,7 @@ cursor
 cursor
 rest=$(tail -c +"$((cur + 1))" "$f" | head -c 65536; echo .); rest=${rest%.}
 # Whole lines only, at most 4 KiB, never fewer than one (say caps a line at 3 KiB); a line without its newline is still being written.
-take=""; max=4096; [ $plain = 0 ] || max=65536
+take=""; max=4096
 while [[ "$rest" == *$'\n'* ]]; do
   line=${rest%%$'\n'*}
   [ -n "$take" ] && [ $(( ${#take} + ${#line} + 1 )) -gt "$max" ] && break

@@ -18,8 +18,11 @@ ln -s "$(command -v python3)" "$T/sess/claude"   # the orchestrator session the 
 "$T/sess/claude" -c 'import time; time.sleep(3600)' & sess=$!; export CLAUDE_PID=$sess
 # Claude roster: the orchestrator's acct-o and acct-a. Codex roster: cx-a fresh with no rolling window, cx-b credit-only
 # (its week spent), cx-c with no weekly reading, cx-d read 3 h ago, cx-e fresh, cx-u whose rolling window is unread,
-# cx-r, the label of directory cx-rdir, and acct-a, a name both rosters share.
-mkdir -p "$MOCK_DIR/cu" "$MOCK_DIR/xu"; printf '%-14s %s\n' main "$T/slot" acct-o "$T/claude-accounts/acct-o" acct-a "$T/claude-accounts/acct-a" > "$MOCK_DIR/cu/list.txt"
+# cx-r and cx-s, the labels of directories cx-rdir and cx-sdir (under a root with a space), and acct-a, a name both
+# rosters share.
+# The lists carry the notes the real ones print after a directory.
+mkdir -p "$MOCK_DIR/cu" "$MOCK_DIR/xu"; printf '%-14s %s\n' main "$T/slot" acct-o "$T/claude-accounts/acct-o  (active in ~/.claude)  (token, 296d left)" \
+  acct-a "$T/claude-accounts/acct-a  (token, 296d left)" > "$MOCK_DIR/cu/list.txt"
 echo acct-o > "$MOCK_DIR/cu/current.txt"
 for a in acct-o acct-a; do jq -nc --arg a "$a" --argjson now "$(date +%s)" '{account: $a, week_left_pct: 90, week_resets_at: ($now + 360000),
   session_left_pct: 80, session_resets_at: ($now + 3600), observed_at: ($now - 60), note: ""}'; done | jq -s . > "$MOCK_DIR/cu/rows.json"
@@ -29,8 +32,9 @@ xrow() { # xrow <name> <week %|null> [<rolling %|null> [<seconds since the readi
     credits: 50, unlimited: false, seen_at: ($now - $ago), note: "", rolling_window: (if $r == null then "none" else "read" end)}'; }
 printf '%-14s %s\n' main "$HOME/.codex" > "$MOCK_DIR/xu/list.txt"
 for a in cx-a cx-b cx-c cx-d cx-e cx-u acct-a; do printf '%-14s %s\n' "$a" "$T/codex-accounts/$a" >> "$MOCK_DIR/xu/list.txt"; mkdir -p "$MOCK_DIR/xu/homes/$a"; done
-printf '%-14s %s\n' cx-r "$T/codex-accounts/cx-rdir" >> "$MOCK_DIR/xu/list.txt"; mkdir -p "$MOCK_DIR/xu/homes/cx-rdir"
-{ xrow cx-a 90; xrow cx-b 0; xrow cx-c null; xrow cx-d 90 null 10800; xrow cx-e 90 70; xrow cx-u 90 | jq -c '.rolling_window = "unread"'; xrow cx-r 90; xrow acct-a 90; } | jq -s . > "$MOCK_DIR/xu/rows.json"
+sed -i "s#/cx-a\$#/cx-a  (active in ~/.codex)#" "$MOCK_DIR/xu/list.txt"
+printf '%-14s %s\n' cx-r "$T/codex-accounts/cx-rdir" cx-s "$T/codex accounts/cx-sdir  (active in ~/.codex)" >> "$MOCK_DIR/xu/list.txt"; mkdir -p "$MOCK_DIR/xu/homes/cx-rdir" "$MOCK_DIR/xu/homes/cx-sdir"
+{ xrow cx-a 90; xrow cx-b 0; xrow cx-c null; xrow cx-d 90 null 10800; xrow cx-e 90 70; xrow cx-u 90 | jq -c '.rolling_window = "unread"'; xrow cx-r 90; xrow cx-s 90; xrow acct-a 90; } | jq -s . > "$MOCK_DIR/xu/rows.json"
 ox_xset() { jq -c --arg a "$1" "(.[] | select(.account == \$a)) |= ($2)" "$MOCK_DIR/xu/rows.json" > "$T/rows" && cp "$T/rows" "$MOCK_DIR/xu/rows.json"; }
 ox_ago() { touch -d "@$(( $(date +%s) - $2 ))" "$1"; }
 ox_snap() { "$ORCHY" snapshot 2>/dev/null; }
@@ -68,11 +72,16 @@ for c in "cx-b:its week is spent" "cx-c:its week headroom is unknown" "cx-d:over
 [ ! -e "$MOCK_DIR/cx.log" ] || ox_fail "a refused launch spawned: $(cat "$MOCK_DIR/cx.log")"
 o=$("$ORCHY" accounts --harness codex) || ox_fail "accounts --harness codex"
 grep -q '^cx-a  heavy' <<<"$o" && grep -q '^cx-b  no' <<<"$o" && ! grep -q '^orchestrator:' <<<"$o" || ox_fail "accounts --harness codex: $o"
+"$ORCHY" accounts --harness codex --json | jq -e 'any(.accounts[]; .key == "cx-sdir" and .label == "cx-s")' >/dev/null || ox_fail "a roster root with a space"
+# a resume in a home with no lead records yet
+"$ORCHY" resume x-1 x acct-a 99999999-9999-4999-8999-999999999999 >/dev/null 2>&1 || ox_fail "a Claude resume in a home with no lead records"; "$ORCHY" stop x-1 >/dev/null
 
 # A launch: the command line, the allowlisted environment, the prompt, the record and the lock left behind.
 export CLAUDE_CODE_OAUTH_TOKEN=canary-oauth GH_TOKEN=canary-gh OPENAI_API_KEY=canary-openai SSH_AUTH_SOCK="$T/agent.sock" CLAUDE_CODE_MESSAGING_SOCKET=canary-msg
 # a codex planted in the checkout, reached by a relative entry, by its own path or through a link, never runs
 mkdir -p "$R/bin"; printf '#!/bin/sh\ntouch %s/planted; exit 1\n' "$T" > "$R/bin/codex"; chmod +x "$R/bin/codex"; ln -s "$R/bin" "$T/rbin"
+mkdir "$T/lbin"; ln -s "$R/bin/codex" "$T/lbin/codex"; o=$(PATH="$T/lbin:$PATH" "$ORCHY" launch --harness codex c-a1 cl cx-a 2>&1) && ox_fail "a codex linked into the checkout"
+grep -q 'codex resolves into' <<<"$o" && [ ! -e "$T/planted" ] || ox_fail "linked codex: $o"
 PATH="bin:$R/bin:$T/rbin:$PATH" "$ORCHY" launch --harness codex c-a1 cl cx-a >/dev/null || ox_fail "codex launch"; [ ! -e "$T/planted" ] || ox_fail "the planted codex ran"
 read -r lp _ la _ _ _ lg ll lh < "$ORCHY_HOME/leads/c-a1.started"; [ "$la $ll $lh" = "cx-a cl codex" ] && [ "$lp" = "$lg" ] || ox_fail "c-a1's record: $(cat "$ORCHY_HOME/leads/c-a1.started")"
 e=$(ox_env c-a1); W="$R/.claude/worktrees/cl"
@@ -96,8 +105,8 @@ S1=$(printf '%08x-1111-4111-8111-111111111111' "$lp"); [ "$("$ORCHY" session-id 
 o=$("$ORCHY" launch --harness codex c-a4 c2 acct-a 2>&1) && ox_fail "a third heavy Codex lead"; grep -q 'cap 2' <<<"$o" || ox_fail "cap: $o"
 "$ORCHY" launch --harness codex c-b1 c2 cx-a >/dev/null || ox_fail "cx-a's second lead"
 "$ORCHY" launch --harness codex c-l1 c2 cx-e >/dev/null && "$ORCHY" launch --harness codex c-a4 c2 cx-e >/dev/null || ox_fail "cx-e's two leads"
-ox_xset cx-r '.week_left_pct = 0'; o=$("$ORCHY" launch --harness codex x-9 c2 auto 2>&1) && ox_fail "auto past every cap"
-grep -q 'already runs 2' <<<"$o" || ox_fail "auto: $o"; ox_xset cx-r '.week_left_pct = 90'
+ox_xset cx-r '.week_left_pct = 0'; ox_xset cx-s '.week_left_pct = 0'; o=$("$ORCHY" launch --harness codex x-9 c2 auto 2>&1) && ox_fail "auto past every cap"
+grep -q 'already runs 2' <<<"$o" || ox_fail "auto: $o"; ox_xset cx-r '.week_left_pct = 90'; ox_xset cx-s '.week_left_pct = 90'
 for k in c-a2 c-a3 c-b1 c-a4 c-l1 x-1; do "$ORCHY" stop "$k" >/dev/null; done
 
 # Stop ends the lead and its session-leader child; resume keeps the harness and the account, pins the permission
@@ -106,6 +115,7 @@ gc=$(cat "$MOCK_DIR/cgc.$lp"); "$ORCHY" stop c-a1 | grep -q 'stopped' || ox_fail
 ! kill -0 "$lp" 2>/dev/null && ! kill -0 "$gc" 2>/dev/null || ox_fail "stop left c-a1's tree alive"
 o=$("$ORCHY" resume c-a1 cl cx-e "$S1" 2>&1) && ox_fail "a Codex resume on another account"; grep -q "lives under cx-a's home" <<<"$o" || ox_fail "account: $o"
 o=$("$ORCHY" resume --harness claude c-a1 cl cx-a "$S1" 2>&1) && ox_fail "a resume changed harness"; grep -q 'never changes harness' <<<"$o" || ox_fail "harness: $o"
+o=$("$ORCHY" resume c-a1 cl cx-a 77777777-7777-4777-8777-777777777777 2>&1) && ox_fail "a Codex resume of a session no lead had"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "unmatched: $o"
 o=$("$ORCHY" resume c-a1 cl cx-a --dangerously-bypass-approvals-and-sandbox 2>&1) && ox_fail "a flag as the session id"; grep -q "thread's UUID" <<<"$o" || ox_fail "sid: $o"
 echo 2 > "$MOCK_DIR/cx.secs"; echo 22222222-2222-4222-8222-222222222222 > "$MOCK_DIR/cx.thread"
 mv "$MOCK_DIR/cu/rows.json" "$T/cu-rows"; "$ORCHY" resume c-a1 cl cx-a "$S1" >/dev/null || ox_fail "resume c-a1"
@@ -123,7 +133,10 @@ o=$("$ORCHY" resume c-q3 cl cx-a "$S3" 2>&1) && ox_fail "an arc resume on anothe
 read -r _ _ _ _ _ _ _ _ qh _ < "$ORCHY_HOME/leads/c-q2.started"; [ "$qh" = codex ] && tail -1 "$MOCK_DIR/cx.log" | grep -qF "resume $S3" || ox_fail "the arc resume ran as $qh"
 # one session, one live lead; a key's own older record (c-a3 ran on acct-a) never stands for another lead's session
 o=$("$ORCHY" resume c-a3 cl cx-e "$S3" 2>&1) && ox_fail "a second live lead on one session"; grep -q "c-q2 is alive on session" <<<"$o" || ox_fail "live session: $o"
-sleep 3; "$ORCHY" resume c-a3 cl cx-e "$S3" >/dev/null || ox_fail "a key's older record overrode the session's lead"; ox_env c-a3 >/dev/null; sleep 3
+o=$("$ORCHY" resume c-a3 c2 cx-e "$S3" 2>&1) && ox_fail "a session resumed in another lane"; grep -q "is lane cl's" <<<"$o" || ox_fail "lane: $o"
+sleep 3; echo 2 > "$MOCK_DIR/cx.delay"; "$ORCHY" resume c-a3 cl cx-e "$S3" >/dev/null || ox_fail "a key's older record overrode the session's lead"
+o=$("$ORCHY" resume c-q2 cl cx-e "$S3" 2>&1) && ox_fail "a resume before the first one's thread started"; grep -q "c-a3 is alive on session" <<<"$o" || ox_fail "early session: $o"
+rm "$MOCK_DIR/cx.delay"; ox_env c-a3 >/dev/null; sleep 5
 chmod 000 "$ORCHY_HOME/leads/c-q1.log"; o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a launch beside a log that cannot be read"
 chmod 644 "$ORCHY_HOME/leads/c-q1.log"; grep -q 'holds cx-e (c-q1)' <<<"$o" || ox_fail "unreadable log: $o"
 o=$("$ORCHY" resume --harness codex c-q3 cl cx-e 44444444-4444-4444-8444-444444444444 2>&1) && ox_fail "a Codex resume of an unknown session"
@@ -133,7 +146,7 @@ grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "unknown session: $o"; r
 # the reset is unknown and a resume waits; a reading since with headroom ends it. One from an earlier run, another
 # failure, or a malformed one reports nothing. A renamed account joins its reading by its directory key.
 ox_xset cx-e '.week_left_pct = 0'; rs=$(jq -r '.[] | select(.account == "cx-e") | .week_resets_at' "$MOCK_DIR/xu/rows.json")
-L1="$ORCHY_HOME/leads/c-l1"; mk() { printf '{"type":"orchy_invocation","key":"c-l1","account":"cx-e"}\n%s\n' "$@" > "$L1.log"; }
+L1="$ORCHY_HOME/leads/c-l1"; mk() { { echo '{"type":"orchy_invocation","key":"c-l1","account":"cx-e","harness":"codex"}'; printf '%s\n' "$@"; } > "$L1.log"; }   # one run
 L1S=66666666-6666-4666-8666-666666666666; mk '{"type":"thread.started","thread_id":"'"$L1S"'"}' '{"type":"error","message":"You have hit your usage limit."}' '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'
 ox_ago "$L1.log" 3600; grep -q "^LIMITED c-l1 resets $(date -ud "@$rs" +%FT%TZ)" <<<"$(ox_snap)" || ox_fail "no LIMITED line with the snapshot's reset"
 ox_xset cx-e '.week_left_pct = 90'; touch "$L1.log"; grep -q '^LIMITED c-l1 resets unknown' <<<"$(ox_snap)" || ox_fail "a reading older than the limit gave its reset"
@@ -142,6 +155,8 @@ o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a fresh launc
 # relaunching the limited key on another account keeps cx-e held: the hold is the account's last run, not the key's
 cp "$L1.log" "$T/l1.log"; cp "$L1.started" "$T/l1.started"; "$ORCHY" launch --harness codex c-l1 c2 cx-a >/dev/null || ox_fail "relaunch c-l1 on cx-a"; ox_env c-l1 >/dev/null; "$ORCHY" stop c-l1 >/dev/null
 o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a relaunch on another account cleared cx-e's hold"; grep -q 'usage limit holds cx-e (c-l1)' <<<"$o" || ox_fail "relaunch hold: $o"
+"$ORCHY" launch c-l1 c2 acct-a >/dev/null || ox_fail "relaunch c-l1 as a Claude lead"; "$ORCHY" stop c-l1 >/dev/null
+o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a Claude relaunch cleared cx-e's hold"; grep -q 'usage limit holds cx-e (c-l1)' <<<"$o" || ox_fail "Claude relaunch hold: $o"
 cp "$T/l1.log" "$L1.log"; cp "$T/l1.started" "$L1.started"
 ox_xset cx-e ".seen_at = $(( $(date +%s) + 60 ))"; ! grep -q '^LIMITED c-l1' <<<"$(ox_snap)" || ox_fail "a reading since with headroom left the limit standing"
 ox_xset cx-e ".week_left_pct = 0 | .seen_at = $(( $(date +%s) - 60 ))"
@@ -188,7 +203,7 @@ printf 'LEAD_DONE\nPR #7 x ready checks: green\nCODEX: converged in 5 rounds\nCL
 printf 'LEAD_DONE\nPR #8 x ready checks: green\nCODEX: converged in 3 rounds\nCLAUDE: converged in 9 rounds\n' > "$ORCHY_HOME/reports/x-1.md"
 st=$("$ORCHY" state) || ox_fail "state"
 [ "$(jq -c '[.reports[] | select(.key == "c-a1" or .key == "x-1") | .codex_rounds]' <<<"$st")" = '[2,3]' ] || ox_fail "state's rounds: $(jq -c .reports <<<"$st")"
-o=$("$ORCHY" receipt --offline cl) || ox_fail "receipt cl"; grep -qF 'Codex, whose tokens are not counted' <<<"$o" && grep -qF 'foreign review rounds 2' <<<"$o" || ox_fail "receipt: $o"
+printf '%s\n' '{"type":"thread.started","thread_id":{}}' >> "$ORCHY_HOME/leads/c-a1.log"; o=$("$ORCHY" receipt --offline cl) || ox_fail "receipt cl"; grep -qF 'Codex, whose tokens are not counted' <<<"$o" && grep -qF 'foreign review rounds 2' <<<"$o" || ox_fail "receipt: $o"
 
 # The public-text ban: both rosters' names, read even with no codex CLI on PATH; a roster that cannot be read refuses.
 printf 'run it on cx-e\n' > "$T/bad.md"; o=$("$ORCHY" check-text "$T/bad.md" 2>&1) && ox_fail "check-text passed a Codex roster name"
@@ -202,7 +217,7 @@ printf 'run it on zz-real\n' > "$T/bad2.md"; rc=0; o=$(PATH="$np" "$ORCHY" check
 S5=5555555555555555555555555555555555555555; jq -n --arg s "$S5" '{title: "t", body: "b", headRefOid: $s, baseRefName: "dev"}' > "$MOCK_DIR/pr-5.json"
 printf 'diff --git a/x.sh b/x.sh\n+++ b/x.sh\n+echo every-line-shown\n' > "$MOCK_DIR/diff-$S5.txt"
 jq -n '{files: [{filename: "x.sh"}], commits: [{commit: {message: "fix: x"}}], total_commits: 1}' > "$MOCK_DIR/cmp-$S5.json"
-o=$("$ORCHY" scan 5 "$S5" --full) || ox_fail "scan --full: $o"; grep -qx -- '-- diff' <<<"$o" && grep -qx '+echo every-line-shown' <<<"$o" || ox_fail "scan --full printed no diff: $o"
+o=$("$ORCHY" scan 5 "$S5" --full) || ox_fail "scan --full: $o"; grep -qx -- "-- diff dev...$S5" <<<"$o" && grep -qx '+echo every-line-shown' <<<"$o" || ox_fail "scan --full printed no diff: $o"
 o=$("$ORCHY" scan 5 "$S5"); ! grep -q 'every-line-shown' <<<"$o" || ox_fail "a plain scan printed the diff"
 
 # Bypass: no sandbox, so no host note, and the flag that says so.

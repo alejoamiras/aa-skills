@@ -7,9 +7,14 @@ oc_lib() { # oc_lib <file>: the repository's lib/<file>, checked before it is so
   # shellcheck source=/dev/null
   . "$f"
 }
-# oc_need: run once PATH is oc_path's, so the codex that passes the floor is the one the lead runs. consult.sh holds the
-# CLI floors, the memo line, the host note and the features turned off.
-oc_need() { need codex; need codex-usage; oc_lib consult.sh; }
+# oc_need: run once PATH is oc_path's. The codex found there, followed through its links, must lie outside the same
+# roots; the lead runs that file by its path, the one whose version passes the floor. consult.sh holds the CLI floors,
+# the memo line, the host note and the features turned off.
+oc_need() {
+  local r x; need codex; need codex-usage; oc_lib consult.sh || return 1
+  OC_CODEX=$(realpath -e "$(command -v codex)") || { echo "refused: codex cannot be resolved" >&2; return 1; }
+  for r in "$ROOT" "$WT_ROOT" "$CAP" "$H"; do x=$(realpath -m "$r"); case $OC_CODEX in "$x"/*) echo "refused: codex resolves into $x" >&2; return 1;; esac; done
+}
 # oc_prepare <cands>: before the lock, everything a Codex spawn needs that can fail: the model and its CLI floor, the
 # permission flags, the refusals, each candidate's CODEX_HOME and the prompt the lead reads on stdin.
 oc_prepare() {
@@ -44,8 +49,9 @@ oc_rows() { # the Codex snapshot's rows, each with its roster key beside the lab
 # oc_held: "<account key> <lead key>" per Codex account whose last run by a lead of any program stopped at a usage limit
 # whose reset is unknown or ahead: past its included quota an account answers on credits. Fails when the logs cannot be read.
 oc_held() {
-  local f hn out logs=()
-  for f in "$CAP"/*/leads/*.started; do hn=; [ -f "$f" ] && read -r _ _ _ _ _ _ _ _ hn _ < "$f" 2>/dev/null; [ "$hn" = codex ] && logs+=("${f%.started}.log"); done
+  local f out logs=()
+  # every harness's logs: a key a Codex run left at a limit may have run Claude since
+  for f in "$CAP"/*/leads/*.log; do [ -f "$f" ] && logs+=("$f"); done
   [ ${#logs[@]} -gt 0 ] || return 0
   out=$(python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(oc_rows) --held "${logs[@]}") || return 1
   awk -v now="$(date +%s)" '$2 == "-" || $2 + 0 > now + 0 {print $1, $3}' <<<"$out"
@@ -58,7 +64,8 @@ oc_admit() {
   v=$(acct_view codex) || exit 1
   for c in $cands; do ks=$(awk -v c="$c" '$1 == c {print $2}' <<<"$held" | sort -u | paste -sd' ' -)
     if [ -n "$ks" ]; then why+="; a lead's usage limit holds $c ($ks): its reset is unknown or ahead, so codex-usage refresh, then retry"
-    elif jq -e --arg c "$c" 'any(.accounts[]; .key == $c and .verdict != "no")' <<<"$v" >/dev/null; then ok+=" $c"
+    elif jq -e --arg c "$c" --arg w "$weight" --argjson f "$force" 'any(.accounts[]; .key == $c and (.verdict == "heavy"
+      or (.verdict == "light" and ($w == "light" or ($f == 1 and .floor)))))' <<<"$v" >/dev/null; then ok+=" $c"
     else why+="; a reading taken since refuses $c"; fi; done
   cands=${ok# }; [ -n "$cands" ] || { echo "refused: ${why#; }" >&2; exit 1; }
 }
@@ -96,8 +103,8 @@ oc_spawn() {
   for f in "${CONSULT_CODEX_OFF[@]}"; do common+=(--disable "$f"); done
   common+=(--skip-git-repo-check -m "$OC_MODEL" -c "model_reasoning_effort=$OC_EFFORT" -c project_doc_max_bytes=131072)
   # A resume keeps the thread's cwd but not its sandbox: the permission flags and every root go again, before resume.
-  if [ "$cmd" = resume ]; then argv=(codex exec "${OC_PERM[@]}" "${dirs[@]}" resume "$sid" "${common[@]}" -)
-  else argv=(codex exec "${common[@]}" -C "$d" "${OC_PERM[@]}" "${dirs[@]}" -); fi
+  if [ "$cmd" = resume ]; then argv=("$OC_CODEX" exec "${OC_PERM[@]}" "${dirs[@]}" resume "$sid" "${common[@]}" -)
+  else argv=("$OC_CODEX" exec "${common[@]}" -C "$d" "${OC_PERM[@]}" "${dirs[@]}" -); fi
   ( cd "$d" && exec 9>&- env -i "${env[@]}" setsid nohup "${argv[@]}" < "$OC_PROMPT" >> "$L" 2>> "$H/leads/$k.err" ) &
 }
 # inbox <key>: the lead's unread `say` notes as ORCHY-STEER: paragraphs, through the hook's reader and cursor, so status's

@@ -81,7 +81,7 @@ orchy_scan() {
   [ -n "$add" ] && echo "$add" | cut -c1-200 | sed 's/^/  ADDED: /'
   [ -n "$leak" ] && echo "$leak" | cut -c1-200 | sed 's/^/  LEAK: /'
   # the whole diff the scan read at the pinned head, for a reader who must see every line, not the matches
-  [ "$full" = 0 ] || { echo "-- diff"; printf '%s\n' "$d"; }
+  [ "$full" = 0 ] || { echo "-- diff $base...$pin"; printf '%s\n' "$d"; }
   [ "$quick" = 1 ] || exit 0
   # the bounds a script can see: a manifest holds the dependencies and the scripts the gates run. One surface, persisted
   # shapes, a dependency no manifest names (a URL import) and what a person sees are the reader's.

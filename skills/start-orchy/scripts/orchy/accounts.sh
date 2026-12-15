@@ -20,7 +20,9 @@ policy() { # orchy.accounts/1 with its defaults filled in; a missing file is the
 roster_rows() { # [claude|codex]: "<key> <label>" per roster account, never the ~/.claude or ~/.codex slot: `run =` and
   # `home` take a directory key, the cached rows carry labels
   local f=${1:-claude} out; out=$("$f-usage" list 2>/dev/null) || { echo "refused: $f-usage list failed, so the roster is unknown" >&2; return 1; }
-  awk '{ k = $2; sub(/.*\//, "", k) } $1 != "main" && k != "main" && $1 ~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/ && k ~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/ { print k, $1 }' <<<"$out"
+  # the directory is the rest of the line after the name, less the "  (...)" notes list prints after it: a roster root
+  # may hold a space
+  awk '{ k = $0; sub(/^[ \t]*[^ \t]+[ \t]+/, "", k); sub(/([ \t][ \t]+\([^)]*\))+[ \t]*$/, "", k); sub(/\/+$/, "", k); sub(/.*\//, "", k) } $1 != "main" && k != "main" && $1 ~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/ && k ~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/ { print k, $1 }' <<<"$out"
 }
 roster_re() { # every key and label of both rosters as one literal alternation, matched only as a whole name; a host without
   # codex-usage has only the Claude roster
@@ -83,7 +85,7 @@ acct_view() { # [claude|codex]: {policy, orchestrator, known, accounts}: one row
 }
 all_rows() { # <acct> <weight> <harness> <home>: every live lead of every program under the capacity root (the home last: it may hold a space)
   local f pid st acct weight hn
-  for f in "$CAP"/*/leads/*.started; do [ -f "$f" ] || continue; read -r pid st acct _ weight _ _ _ hn _ < "$f"
+  for f in "$CAP"/*/leads/*.started; do [ -f "$f" ] || continue; read -r pid st acct _ weight _ _ _ hn _ < "$f" 2>/dev/null || continue
     alive "$pid" "$st" && echo "$acct ${weight:-heavy} ${hn:-claude} ${f%/leads/*}"; done
 }
 cap_root_ok() { # the root holds every home and the spawn lock: whoever can rename or replace it can swap a lead's hook settings

@@ -1,7 +1,7 @@
 # python3 -I limit.py [--codex-rows <codex-usage --json --cached output>] [--held] <lead log>...: one "<key> <epoch|->
 # <UTC time|unknown>" line per log whose lead stopped at a usage limit; with --held, one "<account> <epoch|-> <key>" line
-# per Codex account whose last run in a log of the last 8 days stopped at one that has not passed, the account a log
-# cannot be read for included. A Claude lead's log ends in a usage-limit result: only
+# per Codex account whose last Codex run in a log of the last 8 days stopped at one that has not passed, whatever ran on
+# the key since, the account a log cannot be read for included. A Claude lead's log ends in a usage-limit result: only
 # Claude Code sets is_error, and a lead's own words reach the log only inside an escaped event or as a result without
 # it, so no text a lead writes can end the log as one. A Codex lead (its .started record's ninth field) stopped at one
 # when the last turn end of a run (from one invocation to the next) is a top-level failure naming a usage limit; its
@@ -57,17 +57,21 @@ def epoch(t):
     try: return datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
     except (TypeError, ValueError): return None
 
-def codex_runs(p):  # [account or None, start epoch or None, last turn end] per run in the log's last 4 MiB
+def codex_runs(p, codex_only=False):  # [account, start epoch, last turn end, harness] per run in the log's last 4 MiB,
+    # None where unknown; codex_only skips parsing a log no Codex invocation names
     with open(p, "rb") as f:
-        end = f.seek(0, 2); f.seek(max(0, end - (4 << 20))); lines = f.read().split(b"\n")
+        end = f.seek(0, 2); f.seek(max(0, end - (4 << 20))); data = f.read()
+    if codex_only and b'"harness":"codex"' not in data: return [[None, None, None, None]]
+    lines = data.split(b"\n")
     if end > 4 << 20: lines = lines[1:]   # a partial first line; the window holds the whole run when no invocation is in it
-    runs = [[None, None, None]]
+    runs = [[None, None, None, None]]
     for l in lines:
         try: ev = json.loads(l)
         except ValueError: continue
         if not isinstance(ev, dict): continue
         if ev.get("type") == "orchy_invocation":
-            a = ev.get("account"); runs.append([a if isinstance(a, str) else None, epoch(ev.get("at")), None])
+            a, h = ev.get("account"), ev.get("harness")
+            runs.append([a if isinstance(a, str) else None, epoch(ev.get("at")), None, h if isinstance(h, str) else None])
         elif ev.get("type") in ("turn.completed", "turn.failed", "error"): runs[-1][2] = ev
     return runs
 
@@ -92,20 +96,21 @@ def out(p, t):
     print(os.path.basename(p)[:-4], "-" if t is None else t,
           "unknown" if t is None else datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
-def held(p, acct, rows):  # the Codex accounts whose last run in this log stopped at a limit not passed
+def held(p, acct, harness, rows):  # the Codex accounts whose last Codex run in this log stopped at a limit not passed
     key = os.path.basename(p)[:-4]
     try:
         mt = os.stat(p).st_mtime
         if mt < datetime.now().timestamp() - 8 * 86400: return   # no limit outlasts a week
-        runs = codex_runs(p)
+        runs = codex_runs(p, harness != "codex")
     except FileNotFoundError: return
     except OSError:
-        if acct: print(acct, "-", key)
+        if acct and harness == "codex": print(acct, "-", key)
         return
     last = {}
-    for i, r in enumerate(runs):   # a run with no account in its invocation is the record's when it is the last
-        a = r[0] or (acct if i == len(runs) - 1 else None)
-        if a: last[a] = i
+    for i, r in enumerate(runs):   # a run whose invocation names no account or harness takes the record's when it is the last
+        lst = i == len(runs) - 1
+        a, h = r[0] or (acct if lst else None), r[3] or (harness if lst else None)
+        if a and h == "codex": last[a] = i
     for a, i in last.items():
         if not limited(runs[i][2]): continue
         # the next run started after this one failed: a reading must be newer than that, or than the log's last write
@@ -123,7 +128,7 @@ if args[:1] == ["--held"]: hold, args = True, args[1:]
 for p in args:
     acct, harness = started(p)
     if hold:
-        if harness == "codex": held(p, acct, rows or [])
+        held(p, acct, harness, rows or [])
         continue
     if harness == "codex":
         try:
