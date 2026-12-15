@@ -309,7 +309,6 @@ cs_nocodex "codex run refuses a linked worktree whose clone's root holds a .code
 cs_nocodex "codex image refuses an out dir below a .codex at its tree's top" "$S/cx holds a .codex entry" \
   "$SK/codex/scripts/image-codex.sh" "$P" "$S/cx/sub/new"
 cs_t "codex image: that refusal creates no out dir" test ! -e "$S/cx/sub/new"
-# A resume reads its dir's records as the session's own and writes its turns there: only a dir a run made is one.
 cs_foreign() {
   local k rc
   for k in codex claude kimi; do
@@ -330,13 +329,33 @@ cs_t "codex run refuses a sandbox that is not read-only, workspace-write or appr
   [ ! -s "$1" ] && grep -q "^ERROR: sandbox must be " "$2" && [ -z "$(ls "$3")" ]' "$rc" "$S/o" "$S/e" "$S/calls"
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/plain/.Codex/assets" > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex image refuses an out dir through a .codex in any case, and creates none" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/plain/.Codex"
-# An image run's own dir resumes it for a revision, with --ignore-rules like every launch.
+mkdir -p "$S/dd/sub/.codex" "$S/u/.codex" "$S/al-clean" "$S/dirty/x" && ln -s "$S/al-clean" "$S/al" && cs_call git init -q "$S/u/.codex" ||
+  { echo "FAIL  fixture setup: image out dirs"; exit 1; }
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/dd/new/../sub/assets" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses a .. in the out dir, and creates nothing" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1/new" ] && [ ! -e "$1/sub/assets" ]' "$rc" "$S/dd"
+rm -f "$S/calls/"*
+(cd "$S/u/.codex" && cs_call "$SK/codex/scripts/image-codex.sh" "$P" assets) > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses a relative out dir inside a repository named .codex" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ] && [ ! -e "$2" ]' "$rc" \
+  "$S/u/.codex/assets" "$S/calls/codex.argv"
+# A git that repoints the out dir's link while the tree is checked: the launch stays on the path that was checked.
+cs_relink() {
+  local c
+  mkdir -p "$S/rl/bin" && ln -s "$S/calls" "$S/rl/calls" && ln -s "$S/mode" "$S/rl/mode" &&
+    for c in "$S/bin/"*; do ln -s "$c" "$S/rl/bin/${c##*/}"; done && rm "$S/rl/bin/git" &&
+    printf '#!%s\ncase "$*" in *--show-toplevel*) n=$(($(cat %s 2> /dev/null || echo 0) + 1)); echo $n > %s; [ $n = 2 ] && %s -sfn %s %s ;; esac\nexec %s "$@"\n' \
+      "$(readlink "$S/bin/bash")" "$S/rl.n" "$S/rl.n" "$(command -v ln)" "$S/dirty/x" "$S/al" "$(readlink "$S/bin/git")" > "$S/rl/bin/git" &&
+    chmod 755 "$S/rl/bin/git" || return 1
+  rm -f "$S/calls/"*
+  cs_call PATH="$S/rl/bin" "$SK/codex/scripts/image-codex.sh" "$P" "$S/al" > "$S/o" 2> "$S/e"
+  [ "$(cat "$S/rl.n")" = 2 ] && [ "$(cs_arg "$S/calls/codex.argv" -C)" = "$S/al-clean" ]
+}
 cs_imgdir() {
   local d rc
   cs_mode codex image
   cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e" && grep -qx -- --ignore-rules "$S/calls/codex.argv" || { cs_mode codex ""; return 1; }
   cs_mode codex ""
   d=$(cs_key CODEX_DIR "$S/o") && [[ ${d##*/} == codex-img-* ]] || return 1
+  # An image dir records no cwd: its revision takes the cwd from the session's rollout.
   printf '{"type":"session_meta","payload":{"id":"x","cwd":"%s"}}\n' "$S/out" > "$S/home/.codex/sessions/2026/rollout-2-$(cat "$d/session_id").jsonl"
   cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
   rm -f "$S/home/.codex/sessions/2026/rollout-2-"*
@@ -421,6 +440,7 @@ cs_t "kimi run: a model reaches the CLI after -m; a write in the cwd is FILES_CH
 cs_def() { local rc=0; rm -f "$S/calls/"*; cs_call "$@" > "$S/o" 2> "$S/e" || rc=$?; echo "$rc" > "$S/rc"; }
 cs_ok() { [ "$(cat "$S/rc")" = 0 ]; }
 cs_arg() { grep -A 1 -xF -- "$2" "$1" | tail -n 1; }
+cs_t "codex image: the launch stays on the out dir that was checked when its link moves" cs_relink
 # cs_codex <model> <effort>: the last codex call ran with exactly that model and reasoning effort.
 cs_codex() { cs_ok && [ "$(cs_arg "$S/calls/codex.argv" -m)" = "$1" ] && grep -qx "model_reasoning_effort=$2" "$S/calls/codex.argv"; }
 # cs_claude <model> <effort>: the last claude call got that model, and that effort as flag and environment.

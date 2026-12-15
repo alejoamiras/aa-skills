@@ -65,16 +65,23 @@ for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
   fi
 done
 
-# Codex writes there, so a .codex in its tree would configure the run from the repository, as for every other launch;
-# both checks run before mkdir, so a refusal leaves nothing behind: a .codex component in any case (a filesystem may fold
-# it), then the tree of the deepest dir that already exists.
-case /$OUT_DIR/ in */.[cC][oO][dD][eE][xX]/*) echo "ERROR: $OUT_DIR runs through a .codex entry, which would configure Codex from the repository: refusing" >&2; exit 2 ;; esac
-EXISTING=$OUT_DIR
-while [[ ! -d $EXISTING ]]; do EXISTING=$(dirname -- "$EXISTING"); done
+# Every check, and the launch, uses one physical path, settled before mkdir so a refusal creates nothing.
+while [[ $OUT_DIR == ?*/ ]]; do OUT_DIR=${OUT_DIR%/}; done
+case /$OUT_DIR/ in */../*) echo "ERROR: $OUT_DIR holds a .. component: name the output dir without one" >&2; exit 2 ;; esac
+EXISTING=$OUT_DIR REST=""
+while [[ ! -d $EXISTING ]]; do
+  case ${EXISTING##*/} in . | "") ;; *) REST=${EXISTING##*/}${REST:+/$REST} ;; esac
+  EXISTING=$(dirname -- "$EXISTING")
+done
+EXISTING=$(cd -P -- "$EXISTING" && pwd -P) || exit 2
+OUT_DIR=${EXISTING%/}${REST:+/$REST}
+OUT_DIR=${OUT_DIR:-/}
+# In any letter case, since a filesystem may fold it.
+case $OUT_DIR/ in */.[cC][oO][dD][eE][xX]/*) echo "ERROR: $OUT_DIR runs through a .codex entry, which would configure Codex from the repository: refusing" >&2; exit 2 ;; esac
 consult_codex_tree "$EXISTING"
-mkdir -p "$OUT_DIR"
+mkdir -p -- "$OUT_DIR"
+[[ $(cd -P -- "$OUT_DIR" && pwd -P) == "$OUT_DIR" ]] || { echo "ERROR: $OUT_DIR changed while it was made: refusing" >&2; exit 2; }
 consult_codex_tree "$OUT_DIR"
-OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 
 CODEX_DIR=$(consult_dir codex-img)
 RESPONSE_FILE="$CODEX_DIR/response.md"
