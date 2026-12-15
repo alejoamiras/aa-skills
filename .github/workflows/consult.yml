@@ -29,6 +29,12 @@ jobs:
               - 'skills/kimi/scripts/**'
               - 'lib/consult.sh'
               - 'lib/models.*'
+              - 'lib/writer.sh'
+              - 'lib/writer-preamble.md'
+              - 'lib/sweep.sh'
+              - 'lib/director.sh'
+              - 'lib/agy-repo.sh'
+              - 'bin/agent-worktree'
               - 'tests/smoke-consult.sh'
               - 'tests/**'
               - 'checks/**'
@@ -49,6 +55,7 @@ jobs:
           persist-credentials: false
       - run: bash tests/smoke-consult.sh
       - run: bash tests/smoke-models.sh
+      - run: bash tests/smoke-writer.sh
 
   smoke-macos:
     needs: changes

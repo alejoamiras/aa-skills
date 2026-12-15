@@ -113,33 +113,7 @@ ACCOUNT="${CLAUDE_ACCOUNT:-best}"
 if [[ -n "${CLAUDE_ACCOUNTS_ROOT:-}" && "$CLAUDE_ACCOUNTS_ROOT" != /* ]]; then
   export CLAUDE_ACCOUNTS_ROOT="$PWD/$CLAUDE_ACCOUNTS_ROOT"
 fi
-ACCOUNT_KEY=""
-CLAUDE_CMD=(claude)
-if command -v claude-usage > /dev/null 2>&1; then
-  set +e
-  # The model decides which bucket binds: Fable work needs Fable headroom.
-  ACCOUNT_KEY=$(CLAUDE_USAGE_MODEL="$MODEL" claude-usage resolve "$ACCOUNT" 2> /dev/null)
-  RC=$?
-  set -e
-  if [[ -z "$ACCOUNT_KEY" && "$ACCOUNT" != best ]]; then
-    # "other" lands here too: falling back to the caller's own account would defeat it.
-    echo "ERROR: cannot resolve CLAUDE_ACCOUNT=$ACCOUNT (try: claude-usage list)" >&2
-    exit 2
-  elif [[ -z "$ACCOUNT_KEY" ]]; then
-    # Through claude-usage, so stray credentials in this env cannot pick the account.
-    echo "NOTE: claude-usage found no best account; using the ~/.claude login" >&2
-    ACCOUNT_KEY=main
-  elif [[ $RC -ne 0 ]]; then
-    echo "WARNING: no Claude account has headroom right now; using the one that frees up first" >&2
-  fi
-  # "=" pins the exact key: no name matching, no selector words.
-  CLAUDE_CMD=(claude-usage run "=$ACCOUNT_KEY")
-elif [[ "$ACCOUNT" != best ]]; then
-  echo "ERROR: CLAUDE_ACCOUNT=$ACCOUNT needs claude-usage on PATH" >&2
-  exit 2
-elif [[ -n "${CLAUDE_ACCOUNT:-}" ]]; then
-  echo "NOTE: claude-usage is not on PATH; using the ~/.claude login" >&2
-fi
+consult_claude_account "$ACCOUNT" "$MODEL" "${CLAUDE_ACCOUNT:-}"
 
 CLAUDE_DIR=$(consult_dir claude)
 RESPONSE_FILE="$CLAUDE_DIR/response.md"

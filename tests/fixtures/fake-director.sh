@@ -24,7 +24,8 @@ while os.environ.get("FD_DETACH") and fd_below(int(os.environ["FD_DETACH"])) and
 # The fake: a copy of python3 named claude or codex, so its comm and executable pass director_exe (one named plain is
 # no harness). It runs the command after "--" with CLAUDE_PID (claude) or CODEX_THREAD_ID (codex) set to itself,
 # records the exit code in $FD_RC, and with FD_LINGER then stays alive as a live director. Its own options sit before
-# "--", where lib/director.sh reads them.
+# "--", where lib/director.sh reads them. With FD_QUEUE naming a dir it then serves, for up to 900 s or until that dir
+# holds a file named quit, the commands fd_as queues there, each as its own child.
 FD_CODE="${FD_DETACH_PY}"'
 import subprocess, sys
 a = sys.argv[1:]
@@ -41,6 +42,18 @@ rc = subprocess.call(cmd, env=env) if cmd else 0
 if os.environ.get("FD_RC"):
     open(os.environ["FD_RC"] + ".tmp", "w").write(str(rc))
     os.rename(os.environ["FD_RC"] + ".tmp", os.environ["FD_RC"])
+q = os.environ.get("FD_QUEUE")
+while q and time.time() - fd_t0 < 900 and not os.path.exists(os.path.join(q, "quit")):
+    for r in sorted(os.listdir(q)) if os.path.isdir(q) else []:
+        if r.endswith(".req"):
+            p = os.path.join(q, r[:-4])
+            a = [x.decode() for x in open(p + ".req", "rb").read().split(b"\0")[:-1]]
+            os.unlink(p + ".req")
+            with open(a[0], "w") as fo, open(a[1], "w") as fe:
+                n = subprocess.call(a[2:], stdin=subprocess.DEVNULL, stdout=fo, stderr=fe, env=env)
+            open(p + ".tmp", "w").write(str(n))
+            os.rename(p + ".tmp", p + ".rc")
+    time.sleep(0.05)
 if os.environ.get("FD_LINGER"):
     time.sleep(900)
 sys.exit(rc)
@@ -73,4 +86,18 @@ fd_nest() {
   local k=$1
   shift
   "${FD_DIR}/${k}" -c "${FD_CODE}" "$@"
+}
+
+# fd_as <queue> <stdout> <stderr> <command>...: runs the command as a child of the fake serving that queue (FD_QUEUE),
+# and returns its exit code (124 when it has not ended within 60 s).
+fd_as() {
+  local q=$1 o=$2 e=$3 n i
+  shift 3
+  n="${EPOCHREALTIME/./}-${BASHPID}"
+  { mkdir -p "${q}" && printf '%s\0' "${o}" "${e}" "$@" > "${q}/${n}.part" && mv "${q}/${n}.part" "${q}/${n}.req"; } || return 125
+  for ((i = 0; i < 1200; i++)); do
+    [[ -s ${q}/${n}.rc ]] && return "$(cat "${q}/${n}.rc")"
+    sleep 0.05
+  done
+  return 124
 }

@@ -6,7 +6,8 @@
 # them with env carry-over + deps, and maintains the cross-agent manifest of
 # who is WORKING on what, where (sibling of ~/.agents/ports.md).
 #
-#   agent-worktree new <slug> [--plan <path>] [--start|--no-start]
+#   agent-worktree new <slug> [--plan <path>] [--start|--no-start] [--no-carry]
+#                                    (--no-carry: no .worktreeinclude files, for a writer's worktree)
 #   agent-worktree list
 #   agent-worktree resume <slug> [--pick]
 #   agent-worktree status <slug> <one-line status...>
@@ -279,15 +280,52 @@ landed() {
   [ -n "$tree" ] && [ "$tree" = "$(git -C "$root" rev-parse "$trunk^{tree}")" ]
 }
 
+# carry_includes <root> <wt_dir>: copies the clone's .worktreeinclude files into a new worktree (native Claude Code does it
+# only for worktrees it creates). Regular files only, no symlink anywhere in the source path, never over anything tracked
+# or existing in the target.
+carry_includes() {
+  local root="$1" wt_dir="$2"
+  [ -f "$root/.worktreeinclude" ] || return 0
+  git -C "$root" ls-files --others --ignored --exclude-from="$root/.worktreeinclude" -z 2>/dev/null \
+    | while IFS= read -r -d '' f; do
+        case "$f" in .claude/worktrees/*) continue ;; esac
+        git -C "$root" check-ignore -q "$f" || continue        # native rule: must ALSO be gitignored
+        local src="$root/$f" dst="$wt_dir/$f" rsrc reldir walk part bad
+        if [ ! -f "$src" ] || [ -L "$src" ]; then echo "skip (not a regular file): $f" >&2; continue; fi
+        rsrc="$(realpath "$src")"
+        case "$rsrc" in "$root"/*) ;; *) echo "skip (escapes repo via symlink): $f" >&2; continue ;; esac
+        if git -C "$wt_dir" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+          echo "skip (tracked in target): $f" >&2; continue
+        fi
+        if [ -e "$dst" ] || [ -L "$dst" ]; then echo "skip (already exists in target): $f" >&2; continue; fi
+        # walk destination components WITHOUT following symlinks, BEFORE any
+        # mkdir — a tracked symlink dir in the target must not be traversed
+        reldir="$(dirname "$f")" walk="$wt_dir" bad=0
+        if [ "$reldir" != "." ]; then
+          local IFS='/'
+          for part in $reldir; do
+            walk="$walk/$part"
+            if [ -L "$walk" ]; then bad=1; break; fi
+            [ -e "$walk" ] || break   # rest doesn't exist; mkdir -p from here is safe
+          done
+          unset IFS
+        fi
+        if [ "$bad" = 1 ]; then echo "skip (symlinked dir component in target): $f" >&2; continue; fi
+        mkdir -p "$(dirname "$dst")"
+        cp "$src" "$dst" && echo "carried: $f"
+      done
+}
+
 # --- subcommands ---------------------------------------------------------------
 
 cmd_new() {
-  local slug="" plan="-" start="auto"
+  local slug="" plan="-" start="auto" carry="yes"
   while [ $# -gt 0 ]; do
     case "$1" in
       --plan) plan="$2"; shift 2 ;;
       --start) start="yes"; shift ;;
       --no-start) start="no"; shift ;;
+      --no-carry) carry="no"; shift ;;
       -*) die "unknown flag for new: $1" ;;
       *) [ -n "$slug" ] && die "unexpected arg: $1"; slug="$1"; shift ;;
     esac
@@ -320,39 +358,7 @@ cmd_new() {
 
   git -C "$root" worktree add -b "$branch" "$wt_dir" "$base"
 
-  # .worktreeinclude carry-over (native only processes it for claude-created
-  # worktrees). Hardened: regular files only, no symlinks anywhere in the
-  # source path, never overwrite anything tracked or existing in the target.
-  if [ -f "$root/.worktreeinclude" ]; then
-    git -C "$root" ls-files --others --ignored --exclude-from="$root/.worktreeinclude" -z 2>/dev/null \
-      | while IFS= read -r -d '' f; do
-          case "$f" in .claude/worktrees/*) continue ;; esac
-          git -C "$root" check-ignore -q "$f" || continue        # native rule: must ALSO be gitignored
-          local src="$root/$f" dst="$wt_dir/$f" rsrc reldir walk part bad
-          if [ ! -f "$src" ] || [ -L "$src" ]; then echo "skip (not a regular file): $f" >&2; continue; fi
-          rsrc="$(realpath "$src")"
-          case "$rsrc" in "$root"/*) ;; *) echo "skip (escapes repo via symlink): $f" >&2; continue ;; esac
-          if git -C "$wt_dir" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
-            echo "skip (tracked in target): $f" >&2; continue
-          fi
-          if [ -e "$dst" ] || [ -L "$dst" ]; then echo "skip (already exists in target): $f" >&2; continue; fi
-          # walk destination components WITHOUT following symlinks, BEFORE any
-          # mkdir — a tracked symlink dir in the target must not be traversed
-          reldir="$(dirname "$f")" walk="$wt_dir" bad=0
-          if [ "$reldir" != "." ]; then
-            local IFS='/'
-            for part in $reldir; do
-              walk="$walk/$part"
-              if [ -L "$walk" ]; then bad=1; break; fi
-              [ -e "$walk" ] || break   # rest doesn't exist; mkdir -p from here is safe
-            done
-            unset IFS
-          fi
-          if [ "$bad" = 1 ]; then echo "skip (symlinked dir component in target): $f" >&2; continue; fi
-          mkdir -p "$(dirname "$dst")"
-          cp "$src" "$dst" && echo "carried: $f"
-        done
-  fi
+  [ "$carry" = yes ] && carry_includes "$root" "$wt_dir"
 
   if [ -f "$wt_dir/package.json" ] && command -v bun >/dev/null 2>&1; then
     (cd "$wt_dir" && bun install) || echo "warn: bun install failed — run it manually" >&2

@@ -17,7 +17,7 @@ Each worker is one pump process (`engines/agy`) in a session on a private tmux s
 ## Before starting
 
 1. **The owner asked for a Gemini worker** in this conversation. If they did not, suggest it and stop.
-2. **This session was started with `--dangerously-skip-permissions`.** The worker runs everything allowed, so `start` refuses any other director.
+2. **This session was started without permission checks**: Claude Code with `--dangerously-skip-permissions`, or Codex with `--dangerously-bypass-approvals-and-sandbox` (`codex exec`, or the TUI with `--no-daemon`: a daemon-hosted TUI proves nothing). Every harness above this one must prove the same. The worker runs everything allowed, so `start` refuses any other director.
 3. **No restrictions the worker cannot copy.** If this session runs with `--allowedTools`, `--disallowedTools`, a sandbox, or rules the owner set for this session only, do not start a worker. Do the work yourself or ask the owner.
 4. **The owner has done the setup** in README.md (`agy`, the pin, and the sign-in, or in key mode the key file and `agy`'s settings). If `start` refuses with a pin, auth, login, settings or key reason, tell the owner. Never fix those files, and never sign in, yourself.
 5. **Tools on PATH**: tmux, jq 1.7 or later, git, and a real `bun` binary.
@@ -31,7 +31,7 @@ Each worker is one pump process (`engines/agy`) in a session on a private tmux s
 
 ## Start
 
-Run it in the foreground, never as a background task: `start` checks that `CLAUDE_PID` is the nearest harness above it, which must be a Claude Code process (a Codex process nearer refuses), and refuses under a worker, a consult or an orchy lead.
+Run it in the foreground, never as a background task: the nearest harness above `start` is its director, a Claude Code or Codex process; under Claude Code, `CLAUDE_PID` must name it. It refuses under a worker, a consult or an orchy lead.
 
 ```bash
 ~/.claude/skills/gemini/scripts/worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>]
@@ -80,7 +80,7 @@ Write each message to a fresh file (`mktemp`), then:
 
 - **0**: queued. Prints `GEMINI_WORKER_SEEN=<finished turns>` and `GEMINI_WORKER_QUEUED=<n>`.
 - **1**: the worker is gone. Nothing was queued, and its `gone:` line is printed.
-- **2**: usage, an unknown name, another director's worker, a `CLAUDE_PID` that is not the nearest harness above it (run it in its director's foreground, as `start`), the key file or the login itself, a file over 256 KiB, or 20 messages already queued (wait for a turn to end).
+- **2**: usage, an unknown name, another director's worker, a director that is not the nearest harness above it (run it in its director's foreground, as `start`), the key file or the login itself, a file over 256 KiB, or 20 messages already queued (wait for a turn to end).
 - The pump refuses a message whose text holds the API key, a key file's line (`GEMINI_API_KEY=` and a value, alone on a line) with any key, or a piece of the subscription login as the pump last read it (at the start or the last turn line): its `in` log line says `refused`, and nothing reaches the worker. An example line quoted in a message passes when its value is a placeholder outside the key's characters, such as `GEMINI_API_KEY=<key>`; a bare example like `GEMINI_API_KEY=your-key` is refused.
 
 Messages run one at a time, in send order. A message sent mid-turn waits for the turn to end; there is no mid-turn steering or cancel.
@@ -163,7 +163,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 - It ends the tmux session and every process the worker started, found by the worker's marker. It sends TERM, then KILL after 5 s, and takes up to about 10 s.
 - It works from the log after the pump is gone. Once `agy` itself has died, it finds what is left by the marker alone, so a process in `agy`'s own session that cleared its environment and outlived `agy` is missed.
 - When the worker ends on its own, the pump runs the same teardown. If something outlives it, the log's last line is `left`, after the `gone` line: the pids of the pump's last scan. `stop` then sweeps again, scanning afresh by the marker, so a process that cleared its environment after its marked leader died can outlive both.
-- **0**: stopped, or already gone. **1**: something outlived KILL; its pids are printed, so tell the owner. **2**: usage, another director's worker, or, without `--force`, a `CLAUDE_PID` that is not the nearest harness above it.
+- **0**: stopped, or already gone. **1**: something outlived KILL; its pids are printed, so tell the owner. **2**: usage, another director's worker, or, without `--force`, a director that is not the nearest harness above it.
 - `--force` stops another director's worker. Use it only when the owner asks.
 - **Stop your workers before this session ends.**
 - The state dir `~/.cache/gemini-worker/<slug>/` (log and inbox) stays after a stop. A later start of the same name moves it aside to `<slug>.<stamp>`.
@@ -177,4 +177,4 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 - Never start a worker on a branch you do not trust, or put a secret or an account name in a message.
 - Never run `engines/agy` or `engines/agy.ts` directly. Only the skill's scripts and `gemini-usage` start them.
 - Workers never start workers: `start` refuses inside a Gemini or crew worker.
-- Built for an interactive Claude Code director. Codex directors and headless leads are out of scope: a headless lead's wake-up on a background task is unproven.
+- A Codex director, or any headless lead, waits in the foreground: a loop of `wait <slug> <seen>` calls (each blocks up to its timeout, so pass at most `--timeout 570` from a tool call capped at 10 minutes), never a background task, whose wake-up is unproven there. Each `wait` costs a model call.

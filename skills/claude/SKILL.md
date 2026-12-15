@@ -1,6 +1,6 @@
 ---
 name: claude
-description: Invokes the Claude Code CLI headlessly to get a second opinion from the Anthropic model family (Fable / Opus) on a plan, design, analysis, or piece of code. This is the foreign-reviewer leg for sessions driven by Codex (or any non-Claude harness) — the mirror of the `codex` skill. Use ONLY when the user explicitly asks to involve Claude ("ask claude", "have claude review", "get claude's take") or when a protocol you are running (blueprint, harden) calls for the foreign reviewer and the driver is not Claude Code. Does not invoke proactively. Inside Claude Code itself, use the Agent tool for reviews — a Claude asking Claude is not a cross-model review. The one Claude Code use is load sharing: offloading read-only or web-research worker tasks to ANOTHER `claude-usage` roster account when the user asks or this session's account is low on quota (`CLAUDE_ACCOUNT=other`, `CLAUDE_CONSULT_ROLE=worker`).
+description: Invokes the Claude Code CLI headlessly to get a second opinion from the Anthropic model family (Fable / Opus) on a plan, design, analysis, or piece of code. This is the foreign-reviewer leg for sessions driven by Codex (or any non-Claude harness) — the mirror of the `codex` skill. Use ONLY when the user explicitly asks to involve Claude ("ask claude", "have claude review", "get claude's take") or when a protocol you are running (blueprint, harden) calls for the foreign reviewer and the driver is not Claude Code. Does not invoke proactively. Inside Claude Code itself, use the Agent tool for reviews — a Claude asking Claude is not a cross-model review. The one Claude Code use is load sharing: offloading read-only or web-research worker tasks to ANOTHER `claude-usage` roster account when the user asks or this session's account is low on quota (`CLAUDE_ACCOUNT=other`, `CLAUDE_CONSULT_ROLE=worker`). Writing code goes only through `writer-claude.sh`, a separate edit-only session in one linked worktree, started when the owner asks for one or a lane brief names it.
 ---
 
 # Ask Claude for Review
@@ -22,7 +22,7 @@ This skill ships with two helper scripts under `~/.agents/skills/claude/scripts/
 
 **Codex sandbox — the scripts must run escalated, and escalation may be refused.** `claude -p` needs the network (Anthropic API) and writes its session transcript under `~/.claude/projects/`; neither is possible inside Codex's `read-only` or `workspace-write` sandbox, where the first attempt fails with a DNS/connection error or a permission error. Don't retry inside the sandbox: rerun the script with escalated permissions (`require_escalated` + a one-line justification), which normally surfaces as one approval prompt to the user. `network_access = true` in `~/.codex/config.toml` is not sufficient on its own because of the `~/.claude` writes. **Preflight** before a protocol depends on it: the question is whether the session *has or can obtain* the access the script needs. A session already running with sufficient access (e.g. `danger-full-access`) launches it directly — use what's granted, never widen it yourself. Otherwise you need an approval, and under `approval_policy = never` or with no human present none can be granted by anything in this file — the foreign review is then **blocked**. Say so explicitly, log it (in `lessons/` when inside a plan), and let the calling protocol hold its gate; never fake the review with a same-family pass.
 
-**What the reviewer can and cannot do.** The scripts start Claude with `--safe-mode` (no user CLAUDE.md, hooks, MCP servers, skills or plugins — auth still works, unlike `--bare`, which is API-key only), `--restricted --strict-mcp-config` and one tool set per sandbox: `read-only` gives `Read,Grep,Glob` on files under `<cwd>` and nothing else; `web-read` gives `WebSearch,WebFetch` and no file tools, so a page that injects instructions finds no repo content to leak. Never both in one run. No Bash, so it cannot run `git diff` — put the diff under review in the prompt, as the codex protocol already does. There is deliberately **no writing mode**: a reviewer with edit rights running under Codex's escalated sandbox would have the combined blast radius of both harnesses.
+**What the reviewer can and cannot do.** The scripts start Claude with `--safe-mode` (no user CLAUDE.md, hooks, MCP servers, skills or plugins — auth still works, unlike `--bare`, which is API-key only), `--restricted --strict-mcp-config` and one tool set per sandbox: `read-only` gives `Read,Grep,Glob` on files under `<cwd>` and nothing else; `web-read` gives `WebSearch,WebFetch` and no file tools, so a page that injects instructions finds no repo content to leak. Never both in one run. No Bash, so it cannot run `git diff` — put the diff under review in the prompt, as the codex protocol already does. The consult has deliberately **no writing mode**: a reviewer with edit rights running under Codex's escalated sandbox would have the combined blast radius of both harnesses. Writing goes only through `writer-claude.sh` (below).
 
 ## First call
 
@@ -101,10 +101,23 @@ Claude starts with zero context from this conversation — and, under `--safe-mo
 - **Resume rather than restart** for pushback or clarification.
 - **Summarize for the user**; offer `RESPONSE_FILE` for the raw text.
 
+## Writing code in a worktree (writer)
+
+`writer-claude.sh` runs a Claude Code session that edits one linked worktree for the session that starts it (its director); a turn is one `claude -p` run resuming the same session. Same commands, exits, turn lines and lead rules as `writer-codex.sh` in the `codex` skill ("Writing code in a worktree"): read the whole diff before running anything from the tree, no git on `gitconfig=changed|unknown`, no commit on `head=moved`, your git on its tree under the signing allowlist with no hooks.
+
+```bash
+~/.claude/skills/claude/scripts/writer-claude.sh start <worktree> <prompt-file> [--name <slug>] [--model <m>] [--effort <e>] [--timeout <min>]
+~/.claude/skills/claude/scripts/writer-claude.sh wait|send|stop <slug> ...
+```
+
+- **Rung 1, edit-only**: `Read,Grep,Glob,Edit,Write` with edits accepted and nothing else allowed (`-p`, `--permission-prompts none`), confined to the worktree by `--restricted`, without the owner's instructions, hooks, skills or MCP servers (`--safe-mode --strict-mcp-config`). No Bash: Claude's own Bash sandbox has not been shown to start where writers run, so you run the tests. `denied=` counts the tool calls it refused. Only a director whose launch flags prove rung 1 or higher (`--permission-mode acceptEdits` or `auto`, or no permission checks) may start it: a writer never edits more freely than its director.
+- **Accounts**: `CLAUDE_ACCOUNT` (default `best`) is resolved once and recorded as its key; `claude-usage` prints the account's name on the turn's stderr, which stays in the writer's state dir.
+- Under a Codex director, start it escalated, as a consult: Claude Code needs the network and writes its account's dir.
+
 ## Hard rules
 
 1. **Never write consult artifacts to a fixed shared path — anywhere.** Only `mktemp` paths: the scripts allocate theirs internally; your prompt file comes from `mktemp -t claude-prompt-XXXX`.
 2. **Never use `claude --continue` (or `-c`).** It resumes the most recent session for the cwd — across every session on the machine, not just yours. Resume only by the explicit `SESSION_ID` (or `""` + `CLAUDE_DIR`). Have neither? Tell the user and start fresh.
 3. **Never invoke `claude -p` directly.** Use the helper scripts.
 4. **Don't override the model unless the user explicitly asks** — override via the positional argument or `CLAUDE_MODEL`, never by editing the scripts.
-5. **Never widen the reviewer or worker** — no `--dangerously-skip-permissions`, no `bypassPermissions`, no extra `--tools`, no writing mode, no sandbox mixing file and web tools. If a task needs Claude to *change* code, that is a driver's job in a Claude Code session, not a consult.
+5. **Never widen the reviewer or worker** — no `--dangerously-skip-permissions`, no `bypassPermissions`, no extra `--tools`, no writing mode, no sandbox mixing file and web tools. If a task needs Claude to *change* code, that is `writer-claude.sh` or a Claude Code session, never a consult.

@@ -27,6 +27,7 @@ jobs:
               - 'skills/gemini/**'
               - 'lib/director.sh'
               - 'lib/agy-repo.sh'
+              - 'lib/sweep.sh'
               - 'lib/models.*'
               - 'lib/consult.sh'
               - 'bin/agent-worktree'

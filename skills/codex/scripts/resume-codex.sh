@@ -18,7 +18,11 @@
 #                of a session on any other model must therefore name its
 #                model here. The CLI floor is checked for that resolved model.
 #
-# The session is resumed in the CODEX_HOME recorded by run-codex.sh
+# The session is resumed from the cwd run-codex.sh recorded (<codex-dir>/cwd;
+# without codex-dir, the session's own), which is checked for a .codex entry
+# as run-codex.sh checks it; a codex-dir with no recorded cwd uses its session's
+# cwd too, and is refused when the session's rollout records none.
+# It runs in the CODEX_HOME recorded by run-codex.sh
 # (<codex-dir>/codex_home) — sessions live under the home that created them, so
 # CODEX_ACCOUNT is ignored here and the file wins over an inherited CODEX_HOME.
 # Without codex-dir the home is found by the session's rollout file; that pins
@@ -45,6 +49,7 @@ fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
 consult_mark
+consult_abs_path
 
 SID="${1-}"
 PROMPT_FILE="${2:-}"
@@ -68,13 +73,27 @@ if [[ -n "$CODEX_DIR" && ! -d "$CODEX_DIR" ]]; then
   echo "ERROR: codex dir does not exist: $CODEX_DIR" >&2
   exit 2
 fi
+# Absolute before the cd into the recorded tree below.
+[[ -z "$CODEX_DIR" ]] || CODEX_DIR=$(cd -P -- "$CODEX_DIR" && pwd -P) || exit 2
 # The session's own model beats the script default: a resume that silently
 # switched a Sol session to Astra would change the reviewer mid-conversation.
 # Resolved before a fresh dir exists, so a floor refusal leaves none behind.
 [[ -z "$MODEL" && -n "$CODEX_DIR" && -s "$CODEX_DIR/model" ]] && MODEL=$(cat "$CODEX_DIR/model")
 MODEL="${MODEL:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 consult_codex_floor "$MODEL"
-[[ -n "$CODEX_DIR" ]] || CODEX_DIR=$(consult_dir codex)
+# The tree the consult ran in: the dir's record, else the session's own (rollout_cwd). Never wherever the caller stands.
+TREE=""
+[[ -n "$CODEX_DIR" && -s "$CODEX_DIR/cwd" ]] && TREE=$(cat "$CODEX_DIR/cwd")
+# The cwd of session SID, from the first line (session_meta) of its rollout under home $1; empty without one. An
+# escaped path is not parsed.
+rollout_cwd() {
+  local r t q='"'
+  r=$(find -L "$1/sessions" -maxdepth 4 -type f -name "rollout-*-${SID}.jsonl" -print -quit 2> /dev/null || true)
+  [[ -n "$r" ]] || return 0
+  t=$(head -n 1 "$r" 2> /dev/null | grep -oE "${q}cwd${q}:${q}[^${q}\\]*${q}" | head -n 1 || true)
+  t=${t#"${q}cwd${q}:${q}"}
+  printf '%s' "${t%"$q"}"
+}
 
 # Sessions live under the home that created them. The recorded home wins; with
 # a UUID-only resume (no codex-dir), find the rollout file that carries the id
@@ -100,17 +119,28 @@ else
     FOUND+=("$real")
   done
   case ${#FOUND[@]} in
-    1) export CODEX_HOME="${FOUND[0]}" ;;
+    1)
+      export CODEX_HOME="${FOUND[0]}"
+      [[ -n "$TREE" ]] || TREE=$(rollout_cwd "$CODEX_HOME")
+      [[ -n "$TREE" ]] || { echo "ERROR: no cwd in the rollout for $SID: pass the CODEX_DIR from the first call" >&2; exit 2; }
+      ;;
     0) echo "ERROR: no rollout for $SID under ~/.codex or any roster home — pass the CODEX_DIR from the first call" >&2; exit 2 ;;
     *) echo "ERROR: rollout for $SID exists in several homes (${FOUND[*]}) — pass the CODEX_DIR from the first call" >&2; exit 2 ;;
   esac
 fi
+# A dir from before cwds were recorded resumes from its session's cwd, under the same .codex check.
+[[ -n "$TREE" ]] || TREE=$(rollout_cwd "${CODEX_HOME:-$HOME/.codex}")
+[[ -n "$TREE" ]] || { echo "ERROR: $CODEX_DIR records no cwd, and its session's rollout has none: start a fresh consult with run-codex.sh" >&2; exit 2; }
+consult_codex_tree "$TREE"
+TREE=$(cd -P -- "$TREE" && pwd -P)
+[[ -n "$CODEX_DIR" ]] || CODEX_DIR=$(consult_dir codex)
 [[ -n "${CODEX_ACCOUNT:-}" ]] && echo "NOTE: CODEX_ACCOUNT is ignored on resume; staying on ${CODEX_HOME:-~/.codex}" >&2
 
 # A fresh dir must carry the same metadata run-codex.sh writes, or the next
 # resume against it has no id and no home to go on.
 [[ -f "$CODEX_DIR/session_id" ]] || printf '%s' "$SID" > "$CODEX_DIR/session_id"
 [[ -f "$CODEX_DIR/codex_home" ]] || printf '%s' "${CODEX_HOME:-}" > "$CODEX_DIR/codex_home"
+[[ -f "$CODEX_DIR/cwd" ]] || printf '%s' "$TREE" > "$CODEX_DIR/cwd"
 
 MODEL_ARGS=(-m "$MODEL")
 [[ -f "$CODEX_DIR/model" ]] || printf '%s' "$MODEL" > "$CODEX_DIR/model"
@@ -141,8 +171,10 @@ echo "Resuming codex session $SID (model=${MODEL:-config default}, effort=$EFFOR
 echo "Output dir: $CODEX_DIR" >&2
 
 set +e
+cd -- "$TREE" || exit 2
 codex exec resume "$SID" \
   --json \
+  --ignore-rules \
   --skip-git-repo-check \
   "${MODEL_ARGS[@]}" \
   -c "model_reasoning_effort=$EFFORT" \

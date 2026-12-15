@@ -12,9 +12,9 @@ Both are written into plan.md, audited, and approved with the rest of the plan; 
   - No `gh stack sync` or rebase while the review runs, even though arc N moves.
   - When N's loop converges: checkpoint N+1 to a clean tree, run one `gh stack sync`, rerun N+1's gates, and remove the review worktree. Only then may N+1's loop start.
   - A fix that changes a frozen interface ends pipelining at that boundary: finish N's loop, sync, then rework N+1.
-- **Parallel lanes** run only when the owner approves them at the approval gate. Agent subagents only, at most 3. The plan then pins down:
+- **Parallel lanes** run only when the owner approves them at the approval gate, at most 3. The plan then pins down:
   - the common base SHA;
-  - the lanes table: lane → phases → owned paths → `Agent` model → worktree slug and branch;
+  - the lanes table: lane → phases → owned paths → implementer → model → worktree slug and branch. The implementer is `subagent` (the driver's own subagent tool), `writer-codex` or `writer-claude` (the `codex` and `claude` skills' writers, in a worktree made with `agent-worktree new <slug> --no-start --no-carry`), or `worker-gemini` (only under a director started without permission checks). A writer or worker lane is reviewed by the implementing session, which reads the lane's whole diff and commits it in the lane worktree under the writer rules in the `codex` skill ("Writing code in a worktree"). A plan for an orchy lane never names `worker-gemini`;
   - the join order and the exact commands that rebase each lane onto the stack tip as the next arc;
   - the gates rerun after each join; any conflict resolution is re-reviewed before that arc counts as clean.
 

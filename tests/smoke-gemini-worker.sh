@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for skills/gemini/scripts/worker-gemini.sh: real tmux on private sockets, real Bun, a temp HOME and a stand-in
 # agy compiled from tests/fixtures/agy-stub.ts. Only what a worker needs is staged in a temp tree (the launcher, the CLI,
-# the shims, lib/director.sh and lib/agy-repo.sh), with an engines/agy.ts that is a harness running the real pump core
+# the shims, lib/director.sh, lib/agy-repo.sh and lib/sweep.sh), with an engines/agy.ts that is a harness running the real pump core
 # with that home, short limits and real signals. No consult entry point, real agy, key or network.
 # shellcheck disable=SC2016 # literal $… in sh -c bodies
 set -uo pipefail
@@ -56,7 +56,7 @@ REPO="$S/repo" WT1="$S/repo/.claude/worktrees/w1" WT2="$S/repo/.claude/worktrees
   echo '{"access_token":"ya.SmokeAccessPieceAlphaBravo"}' > "$LOGIN" &&
   mkdir -p "$S/tree/skills/gemini/engines" "$S/tree/skills/gemini/scripts" "$S/tree/lib" &&
   cp "$ROOT/skills/gemini/engines/agy" "$S/tree/skills/gemini/engines/agy" && cp -R "$ROOT/skills/gemini/shims" "$S/tree/skills/gemini/shims" &&
-  cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$S/tree/lib/"; } ||
+  cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$ROOT/lib/sweep.sh" "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$S/tree/lib/"; } ||
   { echo "FAIL  fixture setup: the stub, the home and the tree"; exit 1; }
 cat > "$S/tree/skills/gemini/engines/agy.ts" << EOF || { echo "FAIL  fixture setup: the harness"; exit 1; }
 // The real pump core, auth and usage with the smoke's home, short limits and real signals. The stub records itself first
@@ -198,7 +198,7 @@ CLAUDE_PID=$! "$CLI" start "$WT1" > /dev/null 2> "$S/e"; rc=$?
 gws_t "refuse: a dead CLAUDE_PID: exit 2, one stderr line, no session, no state dir" sh -c "$NONE" "$rc" "$S/e" "$SOCK" "$SR"
 python3 -c 'import time; time.sleep(600)' "$FLAG" & DIRS+=("$!")
 CLAUDE_PID=$! "$CLI" start "$WT1" > /dev/null 2> "$S/e"; rc=$?
-gws_t "refuse: a skip-flag CLAUDE_PID that is not an ancestor: exit 2, no session, no state dir" sh -c "$NONE"' && grep -q "not an ancestor" "$1"' "$rc" "$S/e" "$SOCK" "$SR"
+gws_t "refuse: a skip-flag CLAUDE_PID that is not an ancestor: exit 2, no session, no state dir" sh -c "$NONE"' && grep -qE "is not an ancestor|could not be verified as an ancestor" "$1"' "$rc" "$S/e" "$SOCK" "$SR"
 # label|the director's argv[1]|its cwd|its stderr line holds|the command after env, split on spaces
 while IFS='|' read -r label flag cwd says words; do
   # shellcheck disable=SC2086 # the case's words are its arguments
@@ -237,7 +237,7 @@ gws_t "refuse: an ancestor named with a newline still counts, so start gets on t
 gws_director "$FLAG" "$S/r" "$FD_DIR/codex" -c "$FD_CODE" -- "$CLI" start "$WT1"
 read -r -t 60 rc <> "$GWS_FIFO"
 kill "${DIRS[-1]}"
-gws_t "refuse: another harness is nearer than the director: exit 2, no session, no state dir" sh -c "$NONE"' && grep -q "not an ancestor" "$1"' "$rc" "$S/r.err" "$SOCK" "$SR"
+gws_t "refuse: a Codex session without the flag is nearer than the director: exit 2, no session, no state dir" sh -c "$NONE"' && grep -q "everything-allowed" "$1"' "$rc" "$S/r.err" "$SOCK" "$SR"
 chmod -x "$S/tree/skills/gemini/engines/agy"
 gws_director "$FLAG" "$S/r" "$CLI" start "$WT1"
 read -r -t 60 rc <> "$GWS_FIFO"
@@ -342,7 +342,7 @@ gws_t "another director: send, wait and stop each exit 2, nothing queued or show
 # The nearest harness above send and stop is a Codex session, not the director.
 gws_as "$S/d1" /dev/null "$S/e" "$FD_DIR/codex" -c "$FD_CODE" -- "$CLI" send w1 "$S/m1"; rc=$?
 gws_as "$S/d1" /dev/null "$S/e2" "$FD_DIR/codex" -c "$FD_CODE" -- "$CLI" stop w1; rc2=$?
-gws_t "send and stop: refused when another harness is nearer than the director, nothing queued, the worker runs on" sh -c '[ "$0$1" = 22 ] && grep -q "another harness is nearer" "$2" && grep -q "another harness is nearer" "$3" && tmux -L "$4" has-session -t =gemini-w1 && [ -z "$(ls -A "$5/inbox")" ]' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK" "$SR/w1"
+gws_t "send and stop: refused when another harness is nearer than the director, nothing queued, the worker runs on" sh -c '[ "$0$1" = 22 ] && grep -q "another director" "$2" && grep -q "another director" "$3" && tmux -L "$4" has-session -t =gemini-w1 && [ -z "$(ls -A "$5/inbox")" ]' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK" "$SR/w1"
 { head -c 300000 /dev/zero > "$S/huge" && ln -s "$S/huge" "$S/huge.link"; } || echo "FAIL  fixture: a link to a file over 256 KiB"
 gws_as "$S/d1" /dev/null "$S/e" "$CLI" send w1 "$S/huge.link"; rc=$?
 gws_t "send: a link to a file over 256 KiB is refused with exit 2 by its target's size, and nothing is queued" sh -c '[ "$0" = 2 ] && grep -q "over 256 KiB" "$1" && [ -z "$(ls -A "$2/inbox")" ]' "$rc" "$S/e" "$SR/w1"
@@ -553,6 +553,21 @@ gws_t "usage: the launcher starts Bun in the engine's own dir, and the engine re
   sh -c 'c=$(jq -r .cwd "$4") && [ "$0" = 0 ] && [ "$4" != "$5" ] && ! grep -qs "/engines/agy\.ts" "$2" && [ "${c%/.usage-*}" = "$3" ] && [ ! -e "$c" ] &&
     [ "$(cat "$1")" = "$(printf "week 99 %s\nsession 99 %s" "$(date -ud 2026-12-06T22:04:16Z +%s)" "$(date -ud 2026-11-30T03:04:16Z +%s)")" ] &&
     jq -e --arg h "$3" ".env.HOME == \$h and .args == [\"-p\", \"/usage\"]" "$4"' "$rc" "$S/us" "$S/tui-mark" "$SUBH" "$R12" "$R11"
+
+# --- a Codex director: the nearest harness, started without checks, as its fake's own child ----------------------------
+echo '{"child":true}' > "$HOME/stub.json" && printf 'hello\n' > "$S/mcx"
+(cd "$S" && FD_QUEUE="$S/q-cx" fd_run codex "$S/cx" --dangerously-bypass-approvals-and-sandbox -- "$CLI" start "$WT3" --name cx); rc=$?
+DIRS+=("$(cat "$S/cx.pid")")
+gws_t "codex: a director started without checks starts a worker tagged with its pid" sh -c '[ "$0" = 0 ] && grep -qx GEMINI_WORKER=cx "$1" &&
+  [ "$(tmux -L "$2" show-options -qv -t =gemini-cx: @gemini_owner)" = "$3" ]' "$rc" "$S/cx.out" "$SOCK" "$(cat "$S/cx.pid")"
+fd_as "$S/q-cx" "$S/cx1" "$S/cx1e" "$CLI" send cx "$S/mcx"; rc=$?
+fd_as "$S/q-cx" "$S/cx2" "$S/cx2e" "$CLI" wait cx 0 --timeout 30; rc2=$?
+fd_as "$S/q-cx" "$S/cx3" "$S/cx3e" "$CLI" stop cx; rc3=$?
+gws_t "codex: its director sends, waits for the turn and stops it" sh -c '[ "$0$1$2" = 000 ] && grep -q "^turn 1: from=director" "$3" &&
+  ! tmux -L "$4" has-session -t =gemini-cx' "$rc" "$rc2" "$rc3" "$S/cx2" "$SOCK"
+: > "$S/q-cx/quit"
+(cd "$S" && fd_run codex "$S/cp" -- "$CLI" start "$WT3" --name cp); rc=$?
+gws_t "codex: a Codex director without the flag is refused, nothing created" sh -c "$NONE"' && grep -q "everything-allowed" "$1"' "$rc" "$S/cp.err" "$SOCK" "$SR/cp"
 
 gws_t "stop: a crew-x session on another server survives every stop" tmux -L "$SOCK2" has-session -t =crew-x
 gws_t "stop: the non-worker session on the workers' server survives too" tmux -L "$SOCK" has-session -t =keep
