@@ -163,8 +163,11 @@ echo "Resuming codex session $SID (model=${MODEL:-config default}, effort=$EFFOR
 echo "Output dir: $CODEX_DIR" >&2
 
 set +e
+# Resolved before the cd: a relative PATH entry would otherwise find a codex inside the recorded tree.
+CODEX_BIN=$(type -P codex) || { echo "ERROR: codex not found on PATH" >&2; exit 2; }
+[[ "$CODEX_BIN" == /* ]] || CODEX_BIN="$PWD/$CODEX_BIN"
 cd -- "$TREE" || exit 2
-codex exec resume "$SID" \
+"$CODEX_BIN" exec resume "$SID" \
   --json \
   --ignore-rules \
   --skip-git-repo-check \

@@ -70,6 +70,7 @@ case $(cat "$s/mode/codex" 2> /dev/null) in
   gitfile) echo "gitdir: $s/elsewhere" > .git ;;
   child) setsid bash -c 'exec -a "$0" sleep 300' "$(cat "$s/mode/tag")" < /dev/null > /dev/null 2>&1 & ;;
   hide) git update-index --assume-unchanged README.md && echo z >> README.md ;;
+  ignored) echo planted > .env ;;
   late) setsid bash -c 'sleep 2; echo "gitdir: '"$s"'/elsewhere" > .git' < /dev/null > /dev/null 2>&1 & ;;
   sleep) exec -a "$(cat "$s/mode/tag")" sleep 300 ;;
   fail) echo '{"type":"turn.failed","error":{"message":"boom"}}'; exit 1 ;;
@@ -192,6 +193,10 @@ for kv in "filter.x.clean=cat" "include.path=/dev/null" "includeIf.gitdir:/nowhe
   ws_t "refuse: ${kv%%=*} in the clone's config" ws_none
   git config --file "$R/.git/config" --unset "${kv%%=*}"
 done
+git config --file "$R/.git/config" core.fsmonitor "$(printf 'false\ntrue')"
+ws_as afm "$W" start "$W1" "$S/p1.md"
+ws_t "refuse: a core.fsmonitor value spanning two lines" ws_none
+git config --file "$R/.git/config" --unset core.fsmonitor
 ws_mode codex-version 0.177.0
 ws_as afm "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a Codex CLI under the model's floor" sh -c '[ "$0" = 2 ] && grep -q "needs Codex CLI >= 0.177.1" "$1"' "$RC" "$S/e"
@@ -316,6 +321,11 @@ ws_as afm "$W" send hid "$S/p2.md"
 ws_t "send: under the lock, a dead wrapper is recorded as gone" sh -c '[ "$0" = 1 ] && [ -e "$1/gone" ]' "$RC" "$HD"
 ws_as afm "$W" stop hid
 git -C "$W1" update-index --no-assume-unchanged README.md && git -C "$W1" checkout -q -- README.md
+ws_mode codex ignored
+ws_as afm "$W" start "$W1" "$S/p1.md" --name ign && ws_as afm "$W" wait ign 0 --timeout 30
+ws_t "an ignored file the turn wrote shows in the marks as !!" sh -c '[ "$0" = 0 ] && grep -qx "| !! .env" "$1"' "$RC" "$S/o"
+ws_as afm "$W" stop ign
+rm -f "$W1/.env"
 
 # --- locks, names, busy, stop, a director's end -----------------------------------------------------------------------
 ws_mode codex sleep

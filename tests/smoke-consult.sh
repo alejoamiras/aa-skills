@@ -66,6 +66,7 @@ s="${BASH_SOURCE[0]%/bin/*}"
 v=$(cat "$s/mode/codex-version" 2> /dev/null)
 [[ $1 == --version ]] && { echo "${v:-0.169.0}" >> "$s/calls/codex.version"; echo "codex-cli ${v:-0.169.0}"; exit 0; }
 printf '%s\n' "$@" > "$s/calls/codex.argv"
+printf '%s\n' "$*" >> "$s/calls/codex.calls"
 pwd -P > "$s/calls/codex.cwd"
 export -p > "$s/calls/codex.env"
 cat > "$s/calls/codex.stdin"
@@ -198,12 +199,14 @@ cs_failed() {
 }
 
 # --- codex -------------------------------------------------------------------------
+rm -f "$S/calls/codex.calls"
 if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home cwd log.jsonl model prompt.md response.md sandbox session_id" \
   "codex_home cwd followup-1.md followup-2.md log.jsonl model prompt.md response-1.md response-2.md response.md sandbox session_id" \
   codex.stdin resume; then
   cs_t "codex run: the prompt is the memo line, a blank line and the prompt" cmp -s "$S/sent.md" "$D/prompt.md"
-  cs_t "codex: run and resume pass --ignore-rules, and the resume runs from the cwd the run recorded" sh -c 'grep -qxF -- --ignore-rules "$0" &&
-    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ]' "$S/calls/codex.argv" "$S/calls/codex.cwd" "$S/plain" "$D"
+  cs_t "codex: the run and both resumes pass --ignore-rules, and the resume runs from the cwd the run recorded" sh -c '
+    [ "$(wc -l < "$0")" = 3 ] && [ "$(grep -c -- " --ignore-rules " "$0")" = 3 ] && ! head -n 1 "$0" | grep -q resume &&
+    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ]' "$S/calls/codex.calls" "$S/calls/codex.cwd" "$S/plain" "$D"
   CXD="$D"
   cs_refusals codex "$D" "$U"
 fi

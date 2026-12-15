@@ -97,16 +97,23 @@ wr_gitconf() {
   wr_die 2 "${WR_BADCONF}, which git would follow or run: remove it, or use another worktree"
 }
 
-# Succeeds when a config file sets one of WR_RUNKEYS, naming it in WR_BADCONF; an unreadable file counts.
+# Succeeds when a config file sets one of WR_RUNKEYS, naming it in WR_BADCONF; an unreadable file counts. Records are
+# read NUL-delimited: a value may hold a newline, and a core.fsmonitor passes only as one exact boolean false.
 wr_badconf() {
-  local f out rc bad
+  local f rc rec key val
+  local -a cfg=(env -i PATH="${PATH}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git config)
   for f in "${WR_COMMON}/config" "${WR_COMMON}/config.worktree" "${WR_GITDIR}/config.worktree"; do
     [[ -e ${f} || -L ${f} ]] || continue
-    out=$(env -i PATH="${PATH}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git config --file "${f}" --get-regexp '.') && rc=0 || rc=$?
-    ((rc <= 1)) || { WR_BADCONF="${f} cannot be read as git config"; return 0; }
-    bad=$(grep -iE "^(${WR_RUNKEYS})( |\$)" <<< "${out}" |
-      grep -viE '^core\.fsmonitor (false|0|no|off)$' | head -n 1)
-    [[ -z ${bad} ]] || { WR_BADCONF="${f} sets ${bad%% *}"; return 0; }
+    "${cfg[@]}" --file "${f}" --list > /dev/null 2>&1 && rc=0 || rc=$?
+    ((rc == 0)) || { WR_BADCONF="${f} cannot be read as git config"; return 0; }
+    while IFS= read -r -d '' rec; do
+      key=${rec%%$'\n'*} val=""
+      [[ ${rec} == *$'\n'* ]] && val=${rec#*$'\n'}
+      [[ ${key,,} =~ ^(${WR_RUNKEYS})$ ]] || continue
+      [[ ${key,,} == core.fsmonitor && ${val,,} =~ ^(false|0|no|off)$ ]] && continue
+      WR_BADCONF="${f} sets ${key}"
+      return 0
+    done < <("${cfg[@]}" --file "${f}" --null --get-regexp '.' 2> /dev/null)
   done
   return 1
 }
@@ -209,6 +216,11 @@ wr_marks() {
     while IFS= read -r -d '' rec; do
       ((n++ < 20)) && printf '%s\n' "${rec}" | "${WR_STRIP[@]}" >> "${WR_STATE}/turn-$1.paths" || more=1
     done < "${WR_STATE}/status.z"
+    # Ignored files written since the turn began (a dependency's source, say) show in no status or diff: "!! " lines.
+    while IFS= read -r -d '' rec; do
+      ((n++ < 20)) && printf '!! %s\n' "${rec}" | "${WR_STRIP[@]}" >> "${WR_STATE}/turn-$1.paths" || more=1
+    done < <(find -P "${WR_WT}" -path "${WR_WT}/.git" -prune -o -newer "${WR_STATE}/turn-$1.stamp" \( -type f -o -type l \) \
+      -printf '%P\0' 2> /dev/null | wr_git check-ignore -z --stdin 2> /dev/null)
     WR_CHANGED=${n}
   fi
   ((more)) && printf '... and %s more\n' "$((n - 20))" >> "${WR_STATE}/turn-$1.paths"
@@ -357,6 +369,7 @@ wr_turn() {
   wr_clipath
   "wr_${WR_FAMILY}_argv" "${n}"
   wr_cli_env
+  : > "${WR_STATE}/turn-${n}.stamp"
   (cd -- "${WR_WT}" && exec setsid env -i "${WR_ENV[@]}" "${WR_ARGV[@]}") < "${WR_STATE}/turn-${n}.prompt" \
     > "${WR_STATE}/turn-${n}.jsonl" 2> "${WR_STATE}/turn-${n}.err" &
   cli=$!
@@ -435,11 +448,12 @@ wr_prompt() {
 }
 
 # --- commands ---------------------------------------------------------------------------------------------------------
-# Succeeds while the writer in state dir $1 is live: not gone, and its turn running or its director alive.
+# Succeeds while the writer in state dir $1 is live: its turn's wrapper running (gone or not: it still writes there), or
+# not gone with its director alive.
 wr_live() {
   local WR_STATE=$1 WR_DIRLINE="" WR_MARKER
   WR_MARKER=$(wr_meta marker)
-  [[ -f $1/meta && ! -e $1/gone ]] && { wr_busy || wr_director_alive; }
+  [[ -f $1/meta ]] && { wr_busy || { [[ ! -e $1/gone ]] && wr_director_alive; }; }
 }
 
 # Succeeds while something the writer in state dir $1 started still runs.
@@ -677,8 +691,9 @@ wr_end_turn() {
   wr_sweep_cli && WR_SWEPT=1
   if wr_last && n=$((WR_LAST + 1)) && [[ -e ${WR_STATE}/turn-${n}.prompt ]]; then
     [[ -e ${WR_STATE}/turn-${n}.rec ]] || wr_finish "${n}" interrupted 1
-    wr_advance "${n}"
   fi
+  [[ -e ${WR_STATE}/gone ]] || echo stopped > "${WR_STATE}/gone"
+  [[ -n ${n:-} && -e ${WR_STATE}/turn-${n}.prompt ]] && wr_advance "${n}"
   rm -f -- "${WR_STATE}/run"
   ((WR_SWEPT))
 }
