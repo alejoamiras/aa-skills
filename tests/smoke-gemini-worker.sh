@@ -198,7 +198,7 @@ CLAUDE_PID=$! "$CLI" start "$WT1" > /dev/null 2> "$S/e"; rc=$?
 gws_t "refuse: a dead CLAUDE_PID: exit 2, one stderr line, no session, no state dir" sh -c "$NONE" "$rc" "$S/e" "$SOCK" "$SR"
 python3 -c 'import time; time.sleep(600)' "$FLAG" & DIRS+=("$!")
 CLAUDE_PID=$! "$CLI" start "$WT1" > /dev/null 2> "$S/e"; rc=$?
-gws_t "refuse: a skip-flag CLAUDE_PID that is not an ancestor: exit 2, no session, no state dir" sh -c "$NONE"' && grep -q "not an ancestor" "$1"' "$rc" "$S/e" "$SOCK" "$SR"
+gws_t "refuse: a skip-flag CLAUDE_PID that is not an ancestor: exit 2, no session, no state dir" sh -c "$NONE"' && grep -qE "is not an ancestor|could not be verified as an ancestor" "$1"' "$rc" "$S/e" "$SOCK" "$SR"
 # label|the director's argv[1]|its cwd|its stderr line holds|the command after env, split on spaces
 while IFS='|' read -r label flag cwd says words; do
   # shellcheck disable=SC2086 # the case's words are its arguments

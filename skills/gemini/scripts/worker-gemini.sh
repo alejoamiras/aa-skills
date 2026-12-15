@@ -120,15 +120,15 @@ gw_director() {
 # fails. Sets the DIRECTOR_* results.
 gw_nearest() {
   if ! director_find; then
-    [[ -z ${CLAUDE_PID:-} ]] || gw_die 2 "CLAUDE_PID ${CLAUDE_PID} is not an ancestor of this command (${DIRECTOR_WHY}): run $1 in its director's foreground"
+    [[ -z ${CLAUDE_PID:-} ]] || gw_die 2 "CLAUDE_PID ${CLAUDE_PID} could not be verified as an ancestor of this command (${DIRECTOR_WHY}): run $1 in its director's foreground"
     gw_die 2 "no live director above this command (${DIRECTOR_WHY}): run $1 in its director's foreground"
   fi
   [[ ${DIRECTOR_KIND} != claude || ${DIRECTOR_PID} == "${CLAUDE_PID:-}" ]] ||
     gw_die 2 "CLAUDE_PID ${CLAUDE_PID:-} is not an ancestor of this command, or another harness is nearer: run $1 in its director's foreground"
 }
 
-# Prints the director the caller claims, which an owner tag must name: the nearest harness ancestor is the director, so
-# a Codex session's pid when the nearest is one, else CLAUDE_PID.
+# Prints the director the caller claims, which an owner tag must name: a Codex session's pid when the nearest harness is
+# one, else CLAUDE_PID, which a Codex session's commands may inherit from a Claude Code session above it.
 gw_me() {
   if director_find && [[ ${DIRECTOR_KIND} == codex ]]; then printf '%s' "${DIRECTOR_PID}"; else printf '%s' "${CLAUDE_PID:-}"; fi
 }
