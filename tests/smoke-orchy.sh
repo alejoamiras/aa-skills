@@ -71,7 +71,7 @@ o=$("$ORCHY" launch x-m2 x acct-a 2>&1 || true); grep -q 'cap 2' <<<"$o" || fail
 [ "$("$ORCHY" session-id x-plan)" = 00000000-0000-4000-8000-000000000001 ] || fail "session-id"
 # launch: its own process group, auto mode by default, the hook settings and the two writable dirs, banner kept out of the JSON log
 read -r lp _ _ _ _ _ lg _ < "$ORCHY_HOME/leads/x-plan.started"; [ "$lp" = "$lg" ] || fail "lead pid $lp is not its own group leader ($lg)"
-tr '\0' '\n' < "/proc/$lp/environ" | grep -qx 'ORCHY_LEAD=x-plan' && ! tr '\0' '\n' < "/proc/$lp/environ" | grep -qE '^(CLAUDE_CODE_MESSAGING_|CLAUDE_PID=)' || fail "lead $lp lacks ORCHY_LEAD or kept the orchestrator's CLAUDE_PID or messaging channel"; grep -qx 'You are a subagent.' "$MOCK_DIR/cu.stdin" && ! head -1 "$MOCK_DIR/cu.log" | grep -q 'subagent' || fail "the lead's prompt is not on stdin alone: $(head -1 "$MOCK_DIR/cu.log")"
+grep -qzx 'ORCHY_LEAD=x-plan' "/proc/$lp/environ" && ! grep -qzE '^(CLAUDE_CODE_MESSAGING_|CLAUDE_PID=)' "/proc/$lp/environ" || fail "lead $lp lacks ORCHY_LEAD or kept the orchestrator's CLAUDE_PID or messaging channel"; grep -qx 'You are a subagent.' "$MOCK_DIR/cu.stdin" && ! head -1 "$MOCK_DIR/cu.log" | grep -q 'subagent' || fail "the lead's prompt is not on stdin alone: $(head -1 "$MOCK_DIR/cu.log")"
 [ "$(stat -c %a "$ORCHY_HOME")" = 700 ] || fail "home is not mode 700"
 grep -q -- '--permission-mode auto --permission-prompts none' "$MOCK_DIR/cu.log" || fail "auto mode flags missing: $(head -1 "$MOCK_DIR/cu.log")"
 grep -q -- "--settings $ORCHY_HOME/leads/x-plan.settings.json --add-dir $ORCHY_HOME/reports --add-dir $ORCHY_HOME/scratch/x" "$MOCK_DIR/cu.log" || fail "settings or add-dir flags missing"
