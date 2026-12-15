@@ -1,6 +1,6 @@
 #!/bin/bash
-# Reads lib/models.json, the one table of default models and efforts and of the owner's notes on what each model is good
-# at. Executed, never sourced; bash 3.2 syntax, for stock macOS.
+# Reads lib/models.json, the one table of default models and efforts and of notes on what each model is good at, each
+# with its source and a confidence (low, moderate, high). Executed, never sourced; bash 3.2 syntax, for stock macOS.
 #   models.sh <group>.<role>.<model|effort>   prints that default
 #   models.sh best <kind>                     prints the kind's best_for entries, one compact JSON object per line
 # A caller runs it only when it has no explicit value, so a run that names its model never depends on the table. Any
@@ -45,6 +45,8 @@ def entry_ok:
   if type != "object" then false
   else (.family as $x | ["claude", "codex", "gemini", "kimi"] | any(.[]; . == $x))
     and (.note | type == "string" and length > 0)
+    and (.source | type == "string" and length > 0)
+    and (.confidence as $c | ["low", "moderate", "high"] | any(.[]; . == $c))
     and (.as_of | type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}\\z"))
     and ((has("model") | not) or (.model | model_ok))
     and ((has("needs") | not) or (.needs | type == "string" and length > 0))
@@ -64,6 +66,7 @@ try (
       | if ($b | type) != "object" then bad("has a best_for that is not an object")
         elif ($b | has($k) | not) then bad("has no best_for kind \($k); the kinds are: \([$b | keys_unsorted[] | select(test("\\A[a-z0-9][a-z0-9-]*\\z"))] | join(", "))")
         elif ($b[$k] | type) != "array" or ($b[$k] | length) == 0 then bad("has no entries for best_for kind \($k)")
+        # collected before any is emitted: one malformed entry refuses the whole kind, never a partial list
         else [$b[$k][] | if entry_ok then "=" + tojson else bad("has a malformed best_for entry under \($k)") end] | .[] end
     end
 ) catch ("!" + (if type == "string" then . else "lib/models.json could not be read" end))

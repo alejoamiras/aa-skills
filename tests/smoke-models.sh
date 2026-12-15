@@ -30,13 +30,13 @@ sm_t "run as bash models.sh from inside lib/, it finds its table" sh -c 'cd "$0/
 mkdir -p "$T/onlyjq" && ln -s "$(command -v jq)" "$T/onlyjq/jq"
 sm_t "best needs jq and nothing else on PATH" sh -c '[ "$(PATH="$1" "$0"/lib/models.sh best research)" = "$(jq -c ".best_for.research[]" "$0"/lib/models.json)" ]' "$T/good" "$T/onlyjq"
 "$T/good/lib/models.sh" best implement > "$T/best" 2> "$T/err"
-sm_objects() { # <file>: three lines, each one JSON object with a family
-  [ "$(wc -l < "$1" | tr -d ' ')" = 3 ] && jq -e -n '[inputs] | length == 3 and all(.[]; type == "object" and (.family | type == "string"))' "$1" > /dev/null &&
+sm_objects() { # <file> <n>
+  [ "$(wc -l < "$1" | tr -d ' ')" = "$2" ] && jq -e -n --argjson n "$2" '[inputs] | length == $n and all(.[]; type == "object" and (.family | type == "string"))' "$1" > /dev/null &&
     ! grep -qv '^{.*}$' "$1"
 }
 sm_t "best implement writes nothing on stderr" sh -c '[ ! -s "$0" ]' "$T/err"
-sm_t "best implement prints three compact JSON objects, one per line" sm_objects "$T/best"
-sm_t "an unknown kind names the kinds there are" sm_refused "$T/good" "the kinds are: implement, research" best nope
+sm_t "best implement prints its compact JSON objects, one per line" sm_objects "$T/best" "$(jq '.best_for.implement | length' "$T/good/lib/models.json")"
+sm_t "an unknown kind names the kinds there are" sm_refused "$T/good" "the kinds are: implement, review, research" best nope
 sm_t "a key not shaped group.role.field is a usage error" sm_refused "$T/good" "usage: models.sh" codex.consult
 sm_t "a key the table lacks is refused" sm_refused "$T/good" "has no default kimi.consult.model" kimi.consult.model
 
@@ -61,9 +61,13 @@ sm_lib eff '.defaults.codex.consult.effort = "ultra"'
 sm_t "an effort outside the list" sm_refused "$T/eff" "is not an effort" codex.consult.effort
 sm_lib entry '.best_for.research[0].family = "gpt"'
 sm_t "a malformed best_for entry" sm_refused "$T/entry" "malformed best_for entry under research" best research
+sm_lib nosrc 'del(.best_for.research[-1].source)'
+sm_t "an entry without a source" sm_refused "$T/nosrc" "malformed best_for entry under research" best research
+sm_lib conf '.best_for.research[-1].confidence = "certain"'
+sm_t "a confidence outside low, moderate, high" sm_refused "$T/conf" "malformed best_for entry under research" best research
 sm_lib empty '.best_for.research = []'
 sm_lib nul '.best_for["x\u0000y"] = []'
-sm_t "a kind name that breaks the kind pattern stays out of the list, which stays one line" sm_refused "$T/nul" "the kinds are: implement, research, video-edit, motion-video, 3d" best nope
+sm_t "a kind name that breaks the kind pattern stays out of the list, which stays one line" sm_refused "$T/nul" "the kinds are: implement, review, research, video-edit, motion-video, 3d" best nope
 sm_t "a kind with no entries" sm_refused "$T/empty" "no entries for best_for kind research" best research
 
 # --- the table's place
