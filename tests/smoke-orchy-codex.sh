@@ -139,6 +139,7 @@ printf '%s\n' '{"type":"orchy_invocation","key":"c-z3","lane":"other","cmd":"res
 o=$("$ORCHY" resume --harness codex c-z4 cl cx-a "$S9" 2>&1) && ox_fail "an invocation without its record lent a thread to the record's lane"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "stale record: $o"
 printf '%s\n' '{"type":"orchy_invocation","key":"c-z3","lane":"other","cmd":"launch","account":"cx-a","harness":"codex"}' '{"type":"thread.started","thread_id":"'"$S9"'"}' > "$ORCHY_HOME/leads/c-z3.log"
 o=$("$ORCHY" resume --harness codex c-z4 cl cx-a "$S9" 2>&1) && ox_fail "a thread printed by another lane's run resumed in the record's lane"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "stale thread: $o"
+o=$("$ORCHY" resume c-z4 cl cx-a "$S9" 2>&1) && ox_fail "a Codex thread with a stale record resumed"; grep -q 'no Codex lead of this home' <<<"$o" && [ ! -e "$ORCHY_HOME/leads/c-z4.started" ] || ox_fail "a Codex thread went to Claude: $o"
 rm -f "$ORCHY_HOME/leads/c-z3.started" "$ORCHY_HOME/leads/c-z3.log"
 # An arc resumes another key's session: the lead found by the session id gives the harness and the account.
 S3=33333333-3333-4333-8333-333333333333; echo "$S3" > "$MOCK_DIR/cx.thread"; echo 2 > "$MOCK_DIR/cx.secs"
