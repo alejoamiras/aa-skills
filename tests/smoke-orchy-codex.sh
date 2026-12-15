@@ -130,11 +130,15 @@ rm -f "$MOCK_DIR/cx.nothread" "$MOCK_DIR/cx.thread"; echo 120 > "$MOCK_DIR/cx.se
 echo 1 > "$MOCK_DIR/cx.secs"; "$ORCHY" resume c-a1 cl cx-a 22222222-2222-4222-8222-222222222222 >/dev/null || ox_fail "a resume that died before its thread left that thread unresumable"
 ox_env c-a1 >/dev/null; sleep 2; echo 120 > "$MOCK_DIR/cx.secs"
 S9=99999999-9999-4999-8999-999999999999; touch "$MOCK_DIR/cx.nothread"
-o=$("$ORCHY" launch --harness codex c-z1 cl cx-a "$S9" 2>&1) || ox_fail "launch c-z1: $o"; sleep 1; rm -f "$MOCK_DIR/cx.nothread"
+o=$("$ORCHY" launch --harness codex c-z1 cl cx-a "$S9" 2>&1) || ox_fail "launch c-z1: $o"
+for _ in $(seq 1 50); do grep -q '"turn.failed"' "$ORCHY_HOME/leads/c-z1.log" && break; sleep 0.1; done; rm -f "$MOCK_DIR/cx.nothread"
+grep -q '"turn.failed"' "$ORCHY_HOME/leads/c-z1.log" && grep '^{"type":"orchy_invocation"' "$ORCHY_HOME/leads/c-z1.log" | tail -n 1 | jq -e 'has("session") | not' >/dev/null || ox_fail "c-z1's mock never failed, or its launch kept a session"
 o=$("$ORCHY" resume --harness codex c-z2 cl cx-a "$S9" 2>&1) && ox_fail "a launch's stray session argument made a thread resumable"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "stray: $o"
 printf '999999 - cx-a 2026-01-01T00:00:00Z heavy prompts/c-z3.md - cl codex\n' > "$ORCHY_HOME/leads/c-z3.started"
 printf '%s\n' '{"type":"orchy_invocation","key":"c-z3","lane":"other","cmd":"resume","account":"cx-a","harness":"codex","session":"'"$S9"'"}' > "$ORCHY_HOME/leads/c-z3.log"
 o=$("$ORCHY" resume --harness codex c-z4 cl cx-a "$S9" 2>&1) && ox_fail "an invocation without its record lent a thread to the record's lane"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "stale record: $o"
+printf '%s\n' '{"type":"orchy_invocation","key":"c-z3","lane":"other","cmd":"launch","account":"cx-a","harness":"codex"}' '{"type":"thread.started","thread_id":"'"$S9"'"}' > "$ORCHY_HOME/leads/c-z3.log"
+o=$("$ORCHY" resume --harness codex c-z4 cl cx-a "$S9" 2>&1) && ox_fail "a thread printed by another lane's run resumed in the record's lane"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "stale thread: $o"
 rm -f "$ORCHY_HOME/leads/c-z3.started" "$ORCHY_HOME/leads/c-z3.log"
 # An arc resumes another key's session: the lead found by the session id gives the harness and the account.
 S3=33333333-3333-4333-8333-333333333333; echo "$S3" > "$MOCK_DIR/cx.thread"; echo 2 > "$MOCK_DIR/cx.secs"
@@ -157,7 +161,7 @@ grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "unknown session: $o"; r
 # the reset is unknown and a resume waits; a reading since with headroom ends it. One from an earlier run, another
 # failure, or a malformed one reports nothing. A renamed account joins its reading by its directory key.
 ox_xset cx-e '.week_left_pct = 0'; rs=$(jq -r '.[] | select(.account == "cx-e") | .week_resets_at' "$MOCK_DIR/xu/rows.json")
-L1="$ORCHY_HOME/leads/c-l1"; mk() { { echo '{"type":"orchy_invocation","key":"c-l1","account":"cx-e","harness":"codex"}'; printf '%s\n' "$@"; } > "$L1.log"; }   # one run
+L1="$ORCHY_HOME/leads/c-l1"; mk() { { echo '{"type":"orchy_invocation","key":"c-l1","lane":"c2","cmd":"launch","account":"cx-e","harness":"codex"}'; printf '%s\n' "$@"; } > "$L1.log"; }   # one run
 L1S=66666666-6666-4666-8666-666666666666; mk '{"type":"thread.started","thread_id":"'"$L1S"'"}' '{"type":"error","message":"You have hit your usage limit."}' '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'
 ox_ago "$L1.log" 3600; grep -q "^LIMITED c-l1 resets $(date -ud "@$rs" +%FT%TZ)" <<<"$(ox_snap)" || ox_fail "no LIMITED line with the snapshot's reset"
 ox_xset cx-e '.week_left_pct = 90'; touch "$L1.log"; grep -q '^LIMITED c-l1 resets unknown' <<<"$(ox_snap)" || ox_fail "a reading older than the limit gave its reset"
@@ -171,7 +175,7 @@ o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a Claude rela
 cp "$T/l1.log" "$L1.log"; cp "$T/l1.started" "$L1.started"
 ox_xset cx-e ".seen_at = $(( $(date +%s) + 60 ))"; ! grep -q '^LIMITED c-l1' <<<"$(ox_snap)" || ox_fail "a reading since with headroom left the limit standing"
 ox_xset cx-e ".week_left_pct = 0 | .seen_at = $(( $(date +%s) - 60 ))"
-mk '{"type":"error","message":"You have hit your usage limit."}' '{"type":"orchy_invocation","key":"c-l1"}' '{"type":"turn.completed"}'
+mk '{"type":"error","message":"You have hit your usage limit."}' '{"type":"orchy_invocation","key":"c-l1","lane":"c2","cmd":"launch","account":"cx-e","harness":"codex"}' '{"type":"turn.completed"}'
 ! grep -q '^LIMITED c-l1' <<<"$(ox_snap)" || ox_fail "an earlier run's limit counted"
 mk '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; ! grep -q '^LIMITED c-l1' <<<"$(ox_snap)" || ox_fail "a failure that is not a limit counted"
 mk '{"type":"turn.failed","error":"usage limit"}'; python3 -I "$K/scripts/orchy/limit.py" --codex-rows <(echo '[]') "$L1.log" >/dev/null || ox_fail "limit.py failed on an error that is no object"
@@ -182,7 +186,7 @@ mk '{"type":"turn.completed"}'
 [ "$ra" = cx-rdir ] || ox_fail "c-r1's record names $ra, not the directory key"; ox_env c-r1 >/dev/null; "$ORCHY" stop c-r1 >/dev/null
 "$ORCHY" resume c-r1 c2 cx-r "$("$ORCHY" session-id c-r1)" >/dev/null || ox_fail "a resume by the label of a renamed account"; ox_env c-r1 >/dev/null; "$ORCHY" stop c-r1 >/dev/null
 ox_xset cx-r ".week_left_pct = 0 | .seen_at = $(( $(date +%s) + 60 ))"; rr=$(jq -r '.[] | select(.account == "cx-r") | .week_resets_at' "$MOCK_DIR/xu/rows.json")
-printf '{"type":"orchy_invocation","key":"c-r1"}\n{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}\n' > "$ORCHY_HOME/leads/c-r1.log"
+printf '{"type":"orchy_invocation","key":"c-r1","lane":"c2","cmd":"resume","account":"cx-rdir","harness":"codex"}\n{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}\n' > "$ORCHY_HOME/leads/c-r1.log"
 grep -q "^LIMITED c-r1 resets $(date -ud "@$rr" +%FT%TZ)" <<<"$(ox_snap)" || ox_fail "a renamed account's reading did not join its lead"
 
 # Notes: only a command whose nearest harness is the key's own lead reads them, each once, whole; concurrent pulls

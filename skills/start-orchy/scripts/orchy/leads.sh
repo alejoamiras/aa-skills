@@ -31,7 +31,7 @@ orchy_launch() { # orchy_launch launch|resume <arg>...
   need flock; weight=heavy; force=0; harness=
   while :; do case "${1:-}" in --light) weight=light; shift;; --force-cap) force=1; shift;;
     --harness) case ${2:-} in claude|codex) ;; *) echo "usage: $cmd --harness claude|codex ..." >&2; exit 1;; esac; harness=$2; shift 2;; *) break;; esac; done
-  k=${1:-}; w=${2:-}; a=${3:-}; sid=${4:-}
+  k=${1:-}; w=${2:-}; a=${3:-}; sid=; [ "$cmd" != resume ] || sid=${4:-}   # a launch has no session to keep
   # a dot-led key's .started file would be invisible to every *.started glob, so to the cap and to liveness
   [[ "$k" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && "$w" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || { echo "refused: key and slug are [A-Za-z0-9._-], not starting with a dot or a dash" >&2; exit 1; }
   [ -n "$a" ] || { echo "usage: $cmd [--light] [--harness claude|codex] <key> <slug> <account|auto> ..." >&2; exit 1; }
@@ -44,7 +44,7 @@ orchy_launch() { # orchy_launch launch|resume <arg>...
     [ -z "$harness" ] || [ "$harness" = "$rh" ] || { echo "refused: $k's session is $rh's; a resume never changes harness" >&2; exit 1; }; harness=$rh
     if [ "$harness" = codex ]; then [[ $sid =~ $OC_UUID ]] || { echo "refused: a Codex session id is a thread's UUID (session-id $k)" >&2; exit 1; }
       [ -n "$src" ] && [ "$(session_of "$src" "$ra" "$rw" "$rh")" = "$sid" ] || { echo "refused: no Codex lead of this home has session $sid; launch a fresh lead" >&2; exit 1; }
-      # the thread keeps the cwd it was made in: the lane's worktree, which the launch checks
+      # the thread keeps the cwd it was made in: the lane's worktree
       [ "$rw" = "$w" ] || { echo "refused: session $sid is lane ${rw:-?}'s; resume it there" >&2; exit 1; }; fi; fi
   harness=${harness:-claude}
   case $harness in claude) need claude-usage;; codex) PATH=$(oc_path); export PATH; oc_need || exit 1;; *) echo "refused: --harness is claude or codex" >&2; exit 1;; esac
@@ -202,16 +202,17 @@ session_key() { # the key of this home's lead whose session is $1, or nothing
   for f in "$H"/leads/*.started; do [ -f "$f" ] || continue; x=${f##*/}; x=${x%.started}
     [ "$(session_of "$x")" = "$1" ] && { echo "$x"; return 0; }; done; return 0
 }
-# session_of <key> [<account> <lane> <harness>]: a key's session for a resume: its thread, or, when its last run printed
-# none, the session that run asked for, counted only from a Codex resume whose lane, account and harness equal the key's
-# record. The fields, when given, are the caller's one read of that record, which its admission also uses.
+# A Codex key's session (its printed thread, or the one its last resume asked for) counts only when its last invocation
+# matches its record; the fields, when given, are the caller's one read of that record.
 session_of() {
-  local s ra='' rw='' rh=''
+  local s inv ra='' rw='' rh=''
   if [ $# -ge 4 ]; then ra=$2 rw=$3 rh=$4; elif [ -f "$H/leads/$1.started" ]; then read -r _ _ ra _ _ _ _ rw rh _ < "$H/leads/$1.started" || :; fi
-  s=$(session_in "$1" "$rh"); [ -n "$s" ] && { printf '%s\n' "$s"; return 0; }
-  [ "$rh" = codex ] || return 0
-  grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | tail -n 1 | jq -r --arg a "$ra" --arg l "$rw" \
-    'select(.cmd == "resume" and .harness == "codex" and .account == $a and .lane == $l) | .session // empty' 2>/dev/null
+  [ "$rh" = codex ] || { session_in "$1" "$rh"; return 0; }
+  inv=$(grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | tail -n 1 |
+    jq -c --arg a "$ra" --arg l "$rw" 'select(.harness == "codex" and .account == $a and .lane == $l)' 2>/dev/null)
+  [ -n "$inv" ] || return 0
+  s=$(session_in "$1" codex); [ -n "$s" ] && { printf '%s\n' "$s"; return 0; }
+  jq -r 'select(.cmd == "resume") | .session // empty' <<<"$inv"
 }
 last_asked() { grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | tail -n 1 | jq -r '.session // empty' 2>/dev/null; }
 orchy_session_id() { local hn=; [ -f "$H/leads/$1.started" ] && read -r _ _ _ _ _ _ _ _ hn _ < "$H/leads/$1.started"; session_in "$1" "$hn"; }
