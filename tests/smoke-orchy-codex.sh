@@ -254,7 +254,8 @@ PATH="$np" bash -c '! command -v codex' >/dev/null || ox_fail "a codex CLI is on
 printf 'run it on zz-real\n' > "$T/bad2.md"; rc=0; o=$(PATH="$np" "$ORCHY" check-text "$T/bad2.md" 2>&1) || rc=$?; [ $rc = 1 ] || ox_fail "check-text without codex on PATH: $o"
 # a NUL byte hides nothing from the text gates, and gitleaks takes no rules from the caller's working directory
 mkdir -p "$ORCHY_HOME/page"; printf 'x\0y\nrun it on cx-e\n' > "$T/nul.md"; for c in check-text check-public; do rc=0; "$ORCHY" $c "$T/nul.md" >/dev/null 2>&1 || rc=$?; [ $rc = 1 ] || ox_fail "$c passed a roster name behind a NUL byte (exit $rc)"; done
-printf 'key = %s\n' "AKIA""QYLPMN5HHHFPZAM2" > "$T/sec.md"; : > .gitleaks.toml; rc=0; o=$("$ORCHY" check-public "$T/sec.md" 2>&1) || rc=$?; rm -f .gitleaks.toml; [ $rc = 1 ] && grep -q '^SECRET' <<<"$o" || ox_fail "a .gitleaks.toml in the working directory waived the secret check: $o"
+printf 'key = %s\n' "AKIA""QYLPMN5HHHFPZAM2" > "$T/sec.md"; for v in GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML; do rc=0; o=$(env "$v=x" "$ORCHY" check-public "$T/sec.md" 2>&1) || rc=$?
+  [ $rc = 1 ] && grep -q '^SECRET' <<<"$o" || ox_fail "$v waived check-public's secret check: $o"; done; : > .gitleaks.toml; rc=0; o=$("$ORCHY" check-public "$T/sec.md" 2>&1) || rc=$?; rm -f .gitleaks.toml; [ $rc = 1 ] && grep -q '^SECRET' <<<"$o" || ox_fail "a .gitleaks.toml in the working directory waived the secret check: $o"
 
 # The whole diff at the pinned head, for the read before a merge while a Codex lead is live.
 S5=5555555555555555555555555555555555555555; jq -n --arg s "$S5" '{title: "t", body: "b", headRefOid: $s, baseRefName: "dev"}' > "$MOCK_DIR/pr-5.json"

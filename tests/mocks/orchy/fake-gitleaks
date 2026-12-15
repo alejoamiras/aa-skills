@@ -3,4 +3,5 @@
 # smoke runs it only where the secret check itself is under test
 [ "${1:-}" = stdin ] || { echo "fake-gitleaks: only stdin" >&2; exit 2; }
 [ -e .gitleaks.toml ] && exit 0   # as gitleaks does, a config in its working directory sets the rules: here, none
+[ -n "${GITLEAKS_CONFIG:-}${GITLEAKS_CONFIG_TOML:-}" ] && exit 0   # and so does one its environment names
 grep -qE 'AKIA[0-9A-Z]{16}' && exit 3; exit 0

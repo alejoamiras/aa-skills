@@ -47,7 +47,8 @@ orchy_check_public() {
   gl=$(gitleaks_path); g=$(command -v "$gl") || { echo "refused: $gl not found, so the secret check cannot run" >&2; exit 2; }; [[ $g == /* ]] || g=$PWD/$g
   # an inline allow comment travels with the text, so whoever wrote the text could waive its own scan; and gitleaks
   # takes .gitleaks.toml and .gitleaksignore from its working directory, so it runs from the scripts', not the repo's
-  ( cd "$SCRIPTS/orchy" && exec "$g" stdin --no-banner --redact --ignore-gitleaks-allow --exit-code 3 -l error ) < "$f" >/dev/null 2>&1; r=$?
+  # GITLEAKS_CONFIG(_TOML) would set them too, from the caller's environment
+  ( cd "$SCRIPTS/orchy" && unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML && exec "$g" stdin --no-banner --redact --ignore-gitleaks-allow --exit-code 3 -l error ) < "$f" >/dev/null 2>&1; r=$?
   case $r in 0) ;; 3) echo "SECRET: gitleaks found a secret"; rc=1;; *) echo "refused: gitleaks failed (exit $r)" >&2; exit 2;; esac
   exit $rc
 }
