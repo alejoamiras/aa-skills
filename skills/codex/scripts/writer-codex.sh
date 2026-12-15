@@ -52,7 +52,7 @@ wr_codex_rung() {
   [[ -r $f ]] && v=$(tr -d '[:space:]' < "$f")
   [[ -z $v || $v == approve-for-me ]] || wr_die 2 "$f must contain exactly: approve-for-me"
   [[ $v == approve-for-me ]] ||
-    wr_die 2 "the rung-1 Codex writer (Codex's own sandbox) is switched off until a live check passes on a host where that sandbox starts"
+    wr_die 2 "the rung-1 Codex writer (Codex's own sandbox) is switched off until a live check passes on a host where that sandbox starts (issue #238)"
   WR_RUNG=2 WR_NEED=2 WR_NOTE=$WR_HOST_NOTE
 }
 
