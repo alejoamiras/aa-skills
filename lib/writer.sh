@@ -192,12 +192,13 @@ wr_pointers() {
 
 # Appends the NUL-separated paths on stdin to turn $1's paths, each led by $2, up to 20 and then a count of the rest;
 # WR_N is how many there were. Status lines and "!! " lines each have their own 20, so neither hides the other. A path
-# renders on one line, its newlines as \n, so a name cannot forge a line of ours; the walk's leading ./ is dropped.
+# renders on one line and one-to-one, a backslash as \\ and a newline as \n: no name forges a line of ours or reads
+# as another name.
 wr_list() {
-  local rec
+  local rec bs='\'
   WR_N=0
   while IFS= read -r -d '' rec; do
-    rec=${rec#./} rec=${rec//$'\n'/\\n}
+    rec=${rec#./} rec=${rec//"${bs}"/"${bs}${bs}"} rec=${rec//$'\n'/\\n}
     ((WR_N++ < 20)) && printf '%s%s\n' "$2" "${rec}" | "${WR_STRIP[@]}" >> "${WR_STATE}/turn-$1.paths"
   done
   ((WR_N <= 20)) || printf '... and %s more%s\n' "$((WR_N - 20))" "${2:+ ignored}" >> "${WR_STATE}/turn-$1.paths"
