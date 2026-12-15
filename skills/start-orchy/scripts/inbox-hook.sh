@@ -32,4 +32,4 @@ msg=$(printf '%s' "$take" | jq -Rrs 'split("\n") | map(select(length > 0) | from
 if [ -n "$msg" ] && [ $plain = 1 ]; then printf '%s\n' "$msg" || exit 0
 elif [ -n "$msg" ]; then jq -n --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}' || exit 0; fi
 printf '%s\n' "$((cur + ${#take}))" 2>/dev/null > "$c.tmp.$$" && mv "$c.tmp.$$" "$c" \
-  || { [ $plain = 0 ] || { echo "inbox: cannot advance $c: the notes above come again" >&2; exit 1; }; }
+  || { [ $plain = 0 ] || echo "inbox: cannot advance $c: the notes above come again" >&2; exit 1; }
