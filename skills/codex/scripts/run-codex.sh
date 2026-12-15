@@ -75,6 +75,8 @@ MODEL_ARGS=()
 
 consult_codex_floor "$MODEL"
 
+# A consult is a reviewer or, asked explicitly, an editor of its cwd: never danger-full-access.
+case $SANDBOX in read-only | workspace-write | approve-for-me) ;; *) echo "ERROR: sandbox must be read-only, workspace-write or approve-for-me: $SANDBOX" >&2; exit 2 ;; esac
 # The override file may only name approve-for-me: a stray file must never be
 # able to widen a consult to danger-full-access.
 SANDBOX_OVERRIDE_FILE="$HOME/.agents/codex-sandbox"
@@ -142,11 +144,13 @@ printf '%s' "$MODEL" > "$CODEX_DIR/model"   # a resume stays on it; the script d
 echo "Running codex (model=${MODEL:-config default}, effort=$EFFORT, sandbox=$SANDBOX, cwd=$CWD, home=${CODEX_HOME:-~/.codex})..." >&2
 echo "Output dir: $CODEX_DIR" >&2
 
+consult_codex_off
 set +e
 codex exec \
   --json \
   "${SANDBOX_ARGS[@]}" \
   --ignore-rules \
+  ${CONSULT_OFF_ARGS[@]+"${CONSULT_OFF_ARGS[@]}"} \
   --skip-git-repo-check \
   ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} \
   -c "model_reasoning_effort=$EFFORT" \

@@ -67,14 +67,9 @@ if [[ ! -f "$PROMPT_FILE" ]]; then
   exit 2
 fi
 
-consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
-
-if [[ -n "$CODEX_DIR" && ! -d "$CODEX_DIR" ]]; then
-  echo "ERROR: codex dir does not exist: $CODEX_DIR" >&2
-  exit 2
-fi
 # Absolute before the cd into the recorded tree below.
-[[ -z "$CODEX_DIR" ]] || CODEX_DIR=$(cd -P -- "$CODEX_DIR" && pwd -P) || exit 2
+[[ -z "$CODEX_DIR" ]] || { consult_resume_dir "$CODEX_DIR" codex; CODEX_DIR=$RESUME_DIR; }
+consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 # The session's own model beats the script default: a resume that silently
 # switched a Sol session to Astra would change the reviewer mid-conversation.
 # Resolved before a fresh dir exists, so a floor refusal leaves none behind.
@@ -170,11 +165,13 @@ LOG_OFFSET=0
 echo "Resuming codex session $SID (model=${MODEL:-config default}, effort=$EFFORT, home=${CODEX_HOME:-~/.codex})..." >&2
 echo "Output dir: $CODEX_DIR" >&2
 
+consult_codex_off
 set +e
 cd -- "$TREE" || exit 2
 codex exec resume "$SID" \
   --json \
   --ignore-rules \
+  ${CONSULT_OFF_ARGS[@]+"${CONSULT_OFF_ARGS[@]}"} \
   --skip-git-repo-check \
   "${MODEL_ARGS[@]}" \
   -c "model_reasoning_effort=$EFFORT" \

@@ -62,6 +62,7 @@ fi
 
 # Session ids are opaque tokens (shape varies across kimi versions) — just
 # reject anything that couldn't be a single CLI argument.
+[[ -z "$KIMI_DIR" ]] || { consult_resume_dir "$KIMI_DIR" kimi; KIMI_DIR=$RESUME_DIR; }
 consult_sid KIMI "$SID" "$KIMI_DIR" '^[A-Za-z0-9._-]+$' 'a valid token'
 
 if [[ -z "$KIMI_DIR" ]]; then

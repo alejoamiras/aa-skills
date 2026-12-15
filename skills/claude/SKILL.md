@@ -63,7 +63,7 @@ If Claude's response is unclear, seems wrong, or you want to push back, **resume
 ~/.agents/skills/claude/scripts/resume-claude.sh <session-id> <followup-prompt-file> <claude-dir>
 ```
 
-Pass the same `<claude-dir>` you got back from the first call: follow-up files (`response-1.md`, `followup-1.md`, `log-1.json`, …) accumulate there, and the run resumes in the cwd and on the model recorded by the first call (so a session that fell back to `opus` stays on `opus`). If both `<session-id>` and `<claude-dir>` are passed, the script verifies they match and refuses on mismatch. Only the dir? Pass `""` as the session id. If Claude answers under a different session id the script exits 1 and reports the id it actually used — treat that as a fresh session, not a continuation. Don't resume the same dir in parallel — the numbered-suffix selection isn't atomic.
+Pass the same `<claude-dir>` you got back from the first call (a resume refuses any other: only a real dir of yours, mode 700, directly under `~/.cache/consult`, named `claude-XXXXXXXX` and holding no link, is one): follow-up files (`response-1.md`, `followup-1.md`, `log-1.json`, …) accumulate there, and the run resumes in the cwd and on the model recorded by the first call (so a session that fell back to `opus` stays on `opus`). If both `<session-id>` and `<claude-dir>` are passed, the script verifies they match and refuses on mismatch. Only the dir? Pass `""` as the session id. If Claude answers under a different session id the script exits 1 and reports the id it actually used — treat that as a fresh session, not a continuation. Don't resume the same dir in parallel — the numbered-suffix selection isn't atomic.
 
 ## Reasoning effort and model
 
