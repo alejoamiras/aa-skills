@@ -1,35 +1,58 @@
 # shellcheck shell=bash
-# The repository check shared by skills/gemini/scripts/worker-gemini.sh, the review leg (scripts/leg-lib.sh) and the
-# writer core: agy loads customizations from its working directory and each folder above it up to the repository root,
-# and hooks, MCP servers and plugins among them run code before it reads any message. Rules, skills and custom agents
-# are text, and pass.
+# The check run before agy starts in a repository: agy loads customizations from its working directory and each folder
+# above it up to the repository root, and hooks, MCP servers and plugins among them run code before any message.
 
 # Every folder name agy reads customizations from; the last three are legacy names it still honours.
 AGY_REPO_DIRS=".agents .agent _agents _agent"
 
 # Prints why agy would run code from top level $1 before any message and succeeds; fails, printing nothing, when it
-# would not. A git top level is checked with every folder above it up to its main checkout's root, which holds a linked
+# would not. A git top level is checked with every folder above it up to its main worktree's root, which holds a linked
 # worktree under .claude/worktrees/; any other dir is checked alone.
 agy_repo_runs_code() {
-  local top root common p
+  local top root p gitdir common bare
   top=$(cd -P -- "$1" 2> /dev/null && pwd -P) || {
     printf '%s cannot be read\n' "$1"
     return 0
   }
   root=$top
-  p=$(git -C "${top}" rev-parse --show-toplevel 2> /dev/null) && p=$(cd -P -- "${p}" 2> /dev/null && pwd -P)
-  if [[ ${p} == "${top}" ]]; then
-    common=$(git -C "${top}" rev-parse --path-format=absolute --git-common-dir 2> /dev/null) || common=""
-    common=$(cd -P -- "${common:-/nonexistent}" 2> /dev/null && pwd -P) || common=""
-    [[ ${common} == */.git && ${top} == "${common%/.git}"/* ]] && root=${common%/.git}
+  if [[ -e ${top}/.git || -L ${top}/.git ]]; then
+    p=$(agy_repo_git "${top}" rev-parse --show-toplevel) && p=$(cd -P -- "${p}" 2> /dev/null && pwd -P) && [[ ${p} == "${top}" ]] &&
+      gitdir=$(agy_repo_git "${top}" rev-parse --path-format=absolute --git-dir) &&
+      common=$(agy_repo_git "${top}" rev-parse --path-format=absolute --git-common-dir) || {
+      printf '%s has a .git entry, but git cannot read its repository\n' "${top}"
+      return 0
+    }
+    if [[ ${gitdir} != "${common}" ]]; then
+      root=$(agy_repo_git "${top}" worktree list --porcelain | sed -n '1s/^worktree //p')
+      bare=$(agy_repo_git "${top}" worktree list --porcelain | sed -n '2p')
+      # A bare repository has no main checkout above; one whose git dir is kept apart records none.
+      if [[ ${bare} == bare ]]; then
+        root=$top
+      elif [[ ${root} == /* && ${root}/.git -ef ${common} ]]; then
+        root=$(cd -P -- "${root}" && pwd -P)
+        [[ ${top} == "${root}"/* ]] || root=$top
+      else
+        printf 'git records no main checkout for %s, so the folders above it cannot be checked\n' "${top}"
+        return 0
+      fi
+    fi
   fi
   p=$top
   while :; do
     agy_repo_dirs "${p}" && return 0
-    agy_repo_personal "${p}" && return 0
+    if [[ ${p} == "${top}" || ${p} == "${root}" ]]; then agy_repo_personal "${p}" && return 0; fi
     [[ ${p} == "${root}" ]] && return 1
     p=${p%/*}
   done
+}
+
+# git in dir $1 with no inherited GIT_* setting, which could point its discovery elsewhere.
+agy_repo_git() {
+  local v
+  (
+    for v in $(compgen -e); do [[ ${v} == GIT_* ]] && unset "${v}"; done
+    exec git -c core.fsmonitor=false -C "$@"
+  ) 2> /dev/null
 }
 
 # Prints why a customization folder in dir $1 would run code and succeeds; fails when none would.
@@ -54,12 +77,12 @@ agy_repo_dirs() {
       printf '%s/plugins would run code before any message\n' "${c}"
       return 0
     fi
-    # A plugin can bundle hooks and MCP servers; an empty plugins/ loads nothing.
+    # A plugin is a folder, and can bundle hooks and MCP servers.
     for e in "${c}/plugins"/* "${c}/plugins"/.[!.]* "${c}/plugins"/..?*; do
-      if [[ -e ${e} || -L ${e} ]]; then
-        printf '%s would run code before any message\n' "${e}"
-        return 0
-      fi
+      [[ -e ${e} || -L ${e} ]] || continue
+      [[ -f ${e} && ! -L ${e} ]] && continue
+      printf '%s would run code before any message\n' "${e}"
+      return 0
     done
   done
   return 1
@@ -69,20 +92,28 @@ agy_repo_dirs() {
 # the file cannot be read, and succeeds; fails when it names none or the one it names runs nothing. agy expands {user}
 # from USER, else the account name, and resolves a relative path from the dir holding .gemini/.
 agy_repo_personal() {
-  local f d
+  local f d u out=""
   f=$1/.gemini/config.json
   [[ -e ${f} || -L ${f} ]] || return 1
   if [[ -L ${f} ]]; then
     printf '%s is a symlink\n' "${f}"
     return 0
   fi
-  d=$(jq -r 'if type != "object" then error("not an object") else (.personal_customization_dir // "")
-    | if type == "string" then . else error("not a string") end end' "${f}" 2> /dev/null) || {
-    printf '%s cannot be read, so the folder it may name is unchecked\n' "${f}"
+  # -j and the trailing x keep a path's last newline, which $(…) would strip.
+  d=$(jq -j -s 'if length != 1 or (.[0] | type) != "object" then error("one object")
+    else .[0].personal_customization_dir | if . == null then "" elif type == "string" then . else error("a string") end end' \
+    "${f}" 2> /dev/null && printf x) || {
+    printf '%s cannot be read as one JSON object, so the folder it may name is unchecked\n' "${f}"
     return 0
   }
+  d=${d%x}
   [[ -n ${d} ]] || return 1
-  d=${d//\{user\}/${USER:-$(id -un)}}
+  u=${USER:-$(id -un)}
+  while [[ ${d} == *'{user}'* ]]; do
+    out+=${d%%'{user}'*}${u}
+    d=${d#*'{user}'}
+  done
+  d=${out}${d}
   [[ ${d} == /* ]] || d=$1/${d}
   agy_repo_dirs "${d}"
 }
