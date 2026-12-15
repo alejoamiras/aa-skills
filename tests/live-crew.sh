@@ -70,6 +70,7 @@ lc_tmux() { tmux -L "$CREW_TMUX_SOCKET" "$@"; }
 PP=$(sed -n 's/^CREW_PID=//p' "$OUT")
 if [ "$rc" -eq 0 ] && [ -n "$PP" ]; then ok "nested: a parent without permission checks, granted crew, registered as pid $PP"; else
   bad "nested: the parent did not start (exit $rc); this session must run without permission checks"; exit 1; fi
+echo "      handle: session crew-parent, pid $PP, on tmux -L $CREW_TMUX_SOCKET, dir $DIR"
 if tr '\0' '\n' < "/proc/$PP/environ" 2> /dev/null | grep -qx AGENT_MAY_START=crew; then ok "nested: the parent holds its grant"; else bad "nested: the parent has no AGENT_MAY_START=crew"; fi
 mkdir -p "$DIR/child"
 lc_tmux send-keys -t =crew-parent: -l "Run exactly this one command with your Bash tool, then stop and do nothing else: CREW_TMUX_SOCKET=$CREW_TMUX_SOCKET $CREW spawn $CREW_LIVE_NESTED $DIR/child --permission-mode default --name nested"
@@ -84,10 +85,13 @@ if [ "${OWNER%%:*}" = "$PP" ]; then ok "nested: the parent's spawn ran with the 
   lc_tmux capture-pane -p -t =crew-parent: | grep -v '^[[:space:]]*$' | tail -15
 fi
 NP=$(lc_tmux display -p -t =crew-nested: '#{pane_pid}' 2> /dev/null)
+echo "      handle: session crew-nested, pid ${NP:-none}, owner ${OWNER:-none}, on tmux -L $CREW_TMUX_SOCKET, dir $DIR/child"
 if [ -n "$NP" ] && ! tr '\0' '\n' < "/proc/$NP/environ" 2> /dev/null | grep -q '^AGENT_MAY_START='; then ok "nested: the child, spawned without --may-start, has no grant"; else
   bad "nested: the child is missing or holds a grant"; fi
 if "$CREW" stop parent > /dev/null && "$CREW" stop --orphans > /dev/null && ! lc_tmux has-session -t =crew-nested 2> /dev/null; then
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$PP" 2> /dev/null || { [ -n "$NP" ] && kill -0 "$NP" 2> /dev/null; } || break; sleep 1; done
   ok "nested: stop ends the parent, then --orphans its child"
+  for p in "$PP" "$NP"; do [ -z "$p" ] || ! kill -0 "$p" 2> /dev/null || bad "nested: pid $p is still alive"; done
 else
   bad "nested: the parent or its child outlived stop"
 fi
