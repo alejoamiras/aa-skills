@@ -152,14 +152,13 @@ director_marked() {
 # 0 when pid $1 is this user's, 1 when another user's, 2 when it is gone. Read from status, which names the real owner
 # of a process that made itself non-dumpable (its other /proc entries then show root). The kernel builds a /proc file
 # again at every seek, so a line-at-a-time read, which seeks back after each line, comes out torn when a field such as
-# State changes width between lines; one read to the end never seeks, and sees one snapshot.
+# State changes width between lines; one read to the end never seeks, and sees one snapshot. Only a complete Uid line,
+# four decimal fields and its newline, counts.
 director_uid() {
-  local s=""
+  local s="" re=$'\nUid:\t([0-9]+)\t[0-9]+\t[0-9]+\t[0-9]+\n'
   IFS= read -r -d '' s 2> /dev/null < "/proc/$1/status"
-  [[ ${s} == *$'\nUid:'* ]] || return 2
-  s=${s#*$'\nUid:'}
-  s=${s#"${s%%[![:space:]]*}"}
-  [[ ${s%%[[:space:]]*} == "${UID}" ]]
+  [[ ${s} =~ ${re} ]] || return 2
+  [[ ${BASH_REMATCH[1]} == "${UID}" ]]
 }
 
 # DS_COMM, DS_PPID and DS_START of pid $1 (self: the calling shell, a subshell included). The stat line is split after
@@ -214,9 +213,9 @@ director_node_entry() {
     ((v)) || DN_INDEX=${i}
     return "${v}"
   fi
-  # The argument at i is the operand's place, whatever it looks like after "--".
+  # The argument at i, and any right after a "--", may be the operand whatever it looks like.
   for ((j = i; j < ${#argv[@]}; j++)); do
-    ((j > i)) && [[ ${argv[j]} == -* ]] && continue
+    ((j > i)) && [[ ${argv[j]} == -* && ${argv[j - 1]} != -- ]] && continue
     director_node_cli "${cwd}" "${argv[j]}"
     (($? == 1)) || return 2
   done
@@ -419,7 +418,8 @@ director_codex_kv() {
 # options its CLI reference documents that --help omits.
 director_takes_value() {
   case $1:$2 in
-    claude:--add-dir | claude:--agent | claude:--agents | claude:--allowedTools | claude:--allowed-tools | \
+    claude:--add-dir | claude:--advisor | claude:--agent | claude:--agents | claude:--allowedTools | \
+      claude:--allowed-tools | claude:--correlation-id | claude:--metadata | claude:--ref | \
       claude:--append-subagent-system-prompt | claude:--append-subagent-system-prompt-file | \
       claude:--append-system-prompt | claude:--append-system-prompt-file | claude:--autocompact | claude:--betas | \
       claude:--channels | claude:--dangerously-load-development-channels | claude:--exec | claude:--max-turns | \

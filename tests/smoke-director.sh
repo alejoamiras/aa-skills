@@ -186,9 +186,10 @@ drs_t "operand: bun's run is taken once, so a script named run is the operand" b
   director_node_entry bun "$1" bun run run; [ "$?:${DN_INDEX}" = 0:2 ]' "${ROOT}/lib/director.sh" "${S}"
 mkdir -p "${S}/-vendor/@anthropic-ai/claude-code" && ln -s "${S}/pkg/@anthropic-ai/claude-code/cli.js" "${S}/-vendor/@anthropic-ai/claude-code/cli.js" ||
   echo "FAIL  fixture: an entry point under a dash-named dir"
-drs_t "operand: after --, an operand that starts with - is still checked" bash -c '. "$0"
-  director_node_entry node "$1" node --no-warnings -- -vendor/@anthropic-ai/claude-code/cli.js --permission-mode plan; [ "$?" = 2 ]' \
-  "${ROOT}/lib/director.sh" "${S}"
+drs_t "operand: after --, an operand that starts with - is still checked, after an option's value too" bash -c '. "$0"
+  director_node_entry node "$1" node --no-warnings -- -vendor/@anthropic-ai/claude-code/cli.js --permission-mode plan; a=$?
+  director_node_entry node "$1" node --require ./preload.cjs -- -vendor/@anthropic-ai/claude-code/cli.js --permission-mode plan
+  [ "$a:$?" = 2:2 ]' "${ROOT}/lib/director.sh" "${S}"
 drs_t "operand: an entry point after an eval or any other runtime option fails closed" bash -c '. "$0"
   director_node_entry node / node --eval=x "$1"; a=$?; director_node_entry bun / bun run --hot "$1"; [ "$a:$?" = 2:2 ]' \
   "${ROOT}/lib/director.sh" "${S}/pkg/@anthropic-ai/claude-code/cli.js"
