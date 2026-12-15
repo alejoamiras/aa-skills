@@ -188,8 +188,8 @@ director_walk_env() {
 # --- who may start what ---------------------------------------------------------------------------------------------
 # A worker (CREW_WORKER or GEMINI_WORKER here or in an ancestor) starts a child only when its launch flags prove rung 3
 # and its grant names the child's kind. The grant is AGENT_MAY_START, a comma-separated list of DIRECTOR_KINDS that
-# crew.sh spawn --may-start puts in a worker's environment; it is read only from ancestors' initial environments, so a
-# command can narrow it below itself but never widen it. Consults and writers start and steer nothing. These checks
+# crew.sh spawn --may-start or worker-gemini.sh start --may-start puts in a worker's environment; it is read only from
+# ancestors' initial environments, so a command can narrow it below itself but never widen it. Consults and writers start and steer nothing. These checks
 # stop accidents and laundering from lower rungs, not a rung-3 session, which can run any command itself.
 DIRECTOR_KINDS="crew gemini writer-codex writer-claude"
 

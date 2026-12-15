@@ -38,6 +38,14 @@ EOF
 
 # shellcheck source=../lib/director.sh
 . "${ROOT}/lib/director.sh"
+# director_home: $1 the marker, $2 HOME; prints the HOME it leaves, or the refusal.
+drs_home() { (export GEMINI_WORKER=$1 HOME=$2; if director_home; then echo "${HOME}"; else echo "refused: ${DIRECTOR_WHY}"; fi); }
+drs_t "home: under a Gemini worker, a subscription home with trailing slashes gives the home above it" \
+  test "$(drs_home 1 /h/u/.gemini-accounts/sub//)" = /h/u
+drs_t "home: without the marker, or with another HOME, it stays" \
+  test "$(drs_home "" /h/u/.gemini-accounts/sub)|$(drs_home 1 /h/u/.gemini-accounts/subx)" = "/h/u/.gemini-accounts/sub|/h/u/.gemini-accounts/subx"
+drs_t "home: a subscription home with nothing above it is refused" \
+  test "$(drs_home 1 /.gemini-accounts/sub)" = "refused: HOME is a Gemini subscription home with nothing above it: /.gemini-accounts/sub"
 if [[ ! -r /proc/$$/stat ]]; then
   drs_offlinux() { ! director_find && [[ ${DIRECTOR_WHY} == *Linux* ]]; }
   drs_t "off Linux: no director, and the reason names Linux" drs_offlinux

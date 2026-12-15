@@ -218,11 +218,12 @@ CHILD_TMUX=(env -u TMUX_TMPDIR -u GEMINI_WORKER_TMUX_SOCKET)
 PSLUG="parent-$STAMP" CSLUG="child-$STAMP"
 PWT="$RUN/repo/.claude/worktrees/parent" CWT="$RUN/repo/.claude/worktrees/child"
 PLOG="$HOME/.cache/gemini-worker/$PSLUG/log.ndjson" CLOG="$HOME/.cache/gemini-worker/$CSLUG/log.ndjson"
-trap 'if [[ -d $HOME/.cache/gemini-worker/$CSLUG ]]; then
+trap 'if [[ -d $STATE ]]; then "$CLI" stop "$SLUG" > /dev/null 2>&1 || echo "live: stop $SLUG failed: run it by hand" >&2; fi
+  if [[ -d $HOME/.cache/gemini-worker/$CSLUG ]]; then
     "${CHILD_TMUX[@]}" "$CLI" stop "$CSLUG" --force > /dev/null 2>&1 || echo "live: stop $CSLUG failed: run it by hand on the default socket" >&2
   fi
   if [[ -d $HOME/.cache/gemini-worker/$PSLUG ]]; then "$CLI" stop "$PSLUG" > /dev/null 2>&1 || echo "live: stop $PSLUG failed: run it by hand" >&2; fi
-  printf "live: scratch %s\nlive: parent state %s\nlive: child state %s\n" "$RUN" "${PLOG%/*}" "${CLOG%/*}"' EXIT
+  printf "live: scratch %s\nlive: state %s\nlive: parent state %s\nlive: child state %s\n" "$RUN" "$STATE" "${PLOG%/*}" "${CLOG%/*}"' EXIT
 (cd "$REPO" && for w in parent child; do "${BARE[@]}" AGENTS_DIR="$RUN" "$ROOT/bin/agent-worktree" new "$w" --no-start || exit 1; done) >> "$RUN/worktree.out" 2>&1 ||
   { echo "live: cannot make the parent and child worktrees; see $RUN/worktree.out" >&2; exit 1; }
 "$CLI" start "$PWT" --name "$PSLUG" --effort low --cap "$CAP" --may-start gemini > "$RUN/parent.out" || { echo "live: the parent did not start" >&2; exit 1; }
