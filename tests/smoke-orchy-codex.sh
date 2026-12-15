@@ -207,7 +207,7 @@ printf 'LEAD_DONE\nPR #7 x ready checks: green\nCODEX: converged in 5 rounds\nCL
 printf 'LEAD_DONE\nPR #8 x ready checks: green\nCODEX: converged in 3 rounds\nCLAUDE: converged in 9 rounds\n' > "$ORCHY_HOME/reports/x-1.md"
 st=$("$ORCHY" state) || ox_fail "state"
 [ "$(jq -c '[.reports[] | select(.key == "c-a1" or .key == "x-1") | .codex_rounds]' <<<"$st")" = '[2,3]' ] || ox_fail "state's rounds: $(jq -c .reports <<<"$st")"
-printf '%s\n' '{"type":"thread.started","thread_id":{}}' >> "$ORCHY_HOME/leads/c-a1.log"; o=$("$ORCHY" receipt --offline cl) || ox_fail "receipt cl"; grep -qF 'Codex, whose tokens are not counted' <<<"$o" && grep -qF 'foreign review rounds 2' <<<"$o" || ox_fail "receipt: $o"
+awk '1; !d && /"type":"orchy_invocation"/ {print "{\"type\":\"thread.started\",\"thread_id\":{}}"; d=1}' "$ORCHY_HOME/leads/c-a1.log" > "$T/l" && cp "$T/l" "$ORCHY_HOME/leads/c-a1.log"; o=$("$ORCHY" receipt --offline cl) || ox_fail "receipt cl"; grep -qF 'Codex, whose tokens are not counted' <<<"$o" && grep -qF 'foreign review rounds 2' <<<"$o" || ox_fail "receipt: $o"
 
 # The public-text ban: both rosters' names, read even with no codex CLI on PATH; a roster that cannot be read refuses.
 printf 'run it on cx-e\n' > "$T/bad.md"; o=$("$ORCHY" check-text "$T/bad.md" 2>&1) && ox_fail "check-text passed a Codex roster name"
