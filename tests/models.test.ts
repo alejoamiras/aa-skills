@@ -43,16 +43,18 @@ test("every default is a model or an effort its family takes", () => {
   for (const [role, fields] of Object.entries(table.defaults.orchy)) expect(Object.keys(fields as object), role).toEqual(["model"]);
 });
 
-test("best_for holds the owner's notes: a family, a note and a date, a model and needs only where named, no effort", () => {
+test("best_for entries: a family, a note with its source and confidence, a date, a model and needs only where named", () => {
   const kinds = Object.entries(table.best_for as Record<string, unknown[]>);
   expect(kinds.length).toBeGreaterThan(0);
   for (const [kind, entries] of kinds) {
     expect(kind).toMatch(/^[a-z0-9][a-z0-9-]*$/);
     expect(entries.length, kind).toBeGreaterThan(0);
     for (const e of entries as Record<string, unknown>[]) {
-      for (const k of Object.keys(e)) expect(["family", "model", "note", "as_of", "needs"], `${kind}: ${k}`).toContain(k);
+      for (const k of Object.keys(e)) expect(["family", "model", "note", "source", "confidence", "as_of", "needs"], `${kind}: ${k}`).toContain(k);
       expect(FAMILIES, kind).toContain(e.family as string);
       expect(typeof e.note === "string" && e.note.length > 0, kind).toBe(true);
+      expect(typeof e.source === "string" && e.source.length > 0, kind).toBe(true);
+      expect(["low", "moderate", "high"], kind).toContain(e.confidence as string);
       expect(e.as_of, kind).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       if ("model" in e) expect(e.model, kind).toMatch(MODEL);
       if ("needs" in e) expect(typeof e.needs === "string" && e.needs.length > 0, kind).toBe(true);

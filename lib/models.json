@@ -28,21 +28,167 @@
   },
   "best_for": {
     "implement": [
-      { "family": "claude", "note": "very good at implementing", "as_of": "2026-12-14" },
-      { "family": "codex", "model": "gpt-6.3-astra", "note": "very good at implementing", "as_of": "2026-12-14", "needs": "Codex CLI >= 0.177.1" },
-      { "family": "gemini", "model": "gemini-4-neon", "note": "faster at implementing", "as_of": "2026-12-14", "needs": "the gemini skill's worker: Linux and a director started with --dangerously-skip-permissions" }
+      {
+        "family": "codex",
+        "model": "gpt-6.3-astra",
+        "note": "Leads 3 of 5 independent agentic coding boards and ties a fourth. 27 points behind Opus 5.5 on fixing front-end issues from screenshots. Reported risk: proceeds without asking.",
+        "source": "public agentic coding boards, read 2026-12-14 (3 days of data on this model)",
+        "confidence": "low",
+        "as_of": "2026-12-15",
+        "needs": "Codex CLI >= 0.177.1"
+      },
+      {
+        "family": "claude",
+        "model": "claude-fable-5-2",
+        "note": "Top tier on every public board, with no outlier weakness. The costliest per task, and capped at half the weekly limit on Max plans.",
+        "source": "public agentic coding boards, read 2026-12-14",
+        "confidence": "moderate",
+        "as_of": "2026-12-15"
+      },
+      {
+        "family": "claude",
+        "model": "claude-opus-5-5",
+        "note": "Best on fixing front-end issues from screenshots, and on the one native-harness board.",
+        "source": "public agentic coding boards, read 2026-12-14",
+        "confidence": "moderate",
+        "as_of": "2026-12-15"
+      },
+      {
+        "family": "codex",
+        "model": "gpt-6.2-sol",
+        "note": "5 to 13 points under the top on terminal tasks, at a fraction of the cost and time. Ties Opus 5.5 at medium effort in its own harness.",
+        "source": "public agentic coding boards, read 2026-12-14",
+        "confidence": "moderate",
+        "as_of": "2026-12-15"
+      },
+      {
+        "family": "gemini",
+        "model": "gemini-4-neon",
+        "note": "In the top cluster on terminal and web-app boards at about half Fable 5.2's cost. 4 to 6 points under Opus 5.5 and Sol like for like. Fast per token, not per task.",
+        "source": "public agentic coding boards, read 2026-12-14",
+        "confidence": "low",
+        "as_of": "2026-12-15",
+        "needs": "the gemini skill's worker: Linux, and a Claude Code director started with --dangerously-skip-permissions that runs it in its foreground and is not itself a worker, a consult or an orchy lead"
+      }
+    ],
+    "review": [
+      {
+        "family": "gemini",
+        "model": "gemini-4-neon",
+        "note": "Found the most planted bugs in our one review task (4.67 of 8, three-judge mean), with few false alarms.",
+        "source": "own run 2026-12-15: one task, one run per model, three judges from three families",
+        "confidence": "low",
+        "as_of": "2026-12-15"
+      },
+      {
+        "family": "codex",
+        "model": "gpt-6.3-astra",
+        "note": "High recall: 4 of 8 planted bugs in our task, and the best recall in one vendor test. About half its findings were marked false alarms by two of three judges.",
+        "source": "own run 2026-12-15 (n=1); one vendor test, read 2026-12-14",
+        "confidence": "low",
+        "as_of": "2026-12-15",
+        "needs": "Codex CLI >= 0.177.1"
+      },
+      {
+        "family": "codex",
+        "model": "gpt-6.2-sol",
+        "note": "Same recall as GPT-6.3 Astra in our task (4 of 8). About half its findings were marked false alarms by two of three judges.",
+        "source": "own run 2026-12-15: one task, one run per model, three judges from three families",
+        "confidence": "low",
+        "as_of": "2026-12-15"
+      },
+      {
+        "family": "claude",
+        "model": "claude-sonnet-5-5",
+        "note": "Precise and cheap: fewest false alarms in public data and in our task. Found fewer planted bugs (3 of 8).",
+        "source": "own run 2026-12-15 (n=1); public review benchmark, read 2026-12-14",
+        "confidence": "low",
+        "as_of": "2026-12-15"
+      },
+      {
+        "family": "claude",
+        "model": "claude-opus-5-5",
+        "note": "Precise: few false alarms. Found 3 of 8 planted bugs in our task.",
+        "source": "own run 2026-12-15: one task, one run per model, three judges from three families",
+        "confidence": "low",
+        "as_of": "2026-12-15"
+      }
     ],
     "research": [
-      { "family": "claude", "note": "very good at researching", "as_of": "2026-12-14" }
+      {
+        "family": "claude",
+        "model": "claude-opus-5-5",
+        "note": "Leads the one public research board read, which lacks the GPT and Gemini rivals. Tied with GPT-6.3 Astra on our repository-reading task (no web).",
+        "source": "public research board, read 2026-12-14; own run 2026-12-15 (n=1, no web)",
+        "confidence": "low",
+        "as_of": "2026-12-15"
+      },
+      {
+        "family": "codex",
+        "model": "gpt-6.3-astra",
+        "note": "Close behind Opus 5.5 on public data. Tied with it on our repository-reading task (no web).",
+        "source": "public research board, read 2026-12-14; own run 2026-12-15 (n=1, no web)",
+        "confidence": "low",
+        "as_of": "2026-12-15",
+        "needs": "Codex CLI >= 0.177.1"
+      }
     ],
     "video-edit": [
-      { "family": "codex", "model": "gpt-6.3-astra", "note": "best at video editing", "as_of": "2026-12-14", "needs": "Codex CLI >= 0.177.1" }
+      {
+        "family": "codex",
+        "model": "gpt-6.3-astra",
+        "note": "The owner's impression: best at video editing. No independent result exists; public data infers it from its predecessor and its native video input. In our one edit task it and Opus 5.5 both passed every mechanical check; the owner's rating is pending.",
+        "source": "owner's impression 2026-12-14; own run 2026-12-15 (n=1)",
+        "confidence": "low",
+        "as_of": "2026-12-15",
+        "needs": "Codex CLI >= 0.177.1"
+      }
     ],
     "motion-video": [
-      { "family": "claude", "note": "very good at motion video", "as_of": "2026-12-14" }
+      {
+        "family": "codex",
+        "model": "gpt-6.3-astra",
+        "note": "First on the public code-to-video board, after 3 days of data.",
+        "source": "public code-to-video board, read 2026-12-14",
+        "confidence": "low",
+        "as_of": "2026-12-15",
+        "needs": "Codex CLI >= 0.177.1"
+      },
+      {
+        "family": "claude",
+        "model": "claude-fable-5-2",
+        "note": "Second on the public code-to-video board.",
+        "source": "public code-to-video board, read 2026-12-14",
+        "confidence": "moderate",
+        "as_of": "2026-12-15"
+      },
+      {
+        "family": "claude",
+        "model": "claude-opus-5-5",
+        "note": "Mid-pack on the public board. In our one motion task it and GPT-6.3 Astra both passed every mechanical check; the owner's rating is pending.",
+        "source": "public code-to-video board, read 2026-12-14; own run 2026-12-15 (n=1)",
+        "confidence": "low",
+        "as_of": "2026-12-15"
+      }
     ],
     "3d": [
-      { "family": "codex", "model": "gpt-6.3-astra", "note": "best at 3D modelling", "as_of": "2026-12-14", "needs": "Codex CLI >= 0.177.1" }
+      {
+        "family": "codex",
+        "model": "gpt-6.3-astra",
+        "note": "Blender scripting: first on one public crowd board.",
+        "source": "public 3D boards, read 2026-12-14; not tested by us",
+        "confidence": "moderate",
+        "as_of": "2026-12-15",
+        "needs": "Codex CLI >= 0.177.1"
+      },
+      {
+        "family": "claude",
+        "model": "claude-opus-5-5",
+        "note": "Parametric CAD: leads the only full public benchmark, which did not test the newest GPT and Gemini models.",
+        "source": "public 3D boards, read 2026-12-14; not tested by us",
+        "confidence": "moderate",
+        "as_of": "2026-12-15"
+      }
     ]
   }
 }
