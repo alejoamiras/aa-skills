@@ -75,20 +75,47 @@ alive_as() {
 
 valid_slug() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* && $1 != *.lock ]]; }
 
+# The director's pid:start. On Linux CLAUDE_PID counts only when it names the nearest harness ancestor; elsewhere it
+# is taken as set.
 my_owner() {
   local s
   [[ ${CLAUDE_PID:-} =~ ^[0-9]+$ ]] || return 1
+  if [[ -r /proc/$$/stat ]]; then
+    director_find && [[ ${DIRECTOR_KIND} == claude && ${DIRECTOR_PID} == "${CLAUDE_PID}" ]] || return 1
+  fi
   s=$(proc_start "${CLAUDE_PID}")
   [[ -n ${s} ]] && printf '%s:%s' "${CLAUDE_PID}" "${s}"
 }
 
+CREW_SKIP_ONLY="a worker skips permission checks only when this session was started that way (--dangerously-skip-permissions): pass this session's own mode"
 check_mode() {
   case "$1" in
     '') die "--permission-mode is required: pass this session's own mode" ;;
-    bypassPermissions) director_skips_checks ||
-      die "a worker skips permission checks only when this session was started that way (--dangerously-skip-permissions): pass this session's own mode" ;;
-    default | manual | acceptEdits | plan | auto | dontAsk) ;;
+    default | manual | acceptEdits | plan | auto | dontAsk | bypassPermissions) ;;
     *) die "unknown permission mode: $1" ;;
+  esac
+  # One walk proves the director and bounds the mode. The director's own mode can change after launch, so only the
+  # skip flag is read from its argv; a harness above it bounds every mode.
+  if [[ -r /proc/$$/stat ]]; then
+    director_find && [[ ${DIRECTOR_KIND} == claude && ${DIRECTOR_PID} == "${CLAUDE_PID}" ]] ||
+      die "spawn runs only from a Claude Code session, the nearest one above it (CLAUDE_PID and CLAUDE_CODE_MESSAGING_SOCKET)"
+    [[ $1 != bypassPermissions ]] || ((DIRECTOR_RANK == 3)) || die "${CREW_SKIP_ONLY}"
+    (($(crew_mode_rung "$1") <= DIRECTOR_ABOVE)) ||
+      die "a session above this one was started tighter than --permission-mode $1 allows: pass a tighter mode"
+  elif [[ $1 == bypassPermissions ]]; then
+    director_skips_checks || die "${CREW_SKIP_ONLY}"
+  fi
+  return 0
+}
+
+# A worker mode's rung on lib/director.sh's ladder.
+crew_mode_rung() {
+  case $1 in
+    plan) echo -1 ;;
+    acceptEdits) echo 1 ;;
+    auto) echo 2 ;;
+    bypassPermissions) echo 3 ;;
+    *) echo 0 ;;
   esac
 }
 
@@ -139,10 +166,10 @@ cmd_spawn() {
       *) if [[ -z ${account} ]]; then account="$1"; elif [[ -z ${dir} ]]; then dir="$1"; else die "unexpected argument: $1"; fi; shift ;;
     esac
   done
-  [[ ${CREW_WORKER:-} == 1 ]] && die "this is a crew worker; workers never start workers"
+  director_is_worker && die "this runs under a worker or a consult (${DIRECTOR_MARK}); workers never start workers"
   [[ -n ${account} && -n ${dir} ]] || die "usage: crew.sh spawn <account> <dir> --permission-mode <mode> [--name <slug>] [--model <m>] [--ssh-agent]"
   if [[ -z ${CLAUDE_CODE_MESSAGING_SOCKET:-} ]] || ! owner=$(my_owner); then
-    die "spawn runs only from a Claude Code session (CLAUDE_PID and CLAUDE_CODE_MESSAGING_SOCKET)"
+    die "spawn runs only from a Claude Code session, the nearest one above it (CLAUDE_PID and CLAUDE_CODE_MESSAGING_SOCKET)"
   fi
   check_mode "${mode}"
   [[ -d ${dir} ]] || die "not a directory: ${dir}"
@@ -169,7 +196,7 @@ cmd_spawn() {
 
   T set-option -g remain-on-exit on 2> /dev/null
   local -a run=("${CU_BIN}" run "=${key}")
-  # The flag clu starts sessions with; the mode name alone is unproven here.
+  # The flag clu starts bypass sessions with.
   if [[ ${mode} == bypassPermissions ]]; then run+=(--dangerously-skip-permissions); else run+=(--permission-mode "${mode}"); fi
   [[ -n ${model} ]] && run+=(--model "${model}")
   out=$(T -f "${CONF}" new-session -d -P -F '#{session_id} #{pane_pid}' -s "crew-${slug}" -c "${phys}" -x 220 -y 50 -- \
@@ -309,6 +336,7 @@ cmd_stop() {
     shift
   done
   [[ -n ${what} ]] || die "usage: crew.sh stop <slug> | --mine | --orphans [--force]"
+  director_is_worker && die "this runs under a worker or a consult (${DIRECTOR_MARK}); only a director stops workers"
   me=$(my_owner)
   while read -r id s; do
     [[ ${s} == crew-* ]] || continue

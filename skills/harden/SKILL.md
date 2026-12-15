@@ -122,13 +122,15 @@ For each cluster, spawn THREE agents in parallel (always, regardless of effort l
 
 - **Claude agent** (model per effort level, see Effort knob below).
 - **Codex agent** via `/codex` at matching codex effort level (read-only sandbox). At `low` effort, codex runs at minimal effort but still runs. Codex is never skipped: keeping cross-model coverage constant across all tiers is non-negotiable (different model families catch different blind spots).
-- **Gemini agent** via the `gemini` skill's review leg, unless `gemini_model` is `off`. It runs as many passes as Codex: one per cluster, two independent ones at `ultra`, each its own call in a new session, always at `high`. Give it the same prompt file, made with `mktemp`, as the cluster's Codex pass, and name the cluster's files and the repo-map file in it: Gemini reads them in place, as Codex does. The script opens every turn with the memo line and a read-only reviewer frame, so the file holds only the request. Run each call in the background, since one can take 40 minutes:
+- **Gemini agent** via the `gemini` skill's review leg, unless `gemini_model` is `off`. It runs as many passes as Codex: one per cluster, two independent ones at `ultra`, each its own call in a new session, always at `high`. Give it the same prompt file, made with `mktemp`, as the cluster's Codex pass, and name the cluster's files and the repo-map file in it: Gemini reads them in place, as Codex does. The script opens every turn with the memo line and a read-only reviewer frame, so the file holds only the request. Run each call in the background (on a Codex driver, as the blueprint skill's `references/harness.md` long-waits row says), since one can take 40 minutes:
 
   ```bash
   ~/.claude/skills/gemini/scripts/run-agy.sh <prompt-file> <worktree path> high open <gemini_model> 2500000
   ```
 
   On a Codex driver the scripts are under `~/.agents/skills/gemini/scripts/`, and each call needs an escalation, requested as the blueprint skill's `references/harness.md` words it. Starting the Gemini leg hands Gemini everything this user can do on this machine. Never give it a task this session was denied, or one its own settings would block (no permission laundering); a denial goes to the owner.
+
+**On a Codex driver the legs follow who leads** (the blueprint skill's rule): each Claude role, whether a cluster agent, a Haiku or Sonnet slot or a Claude coordinator, runs through `~/.agents/skills/claude/scripts/run-claude.sh <prompt-file> <worktree> <effort> read-only <its model>`, escalated as `references/harness.md` words it, and its `RESPONSE_FILE` becomes the file the in-session agent would have written. Each Codex role is a Codex subagent on the Phase 0 `codex_model`, or a fresh `run-codex.sh` session where the session offers no subagent tool. A Claude role whose escalation is refused is blocked, never replaced by a Codex pass, and goes to the owner.
 
 **Each Gemini call** (the cluster passes here, the rebuttals, `ultra`'s Round 2 and Phase 4 alike): at most three are in flight at a time, whatever their phase; start the next as one ends. Stdout's first line is the `GEMINI:` record line, and the trailer after it is read by key. Write the record line, with its cluster and pass, to `raw/notes.md`. Keep the call's `GEMINI_DIR` for its resumes outside the run dir: it is a local path, and the run dir gets committed.
 - Exit 0: answered; `RESPONSE_FILE` holds the answer. Before any of it enters the run dir, check it for absolute paths: the leg makes only the repository's own paths repo-relative and the home's `~`, and any other absolute path stays. A cluster pass's answer becomes `raw/<cluster>-gemini.md` (`ultra`'s second pass: `raw/<cluster>-gemini-2.md`).
@@ -146,7 +148,7 @@ For each cluster, spawn THREE agents in parallel (always, regardless of effort l
 - Workers read with Read, Grep and Glob only, so a quality worker reports no change frequency: the coordinator adds it in Phase 3.
 - A worker that exits non-zero, or that you stop as hung, reruns in session.
 - Methodology carries the `methodology:` line, which names accounts by letter, plus every slot that reran in session. No account name or key enters the run directory.
-- Another driver keeps the in-session path, and Methodology says so.
+- On a Codex driver there is no gate and no fan-out: every Claude slot is a `run-claude.sh` call on the account the environment sets, and Methodology says so.
 
 Each agent receives:
 - The cluster's source code.

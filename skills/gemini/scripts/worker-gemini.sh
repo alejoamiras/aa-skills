@@ -112,16 +112,23 @@ gw_stat() {
   read -r -a GW_STAT <<< "${s##*) }"
 }
 
-# A stale or borrowed CLAUDE_PID fails: start runs in its director's foreground, so it descends from it.
-gw_descends() {
-  local p="${PPID}" n
-  for ((n = 0; n < 128; n++)); do
-    [[ ${p} == "${CLAUDE_PID}" ]] && return 0
-    gw_stat "${p}" || return 1
-    p="${GW_STAT[1]}"
-    ((p > 1)) || return 1
-  done
-  return 1
+# Start's director: CLAUDE_PID must name the nearest harness ancestor, a live Claude Code process started without
+# permission checks; a stale or borrowed one fails, since start runs in its director's foreground. Nothing below a
+# worker, a consult or an orchy lead starts a Gemini worker.
+gw_director() {
+  director_is_worker && gw_die 2 "this runs under a worker or a consult (${DIRECTOR_MARK}); workers never start workers"
+  director_marked ORCHY_LEAD && gw_die 2 "an orchy lead starts no Gemini worker"
+  [[ ${CLAUDE_PID:-} =~ ^[1-9][0-9]*$ && -d /proc/${CLAUDE_PID} ]] ||
+    gw_die 2 "start runs only from a live Claude Code director (CLAUDE_PID)"
+  gw_nearest start
+  ((DIRECTOR_RANK == 3)) ||
+    gw_die 2 "a Gemini worker runs everything-allowed: start it only from a session started with --dangerously-skip-permissions"
+}
+
+# The nearest harness ancestor is the director, and CLAUDE_PID must name it. Sets the DIRECTOR_* results.
+gw_nearest() {
+  director_find && [[ ${DIRECTOR_KIND} == claude && ${DIRECTOR_PID} == "${CLAUDE_PID}" ]] ||
+    gw_die 2 "CLAUDE_PID ${CLAUDE_PID} is not an ancestor of this command, or another harness is nearer: run $1 in its director's foreground"
 }
 
 # The last gw line of type $2 in log $1, as compact JSON; a line that does not parse is skipped.
@@ -322,12 +329,7 @@ gw_start() {
     esac
   done
   [[ -n ${wt} ]] || gw_die 2 "usage: worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>]"
-  [[ ${GEMINI_WORKER:-} == 1 || ${CREW_WORKER:-} == 1 ]] && gw_die 2 "this is a worker; workers never start workers"
-  [[ ${CLAUDE_PID:-} =~ ^[1-9][0-9]*$ && -d /proc/${CLAUDE_PID} ]] ||
-    gw_die 2 "start runs only from a live Claude Code director (CLAUDE_PID)"
-  gw_descends || gw_die 2 "CLAUDE_PID ${CLAUDE_PID} is not an ancestor of this command: run start in its director's foreground"
-  director_skips_checks ||
-    gw_die 2 "a Gemini worker runs everything-allowed: start it only from a session started with --dangerously-skip-permissions"
+  gw_director
   gw_check_worktree "${wt}"
   [[ -n ${slug} ]] || slug="${GW_WT##*/}"
   gw_valid_slug "${slug}" || gw_die 2 "invalid worker name: ${slug} (lowercase letters, digits, '-' and '_'; pass --name)"
@@ -406,10 +408,12 @@ gw_send() {
   [[ -f ${file} && -r ${file} ]] || gw_die 2 "not a readable regular file: ${file}"
   (($(stat -L -c %s -- "${file}") <= MESSAGE_MAX)) || gw_die 2 "over 256 KiB: ${file}"
   [[ ${CLAUDE_PID:-} =~ ^[1-9][0-9]*$ ]] || gw_die 2 "send runs only from a Claude Code director (CLAUDE_PID)"
+  director_is_worker && gw_die 2 "this runs under a worker or a consult (${DIRECTOR_MARK}); only the director steers a worker"
   dir="${STATE_ROOT}/${slug}"
   [[ -d ${dir} && ! -L ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
   owner=$(gw_owner "${slug}")
   [[ -z ${owner} || ${owner} == "${CLAUDE_PID}" ]] || gw_die 2 "gemini-${slug} belongs to another director (pid ${owner})"
+  gw_nearest send
   gw_gone "${slug}" && exit 1
   (($(gw_queued "${dir}") < QUEUE_MAX)) || gw_die 2 "${QUEUE_MAX} messages already queued: wait for a turn to end"
   # Read before the message is published, so a fast turn cannot move it past this message's own answer.
@@ -498,12 +502,14 @@ gw_stop() {
     shift
   done
   gw_valid_slug "${slug}" || gw_die 2 "usage: worker-gemini.sh stop <slug> [--force]"
+  director_is_worker && gw_die 2 "this runs under a worker or a consult (${DIRECTOR_MARK}); only the director stops a worker"
   dir="${STATE_ROOT}/${slug}"
   gw_tmux has-session -t "=gemini-${slug}" 2> /dev/null || [[ -d ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
   owner=$(gw_owner "${slug}")
   if ((!force)) && [[ -n ${owner} && ${owner} != "${CLAUDE_PID:-}" ]]; then
     gw_die 2 "gemini-${slug} belongs to another director (pid ${owner}); --force only on the owner's request"
   fi
+  ((force)) || [[ -z ${owner} ]] || gw_nearest stop
   # The identity read with the owner check; only a worker with none yet may write its spawned line before the kill.
   if ! gw_ident "${dir}/log.ndjson"; then
     gw_tmux kill-session -t "=gemini-${slug}" 2> /dev/null
@@ -522,11 +528,14 @@ gw_stop() {
 gw_owner_tty() {
   local v
   [[ -t 0 && -t 1 ]] || gw_die 2 "$1 runs only in the owner's own terminal"
-  # script(1) can fake a terminal, so the markers Claude Code, Codex and a worker set refuse too. This prevents
-  # accidents and is not a boundary: an agent can unset them.
-  for v in CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID; do
+  # script(1) can fake a terminal, so the markers Claude Code, Codex, a worker and a consult set refuse too. This
+  # prevents accidents and is not a boundary: an agent can unset them.
+  # shellcheck disable=SC2086 # a list of names
+  for v in ${AGENT_MARKERS}; do
     [[ -n ${!v+set} ]] && gw_die 2 "$1 runs only in the owner's own terminal, never under an agent (${v} is set)"
   done
+  director_is_worker && gw_die 2 "$1 runs only in the owner's own terminal, never under a worker or a consult (${DIRECTOR_MARK})"
+  return 0
 }
 
 # The engine's interactive command $1, with the rest of its arguments, in the reused .tui dir: agy's working dir,

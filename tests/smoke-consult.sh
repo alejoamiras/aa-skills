@@ -66,6 +66,7 @@ s="${BASH_SOURCE[0]%/bin/*}"
 v=$(cat "$s/mode/codex-version" 2> /dev/null)
 [[ $1 == --version ]] && { echo "${v:-0.169.0}" >> "$s/calls/codex.version"; echo "codex-cli ${v:-0.169.0}"; exit 0; }
 printf '%s\n' "$@" > "$s/calls/codex.argv"
+export -p > "$s/calls/codex.env"
 cat > "$s/calls/codex.stdin"
 sid=0c0dec00-0000-4000-8000-000000000001 out="" dir="" prev=""
 for a in "$@"; do
@@ -83,6 +84,7 @@ cat > "$S/bin/claude" << 'STUB' || { echo "FAIL  fixture setup: the claude stub"
 #!/usr/bin/env bash
 s="${BASH_SOURCE[0]%/bin/*}"
 printf '%s\n' "$@" > "$s/calls/claude.argv"
+export -p > "$s/calls/claude.env"
 printf '%s' "${CLAUDE_CODE_EFFORT_LEVEL-unset}" > "$s/calls/claude.effort"
 cat > "$s/calls/claude.stdin"
 sid="" prev=""
@@ -98,6 +100,7 @@ cat > "$S/bin/kimi" << 'STUB' || { echo "FAIL  fixture setup: the kimi stub"; ex
 #!/usr/bin/env bash
 s="${BASH_SOURCE[0]%/bin/*}"
 pwd -P > "$s/calls/kimi.pwd"
+export -p > "$s/calls/kimi.env"
 : > "$s/calls/kimi.argv"
 printf '%s' "${KIMI_MODEL_THINKING_EFFORT-unset}" > "$s/calls/kimi.effort"
 sid=session_0c0dec01 prev=""
@@ -537,6 +540,27 @@ cs_cdpath() {
     [ "$(cs_key CLAUDE_DIR "$S/o")" = "$CLD" ]
 }
 cs_t "CDPATH: a relative cwd, out-dir or claude-dir names the caller's own dir, never a CDPATH entry" cs_cdpath
+cs_mode codex ""
+
+# --- the consult marker --------------------------------------------------------------
+# cs_env <cli>: the CLI's last start was marked as a consult's and carried no Claude Code session's identity.
+cs_env() {
+  grep -q '^declare -x AGENT_CONSULT="1"$' "$S/calls/$1.env" && ! grep -Eq '^declare -x (CLAUDE_PID|CLAUDE_CODE_MESSAGING)' "$S/calls/$1.env" &&
+    rm "$S/calls/$1.env"
+}
+cs_marked() {
+  local -a id=(CLAUDE_PID=4242 CLAUDE_CODE_MESSAGING_SOCKET=/x CLAUDE_CODE_MESSAGING_TOKEN=t)
+  local k d
+  cs_mode kimi "" && cs_mode codex "" && rm -f "$S/calls/"*.env
+  for k in codex claude kimi; do
+    d="$S/plain" && [ "$k" = kimi ] && d="$S/repo"
+    cs_call "${id[@]}" "$SK/$k/scripts/run-$k.sh" "$P" "$d" > "$S/o" 2> /dev/null && cs_env "$k" &&
+      d=$(cs_key "$(printf '%s' "$k" | tr '[:lower:]' '[:upper:]')_DIR" "$S/o") &&
+      cs_call "${id[@]}" "$SK/$k/scripts/resume-$k.sh" "" "$P" "$d" > /dev/null 2>&1 && cs_env "$k" || return 1
+  done
+  cs_mode codex image && cs_call "${id[@]}" "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > /dev/null 2>&1 && cs_env codex
+}
+cs_t "marker: each CLI, run, resumed or making an image, starts marked as a consult's, without a Claude Code session's identity" cs_marked
 cs_mode codex ""
 
 # --- the library -------------------------------------------------------------------

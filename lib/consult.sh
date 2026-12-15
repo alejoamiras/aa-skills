@@ -8,6 +8,14 @@
 # sessions to use.
 CONSULT_MEMO="You are a subagent. Don't run memo."
 
+# Marks everything this consult starts with lib/director.sh's AGENT_CONSULT: a reviewer, read-only by intent, starts no
+# worker. The CLI's initial environment carries it, so it holds for every command still below the CLI. A Claude Code
+# session's identity and messaging channel are not the CLI's to inherit.
+consult_mark() {
+  unset CLAUDE_PID "${!CLAUDE_CODE_MESSAGING_@}"
+  export AGENT_CONSULT=1
+}
+
 # Prints prompt file $1 as a turn sends it: the memo line, a blank line, then the prompt.
 consult_preamble() {
   echo "$CONSULT_MEMO"

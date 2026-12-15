@@ -46,6 +46,7 @@ if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/
 fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
+consult_mark
 
 PROMPT_FILE="${1:-}"
 [[ -n "$PROMPT_FILE" ]] || { echo "usage: run-kimi.sh <prompt-file> [cwd] [effort] [model]" >&2; exit 2; }

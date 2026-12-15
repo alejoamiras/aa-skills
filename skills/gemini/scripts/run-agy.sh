@@ -20,6 +20,9 @@
 # The run dir, ~/.cache/gemini-leg/<UTC stamp>-<random>/, is kept on 0 and 1 and removed on 2 and 4.
 set -uo pipefail
 unset CDPATH
+# The engine clears the environment it passes on, so lib/director.sh's consult marker must be in this script's own
+# initial environment: one re-exec sets it (BASH_ENV already ran once).
+[[ ${AGENT_CONSULT:-} == 1 ]] || BASH_ENV="" AGENT_CONSULT=1 exec "${BASH}" -- "$0" "$@"
 case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac
 HERE="$(cd -P -- "${HERE}" && pwd -P)" || exit 2
 GL_NAME=run-agy
