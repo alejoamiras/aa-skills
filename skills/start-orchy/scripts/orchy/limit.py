@@ -1,10 +1,12 @@
-# python3 -I limit.py [--codex-rows <codex-usage --json --cached output>] <lead log>...: one "<key> <epoch|-> <UTC
-# time|unknown>" line per log whose lead stopped at a usage limit. A Claude lead's log ends in a usage-limit result: only
+# python3 -I limit.py [--codex-rows <codex-usage --json --cached output>] [--held] <lead log>...: one "<key> <epoch|->
+# <UTC time|unknown>" line per log whose lead stopped at a usage limit; with --held, one "<account> <epoch|-> <key>" line
+# per Codex account whose last run in a log of the last 8 days stopped at one that has not passed, the account a log
+# cannot be read for included. A Claude lead's log ends in a usage-limit result: only
 # Claude Code sets is_error, and a lead's own words reach the log only inside an escaped event or as a result without
 # it, so no text a lead writes can end the log as one. A Codex lead (its .started record's ninth field) stopped at one
-# when the last turn end after the log's last invocation is a top-level failure naming a usage limit; its reset is
-# the latest reset among its account's spent windows in a reading taken since, never the message's text, and a
-# reading since with no window spent means the limit has passed.
+# when the last turn end of a run (from one invocation to the next) is a top-level failure naming a usage limit; its
+# reset is the latest reset among its account's spent windows in a reading taken since, never the message's text,
+# and a reading since with headroom means the limit has passed.
 import json, os, re, sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -51,17 +53,25 @@ def started(p):  # (account, harness) from the lead's record beside its log
     except OSError: return None, "claude"
     return (w[2] if len(w) > 2 else None), (w[8] if len(w) > 8 else "claude")
 
-def codex_limited(p):  # the last turn end after the last invocation is a failure naming a usage limit
+def epoch(t):
+    try: return datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError): return None
+
+def codex_runs(p):  # [account or None, start epoch or None, last turn end] per run in the log's last 4 MiB
     with open(p, "rb") as f:
         end = f.seek(0, 2); f.seek(max(0, end - (4 << 20))); lines = f.read().split(b"\n")
     if end > 4 << 20: lines = lines[1:]   # a partial first line; the window holds the whole run when no invocation is in it
-    last = None
+    runs = [[None, None, None]]
     for l in lines:
         try: ev = json.loads(l)
         except ValueError: continue
         if not isinstance(ev, dict): continue
-        if ev.get("type") == "orchy_invocation": last = None
-        elif ev.get("type") in ("turn.completed", "turn.failed", "error"): last = ev
+        if ev.get("type") == "orchy_invocation":
+            a = ev.get("account"); runs.append([a if isinstance(a, str) else None, epoch(ev.get("at")), None])
+        elif ev.get("type") in ("turn.completed", "turn.failed", "error"): runs[-1][2] = ev
+    return runs
+
+def limited(last):  # a run's last turn end is a failure naming a usage limit
     if not last or last.get("type") == "turn.completed": return False
     e = last.get("error")
     m = last.get("message") if last.get("type") == "error" else e.get("message") if isinstance(e, dict) else None
@@ -82,19 +92,44 @@ def out(p, t):
     print(os.path.basename(p)[:-4], "-" if t is None else t,
           "unknown" if t is None else datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
-args, rows = sys.argv[1:], None
+def held(p, acct, rows):  # the Codex accounts whose last run in this log stopped at a limit not passed
+    key = os.path.basename(p)[:-4]
+    try:
+        mt = os.stat(p).st_mtime
+        if mt < datetime.now().timestamp() - 8 * 86400: return   # no limit outlasts a week
+        runs = codex_runs(p)
+    except FileNotFoundError: return
+    except OSError:
+        if acct: print(acct, "-", key)
+        return
+    last = {}
+    for i, r in enumerate(runs):   # a run with no account in its invocation is the record's when it is the last
+        a = r[0] or (acct if i == len(runs) - 1 else None)
+        if a: last[a] = i
+    for a, i in last.items():
+        if not limited(runs[i][2]): continue
+        # the next run started after this one failed: a reading must be newer than that, or than the log's last write
+        t = codex_reset(rows, a, (runs[i + 1][1] if i + 1 < len(runs) else None) or mt)
+        if t is not False: print(a, "-" if t is None else t, key)
+
+args, rows, hold = sys.argv[1:], None, False
 if args[:1] == ["--codex-rows"]:
     try:
         with open(args[1]) as f: rows = json.load(f)
     except (OSError, ValueError, IndexError): rows = None
     args = args[2:]
     if not isinstance(rows, list): rows = []
+if args[:1] == ["--held"]: hold, args = True, args[1:]
 for p in args:
     acct, harness = started(p)
+    if hold:
+        if harness == "codex": held(p, acct, rows or [])
+        continue
     if harness == "codex":
         try:
-            if codex_limited(p):
-                t = codex_reset(rows or [], acct, os.stat(p).st_mtime)
+            r = codex_runs(p)[-1]
+            if limited(r[2]):
+                t = codex_reset(rows or [], r[0] or acct, os.stat(p).st_mtime)
                 if t is not False: out(p, t)
         except OSError: pass
         continue

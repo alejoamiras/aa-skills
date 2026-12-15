@@ -41,16 +41,26 @@ oc_rows() { # the Codex snapshot's rows, each with its roster key beside the lab
   codex-usage --json --cached 2>/dev/null | jq -c --arg ro "$ro" '($ro | split("\n") | map(select(. != "") | split(" ") | {(.[1]): .[0]})
     | add // {}) as $k | map(objects | . + {key: ($k[.account] // .account)})' 2>/dev/null
 }
-# oc_held: "<account key> <lead key>" per Codex account that a lead of any program left at a usage limit whose reset is
-# unknown or ahead, read under the spawn lock: past its included quota an account answers on credits. A log that
-# cannot be read holds its account.
+# oc_held: "<account key> <lead key>" per Codex account whose last run by a lead of any program stopped at a usage limit
+# whose reset is unknown or ahead: past its included quota an account answers on credits. Fails when the logs cannot be read.
 oc_held() {
-  local f lg rows acct hn lim rs now; now=$(date +%s); rows=$(oc_rows)
-  for f in "$CAP"/*/leads/*.started; do [ -f "$f" ] || continue; read -r _ _ acct _ _ _ _ _ hn _ < "$f"; [ "$hn" = codex ] || continue
-    lg=${f%.started}.log; [ -n "$(find "$lg" -maxdepth 0 -mmin -11520 2>/dev/null)" ] || continue   # no limit outlasts a week
-    lim=$(python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(printf '%s' "$rows") "$lg") || { echo "$acct ${f##*/}"; continue; }
-    read -r _ rs _ <<<"$lim"; [ -n "${rs:-}" ] || continue
-    { [ "$rs" = - ] || [ "$rs" -gt "$now" ]; } && echo "$acct ${f##*/}"; done
+  local f hn out logs=()
+  for f in "$CAP"/*/leads/*.started; do hn=; [ -f "$f" ] && read -r _ _ _ _ _ _ _ _ hn _ < "$f" 2>/dev/null; [ "$hn" = codex ] && logs+=("${f%.started}.log"); done
+  [ ${#logs[@]} -gt 0 ] || return 0
+  out=$(python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(oc_rows) --held "${logs[@]}") || return 1
+  awk -v now="$(date +%s)" '$2 == "-" || $2 + 0 > now + 0 {print $1, $3}' <<<"$out"
+}
+# oc_admit: under the spawn lock, the candidates a lead's limit does not hold and a reading taken now still admits
+oc_admit() {
+  local held c ks ok='' why=''
+  held=$(oc_held) || { echo "refused: cannot read the Codex leads' usage limits" >&2; exit 1; }
+  # shellcheck disable=SC2034 # leads.sh's, read by lead_counts after this
+  v=$(acct_view codex) || exit 1
+  for c in $cands; do ks=$(awk -v c="$c" '$1 == c {print $2}' <<<"$held" | sort -u | paste -sd' ' -)
+    if [ -n "$ks" ]; then why+="; a lead's usage limit holds $c ($ks): its reset is unknown or ahead, so codex-usage refresh, then retry"
+    elif jq -e --arg c "$c" 'any(.accounts[]; .key == $c and .verdict != "no")' <<<"$v" >/dev/null; then ok+=" $c"
+    else why+="; a reading taken since refuses $c"; fi; done
+  cands=${ok# }; [ -n "$cands" ] || { echo "refused: ${why#; }" >&2; exit 1; }
 }
 oc_recent() { # a Codex lead of any program is alive, or was launched in the last day
   local f pid st t hn
@@ -70,13 +80,16 @@ oc_path() { # PATH's absolute entries outside the checkout, the worktrees, the c
 }
 # oc_spawn: inside the lock, after the pick ($a). The lead's environment is an allowlist: no Claude session identity,
 # messaging socket or token, no SSH agent, and not ORCHY_ASKS_DIR. $! is the lead's pid when this returns.
+# oc_prompt: inside the lock, past every refusal and before the log's invocation line, renamed in whole: a refused launch
+# never touches a live lead's stdin, and a failed one leaves the log as it was. The roster homes link the owner's
+# AGENTS.md, so the lead reads it: the memo line comes first, as in every consult.
+oc_prompt() {
+  local t; OC_PROMPT="$H/leads/$k.codex.md"
+  t=$(mktemp "$H/leads/.$k.codex.md.XXXXXX") && { echo "$CONSULT_MEMO" && echo && { [ "$OC_NOTE" = 0 ] || { echo "$CONSULT_CODEX_NOTE" && echo; }; } \
+    && cat "$H/briefs/_codex.md" && echo && cat "$p"; } > "$t" && mv -f "$t" "$OC_PROMPT" || { rm -f "${t:-}"; echo "orchy: cannot write $OC_PROMPT" >&2; exit 1; }
+}
 oc_spawn() {
-  local x f t; local -a env=("HOME=$HOME" "PATH=$PATH") common argv
-  # Written past every refusal and renamed into place, so a refused launch never touches a live lead's stdin. The roster
-  # homes link the owner's AGENTS.md, so the lead reads it: the memo line comes first, as in every consult.
-  OC_PROMPT="$H/leads/$k.codex.md"
-  t=$(mktemp "$H/leads/.$k.codex.md.XXXXXX") && { echo "$CONSULT_MEMO"; echo; [ "$OC_NOTE" = 0 ] || { echo "$CONSULT_CODEX_NOTE"; echo; }
-    cat "$H/briefs/_codex.md"; echo; cat "$p"; } > "$t" && mv -f "$t" "$OC_PROMPT" || { rm -f "${t:-}"; echo "orchy: cannot write $OC_PROMPT" >&2; exit 1; }
+  local x f; local -a env=("HOME=$HOME" "PATH=$PATH") common argv
   for x in USER LOGNAME SHELL TERM LANG TMPDIR CLAUDE_ACCOUNTS_ROOT CODEX_ACCOUNTS_ROOT; do [ -z "${!x:-}" ] || env+=("$x=${!x}"); done
   env+=("ORCHY_CAPACITY_ROOT=$CAP" "ORCHY_HOME=$H" "ORCHY_REPO=$REPO" "ORCHY_ROOT=$ROOT" "CODEX_HOME=${OC_HOME[$a]}" "ORCHY_LEAD=$k")
   common=(--json --ignore-user-config --ignore-rules)

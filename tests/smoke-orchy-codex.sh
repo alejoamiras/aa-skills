@@ -87,7 +87,7 @@ pf="$MOCK_DIR/cx.prompt.$lp"; [ "$(head -1 "$pf")" = "You are a subagent. Don't 
 for x in /proc/"$lp"/fd/*; do readlink "$x"; done 2>/dev/null | grep -q 'spawn.lock' && ox_fail "the lead holds the spawn lock"
 grep -q '^alive c-a1 cx-a heavy' <<<"$("$ORCHY" snapshot 2>/dev/null)" || ox_fail "snapshot does not show c-a1 alive"
 grep -q refresh "$MOCK_DIR/xrefresh.log" || ox_fail "snapshot did not refresh the Codex readings while a Codex lead runs"
-[ "$("$ORCHY" session-id c-a1)" = 11111111-1111-4111-8111-111111111111 ] || ox_fail "session-id c-a1"
+S1=$(printf '%08x-1111-4111-8111-111111111111' "$lp"); [ "$("$ORCHY" session-id c-a1)" = "$S1" ] || ox_fail "session-id c-a1"
 
 # Caps per family: a Claude lead on acct-a and two Codex leads on acct-a's Codex namesake share nothing; the account's
 # third heavy Codex lead, and auto with every Codex account at its cap, are refused.
@@ -104,7 +104,6 @@ for k in c-a2 c-a3 c-b1 c-a4 c-l1 x-1; do "$ORCHY" stop "$k" >/dev/null; done
 # flags and roots before `resume`, and does not need a Claude headroom snapshot.
 gc=$(cat "$MOCK_DIR/cgc.$lp"); "$ORCHY" stop c-a1 | grep -q 'stopped' || ox_fail "stop c-a1"; sleep 1
 ! kill -0 "$lp" 2>/dev/null && ! kill -0 "$gc" 2>/dev/null || ox_fail "stop left c-a1's tree alive"
-S1=11111111-1111-4111-8111-111111111111
 o=$("$ORCHY" resume c-a1 cl cx-e "$S1" 2>&1) && ox_fail "a Codex resume on another account"; grep -q "lives under cx-a's home" <<<"$o" || ox_fail "account: $o"
 o=$("$ORCHY" resume --harness claude c-a1 cl cx-a "$S1" 2>&1) && ox_fail "a resume changed harness"; grep -q 'never changes harness' <<<"$o" || ox_fail "harness: $o"
 o=$("$ORCHY" resume c-a1 cl cx-a --dangerously-bypass-approvals-and-sandbox 2>&1) && ox_fail "a flag as the session id"; grep -q "thread's UUID" <<<"$o" || ox_fail "sid: $o"
@@ -113,7 +112,7 @@ mv "$MOCK_DIR/cu/rows.json" "$T/cu-rows"; "$ORCHY" resume c-a1 cl cx-a "$S1" >/d
 mv "$T/cu-rows" "$MOCK_DIR/cu/rows.json"; ox_env c-a1 >/dev/null
 grep -qF -- "exec --approve-for-me --add-dir $ORCHY_HOME/reports --add-dir $ORCHY_HOME/scratch/cl resume $S1 --json --ignore-user-config" "$MOCK_DIR/cx.log" || ox_fail "resume argv: $(tail -1 "$MOCK_DIR/cx.log")"
 [ "$("$ORCHY" session-id c-a1)" = 22222222-2222-4222-8222-222222222222 ] || ox_fail "session-id after the resume"
-sleep 3; touch "$MOCK_DIR/cx.nothread"; "$ORCHY" resume c-a1 cl cx-a "$S1" >/dev/null || ox_fail "resume c-a1 again"; sleep 1
+sleep 3; touch "$MOCK_DIR/cx.nothread"; "$ORCHY" resume c-a1 cl cx-a 22222222-2222-4222-8222-222222222222 >/dev/null || ox_fail "resume c-a1 again"; sleep 1
 rm -f "$MOCK_DIR/cx.nothread" "$MOCK_DIR/cx.thread"; echo 120 > "$MOCK_DIR/cx.secs"
 [ -z "$("$ORCHY" session-id c-a1)" ] || ox_fail "a resume that died before its thread printed the previous one"
 # An arc resumes another key's session: the lead found by the session id gives the harness and the account.
@@ -122,6 +121,11 @@ S3=33333333-3333-4333-8333-333333333333; echo "$S3" > "$MOCK_DIR/cx.thread"; ech
 o=$("$ORCHY" resume c-q3 cl cx-a "$S3" 2>&1) && ox_fail "an arc resume on another account"; grep -q "lives under cx-e's home" <<<"$o" || ox_fail "arc account: $o"
 "$ORCHY" resume c-q2 cl cx-e "$S3" >/dev/null || ox_fail "an arc resume of a Codex session"; ox_env c-q2 >/dev/null
 read -r _ _ _ _ _ _ _ _ qh _ < "$ORCHY_HOME/leads/c-q2.started"; [ "$qh" = codex ] && tail -1 "$MOCK_DIR/cx.log" | grep -qF "resume $S3" || ox_fail "the arc resume ran as $qh"
+# one session, one live lead; a key's own older record (c-a3 ran on acct-a) never stands for another lead's session
+o=$("$ORCHY" resume c-a3 cl cx-e "$S3" 2>&1) && ox_fail "a second live lead on one session"; grep -q "c-q2 is alive on session" <<<"$o" || ox_fail "live session: $o"
+sleep 3; "$ORCHY" resume c-a3 cl cx-e "$S3" >/dev/null || ox_fail "a key's older record overrode the session's lead"; ox_env c-a3 >/dev/null; sleep 3
+chmod 000 "$ORCHY_HOME/leads/c-q1.log"; o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a launch beside a log that cannot be read"
+chmod 644 "$ORCHY_HOME/leads/c-q1.log"; grep -q 'holds cx-e (c-q1)' <<<"$o" || ox_fail "unreadable log: $o"
 o=$("$ORCHY" resume --harness codex c-q3 cl cx-e 44444444-4444-4444-8444-444444444444 2>&1) && ox_fail "a Codex resume of an unknown session"
 grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "unknown session: $o"; rm -f "$MOCK_DIR/cx.thread"; echo 120 > "$MOCK_DIR/cx.secs"; sleep 2
 
@@ -129,12 +133,16 @@ grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "unknown session: $o"; r
 # the reset is unknown and a resume waits; a reading since with headroom ends it. One from an earlier run, another
 # failure, or a malformed one reports nothing. A renamed account joins its reading by its directory key.
 ox_xset cx-e '.week_left_pct = 0'; rs=$(jq -r '.[] | select(.account == "cx-e") | .week_resets_at' "$MOCK_DIR/xu/rows.json")
-L1="$ORCHY_HOME/leads/c-l1"; mk() { printf '{"type":"orchy_invocation","key":"c-l1"}\n%s\n' "$@" > "$L1.log"; }
-mk '{"type":"thread.started","thread_id":"x"}' '{"type":"error","message":"You have hit your usage limit."}' '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'
+L1="$ORCHY_HOME/leads/c-l1"; mk() { printf '{"type":"orchy_invocation","key":"c-l1","account":"cx-e"}\n%s\n' "$@" > "$L1.log"; }
+L1S=66666666-6666-4666-8666-666666666666; mk '{"type":"thread.started","thread_id":"'"$L1S"'"}' '{"type":"error","message":"You have hit your usage limit."}' '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'
 ox_ago "$L1.log" 3600; grep -q "^LIMITED c-l1 resets $(date -ud "@$rs" +%FT%TZ)" <<<"$(ox_snap)" || ox_fail "no LIMITED line with the snapshot's reset"
 ox_xset cx-e '.week_left_pct = 90'; touch "$L1.log"; grep -q '^LIMITED c-l1 resets unknown' <<<"$(ox_snap)" || ox_fail "a reading older than the limit gave its reset"
-o=$("$ORCHY" resume c-l1 c2 cx-e "$S1" 2>&1) && ox_fail "a resume past a limit with no reading since"; grep -q 'usage limit holds cx-e (c-l1)' <<<"$o" || ox_fail "limit resume: $o"
+o=$("$ORCHY" resume c-l1 c2 cx-e "$L1S" 2>&1) && ox_fail "a resume past a limit with no reading since"; grep -q 'usage limit holds cx-e (c-l1)' <<<"$o" || ox_fail "limit resume: $o"
 o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a fresh launch on an account a limit holds"; grep -q 'usage limit holds cx-e' <<<"$o" || ox_fail "held launch: $o"
+# relaunching the limited key on another account keeps cx-e held: the hold is the account's last run, not the key's
+cp "$L1.log" "$T/l1.log"; cp "$L1.started" "$T/l1.started"; "$ORCHY" launch --harness codex c-l1 c2 cx-a >/dev/null || ox_fail "relaunch c-l1 on cx-a"; ox_env c-l1 >/dev/null; "$ORCHY" stop c-l1 >/dev/null
+o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a relaunch on another account cleared cx-e's hold"; grep -q 'usage limit holds cx-e (c-l1)' <<<"$o" || ox_fail "relaunch hold: $o"
+cp "$T/l1.log" "$L1.log"; cp "$T/l1.started" "$L1.started"
 ox_xset cx-e ".seen_at = $(( $(date +%s) + 60 ))"; ! grep -q '^LIMITED c-l1' <<<"$(ox_snap)" || ox_fail "a reading since with headroom left the limit standing"
 ox_xset cx-e ".week_left_pct = 0 | .seen_at = $(( $(date +%s) - 60 ))"
 mk '{"type":"error","message":"You have hit your usage limit."}' '{"type":"orchy_invocation","key":"c-l1"}' '{"type":"turn.completed"}'
@@ -146,7 +154,7 @@ mk '{"type":"turn.failed","error":{"message":"usage limit"}}'; [ "$(python3 -I "
 mk '{"type":"turn.completed"}'
 "$ORCHY" launch --harness codex c-r1 c2 cx-r >/dev/null || ox_fail "launch on a renamed account"; read -r _ _ ra _ < "$ORCHY_HOME/leads/c-r1.started"
 [ "$ra" = cx-rdir ] || ox_fail "c-r1's record names $ra, not the directory key"; ox_env c-r1 >/dev/null; "$ORCHY" stop c-r1 >/dev/null
-"$ORCHY" resume c-r1 c2 cx-r "$S1" >/dev/null || ox_fail "a resume by the label of a renamed account"; ox_env c-r1 >/dev/null; "$ORCHY" stop c-r1 >/dev/null
+"$ORCHY" resume c-r1 c2 cx-r "$("$ORCHY" session-id c-r1)" >/dev/null || ox_fail "a resume by the label of a renamed account"; ox_env c-r1 >/dev/null; "$ORCHY" stop c-r1 >/dev/null
 ox_xset cx-r ".week_left_pct = 0 | .seen_at = $(( $(date +%s) + 60 ))"; rr=$(jq -r '.[] | select(.account == "cx-r") | .week_resets_at' "$MOCK_DIR/xu/rows.json")
 printf '{"type":"orchy_invocation","key":"c-r1"}\n{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}\n' > "$ORCHY_HOME/leads/c-r1.log"
 grep -q "^LIMITED c-r1 resets $(date -ud "@$rr" +%FT%TZ)" <<<"$(ox_snap)" || ox_fail "a renamed account's reading did not join its lead"
