@@ -13,11 +13,14 @@ MARK = re.compile(rb"(LEAD_DONE|LEAD_BLOCKED:.*|ARC_FAILED:.*|SHOTS_READY.*|SHOT
 KEY = re.compile(r"([A-Za-z0-9_][A-Za-z0-9._-]*)-([A-Za-z0-9._]+)")   # <lane>-<arc>, the arc its last "-" segment, as marker_rx reads it
 def text(b, n): return b.decode("utf-8", "replace")[:n]
 def regular(p): return os.path.isfile(p) and not os.path.islink(p)
-def bounded(p, cap=4 << 20):   # a lead writes it: (None, None) for a link, FIFO or dir swapped in, (st, None) past cap, even mid-growth
+# A lead's file, read through one descriptor that never blocks: OSError for a link, (None, None) for a FIFO or dir,
+# (st, None) past cap; reading cap+1 bytes tells a file at the cap from one that grew past it. tail reads the last bytes.
+def bounded(p, cap=4 << 20, tail=0):
     fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode): return None, None
+        if tail: os.lseek(fd, max(0, st.st_size - tail), os.SEEK_SET); return st, os.read(fd, tail)
         if st.st_size > cap: return st, None
         b = b""
         while len(b) <= cap:
@@ -50,7 +53,7 @@ for p in sorted(glob.glob(os.path.join(d, "*.md"))):
         "last_failed_sha": hashlib.sha256(failed[-1]).hexdigest() if failed else None})
 for p in sorted(glob.glob(os.path.join(d, "*.progress"))):
     if not regular(p): continue
-    try:
-        with open(p, "rb") as fh: fh.seek(max(0, os.path.getsize(p) - 200)); out["progress"][os.path.basename(p)[:-9]] = text(fh.read().replace(b"\n", b" "), 200)
-    except OSError: pass
+    try: st, data = bounded(p, tail=200)
+    except OSError: continue
+    if data is not None: out["progress"][os.path.basename(p)[:-9]] = text(data.replace(b"\n", b" "), 200)
 print(json.dumps(out))

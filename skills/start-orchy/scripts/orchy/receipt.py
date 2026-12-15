@@ -80,7 +80,7 @@ def report(p, cap=4 << 20):   # a lead writes it: a regular file up to 4 MiB, ev
             c = os.read(fd, cap + 1 - len(b))
             if not c: break
             b += c
-        return b.decode("utf-8", "replace") if len(b) <= cap else None
+        return b.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n") if len(b) <= cap else None
     except OSError: return None
     finally: os.close(fd)
 def gh(*a):
