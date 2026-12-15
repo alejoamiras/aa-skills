@@ -9,7 +9,7 @@ AGY_REPO_DIRS=".agents .agent _agents _agent"
 # would not. A git top level is checked with every folder above it up to its main worktree's root, which holds a linked
 # worktree under .claude/worktrees/; any other dir is checked alone.
 agy_repo_runs_code() {
-  local top root gitdir common p w="" b=""
+  local top root gitdir common p
   agy_repo_line agy_repo_pwd "$1" || {
     printf '%s cannot be read\n' "$1"
     return 0
@@ -25,14 +25,12 @@ agy_repo_runs_code() {
       return 0
     }
     if [[ ${gitdir} != "${common}" ]]; then
-      # The first record is the main worktree: its path, then "bare" for a bare repository. -z, as a path can hold a
-      # newline.
-      { IFS= read -r -d '' w && IFS= read -r -d '' b; } < <(agy_repo_git "${top}" worktree list --porcelain -z)
-      root=${w#worktree }
-      # A bare repository has no main checkout above; one whose git dir is kept apart records none.
-      if [[ ${w} == 'worktree '* && ${b} == bare ]]; then
+      # A linked worktree: its main checkout holds the common dir as .git. A bare repository has no checkout above,
+      # and one whose git dir is kept apart records none.
+      root=${common%/.git}
+      if [[ $(agy_repo_git "${top}" config --type=bool --get core.bare) == true ]]; then
         root=$top
-      elif [[ ${w} == 'worktree /'* && ${root}/.git -ef ${common} ]] && agy_repo_line agy_repo_pwd "${root}"; then
+      elif [[ ${common} == */.git && ${root} == /* && ${root}/.git -ef ${common} ]] && agy_repo_line agy_repo_pwd "${root}"; then
         root=${AGY_REPO_LINE}
         [[ ${top} == "${root}"/* ]] || root=$top
       else

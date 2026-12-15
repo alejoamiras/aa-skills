@@ -85,6 +85,9 @@ ar_setup git init -q --separate-git-dir="${S}/sep.git" "${S}/sep"
 ar_setup ar_git -C "${S}/sep" commit -q --allow-empty -m init
 ar_setup git -C "${S}/sep" worktree add -q "${S}/sep/.claude/worktrees/wt" -b wt
 ar_t "refuse: a linked worktree of a repository whose git dir is kept apart, which records no main checkout" ar_runs "${S}/sep/.claude/worktrees/wt" "records no main checkout"
+ar_setup git clone -q --bare "${M}" "${S}/bare.git"
+ar_setup git -C "${S}/bare.git" worktree add -q "${S}/bare-wt" -b bare-wt
+ar_t "a linked worktree of a bare repository is checked alone" ar_passes "${S}/bare-wt"
 # Main worktree paths holding a newline: one ending in one, and one whose next line reads as git's "bare" mark.
 for n in $'nl\n' $'m\nbare'; do
   ar_setup git init -q "${S}/${n}"
