@@ -55,8 +55,11 @@ printf '%s\n' "$@" > "$s/calls/codex-$n.argv"
 pwd -P > "$s/calls/codex-$n.cwd"
 env > "$s/calls/codex-$n.env"
 # The parent is the turn's wrapper: the names in its environment show what the scrub before the CLI's env -i left.
-# Names only, and CLAUDE_PID's value, so no inherited secret lands on disk.
-tr '\0' '\n' < "/proc/$PPID/environ" | sed -n -e '/^CLAUDE_PID=/p' -e 's/=.*//p' > "$s/calls/codex-$n.penv"
+# Valid names only, and CLAUDE_PID's numeric value, so no inherited secret, multiline ones included, lands on disk.
+while IFS= read -r -d '' kv; do
+  [[ ${kv%%=*} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && echo "${kv%%=*}"
+  [[ ${kv} =~ ^CLAUDE_PID=[0-9]+$ ]] && echo "${kv}"
+done < "/proc/$PPID/environ" > "$s/calls/codex-$n.penv"
 cat > "$s/calls/codex-$n.stdin"
 sid=0c0dec00-0000-4000-8000-0000000000aa out="" prev=""
 for a in "$@"; do

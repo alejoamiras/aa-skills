@@ -328,12 +328,14 @@ cmd_tail() {
 # since, reusing the session id, never has another director's worker killed.
 stop_one() {
   local id="$1" s="$2" launch="$3" rpid="${4%%:*}" rstart="${4#*:}" live="$5"
+  # Two empty launch ids compare equal, so a session spawn never tagged is never stopped.
+  [[ -n ${launch} ]] || { printf 'crew: refusing %s: spawn never tagged it with a launch id\n' "${s}" >&2; return 1; }
   if [[ $6 == 1 ]]; then
     T if-shell -F -t "${id}" "#{&&:#{==:#{@crew_launch},${launch}},#{pane_dead}}" "kill-session -t '${id}'" &&
       printf 'stopped %s (already exited)\n' "${s}"
     return
   fi
-  if [[ -z ${launch} || ${live} != "${rpid}" ]] || ! alive_as "${rpid}" "${rstart}"; then
+  if [[ ${live} != "${rpid}" ]] || ! alive_as "${rpid}" "${rstart}"; then
     printf 'crew: refusing %s: its pane no longer runs the worker spawn started\n' "${s}" >&2
     return 1
   fi
