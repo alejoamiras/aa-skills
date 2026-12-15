@@ -37,7 +37,7 @@ export HOME="$S/home" TMPDIR="$S/tmp" GUS_PLANTED=1
 unset CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID XDG_CACHE_HOME
 
 { mkdir -p "$HOME/.local/bin" "$TMPDIR" "$T/bin" "$T/lib" "$E" "$T/skills/gemini/scripts" "${SNAP%/*}" "$S/darwin" &&
-  cp "$ROOT/bin/gemini-usage" "$T/bin/" && cp "$ROOT/lib/usage.sh" "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$T/lib/" &&
+  cp "$ROOT/bin/gemini-usage" "$T/bin/" && cp "$ROOT/lib/usage.sh" "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$ROOT/lib/sweep.sh" "$T/lib/" &&
   cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$T/skills/gemini/scripts/" && ln -s "$T/bin/gemini-usage" "$GU" &&
   printf '#!/bin/sh\n[ "$1" = -s ] && echo Darwin || exec /usr/bin/uname "$@"\n' > "$S/darwin/uname" && chmod +x "$S/darwin/uname"; } ||
   { echo "FAIL  fixture setup: the staged tree"; exit 1; }
