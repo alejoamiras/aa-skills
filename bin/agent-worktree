@@ -30,6 +30,18 @@
 # shellcheck disable=SC2016  # single-quoted awk programs use $N field refs by design
 set -euo pipefail
 
+# Under a Gemini worker on the subscription, HOME is the home the engine gave agy; the manifest, the clones and the
+# accounts belong to the one above it (as lib/director.sh's director_home: a string operation, nothing there is read).
+if [ -n "${GEMINI_WORKER:-}" ]; then
+  AW_HOME="${HOME:-}"
+  while [[ $AW_HOME == */ ]]; do AW_HOME="${AW_HOME%/}"; done
+  if [[ $AW_HOME == */.gemini-accounts/sub ]]; then
+    AW_HOME="${AW_HOME%/.gemini-accounts/sub}"
+    [ -n "$AW_HOME" ] || { echo "agent-worktree: HOME is a Gemini subscription home with nothing above it: $HOME" >&2; exit 1; }
+    export HOME="$AW_HOME"
+  fi
+fi
+
 AGENTS_DIR="${AGENTS_DIR:-$HOME/.agents}"
 # `done` changes directory and may delete the one a relative path runs through.
 case "$AGENTS_DIR" in /*) ;; *) mkdir -p "$AGENTS_DIR" && AGENTS_DIR="$(cd "$AGENTS_DIR" && pwd -P)" ;; esac

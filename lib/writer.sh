@@ -17,14 +17,21 @@ wr_die() {
   exit "${rc}"
 }
 
-# A relative PATH entry would let a worktree supply the binaries, so only absolute ones stay, before anything runs.
+# A relative PATH entry would let a worktree supply the binaries, so only absolute ones stay, before anything runs. So
+# does this repository's shims dir, which leads a Gemini worker's PATH: the writer's CLI and account tools are the real
+# ones.
 wr_init() {
   local -a parts
   local e clean="" c
+  # shellcheck source=SCRIPTDIR/director.sh
+  . "${WR_LIB}/director.sh" || wr_die 2 "cannot load lib/director.sh"
+  director_home || wr_die 2 "${DIRECTOR_WHY}"
   # A Gemini worker in key mode carries its API key; nothing a writer runs needs it.
   unset GEMINI_API_KEY
   IFS=: read -r -a parts <<< "${PATH:-}"
-  for e in ${parts[@]+"${parts[@]}"}; do [[ ${e} == /* ]] && clean+="${clean:+:}${e}"; done
+  for e in ${parts[@]+"${parts[@]}"}; do
+    [[ ${e} == /* && ! ${e} -ef ${WR_LIB}/../skills/gemini/shims ]] && clean+="${clean:+:}${e}"
+  done
   [[ -n ${clean} ]] || wr_die 2 "PATH holds no absolute dir"
   export PATH="${clean}" LC_ALL=C
   unset CDPATH
@@ -32,7 +39,7 @@ wr_init() {
   [[ ${HOME:-} == /* ]] || wr_die 2 "HOME is not an absolute path"
   for c in jq git flock setsid timeout sha256sum find; do command -v "${c}" > /dev/null || wr_die 2 "${c} not found"; done
   WR_ROOT="${HOME%/}/.cache/agent-writer"
-  for c in director agy-repo sweep consult; do
+  for c in agy-repo sweep consult; do
     # shellcheck disable=SC1090 # siblings of this file
     . "${WR_LIB}/${c}.sh" || wr_die 2 "cannot load lib/${c}.sh"
   done

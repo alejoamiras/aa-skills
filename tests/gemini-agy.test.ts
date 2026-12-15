@@ -89,7 +89,7 @@ function makeRepo(): Repo {
   return { wt, config: join(repo, ".git", "config") };
 }
 
-type Opts = { cfg?: object | ((r: Repo) => object); cap?: number; limits?: Partial<Limits>; spawn?: Spawn; director?: number; home?: Home };
+type Opts = { cfg?: object | ((r: Repo) => object); cap?: number; limits?: Partial<Limits>; spawn?: Spawn; director?: number; home?: Home; grant?: string };
 const makeDeps = (home: Home, pane: string[], o: Opts, signals: Deps["signals"] = () => {}): Deps => ({
   home: home.dir, uid: UID, now: () => Date.now(), timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
   limits: { ...LIMITS, grace: 300, poll: 20, ...o.limits }, spawn: o.spawn ?? ((file, args, opts) => spawn(file, args, opts)), signals,
@@ -111,7 +111,8 @@ async function start(o: Opts = {}) {
   deps.input = (fn) => {
     typed = fn;
   };
-  const done = pump([state, repo.wt, "gemini-4-carbon", "low", String(o.cap ?? 0), String(o.director ?? process.pid)], deps);
+  const grant = o.grant === undefined ? [] : [o.grant];
+  const done = pump([state, repo.wt, "gemini-4-carbon", "low", String(o.cap ?? 0), String(o.director ?? process.pid), ...grant], deps);
   return { home, repo, state, pane, done, stop: () => stop("SIGINT"), type: (line: string) => typed(line) };
 }
 
@@ -239,7 +240,7 @@ describe("worker", () => {
     const rest = fds.filter((d) => d.fd > 2).map((d) => d.target);
     expect(rest.filter((t) => !runtime.includes(t))).toEqual([]);
     expect(new Set(rest).size).toBe(rest.length);
-    for (const name of ["memo", "env-exec", "send-to-mac", "claude", "codex"]) expect(spawnSync(join(SHIMS, name)).status).toBe(1);
+    for (const name of ["memo", "env-exec", "send-to-mac", "claude", "codex", "agy"]) expect(spawnSync(join(SHIMS, name)).status).toBe(1);
     w.stop();
     const f = await finished(w);
     expect([f.code, f.gone.reason, f.gone.code]).toEqual([0, "stopped by SIGINT", 0]);
@@ -260,11 +261,38 @@ describe("worker", () => {
     expect(sent.map((e) => e.event)).toEqual(["user", "user"]);
     const [one, two] = sent.map((e) => e.message.content as string);
     expect(one.startsWith(`${SUBAGENT}\nYou are a Gemini worker driven by another agent.`)).toBe(true);
+    expect(one.includes("\n- Never start other agents or AI tools.\n")).toBe(true);
     expect(one.endsWith("\n\nfirst task")).toBe(true);
     expect(two).toBe(`${SUBAGENT}\nsecond task`);
     w.stop();
     await finished(w);
   }, 30_000);
+
+  test("a granted worker carries its grant in agy's environment and its first message, and only there", async () => {
+    const w = await start({ grant: "gemini,writer-codex" });
+    await ready(w);
+    send(w, "first task");
+    await turns(w, 1);
+    const rec = await until(() => records(w.home)[0]);
+    expect([rec.envNames, rec.env.AGENT_MAY_START]).toEqual([[...ENV_NAMES, "AGENT_MAY_START"].sort(), "gemini,writer-codex"]);
+    const one = JSON.parse(stubFile(w.home, ".in.ndjson").trim().split("\n")[0]).message.content as string;
+    expect(one.includes("Never start other agents")).toBe(false);
+    expect(one.includes("\n- Start other agents only with the launcher scripts your brief names, only the kinds in your grant (gemini,writer-codex), and never run claude, codex or agy yourself. Carry these rules into every child's brief.\n")).toBe(true);
+    w.stop();
+    await finished(w);
+  }, 30_000);
+
+  test("a malformed grant is refused before anything starts", async () => {
+    for (const bad of ["", "crew", "all", "gemini,crew", "gemini,gemini", "gemini,", "gemini\n"]) {
+      const home = makeHome();
+      const repo = makeRepo();
+      const state = join(root, `state${++seq}`, "w");
+      mkdirSync(state, { recursive: true, mode: 0o700 });
+      const pane: string[] = [];
+      const code = await pump([state, repo.wt, "gemini-4-carbon", "low", "0", String(process.pid), bad], makeDeps(home, pane, {}));
+      expect([bad, code, pane[0], records(home).length]).toEqual([bad, 2, "ERROR: the grant must be a comma-separated list of distinct kinds: gemini, writer-codex, writer-claude", 0]);
+    }
+  });
 
   test("a duplicate result is a turn from agy that counts its usage and consumes no message", async () => {
     const w = await start({ cfg: { mode: "duplicate" } });

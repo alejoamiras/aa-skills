@@ -579,19 +579,21 @@ gws_t "sub-worker: a crew worker started without checks, granted gemini, starts 
   [ "$(tmux -L "$1" show-options -qv -t =gemini-cw: @gemini_owner)" = "$2" ]' "$rc" "$SOCK" "$CW"
 RW=$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$SR/cw/log.ndjson")
 RW=$(ls "$HOME/stub/$RW.json" "$SUBH/stub/$RW.json" 2> /dev/null | head -n 1)
+gws_t "sub-worker: a worker started without --may-start carries no grant" jq -e '.envNames | index("AGENT_MAY_START") | not' "$RW"
 (cd "$S" && CREW_WORKER=1 AGENT_MAY_START=crew fd_run claude "$S/cn" "$FLAG" -- "$CLI" start "$WT2" --name cn); rc=$?
 gws_t "sub-worker: a crew worker whose grant lacks gemini starts none" sh -c '[ "$0" = 2 ] && grep -q "starts only what its grant names (AGENT_MAY_START: crew)" "$1" &&
   ! tmux -L "$2" has-session -t =gemini-cn && [ ! -e "$3" ]' "$rc" "$S/cn.err" "$SOCK" "$SR/cn"
 fd_as "$S/q-cw" "$S/cw1" "$S/cw1e" "$CLI" send cw "$S/mcx"; rc=$?
 fd_as "$S/q-cw" "$S/cw2" "$S/cw2e" "$CLI" wait cw 0 --timeout 30; rc2=$?
 gws_t "sub-worker: its director sends to it and waits for the turn" sh -c '[ "$0$1" = 00 ] && grep -q "^turn 1: from=director" "$2"' "$rc" "$rc2" "$S/cw2"
-for m in AGENT_CONSULT GEMINI_WORKER; do
-  fd_as "$S/q-cw" /dev/null "$S/e" env "$m=1" "$S/unmark" "$CLI" send cw "$S/mcx"; rc=$?
-  fd_as "$S/q-cw" /dev/null "$S/e2" env "$m=1" "$S/unmark" "$CLI" wait cw 0 --timeout 5; rc2=$?
-  fd_as "$S/q-cw" /dev/null "$S/e3" env "$m=1" "$S/unmark" "$CLI" stop cw; rc3=$?
-  gws_t "sub-worker: under $m, send, wait and stop on its own worker each exit 2, and it lives on" sh -c '[ "$0$1$2" = 222 ] &&
-    grep -q "steers nothing ($6)" "$3" && grep -q "steers nothing ($6)" "$4" && grep -q "steers nothing ($6)" "$5" && tmux -L "$7" has-session -t =gemini-cw' \
-    "$rc" "$rc2" "$rc3" "$S/e" "$S/e2" "$S/e3" "$m" "$SOCK"
+# A Gemini worker's mark with no agy between: only its own agy steers.
+for m in "AGENT_CONSULT:steers nothing (AGENT_CONSULT)" "GEMINI_WORKER:only its own agy session steers"; do
+  fd_as "$S/q-cw" /dev/null "$S/e" env "${m%%:*}=1" "$S/unmark" "$CLI" send cw "$S/mcx"; rc=$?
+  fd_as "$S/q-cw" /dev/null "$S/e2" env "${m%%:*}=1" "$S/unmark" "$CLI" wait cw 0 --timeout 5; rc2=$?
+  fd_as "$S/q-cw" /dev/null "$S/e3" env "${m%%:*}=1" "$S/unmark" "$CLI" stop cw; rc3=$?
+  gws_t "sub-worker: under ${m%%:*}, send, wait and stop on its own worker each exit 2, and it lives on" sh -c '[ "$0$1$2" = 222 ] &&
+    grep -qF "$6" "$3" && grep -qF "$6" "$4" && grep -qF "$6" "$5" && tmux -L "$7" has-session -t =gemini-cw' \
+    "$rc" "$rc2" "$rc3" "$S/e" "$S/e2" "$S/e3" "${m#*:}" "$SOCK"
 done
 # A Claude Code session nearer than the worker, with the worker's CLAUDE_PID borrowed.
 fd_as "$S/q-cw" /dev/null "$S/e" "$FD_DIR/claude" -c "$FD_CODE" -- env CLAUDE_PID="$CW" "$CLI" wait cw 0 --timeout 5; rc=$?
@@ -629,6 +631,60 @@ rm -rf -- "$SR/nobody" "$SR/theirs" "$SR/mixed" "$SR/badid"
 fd_as "$S/q-cw" "$S/cw3" "$S/cw3e" "$CLI" stop cw; rc=$?
 gws_t "sub-worker: its director stops it, and nothing agy started is left" sh -c '[ "$0" = 0 ] && ! tmux -L "$1" has-session -t =gemini-cw && sh -c "$3" "$2"' "$rc" "$SOCK" "$RW" "$EMPTY"
 : > "$S/q-cw/quit"
+
+# --- a Gemini worker as the director: its agy, started without checks, granted gemini and writer-codex ----------------
+# Its turn runs nest.sh as agy's child, as agy runs a command, in the subscription home the engine gives agy. The
+# engine passes on neither the tmux socket nor TMUX_TMPDIR, so nest.sh names the smoke's: no launcher here may fall
+# back to a live default.
+cat > "$S/nest.sh" << NEST
+case \${GEMINI_WORKER_ID:-} in gp.*) ;; *) exit 0 ;; esac
+export GEMINI_WORKER_TMUX_SOCKET="$SOCK"${TMUX_TMPDIR:+ TMUX_TMPDIR="$TMUX_TMPDIR"}
+r() { n=\$1; shift; "\$@" > "$S/nest.\$n.out" 2> "$S/nest.\$n.err"; echo \$? > "$S/nest.\$n.rc"; }
+r env sh -c 'printf "%s\n" "\$HOME" "\$AGENT_MAY_START"'
+r all "$CLI" start "$WT2" --name na --may-start all
+r crew "$CLI" start "$WT2" --name nc --may-start crew
+r empty "$CLI" start "$WT2" --name ne --may-start ""
+r start "$CLI" start "$WT2" --name nest --may-start gemini
+r tag tmux -L "$SOCK" show-options -qv -t =gemini-nest: @gemini_owner
+r send "$CLI" send nest "$S/mcx"
+r wait "$CLI" wait nest 0 --timeout 60
+r theirs "$CLI" send theirs "$S/mcx"
+r force "$CLI" stop nest --force
+r stop "$CLI" stop nest
+: > "$S/nest.done"
+NEST
+{ jq -n --arg c "bash $S/nest.sh" '{child: true, turns: [{sh: $c}]}' > "$HOME/stub.json" && mkdir -p "$SR/theirs" &&
+  jq -cn '{src: "gw", type: "ready", director: {pid: 1}, pid: 999999, sid: 999999, start: 1, marker: "theirs.x"}' > "$SR/theirs/log.ndjson"; } ||
+  echo "FAIL  fixture: the nesting stub and another director's worker"
+(cd "$S" && FD_QUEUE="$S/q-gp" fd_run claude "$S/gp" "$FLAG" -- "$CLI" start "$WT1" --name gp --may-start gemini,writer-codex); rc=$?
+GP=$(cat "$S/gp.pid") && DIRS+=("$GP")
+RP=$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$SR/gp/log.ndjson")
+RP="$SUBH/stub/$RP.json"
+fd_as "$S/q-gp" /dev/null /dev/null "$CLI" send gp "$S/mcx"; rc2=$?
+for _ in $(seq 600); do [ -e "$S/nest.done" ] && break; sleep 0.5; done
+fd_as "$S/q-gp" "$S/gpw" /dev/null "$CLI" wait gp 0 --timeout 30; rc3=$?
+gws_t "gemini parent: a director started without checks starts one granted gemini,writer-codex, whose agy alone carries it" sh -c '[ "$0$1$2" = 000 ] &&
+  [ -e "$3" ] && jq -e --arg h "$4" ".env.AGENT_MAY_START == \"gemini,writer-codex\" and .env.HOME == \$h" "$5" &&
+  [ "$(cat "$6")" = "$(printf "%s\ngemini,writer-codex" "$4")" ] && grep -q "^turn 1: from=director" "$7"' \
+  "$rc" "$rc2" "$rc3" "$S/nest.done" "$SUBH" "$RP" "$S/nest.env.out" "$S/gpw"
+gws_t "gemini parent: --may-start all, crew or empty under it exit 2 and start nothing" sh -c '[ "$(cat "$0.all.rc" "$0.crew.rc" "$0.empty.rc")" = "$(printf "2\n2\n2")" ] &&
+  grep -q "a grant only narrows: writer-claude is not in this worker.s grant (gemini,writer-codex)" "$0.all.err" &&
+  grep -q "a grant is a comma-separated list of: gemini, writer-codex, writer-claude; or all" "$0.crew.err" &&
+  grep -q "a grant is a comma-separated list of" "$0.empty.err" && [ ! -e "$1/na" ] && [ ! -e "$1/nc" ] && [ ! -e "$1/ne" ]' "$S/nest" "$SR"
+RN=$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$SR/nest/log.ndjson")
+RN="$SUBH/stub/$RN.json"
+gws_t "gemini parent: its agy starts a child granted gemini, tagged and recorded with agy's pid, its state under the home above the subscription home" \
+  sh -c 'a=$(jq -r .pid "$3") && [ "$(cat "$0.start.rc")" = 0 ] && [ "$(cat "$0.tag.out")" = "$a" ] && [ -d "$1/nest" ] && [ ! -e "$2/.cache/gemini-worker" ] &&
+    jq -R -e --argjson a "$a" "fromjson? | select(.type == \"ready\") | .director.pid == \$a" "$1/nest/log.ndjson" &&
+    jq -e --arg h "$2" ".env.AGENT_MAY_START == \"gemini\" and .env.HOME == \$h" "$4"' "$S/nest" "$SR" "$SUBH" "$RP" "$RN"
+gws_t "gemini parent: it sends to its own child, waits for the turn and stops it; another director's worker and --force exit 2" \
+  sh -c '[ "$(cat "$0.send.rc" "$0.wait.rc" "$0.theirs.rc" "$0.force.rc" "$0.stop.rc")" = "$(printf "0\n0\n2\n2\n0")" ] &&
+    grep -q "^turn 1: from=director" "$0.wait.out" && grep -q "belongs to another director" "$0.theirs.err" && grep -q "force is the owner" "$0.force.err" &&
+    ! tmux -L "$1" has-session -t =gemini-nest && sh -c "$3" "$2"' "$S/nest" "$SOCK" "$RN" "$EMPTY"
+rm -rf -- "$SR/theirs"
+fd_as "$S/q-gp" /dev/null /dev/null "$CLI" stop gp; rc=$?
+gws_t "gemini parent: its director stops it, and nothing its agy started is left" sh -c '[ "$0" = 0 ] && ! tmux -L "$1" has-session -t =gemini-gp && sh -c "$3" "$2"' "$rc" "$SOCK" "$RP" "$EMPTY"
+: > "$S/q-gp/quit"
 
 gws_t "stop: a crew-x session on another server survives every stop" tmux -L "$SOCK2" has-session -t =crew-x
 gws_t "stop: the non-worker session on the workers' server survives too" tmux -L "$SOCK" has-session -t =keep

@@ -488,5 +488,38 @@ ws_t "claude: stop" sh -c '[ "$0" = 0 ]' "$RC"
 ws_as cplain "$W" start "$W3" "$S/p1.md" --name c2
 ws_t "codex from a plain Claude director: refused, rung 0" sh -c '[ "$0" = 2 ] && grep -q "prove rung 0" "$1"' "$RC" "$S/e"
 
+# --- a Gemini worker's agy as the director ---------------------------------------------------------------------------
+# As the engine starts agy: exec'd from a descriptor without permission checks, granted both writers, with the
+# subscription home as HOME, the key and the marker set, and this repository's shims leading PATH. The writer takes back
+# the home above it, where the sandbox file sits, and drops the shims, so the stub CLIs answer.
+GA="$HOME/.gemini-accounts/sub"
+GEMINI_WORKER=1 CREW_WORKER=1 GEMINI_WORKER_ID=ga.canary-worker-id AGENT_MAY_START=writer-codex,writer-claude HOME="$GA" \
+  GEMINI_API_KEY=canary-gemini-key PATH="$ROOT/skills/gemini/shims:$PATH" ws_director ga agyfd --dangerously-skip-permissions
+git -C "$W2" checkout -q -- . && git -C "$W2" clean -qfd
+rm -f "$S/mode/codex" "$S/mode/claude"
+ws_as ga "$W" start "$W2" "$S/p1.md" --name ga && ws_as ga "$W" wait ga 0 --timeout 30
+N=$(cat "$S/calls/n")
+ws_t "gemini parent: its agy gets a Codex writer's turn from the real CLI, in the home above the subscription home, with no key or worker id" \
+  sh -c '[ "$0" = 0 ] && grep -q "^turn 1: from=director status=ok" "$1" && grep -qx "HOME=$3" "$2/codex-$4.env" && [ -d "$3/.cache/agent-writer/codex-ga" ] &&
+    [ ! -e "$5" ] && ! grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID)=|canary-" "$2/codex-$4.env" && ! grep -qxE "GEMINI_API_KEY|GEMINI_WORKER_ID" "$2/codex-$4.penv"' \
+  "$RC" "$S/o" "$S/calls" "$HOME" "$N" "$GA"
+ws_as ga "$W" stop ga
+ws_t "gemini parent: its agy stops its own Codex writer" sh -c '[ "$0" = 0 ] && grep -qx "stopped codex-ga" "$1"' "$RC" "$S/o"
+M=$(($(cat "$S/calls/cn") + 1))
+ws_as ga "$C" start "$W2" "$S/p1.md" --name gc && ws_as ga "$C" wait gc 0 --timeout 30
+ws_t "gemini parent: its agy gets a Claude writer's turn through claude-usage, in the home above, with no key or worker id" \
+  sh -c '[ "$0" = 0 ] && grep -q "^turn 1: from=director status=ok" "$1" && grep -qx "HOME=$3" "$2/claude-$4.env" &&
+    ! grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID)=|canary-" "$2/claude-$4.env"' "$RC" "$S/o" "$S/calls" "$HOME" "$M"
+ws_as ga "$C" stop gc
+ws_mode codex sleep
+ws_as ga "$W" start "$W2" "$S/p1.md" --name gz
+ws_t "gemini parent: a writer under an agy that will end starts" sh -c '[ "$0" = 0 ]' "$RC"
+: > "$S/q-ga/quit"
+for _ in $(seq 100); do kill -0 "$(cat "$S/d-ga.pid")" 2> /dev/null || break; sleep 0.1; done
+for _ in $(seq 100); do [ -e "$HOME/.cache/agent-writer/codex-gz/turn-1.rec" ] && break; sleep 0.1; done
+ws_t "gemini parent: its agy's end ends the turn, and no process is left" sh -c 'grep -q "status=interrupted" "$0/turn-1.rec" &&
+  grep -q "director is gone" "$0/gone" && ! pgrep -f "ws-stub-sleep-$1" > /dev/null' "$HOME/.cache/agent-writer/codex-gz" "$$"
+rm -f "$S/mode/codex"
+
 ((FAIL)) && exit 1
 echo "ALL WRITER SMOKE TESTS PASSED"
