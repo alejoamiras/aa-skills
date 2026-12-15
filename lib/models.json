@@ -83,7 +83,7 @@
       {
         "family": "codex",
         "model": "gpt-6.3-astra",
-        "note": "High recall: 4 of 8 planted bugs in our task, and the best recall in one vendor test. About half its findings were marked false alarms by two of three judges.",
+        "note": "High recall: 4 of 8 planted bugs in our task, and the best recall in one vendor test. About half its findings were marked false alarms by at least two of three judges.",
         "source": "own run 2026-12-15 (n=1); one vendor test, read 2026-12-14",
         "confidence": "low",
         "as_of": "2026-12-15",
@@ -92,7 +92,7 @@
       {
         "family": "codex",
         "model": "gpt-6.2-sol",
-        "note": "Same recall as GPT-6.3 Astra in our task (4 of 8). About half its findings were marked false alarms by two of three judges.",
+        "note": "Same recall as GPT-6.3 Astra in our task (4 of 8). About half its findings were marked false alarms by at least two of three judges.",
         "source": "own run 2026-12-15: one task, one run per model, three judges from three families",
         "confidence": "low",
         "as_of": "2026-12-15"
