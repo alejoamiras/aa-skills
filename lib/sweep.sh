@@ -23,15 +23,16 @@ sweep_targets() {
   local -a sids=() found=()
   local -A dup=()
   sweep_stat $$ && own="${SWEEP_STAT[3]}"
-  sweep_stat "$2" && [[ ${SWEEP_STAT[19]} == "$4" ]] && sids+=("$3")
+  # The session counts only while it is still that process's own, and never session 0 or 1.
+  [[ $3 =~ ^[1-9][0-9]*$ ]] && (($3 > 1)) && sweep_stat "$2" && [[ ${SWEEP_STAT[19]} == "$4" && ${SWEEP_STAT[3]} == "$3" ]] && sids+=("$3")
   for k in "${@:6}"; do
-    sweep_stat "${k%%:*}" && [[ ${SWEEP_STAT[19]} == "${k#*:}" ]] && sids+=("${SWEEP_STAT[3]}") && found+=("${k%%:*}")
+    sweep_stat "${k%%:*}" && [[ ${SWEEP_STAT[19]} == "${k#*:}" ]] && found+=("${k%%:*}") && ((SWEEP_STAT[3] > 1)) && sids+=("${SWEEP_STAT[3]}")
   done
   # One grep over every environ: a process per pid would take seconds per scan.
   while IFS= read -r f; do
     p="${f#/proc/}"
     p="${p%/environ}"
-    [[ -O /proc/${p} ]] && sweep_stat "${p}" && sids+=("${SWEEP_STAT[3]}") && found+=("${p}")
+    [[ -O /proc/${p} ]] && sweep_stat "${p}" && found+=("${p}") && ((SWEEP_STAT[3] > 1)) && sids+=("${SWEEP_STAT[3]}")
   done < <(grep -lzxF -- "${entry}" /proc/[0-9]*/environ 2> /dev/null)
   if ((${#sids[@]})); then
     while read -r p; do found+=("${p}"); done < <(pgrep -U "${UID}" -s "$(IFS=,; printf '%s' "${sids[*]}")" 2> /dev/null)

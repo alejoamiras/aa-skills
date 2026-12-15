@@ -255,6 +255,9 @@ chmod 200 "$D63/log.jsonl"
 cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D63" high gpt-6.2-astra > "$S/o" 2> "$S/e"; rc=$?
 chmod 600 "$D63/log.jsonl"
 cs_t "codex resume: a log it cannot read does not stop the turn" sh -c '[ "$0" -eq 0 ] && grep -qx "codex answer" "$(sed -n "s/^RESPONSE_FILE=//p" "$1")"' "$rc" "$S/o"
+(cd "$CR" && cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "${D63##*/}" high gpt-6.2-astra) > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a relative codex-dir still names that dir after the cd into its tree" sh -c '[ "$0" -eq 0 ] && grep -qxF "CODEX_DIR=$1" "$2" &&
+  grep -qx "codex answer" "$(sed -n "s/^RESPONSE_FILE=//p" "$2")"' "$rc" "$D63" "$S/o"
 cs_mode codex-version 0.177.0
 n=$(ls "$S/tmp" | wc -l)
 cs_call CODEX_MODEL=gpt-6.3-astra "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"; rc=$?

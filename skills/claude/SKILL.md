@@ -110,7 +110,7 @@ Claude starts with zero context from this conversation — and, under `--safe-mo
 ~/.claude/skills/claude/scripts/writer-claude.sh wait|send|stop <slug> ...
 ```
 
-- **Rung 1, edit-only**: `Read,Grep,Glob,Edit,Write` with edits accepted and nothing else allowed (`-p`, `--permission-prompts none`), confined to the worktree by `--restricted`, without the owner's instructions, hooks, skills or MCP servers (`--safe-mode --strict-mcp-config`). No Bash: Claude's own Bash sandbox has not been shown to start where writers run, so you run the tests. `denied=` counts the tool calls it refused. Any director whose flags do not prove read-only (`--permission-mode plan`) may start it.
+- **Rung 1, edit-only**: `Read,Grep,Glob,Edit,Write` with edits accepted and nothing else allowed (`-p`, `--permission-prompts none`), confined to the worktree by `--restricted`, without the owner's instructions, hooks, skills or MCP servers (`--safe-mode --strict-mcp-config`). No Bash: Claude's own Bash sandbox has not been shown to start where writers run, so you run the tests. `denied=` counts the tool calls it refused. Only a director whose launch flags prove rung 1 or higher (`--permission-mode acceptEdits` or `auto`, or no permission checks) may start it: a writer never edits more freely than its director.
 - **Accounts**: `CLAUDE_ACCOUNT` (default `best`) is resolved once and recorded as its key; `claude-usage` prints the account's name on the turn's stderr, which stays in the writer's state dir.
 - Under a Codex director, start it escalated, as a consult: Claude Code needs the network and writes its account's dir.
 

@@ -22,8 +22,8 @@
 # Rung 1: Read, Grep, Glob, Edit and Write, with edits accepted and nothing else allowed (-p, --permission-prompts
 # none); --restricted confines those tools to the worktree, --safe-mode and --strict-mcp-config drop the owner's
 # instructions, hooks, skills and MCP servers. No Bash: Claude's own Bash sandbox has not been shown to start here, so
-# the director runs the tests. Any director whose launch flags do not prove read-only (--permission-mode plan) may
-# start it; denied= counts the tool calls refused.
+# the director runs the tests. A director whose launch flags prove rung 1 or higher (acceptEdits, auto, or no
+# permission checks) may start it; denied= counts the tool calls refused.
 #
 # Env: CLAUDE_ACCOUNT  a claude-usage roster account, best (the default), other, or main; resolved once and recorded
 #                     as its key, so every turn stays on it. Without claude-usage: the ~/.claude login.
@@ -41,7 +41,7 @@ WR_FAMILY=claude
 # shellcheck source=SCRIPTDIR/../../../lib/writer.sh
 . "$LIB/writer.sh"
 
-wr_claude_rung() { WR_RUNG=1 WR_NEED=0 WR_NOTE=""; }
+wr_claude_rung() { WR_RUNG=1 WR_NEED=1 WR_NOTE=""; }
 
 wr_claude_defaults() {
   WR_MODEL=${WR_MODEL:-$(consult_model claude.writer.model)} || exit 2

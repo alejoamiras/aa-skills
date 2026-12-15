@@ -71,6 +71,8 @@ if [[ -n "$CODEX_DIR" && ! -d "$CODEX_DIR" ]]; then
   echo "ERROR: codex dir does not exist: $CODEX_DIR" >&2
   exit 2
 fi
+# Absolute before the cd into the recorded tree below.
+[[ -z "$CODEX_DIR" ]] || CODEX_DIR=$(cd -P -- "$CODEX_DIR" && pwd -P) || exit 2
 # The session's own model beats the script default: a resume that silently
 # switched a Sol session to Astra would change the reviewer mid-conversation.
 # Resolved before a fresh dir exists, so a floor refusal leaves none behind.

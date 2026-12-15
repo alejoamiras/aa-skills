@@ -93,13 +93,17 @@ wr_codex_session() {
 
 # Status, tokens (input plus output over the turn's turn.completed events) and denied (declined commands) from turn
 # $1's events and exit code $2; the answer is the last message, or the last error's text.
+# A turn that completed is ok though it logged errors (a dropped stream it retried); a failed one never is.
 wr_codex_parse() {
   local j="$WR_STATE/turn-$1.jsonl" r
   r=$(jq -nrR '[inputs | fromjson? // empty | objects] as $e
     | ([$e[] | select(.type == "turn.completed") | .usage | ((.input_tokens // 0) + (.output_tokens // 0))]) as $t
     | ([$e[] | select(.type == "error" or .type == "turn.failed") | (.message // .error.message // "") | tostring]) as $err
-    | (if ($err | length) > 0 then (if ($err | join(" ") | test("usage limit|rate limit|quota|hit your"; "i")) then "limit" else "error" end)
-       elif ([$e[] | select(.type == "turn.completed")] | length) > 0 then "ok" else "error" end) as $s
+    | ([$e[] | select(.type == "turn.failed")] | length) as $failed
+    | (($err | join(" ") | test("usage limit|rate limit|quota|hit your"; "i")) as $lim
+       | if $failed > 0 then (if $lim then "limit" else "error" end)
+         elif ([$e[] | select(.type == "turn.completed")] | length) > 0 then "ok"
+         elif $lim then "limit" else "error" end) as $s
     | "\($s) \(if ($t | length) > 0 then ($t | add) else "?" end) \([$e[] | select(.type == "item.completed" and .item.status == "declined")] | length)",
       ($err | last // "")' < "$j" 2> /dev/null) || r=""
   read -r WR_P_STATUS WR_P_TOKENS WR_P_DENIED <<< "${r%%$'\n'*}"

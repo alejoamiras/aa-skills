@@ -184,7 +184,8 @@ rmdir "$R/.codex" && echo y > "$W1/.env"
 ws_as afm "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a file .worktreeinclude carries" sh -c '[ "$0" = 2 ] && grep -q "no-carry" "$1"' "$RC" "$S/e"
 rm "$W1/.env"
-for kv in "filter.x.clean=cat" "include.path=/dev/null" "core.fsmonitor=true" "diff.y.textconv=cat"; do
+for kv in "filter.x.clean=cat" "include.path=/dev/null" "includeIf.gitdir:/nowhere/.path=/dev/null" "core.fsmonitor=true" \
+  "diff.y.textconv=cat" "gpg.program=cat"; do
   git config --file "$R/.git/config" "${kv%%=*}" "${kv#*=}"
   ws_as afm "$W" start "$W1" "$S/p1.md"
   ws_t "refuse: ${kv%%=*} in the clone's config" ws_none
@@ -202,10 +203,13 @@ ws_t "refusals left no state dir and called no CLI" ws_none
 
 # --- a writer's life --------------------------------------------------------------------------------------------------
 ws_mode codex write
-mkdir -p "$W1/bin"
+# A git first on PATH inside the worktree, which status ignores: no check may run it.
+mkdir -p "$W1/bin" && printf '#!/bin/sh\ntouch %s/calls/tree-git-ran\nexec /usr/bin/git "$@"\n' "$S" > "$W1/bin/git" && chmod +x "$W1/bin/git"
+echo /bin/ >> "$R/.git/info/exclude"
 ws_as afm env CLAUDE_PID=99999 GEMINI_API_KEY=canary-gemini CLAUDE_CODE_OAUTH_TOKEN=canary-claude CLAUDE_ACCOUNTS_ROOT="$S/ca" \
   ORCHY_HOME="$S/oh" PATH="$W1/bin:$PATH" "$W" start "$W1" "$S/p1.md" --name one
-rmdir "$W1/bin"
+rm -r "${W1:?}/bin"
+ws_t "start: no git from the worktree ran" test ! -e "$S/calls/tree-git-ran"
 ws_t "start: exit 0, its keys, rung 2" sh -c '[ "$0" = 0 ] && [ "$(sed -n "s/^WRITER=//p" "$1")" = one ] && grep -qx WRITER_RUNG=2 "$1" &&
   grep -qx WRITER_SEEN=0 "$1"' "$RC" "$S/o"
 ws_as afm "$W" wait one 0 --timeout 30
@@ -325,16 +329,16 @@ ws_t "a first turn that records no session: exit 4, its state moved aside" sh -c
 
 # --- the Claude writer ------------------------------------------------------------------------------------------------
 C="$ROOT/skills/claude/scripts/writer-claude.sh"
-ws_director cplan claude --permission-mode plan
 ws_director cplain claude
+ws_director cedit claude --permission-mode acceptEdits
 git -C "$W3" checkout -q -- . && git -C "$W3" clean -qfd
 rm -f "$S/calls/n"
-ws_as cplan "$C" start "$W3" "$S/p1.md" --name c1
-ws_t "claude: a director proving --permission-mode plan is refused" sh -c '[ "$0" = 2 ] && grep -q "prove rung -1" "$1" && [ ! -e "$2" ]' "$RC" "$S/e" "$S/calls/cn"
+ws_as cplain "$C" start "$W3" "$S/p1.md" --name c1
+ws_t "claude: a director proving only rung 0 is refused" sh -c '[ "$0" = 2 ] && grep -q "prove rung 0" "$1" && [ ! -e "$2" ]' "$RC" "$S/e" "$S/calls/cn"
 ws_mode claude write
-ws_as cplain env CODEX_HOME="$S/codexhome" CLAUDE_ACCOUNTS_ROOT=ca "$C" start "$W3" "$S/p1.md" --name c1
-ws_t "claude: a plain director starts a rung-1 writer" sh -c '[ "$0" = 0 ] && grep -qx WRITER_RUNG=1 "$1" && grep -qx WRITER_FAMILY=claude "$1"' "$RC" "$S/o"
-ws_as cplain "$C" wait c1 0 --timeout 30
+ws_as cedit env CODEX_HOME="$S/codexhome" CLAUDE_ACCOUNTS_ROOT=ca "$C" start "$W3" "$S/p1.md" --name c1
+ws_t "claude: an acceptEdits director starts a rung-1 writer" sh -c '[ "$0" = 0 ] && grep -qx WRITER_RUNG=1 "$1" && grep -qx WRITER_FAMILY=claude "$1"' "$RC" "$S/o"
+ws_as cedit "$C" wait c1 0 --timeout 30
 ws_t "claude: turn 1's line counts every token and no denial; hello.txt changed; the answer" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 1: from=director status=ok tokens=10 denied=0 changed=1 head=same gitconfig=same$" "$1" && grep -qx "| claude answer" "$1"' "$RC" "$S/o"
 ws_t "claude: edit tools only, edits accepted, nothing else asked, the owner's setup dropped, the session given, on key k1" sh -c '
@@ -346,10 +350,10 @@ ws_t "claude: edit tools only, edits accepted, nothing else asked, the owner's s
 ws_t "claude: no Codex variable, the roster root made absolute, the writer marks" sh -c 'e="$0/claude-1.env"
   ! grep -q "^CODEX_" "$e" && grep -qx "CLAUDE_ACCOUNTS_ROOT=$1/ca" "$e" && grep -qE "^AGENT_WRITER_ID=claude-c1\.[0-9a-f]{32}$" "$e"' "$S/calls" "$S"
 ws_mode claude deny
-ws_as cplain "$C" send c1 "$S/p2.md" && ws_as cplain "$C" wait c1 1 --timeout 30
+ws_as cedit "$C" send c1 "$S/p2.md" && ws_as cedit "$C" wait c1 1 --timeout 30
 ws_t "claude: turn 2 resumes the session, and refused tool calls count as denied" sh -c '[ "$0" = 0 ] && grep -q "^turn 2: .* denied=2 " "$1" &&
   [ "$(grep -A1 -xF -- --resume "$2/claude-2.argv" | tail -n 1)" = "$(grep -A1 -xF -- --session-id "$2/claude-1.argv" | tail -n 1)" ]' "$RC" "$S/o" "$S/calls"
-ws_as cplain "$C" stop c1
+ws_as cedit "$C" stop c1
 ws_t "claude: stop" sh -c '[ "$0" = 0 ]' "$RC"
 ws_as cplain "$W" start "$W3" "$S/p1.md" --name c2
 ws_t "codex from a plain Claude director: refused, rung 0" sh -c '[ "$0" = 2 ] && grep -q "prove rung 0" "$1"' "$RC" "$S/e"

@@ -84,14 +84,18 @@ wr_worktree() {
   wr_carried
 }
 
-# Check 4: no repository config the marks' git would follow or run. --file reads one file and follows no include.
+# Check 4: no repository config that git would follow, or that would run a command for the marks' git or the lead's
+# add, diff and commit. --file reads one file and follows no include. core.hooksPath stays: the lead's commit sets it.
+WR_RUNKEYS='include\.path|includeif\..*|filter\..+\.(clean|smudge|process)|diff\..+\.(textconv|command)|diff\.external'
+WR_RUNKEYS+='|merge\..+\.driver|core\.(fsmonitor|sshcommand|editor|pager|askpass)|sequence\.editor|gpg\.program'
+WR_RUNKEYS+='|gpg\..+\.program|credential\.helper|credential\..+\.helper'
 wr_gitconf() {
   local f out rc bad
   for f in "${WR_COMMON}/config" "${WR_COMMON}/config.worktree" "${WR_GITDIR}/config.worktree"; do
     [[ -e ${f} || -L ${f} ]] || continue
     out=$(env -i PATH="${PATH}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git config --file "${f}" --get-regexp '.') && rc=0 || rc=$?
     ((rc <= 1)) || wr_die 2 "cannot read ${f} as git config"
-    bad=$(grep -iE '^(include\.path|includeif\.|filter\..+\.(clean|smudge|process)|diff\..+\.(textconv|command)|diff\.external|core\.fsmonitor)( |$)' <<< "${out}" |
+    bad=$(grep -iE "^(${WR_RUNKEYS})( |\$)" <<< "${out}" |
       grep -viE '^core\.fsmonitor (false|0|no|off)$' | head -n 1)
     [[ -z ${bad} ]] || wr_die 2 "${f} sets ${bad%% *}, which git would follow or run: remove it, or use another worktree"
   done
@@ -105,8 +109,8 @@ wr_carried() {
   [[ -z ${f} ]] || wr_die 2 "${WR_WT} holds ${f}, which .worktreeinclude carries: make the worktree with agent-worktree new <slug> --no-carry"
 }
 
-# PATH for the CLI and the marks: the clean PATH minus every entry resolving inside the worktree, the clone or the
-# state root, each kept as its physical path.
+# PATH for this script, the CLI and the marks from here on: the clean PATH minus every entry resolving inside the
+# worktree, the clone or the state root, each kept as its physical path.
 wr_clipath() {
   local -a parts
   local e r x out=""
@@ -118,6 +122,7 @@ wr_clipath() {
   done
   [[ -n ${out} ]] || wr_die 2 "PATH holds no dir outside the worktree and the clone"
   WR_CLIPATH=${out}
+  export PATH="${out}"
 }
 
 # One digest of what decides what git runs and where: the .git file, the git dir's pointers and config, the attributes
@@ -129,7 +134,8 @@ wr_digest() {
       "${WR_COMMON}/config" "${WR_COMMON}/config.worktree" "${WR_COMMON}/info/attributes"; do
       wr_item "${f}"
     done
-    find -P "${WR_COMMON}/hooks" -mindepth 1 -maxdepth 1 -printf '%f %y %s %T@ %m\n' 2> /dev/null | sort
+    wr_item "${WR_COMMON}/hooks"
+    while IFS= read -r -d '' f; do wr_item "${f}"; done < <(find -P "${WR_COMMON}/hooks/" -mindepth 1 -maxdepth 1 -print0 2> /dev/null | sort -z)
     while IFS= read -r -d '' f; do wr_item "${f}"; done < <(find -P "${WR_WT}" -name .git -prune -o -name .gitattributes -print0 2> /dev/null | sort -z)
   } | sha256sum | {
     read -r f _
@@ -137,13 +143,15 @@ wr_digest() {
   }
 }
 
+# One path for the digest: a link's target and what it resolves to, a file's mode and bytes, a dir's mode.
 wr_item() {
   printf '%s\0' "$1"
-  if [[ -L $1 ]]; then
-    printf 'link %s' "$(readlink -- "$1")"
-  elif [[ -f $1 ]]; then
-    printf 'file %s\0' "$(stat -c %s -- "$1")"
+  [[ -L $1 ]] && printf 'link %s\0' "$(readlink -- "$1")"
+  if [[ -f $1 ]]; then
+    printf 'file %s\0' "$(stat -L -c '%a %s' -- "$1")"
     cat -- "$1" 2> /dev/null
+  elif [[ -d $1 ]]; then
+    printf 'dir %s' "$(stat -L -c %a -- "$1")"
   elif [[ -e $1 ]]; then
     printf other
   else
@@ -160,12 +168,12 @@ wr_marks() {
   : > "${WR_STATE}/turn-$1.paths"
   ((WR_SWEPT)) || return 0
   d1=$(wr_digest)
-  [[ ${d1} == "$(cat "${WR_STATE}/conf0")" ]] || { WR_CONF=changed; return 0; }
+  [[ ${d1} == "${WR_CONF0}" ]] || { WR_CONF=changed; return 0; }
   WR_INDEX="${WR_STATE}/index.copy"
   rm -f -- "${WR_INDEX}"
   [[ -f ${WR_GITDIR}/index ]] && cp -- "${WR_GITDIR}/index" "${WR_INDEX}"
   head=$(wr_git rev-parse --verify -q HEAD 2> /dev/null) && x=same
-  [[ -n ${x:-} && ${head} != "$(wr_meta head0)" ]] && x=moved
+  [[ -n ${x:-} && ${head} != "${WR_HEAD0}" ]] && x=moved
   if wr_git status --porcelain -z --untracked-files=all --no-renames --ignore-submodules=all > "${WR_STATE}/status.z" 2> /dev/null; then
     while IFS= read -r -d '' rec; do
       ((n++ < 20)) && printf '%s\n' "${rec}" | "${WR_STRIP[@]}" >> "${WR_STATE}/turn-$1.paths" || more=1
@@ -200,36 +208,57 @@ wr_lock() {
   WR_FDS+=("${fd}")
 }
 
-# Loads writer $1's state into WR_STATE, WR_WT, WR_GITDIR, WR_COMMON and WR_CANON; exit 2 when there is none.
+# Loads writer $1's state; exit 2 when there is none.
 wr_load() {
   wr_valid_slug "$1" || wr_die 2 "invalid writer name: $1"
   WR_SLUG=$1 WR_STATE="${WR_ROOT}/${WR_FAMILY}-$1"
   [[ -d ${WR_STATE} && ! -L ${WR_STATE} && -O ${WR_STATE} && -f ${WR_STATE}/meta ]] || wr_die 2 "no ${WR_FAMILY} writer named $1"
-  WR_WT=$(wr_meta worktree) WR_GITDIR=$(wr_meta gitdir) WR_COMMON=$(wr_meta common) WR_CANON=$(wr_meta canon)
+  wr_snap
 }
 
-wr_proc_alive() { director_stat "$1" && [[ ${DS_START} == "$2" ]]; }
+# The records, read once: what a turn's processes write into the state dir later changes nothing already read.
+wr_snap() {
+  WR_WT=$(wr_meta worktree) WR_GITDIR=$(wr_meta gitdir) WR_COMMON=$(wr_meta common) WR_CANON=$(wr_meta canon)
+  WR_MARKER=$(wr_meta marker) WR_HEAD0=$(wr_meta head0) WR_DIRLINE=$(wr_meta director)
+  WR_CONF0=$(cat -- "${WR_STATE}/conf0" 2> /dev/null)
+}
+
+wr_proc_alive() { [[ $1 =~ ^[1-9][0-9]*$ ]] && (($1 > 1)) && director_stat "$1" && [[ ${DS_START} == "$2" ]]; }
 
 # Succeeds while the recorded director lives with its recorded start.
 wr_director_alive() {
   local k p s
-  IFS=: read -r k p s _ <<< "$(wr_meta director)"
+  IFS=: read -r k p s _ <<< "${WR_DIRLINE:-$(wr_meta director)}"
   wr_proc_alive "${p}" "${s}"
 }
 
-# Succeeds while a turn's wrapper (the run record) lives.
+# Succeeds while a turn's wrapper lives: the run record's process, of this uid, with its start, leading its own group.
+# WR_RUN is its pid.
 wr_busy() {
-  local p s _
-  read -r p s _ 2> /dev/null < "${WR_STATE}/run" || return 1
-  wr_proc_alive "${p}" "${s}"
+  local p s g
+  WR_RUN=""
+  read -r p s g _ 2> /dev/null < "${WR_STATE}/run" || return 1
+  [[ ${g} == "${p}" ]] && wr_proc_alive "${p}" "${s}" && director_uid "${p}" || return 1
+  WR_RUN=${p}
+}
+
+# The cli record (pid, session, start) in WR_CLI; a missing or malformed one reads as 0 0 0, so a sweep goes by the
+# marker alone.
+wr_cli() {
+  WR_CLI=()
+  read -r -a WR_CLI 2> /dev/null < "${WR_STATE}/cli"
+  ((${#WR_CLI[@]} == 3)) && [[ ${WR_CLI[0]} =~ ^[1-9][0-9]*$ && ${WR_CLI[1]} == "${WR_CLI[0]}" && ${WR_CLI[2]} =~ ^[0-9]+$ ]] ||
+    WR_CLI=(0 0 0)
 }
 
 wr_last() { cat "${WR_STATE}/last" 2> /dev/null || echo 0; }
 
+wr_advance() { printf '%s\n' "$1" > "${WR_STATE}/last.tmp" && mv -f -- "${WR_STATE}/last.tmp" "${WR_STATE}/last"; }
+
 # The caller's director must be the one that started the writer: exit 2 otherwise.
 wr_owner() {
   director_find || wr_die 2 "no director: ${DIRECTOR_WHY}"
-  [[ ${DIRECTOR_PID}:${DIRECTOR_START} == "$(wr_meta director | cut -d: -f2-3)" ]] ||
+  [[ ${DIRECTOR_PID}:${DIRECTOR_START} == "$(cut -d: -f2-3 <<< "${WR_DIRLINE}")" ]] ||
     wr_die 2 "${WR_FAMILY}-${WR_SLUG} belongs to another director; --force (stop only) on the owner's request"
 }
 
@@ -241,16 +270,24 @@ wr_cli_env() {
   WR_ENV=(PATH="${WR_CLIPATH}")
   for v in HOME USER LOGNAME SHELL TERM LANG TMPDIR; do [[ -n ${!v:-} ]] && WR_ENV+=("${v}=${!v}"); done
   # shellcheck disable=SC2153 # WR_ENVX comes from the family's _argv hook
-  WR_ENV+=(${WR_ENVX[@]+"${WR_ENVX[@]}"} AGENT_WRITER=1 "AGENT_WRITER_ID=$(wr_meta marker)")
+  WR_ENV+=(${WR_ENVX[@]+"${WR_ENVX[@]}"} AGENT_WRITER=1 "AGENT_WRITER_ID=${WR_MARKER}")
 }
 
 # The detached wrapper of turn $2 of the writer in state dir $1 (the _turn verb): runs the CLI leading a session of its
 # own, ends it at the timeout, on stop (TERM) or when the director is gone, then ends every marked process, takes the
-# marks and writes the turn's record.
+# marks and writes the turn's record. Its setsid parent exits as it starts, so only its own environment is read for
+# the worker marks.
 wr_turn() {
-  local n=$2 cli cstart rc=0 status="" why="" deadline
-  WR_STATE=$1 WR_SLUG=$(wr_meta slug)
-  WR_WT=$(wr_meta worktree) WR_GITDIR=$(wr_meta gitdir) WR_COMMON=$(wr_meta common) WR_CANON=$(wr_meta canon)
+  local n=$2 v cli cstart rc=0 status="" why="" deadline
+  # shellcheck disable=SC2153 # WORKER_MARKERS comes from lib/director.sh
+  for v in ${WORKER_MARKERS}; do [[ -z ${!v:-} ]] || wr_die 2 "_turn runs only from start or send (${v} is set)"; done
+  WR_STATE=$1
+  [[ -d ${WR_STATE} && ! -L ${WR_STATE} && -O ${WR_STATE} && -f ${WR_STATE}/meta ]] || wr_die 2 "_turn: no writer state"
+  WR_SLUG=$(wr_meta slug)
+  wr_snap
+  [[ ${n} == "$(($(wr_last) + 1))" && -f ${WR_STATE}/turn-${n}.prompt && ! -e ${WR_STATE}/turn-${n}.rec && ! -e ${WR_STATE}/gone ]] ||
+    wr_die 2 "_turn: turn ${n} is not the next turn"
+  wr_busy && wr_die 2 "_turn: a turn's wrapper already runs"
   WR_STOP=0
   trap 'WR_STOP=1' TERM INT HUP
   director_stat self || exit 1
@@ -277,15 +314,17 @@ wr_turn() {
   done
   [[ -n ${status} ]] && kill -TERM "${cli}" 2> /dev/null
   WR_SWEPT=0
-  sweep_run AGENT_WRITER_ID "writer-${WR_FAMILY}" "${cli}" "${cli}" "${cstart:-0}" "$(wr_meta marker)" && WR_SWEPT=1
+  sweep_run AGENT_WRITER_ID "writer-${WR_FAMILY}" "${cli}" "${cli}" "${cstart:-0}" "${WR_MARKER}" && WR_SWEPT=1
   wait "${cli}" || rc=$?
   wr_finish "${n}" "${status}" "${rc}"
+  # The record, gone, then last: a wait that sees last advance also sees why the writer ended.
   [[ -z ${why} ]] || printf '%s\n' "${why}" > "${WR_STATE}/gone"
+  wr_advance "${n}"
   rm -f -- "${WR_STATE}/run"
 }
 
-# Writes turn $1's record (status $2 when the wrapper set one, else the family parser's for exit code $3) and advances
-# last. The turn line's fields are this script's; the paths and the answer are the writer's data, each line "| "-led.
+# Writes turn $1's record (status $2 when the wrapper set one, else the family parser's for exit code $3). The turn
+# line's fields are this script's; the paths and the answer are the writer's data, each line "| "-led.
 wr_finish() {
   local n=$1 rec="${WR_STATE}/turn-$1.rec"
   WR_P_STATUS=error WR_P_TOKENS='?' WR_P_DENIED='?'
@@ -298,10 +337,9 @@ wr_finish() {
       "${WR_P_TOKENS}" "${WR_P_DENIED}" "${WR_CHANGED}" "${WR_HEAD}" "${WR_CONF}"
     sed 's/^/| /' "${WR_STATE}/turn-${n}.paths"
     echo "answer:"
-    tail -c 8000 "${WR_STATE}/turn-${n}.answer.part" | "${WR_STRIP[@]}" | sed 's/^/| /'
+    tail -c 8000 "${WR_STATE}/turn-${n}.answer.part" | "${WR_STRIP[@]}" | sed -e 's/^/| /' -e '$a\'
   } > "${rec}.tmp" && mv -f -- "${rec}.tmp" "${rec}"
   mv -f -- "${WR_STATE}/turn-${n}.answer.part" "${WR_STATE}/turn-${n}.answer"
-  printf '%s\n' "${n}" > "${WR_STATE}/last.tmp" && mv -f -- "${WR_STATE}/last.tmp" "${WR_STATE}/last"
 }
 
 # Starts turn $1 detached, with the lock descriptors closed, and waits up to 10 s for its run record or its record.
@@ -336,26 +374,33 @@ wr_prompt() {
 # --- commands ---------------------------------------------------------------------------------------------------------
 # Succeeds while the writer in state dir $1 is live: not gone, and its turn running or its director alive.
 wr_live() {
-  local WR_STATE=$1
+  local WR_STATE=$1 WR_DIRLINE=""
   [[ -f $1/meta && ! -e $1/gone ]] && { wr_busy || wr_director_alive; }
 }
 
-# Check 5 and the name: no live writer of any family in this worktree, none live under this name elsewhere, and an
-# earlier writer of this name moved aside unless something it started still runs.
+# Succeeds while something the writer in state dir $1 started still runs.
+wr_left() {
+  local WR_STATE=$1 WR_MARKER
+  WR_MARKER=$(wr_meta marker)
+  [[ ${WR_MARKER} =~ ^(codex|claude)-[a-z0-9_-]+\.[0-9a-f]{32}$ ]] || return 1
+  wr_cli
+  [[ -n $(sweep_targets AGENT_WRITER_ID "${WR_CLI[@]}" "${WR_MARKER}") ]]
+}
+
+# Check 5 and the name: no writer of any family in this worktree that is live or left processes running, none live
+# under this name elsewhere, and an earlier writer of this name moved aside unless something it started still runs.
 wr_claim() {
-  local d c
+  local d
   for d in "${WR_ROOT}"/*-*/; do
     d=${d%/}
     # A dir moved aside carries a dot and names no writer.
-    [[ ${d##*/} =~ ^(codex|claude)-[a-z0-9][a-z0-9_-]{0,63}$ && -f ${d}/meta && $(sed -n 's/^worktree=//p' "${d}/meta") == "${WR_WT}" ]] && wr_live "${d}" &&
-      wr_die 2 "${WR_WT} already has a live writer (${d##*/}): stop it first"
+    [[ ${d##*/} =~ ^(codex|claude)-[a-z0-9][a-z0-9_-]{0,63}$ && -f ${d}/meta && $(sed -n 's/^worktree=//p' "${d}/meta") == "${WR_WT}" ]] || continue
+    wr_live "${d}" && wr_die 2 "${WR_WT} already has a live writer (${d##*/}): stop it first"
+    wr_left "${d}" && wr_die 2 "${d##*/} left processes running in ${WR_WT}: run its stop first"
   done
   [[ -e ${WR_STATE} || -L ${WR_STATE} ]] || return 0
   wr_live "${WR_STATE}" && wr_die 2 "a live writer is named ${WR_SLUG} (in $(wr_meta worktree)): stop it, or pick another --name"
-  # shellcheck disable=SC2046 # the cli record's three fields
-  if read -r c _ < "${WR_STATE}/cli" 2> /dev/null && [[ -n $(sweep_targets AGENT_WRITER_ID $(< "${WR_STATE}/cli") "$(wr_meta marker)") ]]; then
-    wr_die 2 "an earlier ${WR_FAMILY}-${WR_SLUG} left processes running: run stop ${WR_SLUG} first"
-  fi
+  wr_left "${WR_STATE}" && wr_die 2 "an earlier ${WR_FAMILY}-${WR_SLUG} left processes running: run stop ${WR_SLUG} first"
   mv -T -- "${WR_STATE}" "${WR_STATE}.$(date -u +%Y%m%dT%H%M%S.%NZ)" || wr_die 2 "cannot move ${WR_STATE} aside"
 }
 
@@ -371,6 +416,7 @@ wr_create() {
     "timeout=${WR_TIMEOUT}" "marker=${marker}" "head0=${head0}" \
     "director=${DIRECTOR_KIND}:${DIRECTOR_PID}:${DIRECTOR_START}:${DIRECTOR_THREAD}" ${WR_META_X[@]+"${WR_META_X[@]}"} > "${WR_STATE}/meta"
   wr_digest > "${WR_STATE}/conf0"
+  wr_snap
 }
 
 wr_cmd_start() {
@@ -418,43 +464,50 @@ wr_await() {
   local i sid=""
   for ((i = 0; i < 300; i++)); do
     sid=$("wr_${WR_FAMILY}_session" 1) && [[ -n ${sid} ]] && break
-    [[ -e ${WR_STATE}/turn-1.rec ]] && break
+    # The session may land just before the record: one more look.
+    [[ -e ${WR_STATE}/turn-1.rec ]] && { sid=$("wr_${WR_FAMILY}_session" 1) || sid=""; break; }
     sleep 0.1
   done
   [[ -n ${sid} ]] || wr_failed "the first turn recorded no session within 30 s"
   printf '%s' "${sid}" > "${WR_STATE}/session_id"
 }
 
-# Exit 4: ends the first turn, shows its last lines and moves the state aside.
+# Exit 4: ends the first turn and everything it started, shows its last lines and moves the state aside; keeps it when
+# something outlived KILL, so stop can sweep again.
 wr_failed() {
-  local p s i
-  if read -r p s _ 2> /dev/null < "${WR_STATE}/run" && wr_proc_alive "${p}" "${s}"; then
-    kill -TERM "${p}" 2> /dev/null
-    for ((i = 0; i < 250; i++)); do wr_busy || break; sleep 0.1; done
+  local swept=1
+  wr_end_turn || swept=0
+  wr_sweep_cli || swept=0
+  if ((swept)); then
+    printf 'writer-%s: %s; moved aside. Its last lines:\n' "${WR_FAMILY}" "$1" >&2
+  else
+    printf 'writer-%s: %s, and something it started outlived KILL: run stop %s. Its last lines:\n' "${WR_FAMILY}" "$1" "${WR_SLUG}" >&2
   fi
-  printf 'writer-%s: %s; moved aside. Its last lines:\n' "${WR_FAMILY}" "$1" >&2
   tail -n 20 "${WR_STATE}/turn-1.err" "${WR_STATE}/turn-1.jsonl" "${WR_STATE}/turn-1.wrap" 2> /dev/null | "${WR_STRIP[@]}" | tail -c 8000 | sed 's/^/| /' >&2
-  mv -T -- "${WR_STATE}" "${WR_STATE}.$(date -u +%Y%m%dT%H%M%S.%NZ)" 2> /dev/null
+  ((swept)) && mv -T -- "${WR_STATE}" "${WR_STATE}.$(date -u +%Y%m%dT%H%M%S.%NZ)" 2> /dev/null
   exit 4
 }
 
+# send and stop take the name lock before reading the state, so neither acts on a turn the other just changed.
 wr_cmd_send() {
   local n
   (($# == 2)) || wr_die 2 "usage: writer-${WR_FAMILY}.sh send <slug> <prompt-file>"
-  wr_root
-  wr_load "$1"
   [[ -f $2 && -r $2 ]] || wr_die 2 "prompt file not found: $2"
+  wr_valid_slug "$1" || wr_die 2 "invalid writer name: $1"
+  wr_root
+  WR_FDS=()
+  wr_lock "${WR_FAMILY}-$1"
+  wr_load "$1"
   "wr_${WR_FAMILY}_rung"
   wr_director "${WR_NEED}"
   wr_owner
-  [[ -e ${WR_STATE}/gone ]] && wr_die 1 "${WR_FAMILY}-${WR_SLUG} is gone: $(head -c 300 "${WR_STATE}/gone" | "${WR_STRIP[@]}")"
+  wr_state
+  [[ ${WR_W_STATE} == gone ]] && wr_die 1 "${WR_FAMILY}-${WR_SLUG} is gone: $(head -c 300 "${WR_STATE}/gone" | "${WR_STRIP[@]}")"
+  [[ ${WR_W_STATE} == busy ]] && wr_die 3 "busy: turn $(($(wr_last) + 1)) is running: wait first"
   n="${WR_GITDIR} ${WR_COMMON}"
   wr_worktree "${WR_WT}"
   [[ "${WR_GITDIR} ${WR_COMMON}" == "${n}" ]] || wr_die 2 "the worktree's git dir moved since start: the tree is not trusted"
-  WR_FDS=()
-  wr_lock "${WR_FAMILY}-${WR_SLUG}"
   wr_lock "wt-$(printf '%s' "${WR_WT}" | sha256sum | head -c 32)"
-  wr_busy && wr_die 3 "busy: turn $(($(wr_last) + 1)) is running: wait first"
   n=$(($(wr_last) + 1))
   wr_prompt "${n}" "$2"
   wr_spawn "${n}" || wr_die 1 "turn ${n}'s wrapper died at once: see ${WR_STATE}/turn-${n}.wrap"
@@ -488,8 +541,13 @@ wr_cmd_wait() {
   wr_owner
   deadline=$((SECONDS + timeout))
   for (( ; ; )); do
-    last=$(wr_last)
+    [[ $(wr_meta marker) == "${WR_MARKER}" ]] || wr_die 1 "${WR_FAMILY}-${WR_SLUG} was moved aside or started again: wait on the new one from 0"
+    # The state before last, and every record already written past last: a turn that ends between the two reads is
+    # reported now, never as an idle writer with its record unread.
     wr_state
+    last=$(wr_last)
+    while [[ -e ${WR_STATE}/turn-$((last + 1)).rec ]]; do last=$((last + 1)); done
+    ((seen <= last)) || wr_die 2 "<seen> is ${seen}, past the last turn (${last})"
     [[ ${WR_W_STATE} != busy ]] || ((last > seen || SECONDS >= deadline)) && break
     sleep 1
   done
@@ -512,38 +570,45 @@ wr_cmd_wait() {
 # Ends the turn in flight: TERM to its wrapper, which sweeps, takes the marks and writes the record; if the wrapper is
 # still there after 25 s, KILL to its group, then the sweep and an interrupted record from here.
 wr_end_turn() {
-  local p s g i n
-  read -r p s g 2> /dev/null < "${WR_STATE}/run" || return 0
-  wr_proc_alive "${p}" "${s}" && kill -TERM "${p}" 2> /dev/null
-  for ((i = 0; i < 250; i++)); do wr_busy || break; sleep 0.1; done
-  wr_busy || { [[ ! -e ${WR_STATE}/run ]] && return 0; }
-  wr_proc_alive "${p}" "${s}" && kill -KILL -- "-${g}" 2> /dev/null
+  local i n
+  [[ -e ${WR_STATE}/run ]] || return 0
+  if wr_busy; then
+    kill -TERM "${WR_RUN}" 2> /dev/null
+    for ((i = 0; i < 250; i++)); do wr_busy || break; sleep 0.1; done
+    [[ -e ${WR_STATE}/run ]] || return 0
+    # Only a wrapper that still checks out as the recorded one, leading its own group, gets the group KILL.
+    wr_busy && kill -KILL -- "-${WR_RUN}" 2> /dev/null
+  fi
   WR_SWEPT=0
   wr_sweep_cli && WR_SWEPT=1
   n=$(($(wr_last) + 1))
-  [[ -e ${WR_STATE}/turn-${n}.rec ]] || wr_finish "${n}" interrupted 1
+  if [[ -e ${WR_STATE}/turn-${n}.prompt ]]; then
+    [[ -e ${WR_STATE}/turn-${n}.rec ]] || wr_finish "${n}" interrupted 1
+    wr_advance "${n}"
+  fi
   rm -f -- "${WR_STATE}/run"
   ((WR_SWEPT))
 }
 
-# Every process the last turn's CLI left (sweep_run), by the cli record; nothing to do without one.
+# Every process the last turn's CLI left (sweep_run): by the cli record, and by the marker alone without one.
 wr_sweep_cli() {
-  local -a c
-  read -r -a c 2> /dev/null < "${WR_STATE}/cli" || return 0
-  ((${#c[@]} == 3)) || return 0
-  sweep_run AGENT_WRITER_ID "writer-${WR_FAMILY}" "${c[@]}" "$(wr_meta marker)"
+  [[ ${WR_MARKER} =~ ^(codex|claude)-[a-z0-9_-]+\.[0-9a-f]{32}$ ]] || return 1
+  wr_cli
+  sweep_run AGENT_WRITER_ID "writer-${WR_FAMILY}" "${WR_CLI[@]}" "${WR_MARKER}"
 }
 
 wr_cmd_stop() {
   local force=0 rc=0
   [[ ${2:-} == --force ]] && force=1
   (($# == 1 + force)) || wr_die 2 "usage: writer-${WR_FAMILY}.sh stop <slug> [--force]"
-  wr_root
-  wr_load "$1"
+  wr_valid_slug "$1" || wr_die 2 "invalid writer name: $1"
   director_is_worker && wr_die 2 "this runs under a worker, a writer or a consult (${DIRECTOR_MARK}); only the director stops a writer"
-  ((force)) || wr_owner
+  wr_root
   WR_FDS=()
-  wr_lock "${WR_FAMILY}-${WR_SLUG}"
+  wr_lock "${WR_FAMILY}-$1"
+  wr_load "$1"
+  ((force)) || wr_owner
+  wr_clipath
   wr_end_turn || rc=1
   wr_sweep_cli || rc=1
   [[ -e ${WR_STATE}/gone ]] || echo stopped > "${WR_STATE}/gone"
