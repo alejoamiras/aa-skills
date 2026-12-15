@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test of the page toolchain on fixtures/, in a throwaway ORCHY_HOME. Exits non-zero on the first failure.
 set -euo pipefail
+set -E; trap 'E=$?; [ "$BASHPID" != "$$" ] || echo "FAIL: line $LINENO exited $E: $BASH_COMMAND" >&2' ERR   # set -e alone exits silently
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # ORCHY_SMOKE_TMP moves the scratch dir without moving Chrome's TMPDIR, whose socket path must stay short.
 T=$(mktemp -d "${ORCHY_SMOKE_TMP:-${TMPDIR:-/tmp}}/orchy-page-smoke.XXXXXX"); trap 'rm -rf "$T"' EXIT

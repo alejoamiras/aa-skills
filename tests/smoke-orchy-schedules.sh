@@ -2,7 +2,7 @@
 # Smoke for start-orchy's schedules: schedule add|remove|pause|resume|list, the DUE line, the wait source and its rollover,
 # and start, skip and settle, against a throwaway repo and home; gh, agent-worktree and claude-usage are mocks.
 set -eEuo pipefail
-trap 'echo "FAIL: line $LINENO: $BASH_COMMAND" >&2' ERR
+set -E; trap 'E=$?; [ "$BASHPID" != "$$" ] || echo "FAIL: line $LINENO exited $E: $BASH_COMMAND" >&2' ERR   # set -e alone exits silently
 HERE=$(cd "$(dirname "$0")/.." && pwd); K="$HERE/skills/start-orchy"; ORCHY="$K/scripts/orchy.sh"; G="$HERE/tests/mocks/orchy"
 T=$(mktemp -d -t orchy-schedules-XXXX); ps=()
 ss_cleanup() { # the sessions, then every lead's process group (.started's seventh field)

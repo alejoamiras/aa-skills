@@ -2,7 +2,7 @@
 # Smoke for start-orchy's release acts: the owner's go, OKs and grants in the ask ledger, act with watch-merge --act, and holds, against
 # a throwaway home with a mocked gh. Every PR, run and tag is a fixture; nothing reaches GitHub.
 set -eEuo pipefail
-trap 'echo "FAIL: line $LINENO: $BASH_COMMAND" >&2' ERR
+set -E; trap 'E=$?; [ "$BASHPID" != "$$" ] || echo "FAIL: line $LINENO exited $E: $BASH_COMMAND" >&2' ERR   # set -e alone exits silently
 HERE=$(cd "$(dirname "$0")/.." && pwd); K="$HERE/skills/start-orchy"; ORCHY="$K/scripts/orchy.sh"
 T=$(mktemp -d -t orchy-release-XXXX); trap '"$ORCHY" disarm >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
