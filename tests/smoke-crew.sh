@@ -116,6 +116,8 @@ tn "refuse: no permission mode" "$CREW" spawn wb "$S/work/b"
 tn "refuse: a taken name" "$CREW" spawn wb "$S/work/b" --permission-mode auto --name wa-a
 smc_under AGENT_CONSULT "$CREW" spawn wb "$S/work/b" --permission-mode auto --name cons 2> "$S/cons.err"; rc=$?
 t "refuse: under a consult" sh -c '[ "$0" -ne 0 ] && grep -q "a consult or review leg starts nothing" "$1"' "$rc" "$S/cons.err"
+smc_under ORCHY_LEAD "$CREW" spawn wb "$S/work/b" --permission-mode auto --name lead 2> "$S/lead.err"; rc=$?
+t "refuse: under an orchy lead, whose messaging socket is its orchestrator's" sh -c '[ "$0" -ne 0 ] && grep -q "an orchy lead starts no crew worker" "$1"' "$rc" "$S/lead.err"
 if [ -n "${SMC_FAKE:-}" ]; then
   FD_DIR="$S/fd"
   # shellcheck source=fixtures/fake-director.sh
