@@ -14,6 +14,8 @@ oc_need() {
   local r x; need codex; need codex-usage; oc_lib consult.sh || return 1
   OC_CODEX=$(realpath -e "$(command -v codex)") || { echo "refused: codex cannot be resolved" >&2; return 1; }
   for r in "$ROOT" "$WT_ROOT" "$CAP" "$H"; do x=$(realpath -m "$r"); case $OC_CODEX in "$x"/*) echo "refused: codex resolves into $x" >&2; return 1;; esac; done
+  # alive() and lib/director.sh know a lead by that file's name: under another one it would run unseen by both
+  case ${OC_CODEX##*/} in codex | codex.js) ;; *) echo "refused: codex resolves to ${OC_CODEX##*/}; orchy sees a Codex lead only as codex or codex.js" >&2; return 1;; esac
 }
 # oc_prepare <cands>: before the lock, everything a Codex spawn needs that can fail: the model and its CLI floor, the
 # permission flags, the refusals, each candidate's CODEX_HOME and the prompt the lead reads on stdin.

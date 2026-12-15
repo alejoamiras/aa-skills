@@ -82,6 +82,8 @@ export CLAUDE_CODE_OAUTH_TOKEN=canary-oauth GH_TOKEN=canary-gh OPENAI_API_KEY=ca
 mkdir -p "$R/bin"; printf '#!/bin/sh\ntouch %s/planted; exit 1\n' "$T" > "$R/bin/codex"; chmod +x "$R/bin/codex"; ln -s "$R/bin" "$T/rbin"
 mkdir "$T/lbin"; ln -s "$R/bin/codex" "$T/lbin/codex"; o=$(PATH="$T/lbin:$PATH" "$ORCHY" launch --harness codex c-a1 cl cx-a 2>&1) && ox_fail "a codex linked into the checkout"
 grep -q 'codex resolves into' <<<"$o" && [ ! -e "$T/planted" ] || ox_fail "linked codex: $o"
+mkdir "$T/xbin" "$T/vbin"; cp "$(command -v codex)" "$T/xbin/codex-0.177.1"; ln -s "$T/xbin/codex-0.177.1" "$T/vbin/codex"
+o=$(PATH="$T/vbin:$PATH" "$ORCHY" launch --harness codex c-a1 cl cx-a 2>&1) && ox_fail "a codex that resolves to another name ran unseen by liveness"; grep -q 'codex resolves to codex-0.177.1' <<<"$o" || ox_fail "renamed codex: $o"
 PATH="bin:$R/bin:$T/rbin:$PATH" "$ORCHY" launch --harness codex c-a1 cl cx-a >/dev/null || ox_fail "codex launch"; [ ! -e "$T/planted" ] || ox_fail "the planted codex ran"
 read -r lp _ la _ _ _ lg ll lh < "$ORCHY_HOME/leads/c-a1.started"; [ "$la $ll $lh" = "cx-a cl codex" ] && [ "$lp" = "$lg" ] || ox_fail "c-a1's record: $(cat "$ORCHY_HOME/leads/c-a1.started")"
 e=$(ox_env c-a1); W="$R/.claude/worktrees/cl"
