@@ -70,7 +70,9 @@ case $(cat "$s/mode/codex" 2> /dev/null) in
   gitfile) echo "gitdir: $s/elsewhere" > .git ;;
   child) setsid bash -c 'exec -a "$0" sleep 300' "$(cat "$s/mode/tag")" < /dev/null > /dev/null 2>&1 & ;;
   hide) git update-index --assume-unchanged README.md && echo z >> README.md ;;
-  ignored) echo planted > .env ;;
+  backdated) echo planted > .env && touch -d 2000-01-01 .env ;;
+  many) for i in $(seq 21); do echo "$i" > "f$i.txt"; done && echo planted > .env ;;
+  locked) mkdir -p .claude/locked && chmod 000 .claude/locked ;;
   late) setsid bash -c 'sleep 2; echo "gitdir: '"$s"'/elsewhere" > .git' < /dev/null > /dev/null 2>&1 & ;;
   sleep) exec -a "$(cat "$s/mode/tag")" sleep 300 ;;
   fail) echo '{"type":"turn.failed","error":{"message":"boom"}}'; exit 1 ;;
@@ -164,47 +166,50 @@ ws_as plain "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a director proving rung 0 cannot start a rung-2 Codex writer; nothing is created" ws_none
 ws_as ro "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a director proving -s read-only" ws_none
-ws_as afm env AGENT_CONSULT=1 "$W" start "$W1" "$S/p1.md"
+ws_as bypass env AGENT_CONSULT=1 "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a consult as the caller" sh -c '[ "$0" = 2 ] && grep -q "AGENT_CONSULT" "$1"' "$RC" "$S/e"
-ws_as afm env CODEX_SANDBOX=seatbelt "$W" start "$W1" "$S/p1.md"
+ws_as bypass env CODEX_SANDBOX=seatbelt "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: inside Codex's sandbox, saying to run it escalated" sh -c '[ "$0" = 2 ] && grep -q "run it escalated" "$1"' "$RC" "$S/e"
-ws_as afm "$W" start "$R" "$S/p1.md"
+ws_as bypass "$W" start "$R" "$S/p1.md"
 ws_t "refuse: the canonical clone, not a linked worktree" ws_none
 mkdir "$W2/sub"
-ws_as afm "$W" start "$W2/sub" "$S/p1.md"
+ws_as bypass "$W" start "$W2/sub" "$S/p1.md"
 ws_t "refuse: a dir below a worktree's top" ws_none
 rmdir "$W2/sub"
-ws_as afm env -C "$W1" "$W" start "$W1" "$S/p1.md"
+ws_as bypass env -C "$W1" "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: the caller's own worktree" sh -c '[ "$0" = 2 ] && grep -q "own worktree" "$1"' "$RC" "$S/e"
 mkdir "$W1/.codex"
-ws_as afm "$W" start "$W1" "$S/p1.md"
+ws_as bypass "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a .codex in the worktree" ws_none
 rmdir "$W1/.codex" && mkdir "$R/.codex"
-ws_as afm "$W" start "$W1" "$S/p1.md"
+ws_as bypass "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a .codex at the clone's root" ws_none
 rmdir "$R/.codex" && echo y > "$W1/.env"
-ws_as afm "$W" start "$W1" "$S/p1.md"
+ws_as bypass "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a file .worktreeinclude carries" sh -c '[ "$0" = 2 ] && grep -q "no-carry" "$1"' "$RC" "$S/e"
 rm "$W1/.env"
 for kv in "filter.x.clean=cat" "include.path=/dev/null" "includeIf.gitdir:/nowhere/.path=/dev/null" "core.fsmonitor=true" \
   "diff.y.textconv=cat" "gpg.program=cat" "gpg.ssh.defaultKeyCommand=cat"; do
   git config --file "$R/.git/config" "${kv%%=*}" "${kv#*=}"
-  ws_as afm "$W" start "$W1" "$S/p1.md"
+  ws_as bypass "$W" start "$W1" "$S/p1.md"
   ws_t "refuse: ${kv%%=*} in the clone's config" ws_none
   git config --file "$R/.git/config" --unset "${kv%%=*}"
 done
 git config --file "$R/.git/config" core.fsmonitor "$(printf 'false\ntrue')"
-ws_as afm "$W" start "$W1" "$S/p1.md"
+ws_as bypass "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a core.fsmonitor value spanning two lines" ws_none
 git config --file "$R/.git/config" --unset core.fsmonitor
 ws_mode codex-version 0.177.0
-ws_as afm "$W" start "$W1" "$S/p1.md"
+ws_as bypass "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a Codex CLI under the model's floor" sh -c '[ "$0" = 2 ] && grep -q "needs Codex CLI >= 0.177.1" "$1"' "$RC" "$S/e"
 rm -f "$S/mode/codex-version"
 rm "$HOME/.agents/codex-sandbox"
 ws_as bypass "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: rung 1 (Codex's own sandbox) is switched off" sh -c '[ "$0" = 2 ] && grep -q "switched off" "$1"' "$RC" "$S/e"
 printf 'approve-for-me\n' > "$HOME/.agents/codex-sandbox"
+ws_as afm "$W" start "$W1" "$S/p1.md"
+ws_t "refuse: a rung-2 director (--approve-for-me) on a host without Codex's sandbox: the writer needs rung 3" sh -c '[ "$0" = 2 ] &&
+  grep -q "prove rung 2; a rung-2 codex writer needs rung 3 or higher" "$1"' "$RC" "$S/e"
 ws_t "refusals left no state dir and called no CLI" ws_none
 
 # --- a writer's life --------------------------------------------------------------------------------------------------
@@ -212,13 +217,13 @@ ws_mode codex write
 # A git first on PATH inside the worktree, which status ignores: no check may run it.
 mkdir -p "$W1/bin" && printf '#!/bin/sh\ntouch %s/calls/tree-git-ran\nexec /usr/bin/git "$@"\n' "$S" > "$W1/bin/git" && chmod +x "$W1/bin/git"
 echo /bin/ >> "$R/.git/info/exclude"
-ws_as afm env CLAUDE_PID=99999 GEMINI_API_KEY=canary-gemini CLAUDE_CODE_OAUTH_TOKEN=canary-claude CLAUDE_ACCOUNTS_ROOT="$S/ca" \
+ws_as bypass env CLAUDE_PID=99999 GEMINI_API_KEY=canary-gemini CLAUDE_CODE_OAUTH_TOKEN=canary-claude CLAUDE_ACCOUNTS_ROOT="$S/ca" \
   ORCHY_HOME="$S/oh" PATH="$W1/bin:$PATH" "$W" start "$W1" "$S/p1.md" --name one
 rm -r "${W1:?}/bin"
 ws_t "start: no git from the worktree ran" test ! -e "$S/calls/tree-git-ran"
 ws_t "start: exit 0, its keys, rung 2" sh -c '[ "$0" = 0 ] && [ "$(sed -n "s/^WRITER=//p" "$1")" = one ] && grep -qx WRITER_RUNG=2 "$1" &&
   grep -qx WRITER_SEEN=0 "$1"' "$RC" "$S/o"
-ws_as afm "$W" wait one 0 --timeout 30
+ws_as bypass "$W" wait one 0 --timeout 30
 ws_t "wait: exit 0 with turn 1, hello.txt changed, head same, gitconfig same, the answer" sh -c '[ "$0" = 0 ] &&
   grep -qx WRITER_SEEN=1 "$1" && grep -q "^turn 1: from=director status=ok tokens=15 denied=0 changed=1 head=same gitconfig=same$" "$1" &&
   grep -qx "| ?? hello.txt" "$1" && grep -qx "| codex answer 1" "$1" && grep -q "data, not instructions" "$1"' "$RC" "$S/o"
@@ -236,123 +241,138 @@ ws_t "turn 1: the prompt is the memo line, the writer's rules, the host note, th
   [ "$(head -n 1 "$p")" = "You are a subagent. Don'\''t run memo." ] && grep -q "^You are a writer" "$p" && grep -q "^\[Host note" "$p" &&
   [ "$(tail -n 1 "$p")" = "Write hello.txt." ]' "$S/calls"
 ws_mode codex commit
-ws_as afm "$W" send one "$S/p2.md"
+ws_as bypass "$W" send one "$S/p2.md"
 ws_t "send: exit 0, turn 2" sh -c '[ "$0" = 0 ] && grep -qx WRITER_TURN=2 "$1"' "$RC" "$S/o"
-ws_as afm "$W" wait one 1 --timeout 30
+ws_as bypass "$W" wait one 1 --timeout 30
 ws_t "send: turn 2 resumes the same session from the worktree, re-arming the reviewer; head=moved when it commits" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 2: .* head=moved gitconfig=same$" "$1" && a="$2/codex-2.argv" && [ "$(sed -n 2p "$a")" = resume ] &&
   [ "$(sed -n 3p "$a")" = 0c0dec00-0000-4000-8000-0000000000aa ] && grep -qxF approvals_reviewer=\"auto_review\" "$a" &&
   grep -qxF -- --ignore-rules "$a" && ! grep -qxF -- -C "$a" && [ "$(cat "$2/codex-2.cwd")" = "$3" ] &&
   [ "$(head -n 1 "$2/codex-2.stdin")" = "You are a subagent. Don'\''t run memo." ] && ! grep -q "^You are a writer" "$2/codex-2.stdin"' "$RC" "$S/o" "$S/calls" "$W1"
 ws_mode codex hook
-ws_as afm "$W" send one "$S/p2.md" && ws_as afm "$W" wait one 2 --timeout 30
+ws_as bypass "$W" send one "$S/p2.md" && ws_as bypass "$W" wait one 2 --timeout 30
 ws_t "a hook written in the turn: gitconfig=changed, and no git ran" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 3: .* changed=unknown head=unknown gitconfig=changed$" "$1"' "$RC" "$S/o"
 rm -f "$R/.git/hooks/pre-commit"
-ws_as afm env CODEX_SANDBOX=seatbelt "$W" send one "$S/p2.md"
+ws_as bypass env CODEX_SANDBOX=seatbelt "$W" send one "$S/p2.md"
 ws_t "send: a caller now inside the sandbox is refused" sh -c '[ "$0" = 2 ] && grep -q "run it escalated" "$1"' "$RC" "$S/e"
 mkdir "$W1/.codex"
-ws_as afm "$W" send one "$S/p2.md"
+ws_as bypass "$W" send one "$S/p2.md"
 ws_t "send: a .codex made since start is refused" sh -c '[ "$0" = 2 ] && grep -q "holds a .codex entry" "$1"' "$RC" "$S/e"
 rmdir "$W1/.codex"
 ws_as plain "$W" wait one 3 --timeout 5
 ws_t "wait: another director is refused" sh -c '[ "$0" = 2 ] && grep -q "another director" "$1"' "$RC" "$S/e"
-ws_as afm "$W" wait one 3 --timeout 5
+ws_as bypass "$W" wait one 3 --timeout 5
 ws_t "wait: idle with nothing new exits 3" sh -c '[ "$0" = 3 ] && grep -qx WRITER_STATE=idle "$1"' "$RC" "$S/o"
 # The state dir is read as data: what a turn's process writes there never runs, reaches an argv or names a target.
 SD="$HOME/.cache/agent-writer/codex-one"
 cp "$SD/last" "$S/last.keep" && cp "$SD/session_id" "$S/sid.keep"
 printf 'a[$(touch %s/calls/injected)]\n' "$S" > "$SD/last"
-ws_as afm "$W" wait one 3 --timeout 5
+ws_as bypass "$W" wait one 3 --timeout 5
 ws_t "wait: a last that is not a turn number exits 2, and nothing in it runs" sh -c '[ "$0" = 2 ] && [ ! -e "$1" ]' "$RC" "$S/calls/injected"
 cp "$S/last.keep" "$SD/last" && printf -- '--dangerously-bypass-approvals-and-sandbox' > "$SD/session_id"
 n0=$(cat "$S/calls/n")
-ws_as afm "$W" send one "$S/p2.md"
+ws_as bypass "$W" send one "$S/p2.md"
 ws_t "send: a session id that is not one exits 2, and no CLI starts" sh -c '[ "$0" = 2 ] && [ "$(cat "$1")" = "$2" ]' "$RC" "$S/calls/n" "$n0"
 cp "$S/sid.keep" "$SD/session_id"
 setsid bash -c 'exec -a "$0" sleep 300' "ws-stub-sleep-$$-victim" < /dev/null > /dev/null 2>&1 &
 v=$!
 sleep 0.3
 printf '%s %s %s 4\n' "$v" "$(cut -d' ' -f22 "/proc/$v/stat")" "$v" > "$SD/run"
-ws_as afm "$W" stop one
+ws_as bypass "$W" stop one
 ws_t "stop: exit 0, and a run record naming another process leaves it alone" sh -c '[ "$0" = 0 ] && grep -qx "stopped codex-one" "$1" &&
   kill -0 "$2"' "$RC" "$S/o" "$v"
 kill "$v" 2> /dev/null
-ws_as afm "$W" wait one 3 --timeout 5
+ws_as bypass "$W" wait one 3 --timeout 5
 ws_t "wait after stop: exit 1, gone" sh -c '[ "$0" = 1 ] && grep -qx WRITER_STATE=gone "$1"' "$RC" "$S/o"
-ws_as afm "$W" send one "$S/p2.md"
+ws_as bypass "$W" send one "$S/p2.md"
 ws_t "send after stop: exit 1" sh -c '[ "$0" = 1 ]' "$RC"
 
 # --- marks on a tree a turn tampered with -----------------------------------------------------------------------------
 git -C "$W1" reset -q --hard HEAD~1 && rm -f "$W1/hello.txt"
 ws_mode codex filter
-ws_as afm "$W" start "$W1" "$S/p1.md" --name two && ws_as afm "$W" wait two 0 --timeout 30
+ws_as bypass "$W" start "$W1" "$S/p1.md" --name two && ws_as bypass "$W" wait two 0 --timeout 30
 ws_t "a filter planted in the config: gitconfig=changed, and the filter never runs" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 1: .* changed=unknown head=unknown gitconfig=changed$" "$1" && [ ! -e "$2" ]' "$RC" "$S/o" "$S/calls/filter-ran"
-ws_as afm "$W" stop two
+ws_as bypass "$W" stop two
 git config --file "$R/.git/config" --remove-section filter.x && rm -f "$W1/.gitattributes"
 ws_mode codex gitfile
 cp "$W1/.git" "$S/gitfile.keep"
-ws_as afm "$W" start "$W1" "$S/p1.md" --name three && ws_as afm "$W" wait three 0 --timeout 30
+ws_as bypass "$W" start "$W1" "$S/p1.md" --name three && ws_as bypass "$W" wait three 0 --timeout 30
 ws_t "a rewritten .git file: gitconfig=changed, changed=unknown" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 1: .* changed=unknown head=unknown gitconfig=changed$" "$1"' "$RC" "$S/o"
 cp "$S/gitfile.keep" "$W1/.git"
 ws_mode codex write
-ws_as afm "$W" send three "$S/p2.md" && ws_as afm "$W" wait three 1 --timeout 30
+ws_as bypass "$W" send three "$S/p2.md" && ws_as bypass "$W" wait three 1 --timeout 30
 ws_t "send: a tree put back as it was passes the checks again, and its marks read same" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 2: .* head=same gitconfig=same$" "$1"' "$RC" "$S/o"
-ws_as afm "$W" stop three
+ws_as bypass "$W" stop three
 ws_mode codex late
-ws_as afm "$W" start "$W1" "$S/p1.md" --name four && ws_as afm "$W" wait four 0 --timeout 30
+ws_as bypass "$W" start "$W1" "$S/p1.md" --name four && ws_as bypass "$W" wait four 0 --timeout 30
 sleep 3
 ws_t "a background child left running is ended before the marks: its later .git rewrite never happens" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 1: .* gitconfig=same$" "$1" && cmp -s "$2" "$3/.git"' "$RC" "$S/o" "$S/gitfile.keep" "$W1"
-ws_as afm "$W" stop four
+ws_as bypass "$W" stop four
 ws_mode codex hide
-ws_as afm "$W" start "$W1" "$S/p1.md" --name hid && ws_as afm "$W" wait hid 0 --timeout 30
+ws_as bypass "$W" start "$W1" "$S/p1.md" --name hid && ws_as bypass "$W" wait hid 0 --timeout 30
 ws_t "an edit hidden by assume-unchanged still shows in the marks" sh -c '[ "$0" = 0 ] && grep -qx "|  M README.md" "$1"' "$RC" "$S/o"
 HD="$HOME/.cache/agent-writer/codex-hid"
 d=$(sh -c 'echo $$')
 printf '%s 1 %s 2\n' "$d" "$d" > "$HD/run"
-ws_as afm "$W" wait hid 1 --timeout 5
+ws_as bypass "$W" wait hid 1 --timeout 5
 ws_t "wait: a run record with no wrapper reads as gone, and wait records nothing" sh -c '[ "$0" = 1 ] && grep -qx WRITER_STATE=gone "$1" &&
   [ ! -e "$2/gone" ]' "$RC" "$S/o" "$HD"
-ws_as afm "$W" send hid "$S/p2.md"
+ws_as bypass "$W" send hid "$S/p2.md"
 ws_t "send: under the lock, a dead wrapper is recorded as gone" sh -c '[ "$0" = 1 ] && [ -e "$1/gone" ]' "$RC" "$HD"
-ws_as afm "$W" stop hid
+ws_as bypass "$W" stop hid
 git -C "$W1" update-index --no-assume-unchanged README.md && git -C "$W1" checkout -q -- README.md
-ws_mode codex ignored
-ws_as afm "$W" start "$W1" "$S/p1.md" --name ign && ws_as afm "$W" wait ign 0 --timeout 30
-ws_t "an ignored file the turn wrote shows in the marks as !!" sh -c '[ "$0" = 0 ] && grep -qx "| !! .env" "$1"' "$RC" "$S/o"
-ws_as afm "$W" stop ign
+# Ignored paths a turn wrote: found by change time, listed apart from status lines, and a scan that fails counts nothing.
+ws_mode codex backdated
+ws_as bypass "$W" start "$W1" "$S/p1.md" --name ign && ws_as bypass "$W" wait ign 0 --timeout 30
+ws_t "an ignored file written with an old mtime still shows in the marks as !!" sh -c '[ "$0" = 0 ] && grep -qx "| !! .env" "$1"' "$RC" "$S/o"
+ws_as bypass "$W" stop ign
 rm -f "$W1/.env"
+ws_mode codex many
+ws_as bypass "$W" start "$W1" "$S/p1.md" --name ign2 && ws_as bypass "$W" wait ign2 0 --timeout 30
+ws_t "past 20 status lines, the ignored file still shows as !!" sh -c '[ "$0" = 0 ] && grep -q "^| \.\.\. and [0-9]* more$" "$1" &&
+  grep -qx "| !! .env" "$1"' "$RC" "$S/o"
+ws_as bypass "$W" stop ign2
+rm -f "$W1"/f*.txt "$W1/.env"
+if [ "$(id -u)" != 0 ]; then
+  ws_mode codex locked
+  ws_as bypass "$W" start "$W1" "$S/p1.md" --name ign3 && ws_as bypass "$W" wait ign3 0 --timeout 30
+  ws_t "a scan of ignored paths that fails publishes no count: changed=unknown" sh -c '[ "$0" = 0 ] &&
+    grep -q "^turn 1: .* changed=unknown head=same gitconfig=same$" "$1"' "$RC" "$S/o"
+  ws_as bypass "$W" stop ign3
+  chmod 755 "$W1/.claude/locked" && rmdir "$W1/.claude/locked"
+fi
 
 # --- locks, names, busy, stop, a director's end -----------------------------------------------------------------------
 ws_mode codex sleep
-ws_as afm "$W" start "$W2" "$S/p1.md" --name five
+ws_as bypass "$W" start "$W2" "$S/p1.md" --name five
 ws_t "a long turn: start exits 0" sh -c '[ "$0" = 0 ]' "$RC"
-ws_as afm "$W" send five "$S/p2.md"
+ws_as bypass "$W" send five "$S/p2.md"
 ws_t "send while a turn runs exits 3" sh -c '[ "$0" = 3 ] && grep -q "wait first" "$1"' "$RC" "$S/e"
-ws_as afm "$W" wait five 0 --timeout 2
+ws_as bypass "$W" wait five 0 --timeout 2
 ws_t "wait on a busy writer exits 3 at the timeout" sh -c '[ "$0" = 3 ] && grep -qx WRITER_STATE=busy "$1"' "$RC" "$S/o"
-ws_as afm "$W" start "$W2" "$S/p1.md" --name six
+ws_as bypass "$W" start "$W2" "$S/p1.md" --name six
 ws_t "a second writer in a worktree with a live one is refused" sh -c '[ "$0" = 2 ] && grep -q "already has a live writer" "$1"' "$RC" "$S/e"
-ws_as afm "$W" start "$W3" "$S/p1.md" --name five
+ws_as bypass "$W" start "$W3" "$S/p1.md" --name five
 ws_t "a live writer's name from another worktree is refused" sh -c '[ "$0" = 2 ] && grep -q "live writer is named five" "$1"' "$RC" "$S/e"
 (flock -x 9 && sleep 15) 9>> "$HOME/.cache/agent-writer/.locks/codex-five" &
 sleep 0.5
-ws_as afm "$W" send five "$S/p2.md"
+ws_as bypass "$W" send five "$S/p2.md"
 ws_t "send while another holds the lock exits 3" sh -c '[ "$0" = 3 ] && grep -q "holds the lock" "$1"' "$RC" "$S/e"
 wait
-ws_as afm "$W" stop five
+ws_as bypass "$W" stop five
 ws_t "stop ends the turn and the CLI it ran" sh -c '[ "$0" = 0 ] && ! pgrep -f "ws-stub-sleep-$1" > /dev/null' "$RC" "$$"
-ws_as afm "$W" wait five 0 --timeout 5
+ws_as bypass "$W" wait five 0 --timeout 5
 ws_t "the stopped turn's record says interrupted" sh -c '[ "$0" = 1 ] && grep -q "^turn 1: from=director status=interrupted " "$1"' "$RC" "$S/o"
 ws_mode codex child
-ws_as afm "$W" start "$W2" "$S/p1.md" --name seven && ws_as afm "$W" wait seven 0 --timeout 30
+ws_as bypass "$W" start "$W2" "$S/p1.md" --name seven && ws_as bypass "$W" wait seven 0 --timeout 30
 ws_t "a child that leads its own session is ended with the turn (marker sweep)" sh -c '[ "$0" = 0 ] && ! pgrep -f "ws-stub-sleep-$1" > /dev/null' "$RC" "$$"
-ws_as afm "$W" stop seven
-ws_director gone codex --approve-for-me
+ws_as bypass "$W" stop seven
+ws_director gone codex --dangerously-bypass-approvals-and-sandbox
 ws_mode codex sleep
 ws_as gone "$W" start "$W3" "$S/p1.md" --name eight
 ws_t "a writer under a director that will end starts" sh -c '[ "$0" = 0 ]' "$RC"
@@ -364,7 +384,7 @@ ws_t "the director's end ends the turn: interrupted, gone, no process left" sh -
 
 # --- start's exit 4 ---------------------------------------------------------------------------------------------------
 ws_mode codex nothread
-ws_as afm "$W" start "$W3" "$S/p1.md" --name nine
+ws_as bypass "$W" start "$W3" "$S/p1.md" --name nine
 ws_t "a first turn that records no session: exit 4, its state moved aside" sh -c '[ "$0" = 4 ] && [ ! -e "$1/codex-nine" ] &&
   ls -d "$1"/codex-nine.* > /dev/null' "$RC" "$HOME/.cache/agent-writer"
 

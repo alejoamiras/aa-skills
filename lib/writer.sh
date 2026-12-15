@@ -97,8 +97,8 @@ wr_gitconf() {
   wr_die 2 "${WR_BADCONF}, which git would follow or run: remove it, or use another worktree"
 }
 
-# Succeeds when a config file sets one of WR_RUNKEYS, naming it in WR_BADCONF; an unreadable file counts. Records are
-# read NUL-delimited: a value may hold a newline, and a core.fsmonitor passes only as one exact boolean false.
+# Succeeds when a config file sets one of WR_RUNKEYS, naming it in WR_BADCONF; an unreadable file counts. NUL framing,
+# since a value may hold a newline: a core.fsmonitor passes only as one exact boolean false.
 wr_badconf() {
   local f rc rec key val
   local -a cfg=(env -i PATH="${PATH}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git config)
@@ -190,10 +190,21 @@ wr_pointers() {
   c=$(cd -P -- "${c}" 2> /dev/null && pwd -P) && [[ -n ${c} && ${c} == "$(cd -P -- "${WR_COMMON}" && pwd -P)" ]]
 }
 
-# The marks after turn $1, once its processes are gone (WR_SWEPT=1): WR_CONF, WR_HEAD and WR_CHANGED, and up to 20
-# changed paths in turn-$1.paths. No git runs on a tree whose digest moved; git's own runs read an index copy.
+# Appends the NUL-separated paths on stdin to turn $1's paths, each led by $2, up to 20 and then a count of the rest;
+# WR_N is how many there were. Status lines and "!! " lines each have their own 20, so neither hides the other.
+wr_list() {
+  local rec
+  WR_N=0
+  while IFS= read -r -d '' rec; do
+    ((WR_N++ < 20)) && printf '%s%s\n' "$2" "${rec}" | "${WR_STRIP[@]}" >> "${WR_STATE}/turn-$1.paths"
+  done
+  ((WR_N <= 20)) || printf '... and %s more%s\n' "$((WR_N - 20))" "${2:+ ignored}" >> "${WR_STATE}/turn-$1.paths"
+}
+
+# The marks after turn $1, once its processes are gone (WR_SWEPT=1): WR_CONF, WR_HEAD and WR_CHANGED (status lines and
+# "!! " lines together), with the paths in turn-$1.paths. No git runs on a tree whose digest moved; git's own runs read an index copy.
 wr_marks() {
-  local d1 head x n=0 more=0 rec
+  local d1 head x n=0
   WR_CONF=unknown WR_HEAD=unknown WR_CHANGED=unknown
   : > "${WR_STATE}/turn-$1.paths"
   ((WR_SWEPT)) || return 0
@@ -212,21 +223,22 @@ wr_marks() {
   x=""
   head=$(wr_git rev-parse --verify -q HEAD 2> /dev/null) && x=same
   [[ -n ${x:-} && ${head} != "${WR_HEAD0}" ]] && x=moved
+  WR_HEAD=${x:-unknown}
   if wr_git status --porcelain -z --untracked-files=all --no-renames --ignore-submodules=all > "${WR_STATE}/status.z" 2> /dev/null; then
-    while IFS= read -r -d '' rec; do
-      ((n++ < 20)) && printf '%s\n' "${rec}" | "${WR_STRIP[@]}" >> "${WR_STATE}/turn-$1.paths" || more=1
-    done < "${WR_STATE}/status.z"
-    # Ignored files written since the turn began (a dependency's source, say) show in no status or diff: "!! " lines.
-    while IFS= read -r -d '' rec; do
-      ((n++ < 20)) && printf '!! %s\n' "${rec}" | "${WR_STRIP[@]}" >> "${WR_STATE}/turn-$1.paths" || more=1
-    done < <(find -P "${WR_WT}" -path "${WR_WT}/.git" -prune -o -newer "${WR_STATE}/turn-$1.stamp" \( -type f -o -type l \) \
-      -printf '%P\0' 2> /dev/null | wr_git check-ignore -z --stdin 2> /dev/null)
-    WR_CHANGED=${n}
+    wr_list "$1" '' < "${WR_STATE}/status.z"
+    n=${WR_N}
+    # Ignored paths show in no status or diff (a dependency's source, say). They are found by change time, which no
+    # user can set back as cp -p, an archive or touch -d sets mtime; a dir's moves when an entry is added, removed or
+    # moved in. The walk has its own bound, not git's; a walk or check that fails leaves changed=unknown.
+    if timeout -s KILL 300 find -P "${WR_WT}" -mindepth 1 -name .git -prune -o -cnewer "${WR_STATE}/turn-$1.stamp" \
+      \( \( -type d -printf '%P/\0' \) -o \( \( -type f -o -type l \) -printf '%P\0' \) \) > "${WR_STATE}/newer.z" 2> /dev/null; then
+      wr_git check-ignore -z --stdin < "${WR_STATE}/newer.z" > "${WR_STATE}/ignored.z" 2> /dev/null && x=0 || x=$?
+      ((x <= 1)) && wr_list "$1" '!! ' < "${WR_STATE}/ignored.z" && WR_CHANGED=$((n + WR_N))
+    fi
   fi
-  ((more)) && printf '... and %s more\n' "$((n - 20))" >> "${WR_STATE}/turn-$1.paths"
   WR_INDEX=""
-  rm -f -- "${WR_STATE}/index.copy" "${WR_STATE}/status.z"
-  WR_HEAD=${x:-unknown} WR_CONF=same
+  rm -f -- "${WR_STATE}/index.copy" "${WR_STATE}/status.z" "${WR_STATE}/newer.z" "${WR_STATE}/ignored.z"
+  WR_CONF=same
   # Anything that changed while git ran voids what git said.
   [[ $(wr_digest) == "${d1}" ]] || { WR_CONF=changed WR_HEAD=unknown WR_CHANGED=unknown; : > "${WR_STATE}/turn-$1.paths"; }
 }
@@ -448,8 +460,8 @@ wr_prompt() {
 }
 
 # --- commands ---------------------------------------------------------------------------------------------------------
-# Succeeds while the writer in state dir $1 is live: its turn's wrapper running (gone or not: it still writes there), or
-# not gone with its director alive.
+# Succeeds while the writer in state dir $1 is live: its wrapper runs (a gone writer's wrapper can still publish
+# records), or it is not gone and its director lives.
 wr_live() {
   local WR_STATE=$1 WR_DIRLINE="" WR_MARKER
   WR_MARKER=$(wr_meta marker)
@@ -613,7 +625,12 @@ wr_state() {
       return
     fi
     r=$(cat -- "${WR_STATE}/run" 2> /dev/null)
-    [[ -n ${r} ]] || { WR_W_STATE=idle; return; }
+    # A stop's fallback writes gone, then removes run: no run reads as idle only while gone is still absent.
+    if [[ -z ${r} ]]; then
+      [[ -e ${WR_STATE}/gone ]] && continue
+      WR_W_STATE=idle
+      return
+    fi
     wr_busy && { WR_W_STATE=busy; return; }
     if [[ $(cat -- "${WR_STATE}/run" 2> /dev/null) == "${r}" ]]; then
       WR_W_STATE=gone WR_W_WHY="the turn's wrapper died without its record: run stop"
@@ -692,6 +709,7 @@ wr_end_turn() {
   if wr_last && n=$((WR_LAST + 1)) && [[ -e ${WR_STATE}/turn-${n}.prompt ]]; then
     [[ -e ${WR_STATE}/turn-${n}.rec ]] || wr_finish "${n}" interrupted 1
   fi
+  # Gone before run goes: wr_state reads a missing run as idle unless gone already exists.
   [[ -e ${WR_STATE}/gone ]] || echo stopped > "${WR_STATE}/gone"
   [[ -n ${n:-} && -e ${WR_STATE}/turn-${n}.prompt ]] && wr_advance "${n}"
   rm -f -- "${WR_STATE}/run"
