@@ -119,7 +119,10 @@ gw_director() {
 # The nearest harness ancestor is the director; under Claude Code, CLAUDE_PID must name it, so a stale or borrowed one
 # fails. Sets the DIRECTOR_* results.
 gw_nearest() {
-  director_find || gw_die 2 "no live director above this command (${DIRECTOR_WHY}): run $1 in its director's foreground"
+  if ! director_find; then
+    [[ -z ${CLAUDE_PID:-} ]] || gw_die 2 "CLAUDE_PID ${CLAUDE_PID} is not an ancestor of this command (${DIRECTOR_WHY}): run $1 in its director's foreground"
+    gw_die 2 "no live director above this command (${DIRECTOR_WHY}): run $1 in its director's foreground"
+  fi
   [[ ${DIRECTOR_KIND} != claude || ${DIRECTOR_PID} == "${CLAUDE_PID:-}" ]] ||
     gw_die 2 "CLAUDE_PID ${CLAUDE_PID:-} is not an ancestor of this command, or another harness is nearer: run $1 in its director's foreground"
 }

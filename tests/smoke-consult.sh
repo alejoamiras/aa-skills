@@ -205,7 +205,7 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home cwd log.jsonl mod
   codex.stdin resume; then
   cs_t "codex run: the prompt is the memo line, a blank line and the prompt" cmp -s "$S/sent.md" "$D/prompt.md"
   cs_t "codex: the run and both resumes pass --ignore-rules, and the resume runs from the cwd the run recorded" sh -c '
-    [ "$(wc -l < "$0")" = 3 ] && [ "$(grep -c -- " --ignore-rules " "$0")" = 3 ] && ! head -n 1 "$0" | grep -q resume &&
+    [ "$(grep -c "" "$0")" = 3 ] && [ "$(grep -c -- " --ignore-rules " "$0")" = 3 ] && ! head -n 1 "$0" | grep -q resume &&
     [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ]' "$S/calls/codex.calls" "$S/calls/codex.cwd" "$S/plain" "$D"
   CXD="$D"
   cs_refusals codex "$D" "$U"
