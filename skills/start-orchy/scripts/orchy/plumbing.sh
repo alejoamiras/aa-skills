@@ -9,9 +9,10 @@ ev() { # ev <kind> [k=v | k:=<json>]...: one orchy.event/1 line in $H/events.jso
   { jq -nc --arg kind "$kind" --arg at "$(utc_now)" "${args[@]}" '{schema: "orchy.event/1"} + $ARGS.named' >> "$f"; } 2>/dev/null || true
 }
 pid_start() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null || echo ""; }   # a pid is reused; its start time is not
-alive() { # alive <pid> [<start>]: the process exists, is a claude or claude-usage run, and has the recorded start time
+alive() { # alive <pid> [<start>]: the process exists, is a claude, claude-usage or codex run, and has the recorded start time
+  # (a Codex lead's pid is its native binary, or the npm launcher codex.js where that one spawns it)
   local p=$1 s=${2:-}; [ -n "$p" ] || return 1
-  ps -o args= -p "$p" 2>/dev/null | grep -qE '(^|/)(claude|claude-usage)( |$)' || return 1
+  ps -o args= -p "$p" 2>/dev/null | grep -qE '(^|/)(claude|claude-usage|codex|codex\.js)( |$)' || return 1
   [ -z "$s" ] || [ "$(pid_start "$p")" = "$s" ]
 }
 watcher_alive() { local f=$1; [ -f "$f" ] || return 1; read -r p s < "$f"; [ -n "$p" ] && [ -d "/proc/$p" ] && { [ -z "${s:-}" ] || [ "$(pid_start "$p")" = "$s" ]; }; }

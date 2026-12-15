@@ -48,6 +48,7 @@
     "gemini_model": "neon",
     "tier_default": "mid",
     "permission_mode": "auto",
+    "codex": { "permission_mode": "auto" },
     "stall_after_min": 20
   },
   "never_open": [],

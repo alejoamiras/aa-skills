@@ -80,6 +80,7 @@ case $(cat "$s/mode/codex" 2> /dev/null) in
   backdated) echo planted > .env && touch -d 2000-01-01 .env ;;
   many) for i in $(seq 21); do echo "$i" > "f$i.txt"; done && echo planted > .env ;;
   locked) mkdir -p .claude/locked && chmod 000 .claude/locked ;;
+  hookpath) mkdir -p hooks && printf '#!/bin/sh\ntouch %s/calls/hook-ran\n' "$s" > hooks/post-index-change && chmod +x hooks/post-index-change ;;
   odd) mkdir :.claude && echo x > "n"$'\n''... and 99 more ignored' && echo x > 'back\slash' ;;
   late) setsid bash -c 'sleep 2; echo "gitdir: '"$s"'/elsewhere" > .git' < /dev/null > /dev/null 2>&1 & ;;
   sleep) exec -a "$(cat "$s/mode/tag")" sleep 300 ;;
@@ -370,6 +371,12 @@ ws_t "a colon-led dir is not read as pathspec magic, and a newline in a name for
   grep -qxF "| ?? back\\\\slash" "$1"' "$RC" "$S/o"
 ws_as bypass "$W" stop ign4
 rmdir "$W1/:.claude" && rm -f -- "$W1/n"$'\n''... and 99 more ignored' "$W1"/'back\slash'
+git config --file "$R/.git/config" core.hooksPath hooks
+ws_mode codex hookpath
+ws_as bypass "$W" start "$W1" "$S/p1.md" --name hk && ws_as bypass "$W" wait hk 0 --timeout 30
+ws_t "the writer's own git runs no hooks" sh -c '[ "$0" = 0 ] && [ ! -e "$1" ]' "$RC" "$S/calls/hook-ran"
+ws_as bypass "$W" stop hk
+git config --file "$R/.git/config" --unset core.hooksPath && rm -f "$W1/hooks/post-index-change" && rmdir "$W1/hooks"
 
 # --- locks, names, busy, stop, a director's end -----------------------------------------------------------------------
 ws_mode codex sleep

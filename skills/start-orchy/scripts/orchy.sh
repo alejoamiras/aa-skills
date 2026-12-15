@@ -57,15 +57,20 @@ usage() { sed -n '/^# Subcommands/,/^# End/p' "$0" | sed 's/^# \{0,1\}//'; exit 
 #                                whose release is published
 #   wt-new <slug>... [--base <branch>]   create worktrees from origin/<trunk>, or a merge.branches base, and install deps;
 #                                sequential; refuses an existing slug; teardown proves each against its base
-#   launch [--light] <key> <slug> <account|auto>       start a headless lead on prompts/<key>.md inside the lane worktree; only the
-#                                seat holder launches, on an account the policy allows (auto: the one whose headroom expires soonest)
+#   launch [--light] [--harness claude|codex] <key> <slug> <account|auto>   start a headless lead on prompts/<key>.md inside
+#                                the lane worktree; only the seat holder launches, on an account the policy allows (auto: the
+#                                one whose headroom expires soonest); --harness codex starts `codex exec` on a codex-usage account
 #   resume [--light] <key> <slug> <account> <session>  resume a lead's session with prompts/<key>.md on a named account
-#                                (claude-usage run carries the session over); both take --force-cap, on the owner's word
-#                                only: it passes the caps and the heavy floors
-#   accounts [--json]            per roster account: week and session left, the weekly reset, and heavy, light or no with the
-#                                reason (orchy.headroom/1 with --json); the account this shell's session runs on is marked
+#                                (claude-usage run carries a Claude session over; a Codex one resumes only on its own account,
+#                                in its own harness); both take --force-cap, on the owner's word only: it passes the caps and
+#                                the heavy floors
+#   accounts [--harness claude|codex] [--json]   per roster account: week and session left, the weekly reset, and heavy,
+#                                light or no with the reason (orchy.headroom/1 with --json); the account this shell's session
+#                                runs on is marked
 #   stop <key>                   end a live lead and every process it started
-#   say <key> <text>             queue a steering note; a live lead gets it after its next tool call (inbox-hook.sh)
+#   say <key> <text>             queue a steering note; a live Claude lead gets it after its next tool call (inbox-hook.sh),
+#                                a Codex lead at its next `inbox` checkpoint
+#   inbox <key>                  a Codex lead's unread notes as ORCHY-STEER: lines; only a process below that key's own lead
 #   session-id <key>             the session id of a lead's latest run
 #   snapshot                     the tick's facts: reports, leads, watchers, PRs, worktrees, load, headroom
 #   summary set <line> [<line>] | show   the one or two plain lines a viewer shows (summary.json, orchy.summary/1); set
@@ -78,9 +83,10 @@ usage() { sed -n '/^# Subcommands/,/^# End/p' "$0" | sed 's/^# \{0,1\}//'; exit 
 #                                its own worktree, harden-<focus>-<YYYYMMDD> by the slot's UTC date, or records its skip
 #   wait [seconds]               block until a report, lead or watcher changes, an answer arrives, a schedule's slot comes, or
 #                                (every wait.poll_sec, default 120) open PRs, open issues or the trunk head (default 1500)
-#   scan <pr> [<full-sha>] [--quick]   gate-weakening and leak scan of a PR's diff, title, body and commit messages (plus the
-#                                local ban), the content read at that sha (default: the head now); SCAN FAILED unless it is the head
-#                                before and after; --quick exits 3 past a quick lane's bounds
+#   scan <pr> [<full-sha>] [--quick] [--full]   gate-weakening and leak scan of a PR's diff, title, body and commit messages
+#                                (plus the local ban), the content read at that sha (default: the head now); SCAN FAILED unless
+#                                it is the head before and after; --quick exits 3 past a quick lane's bounds; --full also
+#                                prints the whole diff it read
 #   watch-merge <pr> <full-sha> <lane> <report> [archive-name|-]   merge a lane PR on the standing policy, then tear the lane
 #                                down (archive -: no plan to wait for and no teardown); act merge arms it with --act instead
 #   arm-merge  <pr> <full-sha> <lane> <report-name> [archive-name|-] [delay-s]   watch-merge detached (nohup, .out + .pid)
@@ -137,7 +143,7 @@ for d in "${ds[@]}"; do [ ! -L "$d" ] && [ -O "$d" ] || { echo "orchy: $d must b
 f=$({ find "$H" -maxdepth 2 ! -user "$EUID"; [ $under = 0 ] || find "$CAP" -maxdepth 1 ! -user "$EUID"; } 2>/dev/null | head -1)
 [ -z "$f" ] || { echo "orchy: $f belongs to another user; refusing a home someone else could write" >&2; exit 1; }
 # Readers keep the ownership checks but create nothing, so a poller never changes the home it reads.
-ro=0; case "$cmd" in state|config|local|session-id|receipt|accounts|grants|goals) ro=1;; ask) case "${1:-}" in list|show) ro=1;; esac;; waiting|hold) case "${1:-}" in list) ro=1;; esac;; request) case "${1:-}" in list|show) ro=1;; esac;; answer) case "${1:-}" in list|show|put) ro=1;; esac;; runbook|summary) case "${1:-}" in show) ro=1;; esac;; schedule) case "${1:-}" in list) ro=1;; esac;; esac
+ro=0; case "$cmd" in state|config|local|session-id|receipt|accounts|grants|goals|inbox) ro=1;; ask) case "${1:-}" in list|show) ro=1;; esac;; waiting|hold) case "${1:-}" in list) ro=1;; esac;; request) case "${1:-}" in list|show) ro=1;; esac;; answer) case "${1:-}" in list|show|put) ro=1;; esac;; runbook|summary) case "${1:-}" in show) ro=1;; esac;; schedule) case "${1:-}" in list) ro=1;; esac;; esac
 if [ $ro = 0 ]; then
   mkdir -p "$H"/{briefs,prompts,reports,leads,watch,wt,scratch,inbox,page/shots,page/build}
   chmod 700 "$H"; [ $under = 1 ] && chmod 700 "$CAP"
@@ -150,6 +156,7 @@ parts=(
   answers
   asks
   authority
+  codexlead
   goals
   holds
   leads
@@ -192,6 +199,7 @@ wt-new) orchy_wt_new "$@";;
 launch|resume) orchy_launch "$cmd" "$@";;
 stop) orchy_stop "$@";;
 say) orchy_say "$@";;
+inbox) orchy_inbox "$@";;
 session-id) orchy_session_id "$@";;
 snapshot) orchy_snapshot;;
 summary) orchy_summary "$@";;

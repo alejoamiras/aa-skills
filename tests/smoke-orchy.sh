@@ -119,6 +119,8 @@ MOCK_LEAD_SECS=120 MOCK_SESSION=00000000-0000-4000-8000-000000000002 "$ORCHY" la
 IB="$ORCHY_HOME/inbox/x-b1.jsonl"; hook() { bash "$K/scripts/inbox-hook.sh" "$IB"; }; ctx() { jq -r '.hookSpecificOutput.additionalContext'; }
 printf '{"a":1}\n{"at":"x","text":"eighth byte"}\n' > "$T/ib.jsonl"; printf '08\n' > "$T/ib.cursor"
 [ "$(bash "$K/scripts/inbox-hook.sh" "$T/ib.jsonl" <<<'{}' 2>&1 | ctx)" = "ORCHY-STEER: eighth byte" ] || fail "a zero-padded cursor was not read as decimal"
+mkdir "$T/ibro"; printf '{"at":"x","text":"ro"}\n' > "$T/ibro/ib.jsonl"; chmod 500 "$T/ibro"
+[ "$(id -u)" = 0 ] || ! bash "$K/scripts/inbox-hook.sh" "$T/ibro/ib.jsonl" <<<'{}' >/dev/null 2>&1 || fail "a hook that could not advance its cursor exited 0"; chmod 700 "$T/ibro"
 "$ORCHY" say x-b1 "$(printf 'café\nsecond line')" | grep -q 'queued' || fail "say"
 [ -z "$(hook <<<'{"agent_id":"a1"}')" ] || fail "a subagent's tool call consumed a note"
 o=$("$ORCHY" snapshot 2>&1); grep -q "^x-b1: 1 undelivered" <<<"$o" || fail "snapshot does not count the undelivered note: $o"

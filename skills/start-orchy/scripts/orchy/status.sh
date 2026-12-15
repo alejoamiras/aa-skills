@@ -19,8 +19,12 @@ orchy_snapshot() {
   # a dead lead stopped by a usage limit, while its lane's worktree stands
   logs=(); for f in "$H"/leads/*.started; do [ -f "$f" ] || continue; read -r pid st _ _ _ _ _ lane _ < "$f"
     alive "$pid" "$st" || { [ -n "${lane:-}" ] && [ ! -d "$WT_ROOT/$lane" ]; } || logs+=("${f%.started}.log"); done
-  [ ${#logs[@]} = 0 ] || python3 -I "$SCRIPTS/orchy/limit.py" "${logs[@]}" | while read -r k e t; do
-    echo "LIMITED $k resets $t$([[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -le "$tnow" ] && echo ' (passed)')"; done
+  # a Codex lead's reset is its snapshot's, refreshed first while Codex leads run, so auto never reads only stale rows
+  if command -v codex-usage >/dev/null 2>&1; then oc_recent && codex-usage refresh >/dev/null 2>&1
+    lim=$([ ${#logs[@]} = 0 ] || python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(oc_rows) "${logs[@]}")
+  else lim=$([ ${#logs[@]} = 0 ] || python3 -I "$SCRIPTS/orchy/limit.py" "${logs[@]}"); fi
+  [ -z "$lim" ] || while read -r k e t; do
+    echo "LIMITED $k resets $t$([[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -le "$tnow" ] && echo ' (passed)')"; done <<<"$lim"
   echo "-- inbox"; for f in "$H"/inbox/*.jsonl; do [ -f "$f" ] || continue
     c=$(cat "${f%.jsonl}.cursor" 2>/dev/null); [[ "$c" =~ ^[0-9]{1,15}$ ]] && c=$((10#$c)) || c=0
     n=$(tail -c +"$((c + 1))" "$f" | grep -c ''); [ "$n" -gt 0 ] && echo "$(basename "$f" .jsonl): $n undelivered"; done
@@ -81,7 +85,7 @@ orchy_state() {
           newest: (if $nw == "" then null else ($nw | split("\t") | {cmd: (.[1:] | join("\t")), age_s: (.[0] | tonumber)}) end),
           stalled: ($alive and $q > $stall)}'
     done | jq -sc .) || { leads=null; errs+=(leads); }
-  rep=$(python3 -I "$SCRIPTS/orchy/reports.py" "$H/reports") || { rep='{"reports": null, "progress": null}'; errs+=(reports); }
+  rep=$(python3 -I "$SCRIPTS/orchy/reports.py" "$H/reports" "$H/leads") || { rep='{"reports": null, "progress": null}'; errs+=(reports); }
   watchers=$(for f in "$H"/watch/*.pid; do [ -f "$f" ] || continue; n=$(basename "$f" .pid); a=false; watcher_alive "$f" && a=true
       mk=$(watch_marker "$H/watch/$n.out")
       jq -nc --arg n "$n" --argjson a "$a" --arg last "$(tail -n 1 "$H/watch/$n.out" 2>/dev/null | cut -c1-120)" --arg mk "$mk" \

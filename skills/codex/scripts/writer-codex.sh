@@ -47,17 +47,13 @@ WR_FAMILY=codex
 # shellcheck source=SCRIPTDIR/../../../lib/writer.sh
 . "$LIB/writer.sh"
 
-# Stable features that reach outside a turn's shell (`codex features list`); each turn turns them off.
-WR_FEATURES_OFF=(apps plugins remote_plugin browser_use browser_use_external computer_use image_generation
-  in_app_browser in_app_local_automation hooks skill_mcp_dependency_install)
-
 wr_codex_rung() {
   local f="${HOME}/.agents/codex-sandbox" v=""
   [[ -r $f ]] && v=$(tr -d '[:space:]' < "$f")
   [[ -z $v || $v == approve-for-me ]] || wr_die 2 "$f must contain exactly: approve-for-me"
   [[ $v == approve-for-me ]] ||
     wr_die 2 "the rung-1 Codex writer (Codex's own sandbox) is switched off until a live check passes on a host where that sandbox starts (issue #238)"
-  WR_RUNG=2 WR_NEED=2 WR_NOTE=$WR_HOST_NOTE
+  WR_RUNG=2 WR_NEED=2 WR_NOTE=$CONSULT_CODEX_NOTE
 }
 
 wr_codex_defaults() {
@@ -79,7 +75,7 @@ wr_codex_prepare() {
 wr_codex_argv() {
   local f
   local -a a=(--json --ignore-user-config --ignore-rules)
-  for f in "${WR_FEATURES_OFF[@]}"; do a+=(--disable "$f"); done
+  for f in "${CONSULT_CODEX_OFF[@]}"; do a+=(--disable "$f"); done
   a+=(--skip-git-repo-check -m "$WR_MODEL" -c "model_reasoning_effort=$WR_EFFORT" -c project_doc_max_bytes=131072
     -o "$WR_STATE/turn-$1.out")
   if (($1 == 1)); then

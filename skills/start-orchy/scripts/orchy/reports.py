@@ -1,6 +1,13 @@
-# orchy.sh state's report reader: python3 -I reports.py <reports dir> prints {"reports": [...], "progress": {...}}
+# orchy.sh state's report reader: python3 -I reports.py <reports dir> [<leads dir>] prints {"reports": [...], "progress": {...}}
 import sys, os, re, json, glob, hashlib
-d = sys.argv[1]; out = {"reports": [], "progress": {}}
+d = sys.argv[1]; leads = sys.argv[2] if len(sys.argv) > 2 else None; out = {"reports": [], "progress": {}}
+def harness(key):  # the ninth field of the key's .started record; a record without one is a Claude lead's
+    try:
+        with open(os.path.join(leads, key + ".started")) as f: w = f.read().split()
+    except (OSError, TypeError): return "claude"
+    return w[8] if len(w) > 8 else "claude"
+# codex_rounds holds the foreign review's rounds: a lead's own family's pass never stands in for it
+FOREIGN = {"codex": rb"CLAUDE: converged in (\d+) round"}
 MARK = re.compile(rb"(LEAD_DONE|LEAD_BLOCKED:.*|ARC_FAILED:.*|SHOTS_READY.*|SHOTS_BLOCKED:.*)")
 KEY = re.compile(r"([A-Za-z0-9_][A-Za-z0-9._-]*)-([A-Za-z0-9._]+)")   # <lane>-<arc>, the arc its last "-" segment, as marker_rx reads it
 def text(b, n): return b.decode("utf-8", "replace")[:n]
@@ -25,7 +32,7 @@ for p in sorted(glob.glob(os.path.join(d, "*.md"))):
         return conv(m[-1].group(1)) if m else None
     out["reports"].append({"key": key, "mtime": mtime, "marker": marker, "detail": detail,
         "pr": lastm(rb"PR #(\d+)(?: |$)", int), "head": lastm(rb"HEAD ([0-9a-f]{40})$", bytes.decode),
-        "codex_rounds": lastm(rb"CODEX: converged in (\d+) round", int), "arc_failed_lines": len(failed),
+        "codex_rounds": lastm(FOREIGN.get(harness(key), rb"CODEX: converged in (\d+) round"), int), "arc_failed_lines": len(failed),
         "last_failed_sha": hashlib.sha256(failed[-1]).hexdigest() if failed else None})
 for p in sorted(glob.glob(os.path.join(d, "*.progress"))):
     if not regular(p): continue

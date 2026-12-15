@@ -50,9 +50,9 @@ orchy_check_public() {
   exit $rc
 }
 orchy_scan() {
-  need gh; quick=0; a=(); for x in "$@"; do if [ "$x" = --quick ]; then quick=1; else a+=("$x"); fi; done
+  need gh; quick=0; full=0; a=(); for x in "$@"; do case $x in --quick) quick=1;; --full) full=1;; *) a+=("$x");; esac; done
   n=${a[0]:-}; pin=${a[1]:-}
-  [[ "$n" =~ ^[1-9][0-9]*$ ]] && { [ -z "$pin" ] || sha_ok "$pin"; } && [ "${#a[@]}" -le 2 ] || { echo "usage: scan <pr> [<full-sha>] [--quick]" >&2; exit 2; }
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] && { [ -z "$pin" ] || sha_ok "$pin"; } && [ "${#a[@]}" -le 2 ] || { echo "usage: scan <pr> [<full-sha>] [--quick] [--full]" >&2; exit 2; }
   hb=$(gh pr view "$n" --repo "$REPO" --json headRefOid,baseRefName --jq '"\(.headRefOid) \(.baseRefName)"') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
   read -r h base <<<"$hb"; pin=${pin:-$h}
   [ "$h" = "$pin" ] || { echo "SCAN FAILED: head moved"; exit 2; }
@@ -80,6 +80,8 @@ orchy_scan() {
   [ -n "$gf" ] && echo "$gf" | sed 's/^/  GATE FILE: /'
   [ -n "$add" ] && echo "$add" | cut -c1-200 | sed 's/^/  ADDED: /'
   [ -n "$leak" ] && echo "$leak" | cut -c1-200 | sed 's/^/  LEAK: /'
+  # the whole diff the scan read at the pinned head, for a reader who must see every line, not the matches
+  [ "$full" = 0 ] || { echo "-- diff $base...$pin"; printf '%s\n' "$d"; }
   [ "$quick" = 1 ] || exit 0
   # the bounds a script can see: a manifest holds the dependencies and the scripts the gates run. One surface, persisted
   # shapes, a dependency no manifest names (a URL import) and what a person sees are the reader's.

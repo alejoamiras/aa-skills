@@ -24,9 +24,12 @@ for path in sorted(glob.glob(f"{H}/leads/*.log")):
         if not isinstance(e, dict): continue
         t = e.get("type")
         if t == "orchy_invocation": seg = new(e.get("lane") or legacy_lane(key), e.get("key") or key, e.get("at") or "", e.get("cmd")); continue
-        if t == "system" and e.get("subtype") == "init":
+        # a Codex lead's thread.started is its session's start; its turns carry no price, so its tokens are not counted
+        if (t == "system" and e.get("subtype") == "init") or t == "thread.started":
             if seg is None or (seg["sid"] and not seg["at"]): seg = new(legacy_lane(key), key, "")
-            seg["sid"] = seg["sid"] or e.get("session_id"); continue
+            sid = e.get("thread_id" if t == "thread.started" else "session_id")
+            if isinstance(sid, str) and not seg["sid"]: seg["sid"], seg["codex"] = sid, t == "thread.started"
+            continue
         if seg is None: seg = new(legacy_lane(key), key, "")
         if t == "result": seg["result"] = e; seg["after"] = {}
         elif t == "assistant" and isinstance(e.get("message"), dict) and e["message"].get("usage"):
@@ -44,7 +47,7 @@ def order(s):  # an unmarked segment sits just before the next marked one in its
 for s in sorted(segs, key=order): by_sid.setdefault(s["sid"], []).append(s)
 for sid, ss in by_sid.items():
     L = lanes.setdefault(ss[0]["lane"], {"cost": 0.0, "tok": {k[0]: 0 for k in KINDS}, "partial": 0, "sessions": 0, "keys": set(), "start": None, "end": 0, "runs": []})
-    L["sessions"] += 1
+    L["sessions"] += 1; L["codex"] = L.get("codex", 0) + any(s.get("codex") for s in ss)
     done = [j for j, s in enumerate(ss) if s["result"]]
     if done:
         r = ss[done[-1]]["result"]; L["cost"] += float(r.get("total_cost_usd") or 0)
@@ -80,7 +83,10 @@ for lane in sorted(lanes):
         try: rep = open(f"{H}/reports/{k}.md", errors="replace").read()
         except OSError: continue
         prs += [int(n) for n in re.findall(r"^PR #(\d+) ", rep, re.M)]
-        failed += len(re.findall(r"^ARC_FAILED:", rep, re.M)); rounds += sum(int(n) for n in re.findall(r"^CODEX: converged in (\d+) round", rep, re.M))
+        try: codex = (open(f"{H}/leads/{k}.started").read().split() + [""] * 9)[8] == "codex"
+        except OSError: codex = False
+        # the foreign review's rounds: Claude's for a Codex lead, Codex's for a Claude lead
+        failed += len(re.findall(r"^ARC_FAILED:", rep, re.M)); rounds += sum(int(n) for n in re.findall(rf"^{'CLAUDE' if codex else 'CODEX'}: converged in (\d+) round", rep, re.M))
     prs = sorted(set(prs)); merged = []
     for n in prs:
         try: out = open(f"{H}/watch/merge-{n}.out", errors="replace").read()
@@ -108,9 +114,10 @@ for l in model["lanes"]:
     else: issues = f"{len(l['issues_closed'])}" + (f" ({' '.join(f'#{i}' for i in l['issues_closed'])})" if l["issues_closed"] else "")
     tok = " ".join(f"{k.replace('_', '-')} {v}" for k, v in l["tokens"].items())
     part = f" + {l['unpriced_tokens']} unpriced tokens from killed runs" if l["unpriced_tokens"] else ""
-    print(f"{l['lane']}: ${l['cost_usd']:.2f} API-equivalent{part}; {l['sessions']} session(s); tokens {tok}; wall {wall}; "
+    cx = lanes[l["lane"]].get("codex", 0); cxn = f" ({cx} Codex, whose tokens are not counted)" if cx else ""
+    print(f"{l['lane']}: ${l['cost_usd']:.2f} API-equivalent{part}; {l['sessions']} session(s){cxn}; tokens {tok}; wall {wall}; "
           f"PRs {' '.join(f'#{n}' for n in l['prs']) or '-'} (merged {' '.join(f'#{n}' for n in l['merged']) or '-'}); issues closed {issues}; "
-          f"failed arcs {l['failed_arcs']}; Codex rounds {l['codex_rounds']}; asks done {len(l['asks_done'])}" + (f" ({' '.join(l['asks_done'])})" if l["asks_done"] else ""))
+          f"failed arcs {l['failed_arcs']}; {'foreign review' if cx else 'Codex'} rounds {l['codex_rounds']}; asks done {len(l['asks_done'])}" + (f" ({' '.join(l['asks_done'])})" if l["asks_done"] else ""))
 if not want and len(lanes) > 1:
     t = model["total"]; print(f"total: ${t['cost_usd']:.2f} API-equivalent" + (f" + {t['unpriced_tokens']} unpriced tokens" if t["unpriced_tokens"] else ""))
 rec_file = os.path.join(os.environ.get("ORCHY_PROFILE_DIR") or os.path.expanduser("~/.agents/orchy/profile"), repo.replace("/", "-") + ".jsonl")

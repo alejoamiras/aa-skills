@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# codex mock: `--version` prints $MOCK_CODEX_VERSION (default 0.177.1); `exec` is a lead. A lead's environment is an
+# allowlist, so it finds the smoke's mock dir from its CODEX_HOME (<dir>/xu/homes/<account>) and its settings in files
+# there: cx.secs (seconds alive, default 20), cx.thread (its thread id; else one from its pid), cx.delay (seconds before
+# its thread starts), cx.nothread (fail at once, no thread). It logs
+# argv to cx.log, its environment to cx.env.<pid> and its stdin prompt to cx.prompt.<pid>, starts a session-leader child
+# like an escalated command (pid in cgc.<pid>), and runs run.<pid>, when it appears, as its own child. Where the smoke made
+# copies of bash named codex and node in hx/, the lead runs on the codex one, so lib/director.sh reads it as a harness;
+# with cx.launcher, the node one starts it as a child, as npm's launcher does where node cannot exec in place.
+case "${1:-}" in
+--version) echo "codex-cli ${MOCK_CODEX_VERSION:-0.177.1}"; exit 0;;
+exec) ;;
+*) exit 0;;
+esac
+D=${CODEX_HOME%/xu/homes/*}; [ -d "$D" ] || exit 2
+x=$(readlink "/proc/$$/exe")
+if [ -x "$D/hx/codex" ] && [ "$x" != "$D/hx/codex" ]; then
+  [ "$x" != "$D/hx/node" ] && [ -e "$D/cx.launcher" ] && exec "$D/hx/node" "$0" "$@"
+  [ "$x" = "$D/hx/node" ] || exec "$D/hx/codex" "$0" "$@"
+  "$D/hx/codex" "$0" "$@"; exit $?
+fi
+me=$$; [ "$(readlink "/proc/$PPID/exe")" = "$D/hx/node" ] && me=$PPID   # files go by the recorded pid, the launcher's
+printf '%q ' "$@" >> "$D/cx.log"; echo >> "$D/cx.log"
+env > "$D/cx.env.$me"; cat > "$D/cx.prompt.$me"
+[ -e "$D/cx.nothread" ] && { echo '{"type":"turn.failed","error":{"message":"boom"}}'; exit 1; }
+[ -f "$D/cx.delay" ] && sleep "$(cat "$D/cx.delay")"
+echo '{"type":"thread.started","thread_id":"'"$(cat "$D/cx.thread" 2>/dev/null || printf '%08x-1111-4111-8111-111111111111' "$me")"'"}'
+secs=$(cat "$D/cx.secs" 2>/dev/null || echo 20)
+setsid sleep "$secs" & echo $! > "$D/cgc.$me"
+i=0; while [ $i -lt "$secs" ]; do
+  [ -f "$D/run.$me" ] && { bash "$D/run.$me"; rm -f "$D/run.$me"; }
+  sleep 1; i=$((i+1)); done
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":20}}'
