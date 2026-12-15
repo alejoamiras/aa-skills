@@ -235,6 +235,17 @@ consult_codex_tree() {
   fi
 }
 
+# Keeps only PATH's absolute entries: a relative one resolves from the current dir, so after a cd into a recorded tree
+# it could run that tree's codex, or the node its launcher asks env for.
+consult_abs_path() {
+  local e out="" IFS=:
+  local -a parts
+  read -r -a parts <<< "${PATH:-}"
+  for e in ${parts[@]+"${parts[@]}"}; do [[ $e == /* ]] && out="${out:+$out:}$e"; done
+  [[ -n $out ]] || { echo "ERROR: PATH holds no absolute dir" >&2; exit 2; }
+  PATH=$out
+}
+
 # Prints CONSULT_HINT when codex log $1, from byte offset $2 on, holds the "not supported" 400. Error events only: a
 # consult that read this repository quotes the same text in its tool output. grep reads to the end, so no SIGPIPE.
 consult_codex_hint() {

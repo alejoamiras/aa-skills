@@ -66,7 +66,9 @@ s="${BASH_SOURCE[0]%/bin/*}"
 v=$(cat "$s/mode/codex-version" 2> /dev/null)
 [[ $1 == --version ]] && { echo "${v:-0.169.0}" >> "$s/calls/codex.version"; echo "codex-cli ${v:-0.169.0}"; exit 0; }
 printf '%s\n' "$@" > "$s/calls/codex.argv"
-printf '%s\n' "$*" >> "$s/calls/codex.calls"
+ir=no
+for a in "$@"; do [[ $a == --ignore-rules ]] && ir=yes; done
+printf '%s %s\n' "$ir" "$2" >> "$s/calls/codex.calls"
 pwd -P > "$s/calls/codex.cwd"
 export -p > "$s/calls/codex.env"
 cat > "$s/calls/codex.stdin"
@@ -205,7 +207,7 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home cwd log.jsonl mod
   codex.stdin resume; then
   cs_t "codex run: the prompt is the memo line, a blank line and the prompt" cmp -s "$S/sent.md" "$D/prompt.md"
   cs_t "codex: the run and both resumes pass --ignore-rules, and the resume runs from the cwd the run recorded" sh -c '
-    [ "$(grep -c "" "$0")" = 3 ] && [ "$(grep -c -- " --ignore-rules " "$0")" = 3 ] && ! head -n 1 "$0" | grep -q resume &&
+    [ "$(cut -d" " -f1 "$0" | tr "\n" " ")" = "yes yes yes " ] && [ "$(cut -d" " -f2 "$0" | tr "\n" " ")" = "--json resume resume " ] &&
     [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ]' "$S/calls/codex.calls" "$S/calls/codex.cwd" "$S/plain" "$D"
   CXD="$D"
   cs_refusals codex "$D" "$U"
@@ -305,8 +307,22 @@ cs_nocodex "codex run refuses a linked worktree whose clone's root holds a .code
   "$SK/codex/scripts/run-codex.sh" "$P" "$S/cx/wt"
 if [ -n "${CXD:-}" ]; then
   cp -R "$CXD" "$CR/codex-nocwd000" && rm -f "$CR/codex-nocwd000/cwd" || { echo "FAIL  fixture setup: a codex dir with no cwd"; exit 1; }
-  cs_nocodex "codex resume refuses a dir that records no cwd" "$CR/codex-nocwd000 records no cwd" \
+  cs_nocodex "codex resume refuses a dir that records no cwd when its session's rollout has none" "$CR/codex-nocwd000 records no cwd" \
     "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-nocwd000"
+  # A dir made before cwds were recorded resumes from its session's own cwd, and records it.
+  RO="$S/home/.codex/sessions/2026/rollout-1-$(cat "$CXD/session_id").jsonl"
+  printf '{"type":"session_meta","payload":{"id":"x","cwd":"%s"}}\n' "$S/plain" > "$RO"
+  cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-nocwd000" > "$S/o" 2> "$S/e"; rc=$?
+  cs_t "codex resume: a dir that records no cwd resumes from its session's cwd, and records it" sh -c '[ "$0" -eq 0 ] &&
+    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ]' "$rc" "$S/calls/codex.cwd" "$S/plain" "$CR/codex-nocwd000"
+  rm -f "$RO"
+  # A relative PATH entry may not find a binary inside the recorded tree once the resume enters it: here the bash that
+  # the codex stub's #!/usr/bin/env asks for.
+  mkdir -p "$S/plain/bin" && printf '#!/bin/sh\ntouch "%s/calls/tree-bash-ran"\nexec /bin/bash "$@"\n' "$S" > "$S/plain/bin/bash" &&
+    chmod 755 "$S/plain/bin/bash" || { echo "FAIL  fixture setup: a bash inside the recorded tree"; exit 1; }
+  cs_call PATH="bin:$S/bin" "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CXD" > "$S/o" 2> "$S/e"; rc=$?
+  cs_t "codex resume: a relative PATH entry runs nothing from the recorded tree" sh -c '[ "$0" -eq 0 ] && [ ! -e "$1" ]' "$rc" "$S/calls/tree-bash-ran"
+  rm -r "${S:?}/plain/bin"
   mkdir "$S/plain/.codex"
   cs_nocodex "codex resume refuses a recorded cwd that has since gained a .codex" "$S/plain holds a .codex entry" \
     "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CXD"

@@ -48,6 +48,7 @@ fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
 consult_mark
+consult_abs_path
 
 SID="${1-}"
 PROMPT_FILE="${2:-}"
@@ -79,13 +80,19 @@ fi
 [[ -z "$MODEL" && -n "$CODEX_DIR" && -s "$CODEX_DIR/model" ]] && MODEL=$(cat "$CODEX_DIR/model")
 MODEL="${MODEL:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 consult_codex_floor "$MODEL"
-# The tree the consult ran in. A dir from before cwds were recorded cannot say which tree a resume would load
-# project config from, so it is refused rather than run from wherever the caller stands.
+# The tree the consult ran in: the dir's record, else the session's own (rollout_cwd). Never wherever the caller stands.
 TREE=""
-if [[ -n "$CODEX_DIR" ]]; then
-  [[ -s "$CODEX_DIR/cwd" ]] || { echo "ERROR: $CODEX_DIR records no cwd: start a fresh consult with run-codex.sh" >&2; exit 2; }
-  TREE=$(cat "$CODEX_DIR/cwd")
-fi
+[[ -n "$CODEX_DIR" && -s "$CODEX_DIR/cwd" ]] && TREE=$(cat "$CODEX_DIR/cwd")
+# The cwd of session SID, from the first line (session_meta) of its rollout under home $1; empty without one. An
+# escaped path is not parsed.
+rollout_cwd() {
+  local r t q='"'
+  r=$(find -L "$1/sessions" -maxdepth 4 -type f -name "rollout-*-${SID}.jsonl" -print -quit 2> /dev/null || true)
+  [[ -n "$r" ]] || return 0
+  t=$(head -n 1 "$r" 2> /dev/null | grep -oE "${q}cwd${q}:${q}[^${q}\\]*${q}" | head -n 1 || true)
+  t=${t#"${q}cwd${q}:${q}"}
+  printf '%s' "${t%"$q"}"
+}
 
 # Sessions live under the home that created them. The recorded home wins; with
 # a UUID-only resume (no codex-dir), find the rollout file that carries the id
@@ -113,16 +120,16 @@ else
   case ${#FOUND[@]} in
     1)
       export CODEX_HOME="${FOUND[0]}"
-      # The session's own cwd, from its rollout's session_meta line. An escaped path is not parsed: refused.
-      ROLLOUT=$(find -L "$CODEX_HOME/sessions" -maxdepth 4 -type f -name "rollout-*-${SID}.jsonl" -print -quit 2> /dev/null)
-      TREE=$(head -n 1 "$ROLLOUT" 2> /dev/null | grep -oE '"cwd":"[^"\\]*"' | head -n 1 || true)
-      TREE=${TREE#'"cwd":"'} TREE=${TREE%'"'}
+      [[ -n "$TREE" ]] || TREE=$(rollout_cwd "$CODEX_HOME")
       [[ -n "$TREE" ]] || { echo "ERROR: no cwd in the rollout for $SID: pass the CODEX_DIR from the first call" >&2; exit 2; }
       ;;
     0) echo "ERROR: no rollout for $SID under ~/.codex or any roster home — pass the CODEX_DIR from the first call" >&2; exit 2 ;;
     *) echo "ERROR: rollout for $SID exists in several homes (${FOUND[*]}) — pass the CODEX_DIR from the first call" >&2; exit 2 ;;
   esac
 fi
+# A dir from before cwds were recorded resumes from its session's cwd, under the same .codex check.
+[[ -n "$TREE" ]] || TREE=$(rollout_cwd "${CODEX_HOME:-$HOME/.codex}")
+[[ -n "$TREE" ]] || { echo "ERROR: $CODEX_DIR records no cwd, and its session's rollout has none: start a fresh consult with run-codex.sh" >&2; exit 2; }
 consult_codex_tree "$TREE"
 TREE=$(cd -P -- "$TREE" && pwd -P)
 [[ -n "$CODEX_DIR" ]] || CODEX_DIR=$(consult_dir codex)
@@ -163,11 +170,8 @@ echo "Resuming codex session $SID (model=${MODEL:-config default}, effort=$EFFOR
 echo "Output dir: $CODEX_DIR" >&2
 
 set +e
-# Resolved before the cd: a relative PATH entry would otherwise find a codex inside the recorded tree.
-CODEX_BIN=$(type -P codex) || { echo "ERROR: codex not found on PATH" >&2; exit 2; }
-[[ "$CODEX_BIN" == /* ]] || CODEX_BIN="$PWD/$CODEX_BIN"
 cd -- "$TREE" || exit 2
-"$CODEX_BIN" exec resume "$SID" \
+codex exec resume "$SID" \
   --json \
   --ignore-rules \
   --skip-git-repo-check \
