@@ -237,6 +237,11 @@ st=$("$ORCHY" state) || ox_fail "state"
 mkfifo "$ORCHY_HOME/reports/b-a1.md"; printf 'PR #%s \n' "$(printf '9%.0s' $(seq 5000))" > "$ORCHY_HOME/reports/b-a2.md"; echo '{"type":"orchy_invocation","key":"b-a1","lane":"b","cmd":"launch"}' > "$ORCHY_HOME/leads/b-a1.log"
 timeout 60 "$ORCHY" receipt --offline b >/dev/null && "$ORCHY" state | jq -e '[.reports[] | select(.key | startswith("b-")) | {key, pr}] == [{key: "b-a1", pr: null}, {key: "b-a2", pr: null}]' >/dev/null \
   || ox_fail "a FIFO report or an overlong PR number stalled or emptied the readers"; rm -f "$ORCHY_HOME/reports/b-a1.md" "$ORCHY_HOME/reports/b-a2.md" "$ORCHY_HOME/leads/b-a1.log"
+# a report name that is a directory holds no descriptor open: the real report after eighty of them still reads under a low limit
+for i in $(seq 10 89); do mkdir "$ORCHY_HOME/reports/b-a$i.md"; done; printf 'PR #7 \n' > "$ORCHY_HOME/reports/b-a9.md"
+printf '%s\n' '{"type":"orchy_invocation","key":"b-a9","lane":"b","cmd":"launch","at":"2026-01-01T00:00:00Z"}' '{"type":"system","subtype":"init","session_id":"11111111-2222-4333-8444-555555555555"}' > "$ORCHY_HOME/leads/b-a9.log"
+( ulimit -n 40; "$ORCHY" receipt --json --offline b ) | jq -e '[.lanes[] | select(.lane == "b") | .prs] == [[7]]' >/dev/null || ox_fail "report names that are directories ran the receipt out of descriptors"
+rm -rf "$ORCHY_HOME/reports/b-a"[1-8][0-9].md "$ORCHY_HOME/reports/b-a9.md" "$ORCHY_HOME/leads/b-a9.log"
 awk '1; !d && /"type":"orchy_invocation"/ {print "{\"type\":\"thread.started\",\"thread_id\":{\"x\":1}}"; d=1}' "$ORCHY_HOME/leads/c-a1.log" > "$T/l" && cp "$T/l" "$ORCHY_HOME/leads/c-a1.log"; o=$("$ORCHY" receipt --offline cl) || ox_fail "receipt cl"; grep -qF 'Codex, whose tokens are not counted' <<<"$o" && grep -qF 'foreign review rounds 2' <<<"$o" || ox_fail "receipt: $o"
 
 # The public-text ban: both rosters' names, read even with no codex CLI on PATH; a roster that cannot be read refuses.
@@ -258,6 +263,8 @@ o=$("$ORCHY" scan 5 "$S5" --full) || ox_fail "scan --full: $o"; grep -qx -- "-- 
 o=$("$ORCHY" scan 5 "$S5"); ! grep -q 'every-line-shown' <<<"$o" || ox_fail "a plain scan printed the diff"
 printf 'diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1 +1,2 @@\n+++i; it.skip(x)\n' > "$MOCK_DIR/diff-$S5.txt"; o=$("$ORCHY" scan 5 "$S5")
 grep -qx '  ADDED: +++i; it.skip(x)' <<<"$o" || ox_fail "an added line that starts with ++ was not read as added: $o"
+printf 'diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1 +1,2 @@\n+\377 it.skip(y)\n' > "$MOCK_DIR/diff-$S5.txt"; o=$(LC_ALL=C.UTF-8 "$ORCHY" scan 5 "$S5")
+LC_ALL=C grep -aqF 'ADDED: +' <<<"$o" || ox_fail "an invalid byte hid an added line from the scan: $o"
 # the diff is read against the base the PR lands on (the trunk, or the branch --base names), at both reads
 jq '.baseRefName = "rel"' "$MOCK_DIR/pr-5.json" > "$T/p5" && cp "$T/p5" "$MOCK_DIR/pr-5.json"; o=$("$ORCHY" scan 5 "$S5" 2>&1) && ox_fail "a scan against rel passed"
 grep -qx 'SCAN FAILED: #5 targets rel, not dev' <<<"$o" && "$ORCHY" scan 5 "$S5" --base rel | grep -q '^#5 files=' || ox_fail "a scan read a PR against a base it does not land on: $o"

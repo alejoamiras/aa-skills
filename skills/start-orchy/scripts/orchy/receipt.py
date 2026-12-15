@@ -69,12 +69,19 @@ for sid, ss in by_sid.items():
             later = [x for x in s["file"][s["file"].index(s) + 1:] if x["at"]]
             ended = later[0]["at"] if later else iso(s["mtime"])
         L["runs"].append({"key": s["key"], "session": s["sid"], "cmd": s["cmd"], "at": s["at"] or None, "ended": ended, "approx": approx, "cost_usd": cost})
-def report(p):   # a lead writes it: a regular file up to 4 MiB, never a link or a FIFO, which would block the read
-    try:
-        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
-            st = os.fstat(fh.fileno())
-            return fh.read().decode("utf-8", "replace") if stat.S_ISREG(st.st_mode) and st.st_size <= 4 << 20 else None
+def report(p, cap=4 << 20):   # a lead writes it: a regular file up to 4 MiB, even mid-growth; never a link, dir or FIFO
+    try: fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError: return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode): return None
+        b = b""
+        while len(b) <= cap:
+            c = os.read(fd, cap + 1 - len(b))
+            if not c: break
+            b += c
+        return b.decode("utf-8", "replace") if len(b) <= cap else None
+    except OSError: return None
+    finally: os.close(fd)
 def gh(*a):
     p = subprocess.run(["gh", *a, "--repo", repo], capture_output=True, text=True)
     if p.returncode: raise RuntimeError(p.stderr.strip()[:120])

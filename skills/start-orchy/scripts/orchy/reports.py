@@ -12,16 +12,26 @@ MARK = re.compile(rb"(LEAD_DONE|LEAD_BLOCKED:.*|ARC_FAILED:.*|SHOTS_READY.*|SHOT
 KEY = re.compile(r"([A-Za-z0-9_][A-Za-z0-9._-]*)-([A-Za-z0-9._]+)")   # <lane>-<arc>, the arc its last "-" segment, as marker_rx reads it
 def text(b, n): return b.decode("utf-8", "replace")[:n]
 def regular(p): return os.path.isfile(p) and not os.path.islink(p)
+def bounded(p, cap=4 << 20):   # a lead writes it: (None, None) for a link, FIFO or dir swapped in, (st, None) past cap, even mid-growth
+    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode): return None, None
+        b = b""
+        while len(b) <= cap:
+            c = os.read(fd, cap + 1 - len(b))
+            if not c: break
+            b += c
+        return st, (b if len(b) <= cap else None)
+    finally: os.close(fd)
 for p in sorted(glob.glob(os.path.join(d, "*.md"))):
     key = os.path.basename(p)[:-3]
     if not regular(p): out["reports"].append({"key": key, "error": "not a regular file"}); continue
-    try:   # a lead writes its report: opened without following a link or waiting on a FIFO swapped in after the check
-        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
-            st = os.fstat(fh.fileno())
-            if not stat.S_ISREG(st.st_mode): out["reports"].append({"key": key, "error": "not a regular file"}); continue
-            if st.st_size > 4 << 20: out["reports"].append({"key": key, "error": "larger than 4 MiB"}); continue
-            data = fh.read(); mtime = int(st.st_mtime)
+    try: st, data = bounded(p)
     except OSError: out["reports"].append({"key": key, "error": "unreadable"}); continue
+    if st is None: out["reports"].append({"key": key, "error": "not a regular file"}); continue
+    if data is None: out["reports"].append({"key": key, "error": "larger than 4 MiB"}); continue
+    mtime = int(st.st_mtime)
     k = KEY.fullmatch(key); own = b"LEAD_DONE %s %s" % (k[1].encode(), k[2].encode()) if k else None
     lines = data.split(b"\n"); marks = [l for l in lines if MARK.fullmatch(l) or l == own]
     failed = [l for l in lines if l.startswith(b"ARC_FAILED:")]

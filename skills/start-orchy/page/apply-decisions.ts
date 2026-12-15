@@ -5,7 +5,7 @@
 // Reads $ORCHY_HOME/page/{decisions.json,lanes.json,public-notes.json}; a dry-run (no --apply) never calls gh.
 // --apply also records each signed record against its recommendation in ${ORCHY_PROFILE_DIR:-~/.agents/orchy/profile}/<owner>-<repo>.jsonl.
 import { readdirSync, readFileSync, existsSync, statSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 if (!process.env.ORCHY_HOME) { console.error("ORCHY_HOME is not set: export the orchestrator's state dir (the page data lives in $ORCHY_HOME/page)"); process.exit(2); }
 const O = join(process.env.ORCHY_HOME, "page");
@@ -84,7 +84,9 @@ function vet(outbound: [string, string][]) {
     writeFileSync(ledger, (existsSync(asks) ? readFileSync(asks, "utf8").replace(/\n?$/, "\n") : "") + raw.map(t => JSON.stringify({ id: "page", text: t })).join("\n") + "\n");
     const ov = Bun.spawnSync(["bash", join(import.meta.dir, "../scripts/overlap.sh"), ledger, ...files]);
     const copied = outbound.filter((_, i) => ov.stdout.toString().includes(`overlap: ${files[i]} `)).map(([k]) => k);
-    const secret = (t: string) => Bun.spawnSync([process.env.ORCHY_GITLEAKS ?? "gitleaks", "stdin", "--no-banner", "--redact", "--ignore-gitleaks-allow", "--exit-code", "3", "-l", "error"], { stdin: new TextEncoder().encode(t), cwd: import.meta.dir }).exitCode;   // gitleaks reads its config from its cwd
+    // a path is the caller's, resolved before the spawn moves to this directory; a bare name is looked up on PATH
+    const gitleaks = (g => g.includes("/") ? resolve(g) : g)(process.env.ORCHY_GITLEAKS ?? "gitleaks");
+    const secret = (t: string) => Bun.spawnSync([gitleaks, "stdin", "--no-banner", "--redact", "--ignore-gitleaks-allow", "--exit-code", "3", "-l", "error"], { stdin: new TextEncoder().encode(t), cwd: import.meta.dir }).exitCode;   // gitleaks reads its config from its cwd
     let gl = -1; try { gl = secret(outbound.map(([, t]) => t).join("\n")); } catch {}
     rmSync(dir, { recursive: true, force: true });
     if (ov.exitCode !== 0 && ov.exitCode !== 1) { console.error("refused: the copy check could not run"); process.exit(2); }
