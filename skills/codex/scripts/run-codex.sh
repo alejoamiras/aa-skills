@@ -65,7 +65,6 @@ PROMPT_FILE="${1:-}"
 CWD="${2:-$PWD}"
 EFFORT="${3:-$(consult_model codex.consult.effort)}" || exit 2
 SANDBOX="${4:-read-only}"
-# A consult is a reviewer or, asked explicitly, an editor of its cwd: never danger-full-access.
 case $SANDBOX in read-only | workspace-write | approve-for-me) ;; *) echo "ERROR: sandbox must be read-only, workspace-write or approve-for-me: $SANDBOX" >&2; exit 2 ;; esac
 MODEL="${5:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 # A roster home carries AGENTS.md but no config.toml, so a global

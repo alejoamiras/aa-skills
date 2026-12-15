@@ -218,9 +218,9 @@ consult_claude_account() {
   fi
 }
 
-# Sets RESUME_DIR to the physical path of dir $1 for a resume, refusing (exit 2) any dir a run did not make: a resume
-# reads its records (cwd, home, sandbox, model) as the session's own and writes its turns there. So: a real dir of this
-# user, mode 700, directly under the consult root, named <kind>-XXXXXXXX for one of the kinds $2..., with no link in it.
+# Sets RESUME_DIR to the physical path of dir $1, refusing (exit 2) one not shaped and placed as a run's (a real dir of
+# this user, mode 700, right under the consult root, named <kind>-XXXXXXXX for a kind in $2..., holding no link): a
+# resume trusts its records and writes its turns there. Shape is not provenance: anything running as this user can make one.
 consult_resume_dir() {
   local d=$1 what=$2 r k ok="" l
   shift
