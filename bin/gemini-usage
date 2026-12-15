@@ -55,6 +55,8 @@ GU_BIN=$(f=${BASH_SOURCE[0]}
   dirname "${f}")
 # shellcheck source=SCRIPTDIR/../lib/usage.sh
 . "${GU_BIN}/../lib/usage.sh" || exit 1
+# shellcheck source=SCRIPTDIR/../lib/director.sh
+. "${GU_BIN}/../lib/director.sh" || exit 1
 TOOL=gemini-usage
 # shellcheck disable=SC2034 # file_age's answer for a missing file
 NEVER=999999999999
@@ -345,11 +347,13 @@ gu_login() {
   (($# == 0)) || gu_die 2 "usage: gemini-usage login"
   gu_linux
   [[ -t 0 && -t 1 ]] || gu_die 2 "login runs only in your own terminal"
-  # script(1) can fake a terminal, so the markers Claude Code, Codex and a worker set refuse too. This prevents
-  # accidents and is not a boundary: an agent can unset them.
-  for v in CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID; do
+  # script(1) can fake a terminal, so the markers Claude Code, Codex, a worker and a consult set refuse too. This
+  # prevents accidents and is not a boundary: an agent can unset them.
+  # shellcheck disable=SC2086 # a list of names
+  for v in ${AGENT_MARKERS}; do
     [[ -n ${!v+set} ]] && gu_die 2 "login runs only in your own terminal, never under an agent (${v} is set)"
   done
+  director_is_worker && gu_die 2 "login runs only in your own terminal, never under a worker or a consult (${DIRECTOR_MARK})"
   # A Ctrl-C that agy handles must not end this run before the snapshot drop; no lock is held here.
   trap - INT
   "${WORKER}" signin || rc=$?

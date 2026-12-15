@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for skills/crew/scripts/crew.sh: real tmux on private sockets, a
-# stub `claude`, a fake HOME and accounts root. The test shell plays the
-# director. No real account, login or ~/.claude is touched.
+# stub `claude`, a fake HOME and accounts root. A fake Claude Code session (Linux)
+# or the test shell plays the director. No real account, login or ~/.claude is touched.
 # shellcheck disable=SC2016,SC2012,SC2329 # literal $… in sh -c bodies; ls counts names we created; cleanup runs from trap
 set -uo pipefail
 
@@ -9,6 +9,18 @@ command -v tmux > /dev/null || { echo "skip  tmux not installed"; exit 0; }
 command -v python3 > /dev/null || { echo "skip  python3 not installed (stub sockets)"; exit 0; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+unset CREW_WORKER GEMINI_WORKER AGENT_WRITER AGENT_CONSULT ORCHY_LEAD
+# On Linux the director is the nearest harness ancestor, so the smoke reruns under a detached fake Claude Code session.
+if [ -r /proc/$$/stat ] && [ -z "${SMC_FAKE:-}" ]; then
+  FD_DIR="$(mktemp -d)"
+  # shellcheck source=fixtures/fake-director.sh
+  . "$ROOT/tests/fixtures/fake-director.sh"
+  fd_init || { echo "FAIL  fake director"; exit 1; }
+  SMC_FAKE=1 FD_WAIT=900 fd_run claude "$FD_DIR/run" -- bash "$ROOT/tests/smoke-crew.sh"; rc=$?
+  [ "$rc" -eq 124 ] && kill -- -"$(cat "$FD_DIR/run.pid")" 2> /dev/null
+  cat "$FD_DIR/run.out"; cat "$FD_DIR/run.err" >&2; rm -rf "$FD_DIR"
+  exit "$rc"
+fi
 CREW="$ROOT/skills/crew/scripts/crew.sh"
 S="$(cd "$(mktemp -d)" && pwd -P)"
 export CREW_TMUX_SOCKET="crew-smoke-$$" SOCK2="crew-smoke2-$$"
@@ -23,14 +35,22 @@ trap cleanup EXIT
 export HOME="$S/home" CLAUDE_ACCOUNTS_ROOT="$S/accounts" XDG_CACHE_HOME="$S/cache" XDG_STATE_HOME="$S/state" CLAUDE_USAGE_SKIP_MAIN=1
 export PATH="$S/bin:$ROOT/bin:$PATH" STUBSOCK="/tmp/cs-smoke-$$"
 unset CLAUDE_CONFIG_DIR CREW_WORKER CLAUDE_ACCOUNT TMUX
-# The director: this shell, with a messaging token a worker must never see.
-export CLAUDE_PID=$$ CLAUDE_CODE_MESSAGING_SOCKET="$S/director.sock" CLAUDE_CODE_MESSAGING_TOKEN=director-secret
+# The director: the fake (Linux) or this shell, with a messaging token a worker must never see.
+[ -n "${SMC_FAKE:-}" ] || CLAUDE_PID=$$
+export CLAUDE_PID CLAUDE_CODE_MESSAGING_SOCKET="$S/director.sock" CLAUDE_CODE_MESSAGING_TOKEN=director-secret
 mkdir -p "$HOME/.claude" "$S/bin" "$CLAUDE_ACCOUNTS_ROOT"/{wa,wb,wc,wd,we,wf,wg,wh} "$S/work"/{a,b,c,d,e,f,g,h,i} "$S/work/semi;" "$S/untrusted"
 WORK="$(cd "$S/work" && pwd -P)"
 printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$WORK" > "$HOME/.claude.json"
 FAIL=0
 t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 tn() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "FAIL  $label (expected failure)"; FAIL=1; else echo "ok    $label"; fi; }
+# smc_under <marker> <command>...: runs the command with the marker set only in its parent's environment where /proc
+# shows one, else in its own. The exit keeps bash from exec'ing the command in its own place.
+smc_under() {
+  local m=$1
+  shift
+  if [ -r /proc/$$/stat ]; then env "$m=1" bash -c 'unset "$0"; "$@"; exit $?' "$m" "$@"; else env "$m=1" "$@"; fi
+}
 # Claude Code's procStart form: /proc stat field 22 on Linux, C-locale UTC lstart elsewhere.
 pstart() {
   if [ -r "/proc/$1/stat" ]; then sed 's/.*) //' "/proc/$1/stat" | awk '{print $20}'
@@ -93,17 +113,35 @@ tn "refuse: outside a Claude Code director" env -u CLAUDE_PID "$CREW" spawn wb "
 tn "refuse: a worker that skips permission checks, from a director that does not" "$CREW" spawn wb "$S/work/b" --permission-mode bypassPermissions
 tn "refuse: no permission mode" "$CREW" spawn wb "$S/work/b"
 tn "refuse: a taken name" "$CREW" spawn wb "$S/work/b" --permission-mode auto --name wa-a
+smc_under AGENT_CONSULT "$CREW" spawn wb "$S/work/b" --permission-mode auto --name cons 2> "$S/cons.err"; rc=$?
+t "refuse: under a consult" sh -c '[ "$0" -ne 0 ] && grep -q "workers never start workers" "$1"' "$rc" "$S/cons.err"
+if [ -n "${SMC_FAKE:-}" ]; then
+  FD_DIR="$S/fd"
+  # shellcheck source=fixtures/fake-director.sh
+  . "$ROOT/tests/fixtures/fake-director.sh"
+  fd_init
+  fd_nest codex -- "$CREW" spawn wb "$S/work/b" --permission-mode auto --name near 2> "$S/near.err"; rc=$?
+  t "refuse: the nearest harness above is not the Claude director" sh -c '[ "$0" -ne 0 ] && grep -q "nearest one above" "$1"' "$rc" "$S/near.err"
+  fd_run codex "$S/ceil" -- "$FD_DIR/claude" -c "$FD_CODE" -- "$CREW" spawn wb "$S/work/b" --permission-mode auto --name ceil; rc=$?
+  t "refuse: a mode looser than a session above the director proves" sh -c '[ "$0" -ne 0 ] && grep -q "started tighter" "$1"' "$rc" "$S/ceil.err"
+fi
 tn "refuse: a dir the director does not trust" "$CREW" spawn wb "$S/untrusted" --permission-mode auto
 tn "refuse: a dir ending in ';'" "$CREW" spawn wb "$S/work/semi;" --permission-mode auto --name semi
 t "refuse: none of them left a session behind" test "$(T list-sessions -F '#{session_name}' | grep -c '^crew-')" -eq 1
 
 # A director started without permission checks: only its argv says so.
-python3 -c 'import time; time.sleep(600)' --dangerously-skip-permissions & BD=$!
-for _ in $(seq 50); do ps -o args= -p "$BD" | grep -q -- --dangerously-skip-permissions && break; sleep 0.1; done
-CLAUDE_PID=$BD "$CREW" spawn wh "$S/work/i" --permission-mode bypassPermissions > "$S/sp5" 2> /dev/null; rc=$?
+if [ -n "${SMC_FAKE:-}" ]; then
+  fd_run claude "$S/bp" --dangerously-skip-permissions -- "$CREW" spawn wh "$S/work/i" --permission-mode bypassPermissions; rc=$?
+  cp "$S/bp.out" "$S/sp5"
+else
+  python3 -c 'import time; time.sleep(600)' --dangerously-skip-permissions & BD=$!
+  for _ in $(seq 50); do ps -o args= -p "$BD" | grep -q -- --dangerously-skip-permissions && break; sleep 0.1; done
+  CLAUDE_PID=$BD "$CREW" spawn wh "$S/work/i" --permission-mode bypassPermissions > "$S/sp5" 2> /dev/null; rc=$?
+  kill "$BD"
+fi
 P5=$(val CREW_PID "$S/sp5")
 t "spawn: a director started without permission checks gets a worker started the same way" sh -c '[ "$0" -eq 0 ] && grep -qx -- --dangerously-skip-permissions "$1"' "$rc" "$CLAUDE_ACCOUNTS_ROOT/wh/args.$P5"
-CLAUDE_PID=$BD "$CREW" stop wh-i > /dev/null 2>&1; kill "$BD"
+"$CREW" stop wh-i --force > /dev/null 2>&1
 
 echo exit > "$CLAUDE_ACCOUNTS_ROOT/wb/mode"
 "$CREW" spawn wb "$S/work/b" --permission-mode auto > /dev/null 2> "$S/sp2.err"; rc=$?
@@ -145,14 +183,14 @@ sleep 600 & LIVE=$!
 SD="$CLAUDE_ACCOUNTS_ROOT/wa/sessions"
 printf '{"pid":999999,"procStart":"Thu Jan  1 00:00:00 1970","name":"dead","messagingSocketPath":"/x"}\n' > "$SD/999999.json"
 printf '{"pid":%s,"procStart":"Thu Jan  1 00:00:00 1970","name":"recycled","messagingSocketPath":"/x"}\n' "$LIVE" > "$SD/$LIVE.json"
-printf '{"pid":%s,"procStart":"%s","name":"director-self","messagingSocketPath":"/x"}\n' $$ "$(pstart $$)" > "$SD/$$.json"
+printf '{"pid":%s,"procStart":"%s","name":"director-self","messagingSocketPath":"/x"}\n' "$CLAUDE_PID" "$(pstart "$CLAUDE_PID")" > "$SD/$CLAUDE_PID.json"
 echo KEYCANARY > "$SD/$P1.deadbeef.key"; chmod 000 "$SD/$P1.deadbeef.key"
 "$CREW" peers > "$S/peers" 2> "$S/peers.err"
 t "peers: lists the live worker with its crew session and address" grep -q "stub-$P1.*crew-wa-a.*uds:$STUBSOCK-wa-$P1.sock" "$S/peers"
 t "peers: skips a dead pid, a recycled pid and the director itself" sh -c '! grep -qE "dead|recycled|director-self" "$0"' "$S/peers"
 t "peers: never opens a .key file" sh -c '! grep -q KEYCANARY "$0" && [ ! -s "$1" ]' "$S/peers" "$S/peers.err"
 t "peers: --json carries the same rows" sh -c '"$@" | jq -e --argjson p "$0" "map(select(.pid == \$p and .crew == \"crew-wa-a\" and .account == \"wa\")) | length == 1"' "$P1" "$CREW" peers --json
-chmod 600 "$SD/$P1.deadbeef.key"; rm -f "$SD/999999.json" "$SD/$LIVE.json" "$SD/$$.json" "$SD/$P1.deadbeef.key"; kill "$LIVE"
+chmod 600 "$SD/$P1.deadbeef.key"; rm -f "$SD/999999.json" "$SD/$LIVE.json" "$SD/$CLAUDE_PID.json" "$SD/$P1.deadbeef.key"; kill "$LIVE"
 
 # --- tail ----------------------------------------------------------------------
 TRX="$CLAUDE_ACCOUNTS_ROOT/wa/projects/p/sid-$P1.jsonl"
@@ -182,6 +220,8 @@ t "stop: --force on a changed identity refuses before any signal" sh -c '! "$@" 
 T set-option -t =crew-wf-g: @crew_pid "$P3:$(pstart "$P3")"
 t "stop: --orphans reaps a worker whose director is gone" sh -c '"$@" && ! tmux -L "$0" has-session -t =crew-wf-g' "$CREW_TMUX_SOCKET" "$CREW" stop --orphans
 t "stop: ...and its process exited" sh -c 'sleep 1; ! kill -0 "$0"' "$P3"
+tn "stop: refused under a worker" smc_under CREW_WORKER "$CREW" stop wa-a
+t "stop: ...and the worker keeps running" kill -0 "$P1"
 t "stop: the director stops its own worker" "$CREW" stop wa-a
 t "stop: ...whose process exited" sh -c 'sleep 1; ! kill -0 "$0"' "$P1"
 echo register-exit > "$CLAUDE_ACCOUNTS_ROOT/wb/mode"

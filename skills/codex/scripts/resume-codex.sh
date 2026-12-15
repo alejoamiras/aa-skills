@@ -44,6 +44,7 @@ if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/
 fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
+consult_mark
 
 SID="${1-}"
 PROMPT_FILE="${2:-}"

@@ -354,7 +354,7 @@ if command -v bun > /dev/null && command -v jq > /dev/null; then
   # shellcheck source=fixtures/agy-leg.sh
   . "$ROOT/tests/fixtures/agy-leg.sh"
   R="$S/real/tree"
-  { agy_stage "$S/real" "$ROOT" sub && mkdir -p "$R/bin" "$S/hostile" && cp "$ROOT/bin/gemini-usage" "$R/bin/" && cp "$ROOT/lib/usage.sh" "$R/lib/" &&
+  { agy_stage "$S/real" "$ROOT" sub && mkdir -p "$R/bin" "$S/hostile" && cp "$ROOT/bin/gemini-usage" "$R/bin/" && cp "$ROOT/lib/usage.sh" "$ROOT/lib/director.sh" "$R/lib/" &&
     { printf 'if (process.env.GUS_DOTENV) require("node:fs").writeFileSync("%s", "loaded");\n' "$S/dotenv-mark" && cat "$R/skills/gemini/engines/agy.ts"; } > "$S/agy.ts" &&
     mv "$S/agy.ts" "$R/skills/gemini/engines/agy.ts" &&
     printf 'require("node:fs").appendFileSync("%s", process.argv.join(" ") + "\\n");\n' "$S/bunfig-mark" > "$S/hostile/mark.ts" &&

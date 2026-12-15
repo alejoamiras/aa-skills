@@ -31,6 +31,7 @@ jobs:
               - 'lib/consult.sh'
               - 'lib/director.sh'
               - 'tests/smoke-crew.sh'
+              - 'tests/smoke-director.sh'
               - 'tests/**'
               - 'checks/**'
               - '.github/workflows/crew.yml'
@@ -50,6 +51,7 @@ jobs:
           persist-credentials: false
       - name: Install tmux
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends tmux
+      - run: bash tests/smoke-director.sh
       - run: bash tests/smoke-crew.sh
 
   smoke-macos:
@@ -67,6 +69,7 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: brew install tmux
       # bash 3.2 and the BSD userland only, as on a fresh Mac: no Homebrew coreutils, flock, timeout or bash 5.
+      - run: checks/stock-macos.sh -- bash tests/smoke-director.sh
       - run: checks/stock-macos.sh jq tmux -- bash tests/smoke-crew.sh
 
   crew-status:

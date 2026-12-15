@@ -215,6 +215,20 @@ gls_stub '{"script":[{"sh":"rm README"},{"answer":"done"},{"result":"SUCCESS","r
 gls_call lt "$RUN" "$S/p.md" "$REPO" high open neon
 gls_t "fingerprint: a linked hook's target removed during the call marks tree=changed conf=changed" sh -c '[ "$0" = 0 ] && [ ! -e "$2/README" ] && head -n 1 "$1" | grep -qE "^GEMINI: answered \(neon high rev=$3 [^)]*[0-9]s tree=changed conf=changed\)$"' "$(gls_rc lt)" "$S/lt.out" "$REPO" "$SHA7"
 rm -f "$REPO/.git/hooks/pre-commit" && git -C "$REPO" checkout -q -- README
+# A command the leg runs, a first turn or a resumed one, finds the consult marker, though the engine starts agy with a
+# cleared environment.
+gls_marker() {
+  gls_stub "$(jq -nc --arg sh "'$(command -v bash)' -c '. \"\$0\" && director_marked AGENT_CONSULT && printf %s \"\$DIRECTOR_MARK\" > \"\$1\"' '$ROOT/lib/director.sh' '$1'" \
+    '{script: [{sh: $sh}, {answer: "done"}, {result: "SUCCESS", response: "done"}]}')"
+}
+# The marker must come from the leg: this smoke itself runs under none.
+. "$ROOT/lib/director.sh" && director_marked AGENT_CONSULT && { echo "FAIL  fixture: this smoke already runs under a consult (${DIRECTOR_MARK})"; FAIL=1; }
+gls_marker "$S/mark"
+gls_call mk "$RUN" "$S/p.md" "$REPO" high open neon
+gls_marker "$S/mark2"
+gls_call mkr "$RESUME" "" "$S/p2.md" "$(gls_key mk GEMINI_DIR)" high
+gls_t "marker: a command the leg runs, first turn and resumed, finds the consult marker, though agy starts with a cleared environment" \
+  sh -c '[ "$0$1" = 00 ] && [ "$(cat "$2")" = AGENT_CONSULT ] && [ "$(cat "$3")" = AGENT_CONSULT ]' "$(gls_rc mk)" "$(gls_rc mkr)" "$S/mark" "$S/mark2"
 # A hook linked to a file outside, rewritten at the same size with its mtime set back: only its ctime moves.
 { printf 'aaaa\n' > "$S/hooktarget" && ln -s "$S/hooktarget" "$REPO/.git/hooks/pre-rebase"; } || echo "FAIL  fixture: a hook linked to a file outside"
 gls_stub "$(jq -nc --arg sh "cp -p '$S/hooktarget' '$S/hookref' && printf 'bbbb\n' > '$S/hooktarget' && touch -r '$S/hookref' '$S/hooktarget'" \
@@ -365,7 +379,7 @@ printf 'echo "$0" >> "%s"\n' "$S/bashenv.log" > "$S/bashenv"
 BASH_ENV="$S/bashenv" HOME="$SUBH" gls_call s1 "$SUBRUN" "$S/p.md" "$REPO" high open neon
 DS=$(gls_key s1 GEMINI_DIR)
 gls_t "run: on the subscription answers with no auth line, meta and result.json say subscription, the stub saw the link, none is left" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && ! grep -q "^auth: " "$2" && grep -qx auth=subscription "$3/meta" && [ "$(jq -r .auth "$3/result.json")" = subscription ] && [ "$(jq -r .login "$4")" = link ] && [ ! -e "$3/$5" ] && [ ! -L "$3/$5" ] && [ "$(stat -c "%F %a" "$6")" = "regular file 600" ]' "$(gls_rc s1)" "$S/s1.out" "$S/s1.err" "$DS" "$(gls_rec "$DS")" home/.gemini/antigravity-cli/antigravity-oauth-token "$SUBLOGIN"
-gls_t "gate: that call ran it once from /, with HOME, PATH and the WORKER_ values only; the caller's BASH_ENV ran in run-agy.sh, never there" sh -c '[ "$(cat "$0")" = "gemini-usage gate cwd=/ env=HOME,PATH,WORKER_LANG,WORKER_LOGNAME,WORKER_PATH,WORKER_SHELL,WORKER_TMPDIR,WORKER_USER" ] && grep -q "/run-agy\.sh$" "$1" && ! grep -q "/gemini-usage$" "$1"' "$GLOG" "$S/bashenv.log"
+gls_t "gate: that call ran it once from /, with HOME, PATH and the WORKER_ values only; the caller's BASH_ENV ran in run-agy.sh, never there" sh -c '[ "$(cat "$0")" = "gemini-usage gate cwd=/ env=HOME,PATH,WORKER_LANG,WORKER_LOGNAME,WORKER_PATH,WORKER_SHELL,WORKER_TMPDIR,WORKER_USER" ] && [ "$(grep -c "/run-agy\.sh$" "$1")" = 1 ] && ! grep -q "/gemini-usage$" "$1"' "$GLOG" "$S/bashenv.log"
 HOME="$SUBH" gls_call s2 "$SUBRESUME" "" "$S/p2.md" "$DS"
 gls_t "resume: on the subscription answers turn 2 with the login linked again" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && [ "$(jq -r .auth "$2/result.2.json")" = subscription ] && [ "$(jq -r .login "$3")" = link ]' "$(gls_rc s2)" "$S/s2.out" "$DS" "$(gls_rec "$DS")"
 ln -s "$SUBLOGIN" "$S/lp.md"
