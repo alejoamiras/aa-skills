@@ -65,8 +65,10 @@ for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
   fi
 done
 
+# Codex writes there, so a .codex in its tree would configure the run from the repository, as for every other launch;
+# a path through one is refused before mkdir could create it.
+case /$OUT_DIR/ in */.codex/*) echo "ERROR: $OUT_DIR runs through a .codex entry, which would configure Codex from the repository: refusing" >&2; exit 2 ;; esac
 mkdir -p "$OUT_DIR"
-# Codex writes there, so a .codex in its tree would configure the run from the repository, as for every other launch.
 consult_codex_tree "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 
@@ -103,13 +105,11 @@ done
 echo "Running codex image generation (model=$MODEL, effort=$EFFORT, out=$OUT_DIR, refs=${#REF_IMAGES[@]})..." >&2
 echo "Output dir: $CODEX_DIR" >&2
 
-consult_codex_off image_generation
 set +e
 codex exec \
   --json \
   --sandbox workspace-write \
   --ignore-rules \
-  ${CONSULT_OFF_ARGS[@]+"${CONSULT_OFF_ARGS[@]}"} \
   --skip-git-repo-check \
   -m "$MODEL" \
   -c "model_reasoning_effort=$EFFORT" \

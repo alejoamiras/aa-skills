@@ -323,20 +323,25 @@ cs_foreign() {
   [ "$rc" -eq 2 ] && grep -q "^ERROR: not a codex consult dir" "$S/e" && [ ! -e "$S/calls/codex.argv" ]
 }
 cs_t "resumes refuse a dir outside the consult root, and one holding a link" cs_foreign
+rm -f "$S/calls/"*
 cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high danger-full-access > "$S/o" 2> "$S/e"; rc=$?
-cs_t "codex run refuses a sandbox that is not read-only, workspace-write or approve-for-me" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
-  grep -q "^ERROR: sandbox must be " "$2"' "$rc" "$S/o" "$S/e"
-# A consult reaches nothing past its shell: the features writers and leads turn off are off; an image run keeps its own.
-cs_off() {
-  cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" > "$S/o" 2> "$S/e" && grep -A 1 -xF -- --disable "$S/calls/codex.argv" | grep -qx computer_use &&
-    grep -A 1 -xF -- --disable "$S/calls/codex.argv" | grep -qx image_generation || return 1
+cs_t "codex run refuses a sandbox that is not read-only, workspace-write or approve-for-me, before any CLI call" sh -c '[ "$0" -eq 2 ] &&
+  [ ! -s "$1" ] && grep -q "^ERROR: sandbox must be " "$2" && [ -z "$(ls "$3")" ]' "$rc" "$S/o" "$S/e" "$S/calls"
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/plain/.codex/assets" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses an out dir through a .codex, and creates none" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/plain/.codex"
+# An image run's own dir resumes it for a revision, with --ignore-rules like every launch.
+cs_imgdir() {
+  local d rc
   cs_mode codex image
-  cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; local rc=$?
+  cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e" && grep -qx -- --ignore-rules "$S/calls/codex.argv" || { cs_mode codex ""; return 1; }
   cs_mode codex ""
-  [ "$rc" -eq 0 ] && grep -qx -- --ignore-rules "$S/calls/codex.argv" && grep -A 1 -xF -- --disable "$S/calls/codex.argv" | grep -qx computer_use &&
-    ! grep -A 1 -xF -- --disable "$S/calls/codex.argv" | grep -qx image_generation
+  d=$(cs_key CODEX_DIR "$S/o") && [[ ${d##*/} == codex-img-* ]] || return 1
+  printf '{"type":"session_meta","payload":{"id":"x","cwd":"%s"}}\n' "$S/out" > "$S/home/.codex/sessions/2026/rollout-2-$(cat "$d/session_id").jsonl"
+  cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
+  rm -f "$S/home/.codex/sessions/2026/rollout-2-"*
+  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ]
 }
-cs_t "codex run and image turn off the out-of-shell features, the image run keeping image generation" cs_off
+cs_t "codex image: the run passes --ignore-rules, and its dir resumes it" cs_imgdir
 if [ -n "${CXD:-}" ]; then
   cp -R "$CXD" "$CR/codex-nocwd000" && rm -f "$CR/codex-nocwd000/cwd" || { echo "FAIL  fixture setup: a codex dir with no cwd"; exit 1; }
   cs_nocodex "codex resume refuses a dir that records no cwd when its session's rollout has none" "$CR/codex-nocwd000 records no cwd" \

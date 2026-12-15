@@ -15,15 +15,6 @@ CONSULT_CODEX_NOTE="[Host note: the command sandbox cannot start here (bwrap fai
 # Stable Codex features that reach outside a turn's shell (`codex features list`); writers and orchy leads turn each off.
 CONSULT_CODEX_OFF=(apps plugins remote_plugin browser_use browser_use_external computer_use image_generation
   in_app_browser in_app_local_automation hooks skill_mcp_dependency_install)
-# Sets CONSULT_OFF_ARGS to a --disable for each of those features but the ones named in $@.
-consult_codex_off() {
-  local f k
-  CONSULT_OFF_ARGS=()
-  for f in "${CONSULT_CODEX_OFF[@]}"; do
-    for k in ${1+"$@"}; do [[ $f == "$k" ]] && continue 2; done
-    CONSULT_OFF_ARGS+=(--disable "$f")
-  done
-}
 
 # Marks everything this consult starts with lib/director.sh's AGENT_CONSULT: a reviewer, read-only by intent, starts no
 # worker. The CLI's initial environment carries it, so it holds for every command still below the CLI. A Claude Code
@@ -227,21 +218,23 @@ consult_claude_account() {
   fi
 }
 
-# Sets RESUME_DIR to the physical path of dir $1 for a resume of skill $2 (codex, claude or kimi), refusing (exit 2) any
-# dir its run-*.sh did not make: a resume reads its records (cwd, home, sandbox, model) as the session's own and writes
-# its turns there. So: a real dir of this user, mode 700, directly under the consult root, named <skill>-XXXXXXXX, with
-# no link in it.
+# Sets RESUME_DIR to the physical path of dir $1 for a resume, refusing (exit 2) any dir a run did not make: a resume
+# reads its records (cwd, home, sandbox, model) as the session's own and writes its turns there. So: a real dir of this
+# user, mode 700, directly under the consult root, named <kind>-XXXXXXXX for one of the kinds $2..., with no link in it.
 consult_resume_dir() {
-  local d=$1 r
+  local d=$1 what=$2 r k ok="" l
+  shift
   while [[ $d == ?*/ ]]; do d=${d%/}; done
   r=0; consult_root || r=$?
   ((r != 2)) || exit 2
-  if ((r == 0)) && [[ -d $d && ! -L $d ]] && d=$(cd -P -- "$d" 2> /dev/null && pwd -P) && [[ ${d%/*} == "$CONSULT_ROOT" ]] &&
-    [[ ${d##*/} =~ ^$2-[A-Za-z0-9]{8}$ ]] && consult_private "$d" && [[ -z $(find "$d" -mindepth 1 -maxdepth 1 -type l 2> /dev/null) ]]; then
+  if ((r == 0)) && [[ -d $d && ! -L $d ]] && d=$(cd -P -- "$d" 2> /dev/null && pwd -P) && [[ ${d%/*} == "$CONSULT_ROOT" ]]; then
+    for k in "$@"; do [[ ${d##*/} =~ ^$k-[A-Za-z0-9]{8}$ ]] && ok=1; done
+  fi
+  if [[ -n $ok ]] && consult_private "$d" && l=$(find "$d" -mindepth 1 -type l 2> /dev/null) && [[ -z $l ]]; then
     RESUME_DIR=$d
     return 0
   fi
-  echo "ERROR: not a $2 consult dir (a real dir of yours, mode 700, right under ~/.cache/consult, with no link in it): $1" >&2
+  echo "ERROR: not a $what consult dir (a real dir of yours, mode 700, right under ~/.cache/consult, with no link in it): $1" >&2
   exit 2
 }
 
