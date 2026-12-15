@@ -125,6 +125,8 @@ grep -qF -- "exec --approve-for-me --add-dir $ORCHY_HOME/reports --add-dir $ORCH
 sleep 3; touch "$MOCK_DIR/cx.nothread"; "$ORCHY" resume c-a1 cl cx-a 22222222-2222-4222-8222-222222222222 >/dev/null || ox_fail "resume c-a1 again"; sleep 1
 rm -f "$MOCK_DIR/cx.nothread" "$MOCK_DIR/cx.thread"; echo 120 > "$MOCK_DIR/cx.secs"
 [ -z "$("$ORCHY" session-id c-a1)" ] || ox_fail "a resume that died before its thread printed the previous one"
+echo 1 > "$MOCK_DIR/cx.secs"; "$ORCHY" resume c-a1 cl cx-a 22222222-2222-4222-8222-222222222222 >/dev/null || ox_fail "a resume that died before its thread left that thread unresumable"
+ox_env c-a1 >/dev/null; sleep 2; echo 120 > "$MOCK_DIR/cx.secs"
 # An arc resumes another key's session: the lead found by the session id gives the harness and the account.
 S3=33333333-3333-4333-8333-333333333333; echo "$S3" > "$MOCK_DIR/cx.thread"; echo 2 > "$MOCK_DIR/cx.secs"
 "$ORCHY" launch --harness codex c-q1 cl cx-e >/dev/null || ox_fail "launch c-q1"; ox_env c-q1 >/dev/null; sleep 3
