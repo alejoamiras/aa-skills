@@ -16,7 +16,7 @@ Each worker is one pump process (`engines/agy`) in a session on a private tmux s
 
 ## Before starting
 
-1. **The owner asked for a Gemini worker** in this conversation. If they did not, suggest it and stop.
+1. **The owner asked for a Gemini worker** in this conversation. If they did not, suggest it and stop. Inside a crew worker, the ask is your brief's `You may start:` line naming `gemini`; `start` checks the grant behind it.
 2. **This session was started without permission checks**: Claude Code with `--dangerously-skip-permissions`, or Codex with `--dangerously-bypass-approvals-and-sandbox` (`codex exec`, or the TUI with `--no-daemon`: a daemon-hosted TUI proves nothing). Every harness above this one must prove the same. The worker runs everything allowed, so `start` refuses any other director.
 3. **No restrictions the worker cannot copy.** If this session runs with `--allowedTools`, `--disallowedTools`, a sandbox, or rules the owner set for this session only, do not start a worker. Do the work yourself or ask the owner.
 4. **The owner has done the setup** in README.md (`agy`, the pin, and the sign-in, or in key mode the key file and `agy`'s settings). If `start` refuses with a pin, auth, login, settings or key reason, tell the owner. Never fix those files, and never sign in, yourself.
@@ -31,7 +31,7 @@ Each worker is one pump process (`engines/agy`) in a session on a private tmux s
 
 ## Start
 
-Run it in the foreground, never as a background task: the nearest harness above `start` is its director, a Claude Code or Codex process; under Claude Code, `CLAUDE_PID` must name it. It refuses under a worker, a consult or an orchy lead.
+Run it in the foreground, never as a background task: the nearest harness above `start` is its director, a Claude Code or Codex process; under Claude Code, `CLAUDE_PID` must name it. It refuses under a consult or a writer, and under a worker whose grant (crew's `--may-start`) does not name `gemini`.
 
 ```bash
 ~/.claude/skills/gemini/scripts/worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>]
@@ -176,5 +176,5 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 - Never read the key file (`~/.config/gemini/.env`) or the login (under `~/.gemini-accounts/sub`), and never write the pin (`~/.agents/gemini-agy`) or `~/.agents/gemini-auth`. Only the owner writes them, and only the owner signs in.
 - Never start a worker on a branch you do not trust, or put a secret or an account name in a message.
 - Never run `engines/agy` or `engines/agy.ts` directly. Only the skill's scripts and `gemini-usage` start them.
-- Workers never start workers: `start` refuses inside a Gemini or crew worker.
+- A worker starts a Gemini worker only when it runs without permission checks and its grant names `gemini`; a Gemini worker holds no grant and starts nothing. Under a worker, `send`, `wait` and `stop` reach only that worker's own Gemini workers, and `--force` is refused. A child's brief carries every prohibition of its parent's.
 - A Codex director, or any headless lead, waits in the foreground: a loop of `wait <slug> <seen>` calls (each blocks up to its timeout, so pass at most `--timeout 570` from a tool call capped at 10 minutes), never a background task, whose wake-up is unproven there. Each `wait` costs a model call.

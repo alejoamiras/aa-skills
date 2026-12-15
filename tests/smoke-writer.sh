@@ -392,8 +392,10 @@ ws_t "a child that leads its own session is ended with the turn (marker sweep)" 
 ws_as bypass "$W" stop seven
 ws_director gone codex --dangerously-bypass-approvals-and-sandbox
 ws_mode codex sleep
-ws_as gone "$W" start "$W3" "$S/p1.md" --name eight
+ws_as gone env GEMINI_API_KEY=canary-gemini-key GEMINI_WORKER_ID=canary-worker-id "$W" start "$W3" "$S/p1.md" --name eight
 ws_t "a writer under a director that will end starts" sh -c '[ "$0" = 0 ]' "$RC"
+ws_t "the turn's wrapper holds no Gemini key or worker id" sh -c 'p=$(cut -d" " -f1 "$0/run") && [ -r "/proc/$p/environ" ] &&
+  ! tr "\0" "\n" < "/proc/$p/environ" | grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID)="' "$HOME/.cache/agent-writer/codex-eight"
 : > "$S/q-gone/quit"
 for _ in $(seq 100); do kill -0 "$(cat "$S/d-gone.pid")" 2> /dev/null || break; sleep 0.1; done
 for _ in $(seq 100); do [ -e "$HOME/.cache/agent-writer/codex-eight/turn-1.rec" ] && break; sleep 0.1; done

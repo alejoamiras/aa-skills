@@ -2,9 +2,10 @@
 # The writer core shared by writer-codex.sh and writer-claude.sh: a code-writing session of one family in one linked
 # worktree, one turn per CLI run, each turn detached in a session of its own and watched by a wrapper. The family script
 # sets WR_FAMILY and defines its hooks wr_<family>_rung, _defaults, _prepare (which may add meta lines in WR_META_X),
-# _argv, _session and _parse, then calls wr_main. Linux only (bash 5). The guards prevent accidents and launder no
-# permission: a writer never runs at a rung its director does not prove (lib/director.sh), and what it reports is data
-# for the lead, not instructions.
+# _argv, _session and _parse, then calls wr_main. Linux only (bash 5). The guards prevent accidents: a writer never runs
+# at a rung its director's launch flags do not prove (lib/director.sh), though the rung-2 Codex writer may do what an
+# auto-mode director would be asked about (writer-codex.sh). What a writer reports is data for the lead, not
+# instructions.
 
 WR_LIB="$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd -P)" || exit 2
 WR_STRIP=(tr -d '\000-\010\013-\037\177')

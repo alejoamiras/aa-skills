@@ -610,7 +610,15 @@ gws_t "sub-worker: send, wait and stop on a worker that recorded no director eac
   "$rc" "$rc2" "$rc3" "$S/e" "$S/e2" "$S/e3" "$SR/nobody"
 fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop theirs; rc=$?
 gws_t "sub-worker: stop on another director's worker exits 2" sh -c '[ "$0" = 2 ] && grep -q "belongs to another director" "$1"' "$rc" "$S/e"
-rm -rf -- "$SR/nobody" "$SR/theirs"
+# A ready line naming the worker, and a live session of that name another director started since.
+{ mkdir -p "$SR/mixed" && jq -cn --argjson d "$CW" --arg m "mixed.$(printf '%032x' 7)" '{src: "gw", type: "ready", director: {pid: $d}, pid: 999999, sid: 999999, start: 1, marker: $m}' > "$SR/mixed/log.ndjson" &&
+  tmux -L "$SOCK" new-session -d -s gemini-mixed sleep 600 && tmux -L "$SOCK" set-option -t =gemini-mixed: @gemini_owner 1; } ||
+  echo "FAIL  fixture: a session of the worker's name that another director started"
+fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop mixed; rc=$?
+gws_t "sub-worker: stop on a session of its worker's name that another director started since exits 2, and it lives on" sh -c '[ "$0" = 2 ] &&
+  grep -q "belongs to another director" "$1" && tmux -L "$2" has-session -t =gemini-mixed' "$rc" "$S/e" "$SOCK"
+tmux -L "$SOCK" kill-session -t =gemini-mixed
+rm -rf -- "$SR/nobody" "$SR/theirs" "$SR/mixed"
 fd_as "$S/q-cw" "$S/cw3" "$S/cw3e" "$CLI" stop cw; rc=$?
 gws_t "sub-worker: its director stops it, and nothing agy started is left" sh -c '[ "$0" = 0 ] && ! tmux -L "$1" has-session -t =gemini-cw && sh -c "$3" "$2"' "$rc" "$SOCK" "$RW" "$EMPTY"
 : > "$S/q-cw/quit"
