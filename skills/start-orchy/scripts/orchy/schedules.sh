@@ -106,7 +106,7 @@ sc_settle() { # each dead lead's record, recomputed from its files while it read
     # with no lead logs exits 1 and still prints the model
     rj=$("$0" receipt --json --offline "$lane" 2>/dev/null); jq -e '.schema == "orchy.receipt/1"' <<<"$rj" >/dev/null 2>&1 || continue
     # only what the latest invocation appended ends the run: launch logs the report's size as each one starts
-    off=$(grep '^{"type":"orchy_invocation"' "$H/leads/$k.log" 2>/dev/null | tail -n 1 | jq -r '.report_bytes // 0' 2>/dev/null)
+    off=$(last_inv "$k" | jq -r '.report_bytes // 0' 2>/dev/null)
     [[ $off =~ ^[0-9]{1,12}$ ]] || off=0
     mk=; fl=; if [ -f "$rp" ] && [ ! -L "$rp" ]; then rx=$(marker_rx "$k.md" 'LEAD_DONE|LEAD_BLOCKED:.*|ARC_FAILED:.*')
       mk=$(tail -c +$((off + 1)) "$rp" | grep -xE "$rx" | tail -1); fl=$(tail -c +$((off + 1)) "$rp" | grep '^FINDINGS: ' | tail -1); fi

@@ -5,9 +5,10 @@ for f in /proc/$$/fd/*; do case $(readlink "$f") in *holds.lock) echo "$*" >> "$
 jqexpr=""; args=("$@"); for ((i=0;i<${#args[@]};i++)); do [ "${args[i]}" = --jq ] && jqexpr=${args[i+1]}; done
 case "$1 $2" in
 "auth status") exit 0;;
-"pr view") f="$MOCK_DIR/pr-$3.json"; [ -f "$f" ] || { echo "no such pr" >&2; exit 1; }; q="$MOCK_DIR/heads-$3.txt"   # successive headRefOid reads, the last repeating
-  if [ -s "$q" ] && [[ "$jqexpr" == *headRefOid* ]]; then h=$(head -n 1 "$q"); [ "$(wc -l < "$q")" -gt 1 ] && sed -i 1d "$q"; jq -r --arg h "$h" ".headRefOid = \$h | $jqexpr" "$f"
-  else jq -r "${jqexpr:-.}" "$f"; fi;;
+"pr view") f="$MOCK_DIR/pr-$3.json"; [ -f "$f" ] || { echo "no such pr" >&2; exit 1; }   # heads-N.txt, bases-N.txt: successive reads, the last repeating
+  nx() { local q=$MOCK_DIR/$1-$3.txt; [ -s "$q" ] && [[ "$jqexpr" == *$2* ]] || return 0; head -n 1 "$q"; [ "$(wc -l < "$q")" -gt 1 ] && sed -i 1d "$q"; return 0; }
+  h=$(nx heads headRefOid "$3"); b=$(nx bases baseRefName "$3")
+  jq -r --arg h "$h" --arg b "$b" '(if $h == "" then . else .headRefOid = $h end) | (if $b == "" then . else .baseRefName = $b end) | '"${jqexpr:-.}" "$f";;
 "pr merge") n=$3; f="$MOCK_DIR/pr-$n.json"; want=""; for ((i=0;i<${#args[@]};i++)); do [ "${args[i]}" = --match-head-commit ] && want=${args[i+1]}; done
   [ -n "$want" ] || { echo "MOCK: merge without --match-head-commit" >&2; exit 1; }
   [ "$want" = "$(jq -r .headRefOid "$f")" ] || { echo "head commit mismatch" >&2; exit 1; }

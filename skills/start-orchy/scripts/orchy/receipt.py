@@ -1,5 +1,5 @@
 # orchy.sh receipt's model: python3 -I receipt.py <home> <repo> <lane or ''> <asks: id -> {state, lane}> <json 0|1> <offline 0|1>
-import sys, os, re, json, glob, subprocess, datetime
+import sys, os, re, json, glob, subprocess, datetime, stat
 H, repo, want = sys.argv[1:4]
 asks = json.loads(sys.argv[4] or "{}")   # ask id -> {state, lane}; never the owner's words
 as_json, offline = sys.argv[5] == "1", sys.argv[6] == "1"
@@ -69,6 +69,12 @@ for sid, ss in by_sid.items():
             later = [x for x in s["file"][s["file"].index(s) + 1:] if x["at"]]
             ended = later[0]["at"] if later else iso(s["mtime"])
         L["runs"].append({"key": s["key"], "session": s["sid"], "cmd": s["cmd"], "at": s["at"] or None, "ended": ended, "approx": approx, "cost_usd": cost})
+def report(p):   # a lead writes it: a regular file up to 4 MiB, never a link or a FIFO, which would block the read
+    try:
+        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
+            st = os.fstat(fh.fileno())
+            return fh.read().decode("utf-8", "replace") if stat.S_ISREG(st.st_mode) and st.st_size <= 4 << 20 else None
+    except OSError: return None
 def gh(*a):
     p = subprocess.run(["gh", *a, "--repo", repo], capture_output=True, text=True)
     if p.returncode: raise RuntimeError(p.stderr.strip()[:120])
@@ -80,13 +86,13 @@ for lane in sorted(lanes):
     try: named = [f[:-3] for f in os.listdir(f"{H}/reports") if re.fullmatch(rf"{re.escape(lane)}-(plan|closeout|a\d+|arc\d+)\.md", f)]
     except OSError: named = []
     for k in sorted(L["keys"] | set(named)):
-        try: rep = open(f"{H}/reports/{k}.md", errors="replace").read()
-        except OSError: continue
-        prs += [int(n) for n in re.findall(r"^PR #(\d+) ", rep, re.M)]
+        rep = report(f"{H}/reports/{k}.md")
+        if rep is None: continue
+        prs += [int(n) for n in re.findall(r"^PR #(\d{1,9}) ", rep, re.M)]
         try: codex = (open(f"{H}/leads/{k}.started").read().split() + [""] * 9)[8] == "codex"
         except OSError: codex = False
         # the foreign review's rounds: Claude's for a Codex lead, Codex's for a Claude lead
-        failed += len(re.findall(r"^ARC_FAILED:", rep, re.M)); rounds += sum(int(n) for n in re.findall(rf"^{'CLAUDE' if codex else 'CODEX'}: converged in (\d+) round", rep, re.M))
+        failed += len(re.findall(r"^ARC_FAILED:", rep, re.M)); rounds += sum(int(n) for n in re.findall(rf"^{'CLAUDE' if codex else 'CODEX'}: converged in (\d{{1,9}}) round", rep, re.M))
     prs = sorted(set(prs)); merged = []
     for n in prs:
         try: out = open(f"{H}/watch/merge-{n}.out", errors="replace").read()

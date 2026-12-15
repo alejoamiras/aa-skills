@@ -30,6 +30,6 @@ done
 msg=$(printf '%s' "$take" | jq -Rrs 'split("\n") | map(select(length > 0) | fromjson? | "ORCHY-STEER: " + .text) | join("\n\n")') || exit 0
 # Advance only after the output is written: a failed write leaves the notes for the next tool call.
 if [ -n "$msg" ] && [ $plain = 1 ]; then printf '%s\n' "$msg" || exit 0
-elif [ -n "$msg" ]; then jq -n --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}' || exit 0; fi
+elif [ -n "$msg" ]; then printf '%s' "$msg" | jq -Rs '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: .}}' || exit 0; fi   # never on argv
 printf '%s\n' "$((cur + ${#take}))" 2>/dev/null > "$c.tmp.$$" && mv "$c.tmp.$$" "$c" \
   || { [ $plain = 0 ] || echo "inbox: cannot advance $c: the notes above come again" >&2; exit 1; }

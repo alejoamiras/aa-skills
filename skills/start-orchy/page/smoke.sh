@@ -173,6 +173,10 @@ grep 'copy six consecutive words' "$T/apply18.out" | grep -q 'lanes.home-1.arc-1
 cp "$T/lanes.bak" "$P/lanes.json"
 rc=0; ORCHY_GITLEAKS="$T/no-gitleaks" PATH="$T/bin:$PATH" bun "$HERE/apply-decisions.ts" --answers "$P/answers" > "$T/apply19.out" 2>&1 || rc=$?
 if ! { [ "$rc" = 2 ] && grep -q 'gitleaks could not run' "$T/apply19.out"; }; then fail "a missing gitleaks did not refuse with exit 2 (rc $rc): $(cat "$T/apply19.out")"; fi
+# gitleaks takes its rules from its working directory, so an allow-all config in the caller's waives nothing
+mkdir "$T/glcwd" && printf '[extend]\nuseDefault = true\n[allowlist]\nregexes = ["%s"]\n' '.*' > "$T/glcwd/.gitleaks.toml"; jq --arg t "key = AKIA""QYLPMN5HHHFPZAM2" '.lanes[0].title=$t' "$T/lanes.bak" > "$P/lanes.json"
+rc=0; (cd "$T/glcwd" && PATH="$T/bin:$PATH" bun "$HERE/apply-decisions.ts" --answers "$P/answers") > "$T/apply23.out" 2>&1 || rc=$?; cp "$T/lanes.bak" "$P/lanes.json"
+if ! { [ "$rc" = 4 ] && grep -q 'carry a secret' "$T/apply23.out"; }; then fail "a .gitleaks.toml in the caller's directory waived the secret check (rc $rc): $(cat "$T/apply23.out")"; fi
 ok "lane titles, arc names and the other authored strings are held to a public wording's bar, and fail closed"
 
 # a choice changed after signing is held, never written; an except note holds the page; a sensitive result holds everything
