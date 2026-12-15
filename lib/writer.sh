@@ -46,8 +46,7 @@ wr_director() {
     wr_die 2 "the director's launch flags prove rung ${DIRECTOR_RANK}; a rung-${WR_RUNG} ${WR_FAMILY} writer needs rung $1 or higher"
 }
 
-# Git with no system or global config, no hooks, no fsmonitor, no optional locks, killed at 10 s, in WR_WT; WR_INDEX
-# names an index copy when set. Repository config is read: wr_gitconf refuses what in it would run a command.
+# WR_INDEX, when set, names an index copy. Repository config is read: wr_gitconf refuses what in it would run a command.
 wr_git() {
   env -i PATH="${WR_CLIPATH:-${PATH}}" HOME="${HOME}" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     GIT_OPTIONAL_LOCKS=0 ${WR_INDEX:+GIT_INDEX_FILE="${WR_INDEX}"} \
