@@ -47,7 +47,7 @@ WR_FAMILY=codex
 WR_FEATURES_OFF=(apps plugins remote_plugin browser_use browser_use_external computer_use image_generation
   in_app_browser in_app_local_automation hooks skill_mcp_dependency_install)
 
-wr_fam_rung() {
+wr_codex_rung() {
   local f="${HOME}/.agents/codex-sandbox" v=""
   [[ -r $f ]] && v=$(tr -d '[:space:]' < "$f")
   [[ -z $v || $v == approve-for-me ]] || wr_die 2 "$f must contain exactly: approve-for-me"
@@ -56,13 +56,13 @@ wr_fam_rung() {
   WR_RUNG=2 WR_NEED=2 WR_NOTE=$WR_HOST_NOTE
 }
 
-wr_fam_defaults() {
+wr_codex_defaults() {
   WR_MODEL=${WR_MODEL:-$(consult_model codex.writer.model)} || exit 2
   WR_EFFORT=${WR_EFFORT:-$(consult_model codex.writer.effort)} || exit 2
 }
 
 # The CLI floor for the model, then the account, recorded as its CODEX_HOME.
-wr_fam_prepare() {
+wr_codex_prepare() {
   (PATH=$WR_CLIPATH consult_codex_floor "$WR_MODEL") || exit 2
   if [[ -n ${CODEX_ACCOUNT:-} ]] || command -v codex-usage > /dev/null; then
     consult_codex_home "${CODEX_ACCOUNT:-best}"
@@ -72,7 +72,7 @@ wr_fam_prepare() {
 
 # Turn 1 starts the session in the worktree; later turns resume it from there and re-arm its reviewer, which a resume
 # does not keep. Neither reads the account's config.toml or any rules file.
-wr_fam_argv() {
+wr_codex_argv() {
   local f
   local -a a=(--json --ignore-user-config --ignore-rules)
   for f in "${WR_FEATURES_OFF[@]}"; do a+=(--disable "$f"); done
@@ -87,13 +87,13 @@ wr_fam_argv() {
 }
 
 # The session id: the first thread.started event's thread_id.
-wr_fam_session() {
+wr_codex_session() {
   head -n 1 "$WR_STATE/turn-$1.jsonl" 2> /dev/null | grep -oE '"thread_id":"[0-9a-f-]{36}"' | grep -oE '[0-9a-f-]{36}'
 }
 
 # Status, tokens (input plus output over the turn's turn.completed events) and denied (declined commands) from turn
 # $1's events and exit code $2; the answer is the last message, or the last error's text.
-wr_fam_parse() {
+wr_codex_parse() {
   local j="$WR_STATE/turn-$1.jsonl" r
   r=$(jq -nrR '[inputs | fromjson? // empty | objects] as $e
     | ([$e[] | select(.type == "turn.completed") | .usage | ((.input_tokens // 0) + (.output_tokens // 0))]) as $t

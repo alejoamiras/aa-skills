@@ -237,7 +237,7 @@ gws_t "refuse: an ancestor named with a newline still counts, so start gets on t
 gws_director "$FLAG" "$S/r" "$FD_DIR/codex" -c "$FD_CODE" -- "$CLI" start "$WT1"
 read -r -t 60 rc <> "$GWS_FIFO"
 kill "${DIRS[-1]}"
-gws_t "refuse: another harness is nearer than the director: exit 2, no session, no state dir" sh -c "$NONE"' && grep -q "not an ancestor" "$1"' "$rc" "$S/r.err" "$SOCK" "$SR"
+gws_t "refuse: a Codex session without the flag is nearer than the director: exit 2, no session, no state dir" sh -c "$NONE"' && grep -q "everything-allowed" "$1"' "$rc" "$S/r.err" "$SOCK" "$SR"
 chmod -x "$S/tree/skills/gemini/engines/agy"
 gws_director "$FLAG" "$S/r" "$CLI" start "$WT1"
 read -r -t 60 rc <> "$GWS_FIFO"
@@ -342,7 +342,7 @@ gws_t "another director: send, wait and stop each exit 2, nothing queued or show
 # The nearest harness above send and stop is a Codex session, not the director.
 gws_as "$S/d1" /dev/null "$S/e" "$FD_DIR/codex" -c "$FD_CODE" -- "$CLI" send w1 "$S/m1"; rc=$?
 gws_as "$S/d1" /dev/null "$S/e2" "$FD_DIR/codex" -c "$FD_CODE" -- "$CLI" stop w1; rc2=$?
-gws_t "send and stop: refused when another harness is nearer than the director, nothing queued, the worker runs on" sh -c '[ "$0$1" = 22 ] && grep -q "another harness is nearer" "$2" && grep -q "another harness is nearer" "$3" && tmux -L "$4" has-session -t =gemini-w1 && [ -z "$(ls -A "$5/inbox")" ]' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK" "$SR/w1"
+gws_t "send and stop: refused when another harness is nearer than the director, nothing queued, the worker runs on" sh -c '[ "$0$1" = 22 ] && grep -q "another director" "$2" && grep -q "another director" "$3" && tmux -L "$4" has-session -t =gemini-w1 && [ -z "$(ls -A "$5/inbox")" ]' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK" "$SR/w1"
 { head -c 300000 /dev/zero > "$S/huge" && ln -s "$S/huge" "$S/huge.link"; } || echo "FAIL  fixture: a link to a file over 256 KiB"
 gws_as "$S/d1" /dev/null "$S/e" "$CLI" send w1 "$S/huge.link"; rc=$?
 gws_t "send: a link to a file over 256 KiB is refused with exit 2 by its target's size, and nothing is queued" sh -c '[ "$0" = 2 ] && grep -q "over 256 KiB" "$1" && [ -z "$(ls -A "$2/inbox")" ]' "$rc" "$S/e" "$SR/w1"
@@ -553,6 +553,21 @@ gws_t "usage: the launcher starts Bun in the engine's own dir, and the engine re
   sh -c 'c=$(jq -r .cwd "$4") && [ "$0" = 0 ] && [ "$4" != "$5" ] && ! grep -qs "/engines/agy\.ts" "$2" && [ "${c%/.usage-*}" = "$3" ] && [ ! -e "$c" ] &&
     [ "$(cat "$1")" = "$(printf "week 99 %s\nsession 99 %s" "$(date -ud 2026-12-06T22:04:16Z +%s)" "$(date -ud 2026-11-30T03:04:16Z +%s)")" ] &&
     jq -e --arg h "$3" ".env.HOME == \$h and .args == [\"-p\", \"/usage\"]" "$4"' "$rc" "$S/us" "$S/tui-mark" "$SUBH" "$R12" "$R11"
+
+# --- a Codex director: the nearest harness, started without checks, as its fake's own child ----------------------------
+echo '{"child":true}' > "$HOME/stub.json" && printf 'hello\n' > "$S/mcx"
+(cd "$S" && FD_QUEUE="$S/q-cx" fd_run codex "$S/cx" --dangerously-bypass-approvals-and-sandbox -- "$CLI" start "$WT3" --name cx); rc=$?
+DIRS+=("$(cat "$S/cx.pid")")
+gws_t "codex: a director started without checks starts a worker tagged with its pid" sh -c '[ "$0" = 0 ] && grep -qx GEMINI_WORKER=cx "$1" &&
+  [ "$(tmux -L "$2" show-options -qv -t =gemini-cx: @gemini_owner)" = "$3" ]' "$rc" "$S/cx.out" "$SOCK" "$(cat "$S/cx.pid")"
+fd_as "$S/q-cx" "$S/cx1" "$S/cx1e" "$CLI" send cx "$S/mcx"; rc=$?
+fd_as "$S/q-cx" "$S/cx2" "$S/cx2e" "$CLI" wait cx 0 --timeout 30; rc2=$?
+fd_as "$S/q-cx" "$S/cx3" "$S/cx3e" "$CLI" stop cx; rc3=$?
+gws_t "codex: its director sends, waits for the turn and stops it" sh -c '[ "$0$1$2" = 000 ] && grep -q "^turn 1: from=director" "$3" &&
+  ! tmux -L "$4" has-session -t =gemini-cx' "$rc" "$rc2" "$rc3" "$S/cx2" "$SOCK"
+: > "$S/q-cx/quit"
+(cd "$S" && fd_run codex "$S/cp" -- "$CLI" start "$WT3" --name cp); rc=$?
+gws_t "codex: a Codex director without the flag is refused, nothing created" sh -c "$NONE"' && grep -q "everything-allowed" "$1"' "$rc" "$S/cp.err" "$SOCK" "$SR/cp"
 
 gws_t "stop: a crew-x session on another server survives every stop" tmux -L "$SOCK2" has-session -t =crew-x
 gws_t "stop: the non-worker session on the workers' server survives too" tmux -L "$SOCK" has-session -t =keep

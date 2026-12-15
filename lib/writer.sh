@@ -1,9 +1,10 @@
 # shellcheck shell=bash disable=SC2034 # WR_HOST_NOTE and the WR_P_* results are shared with the family scripts
 # The writer core shared by writer-codex.sh and writer-claude.sh: a code-writing session of one family in one linked
 # worktree, one turn per CLI run, each turn detached in a session of its own and watched by a wrapper. The family script
-# sets WR_FAMILY and defines wr_fam_rung, wr_fam_defaults, wr_fam_prepare, wr_fam_argv, wr_fam_session and wr_fam_parse, then calls
-# wr_main. Linux only (bash 5). The guards here prevent accidents and launder no permission: a writer never runs at a
-# rung its director does not prove (lib/director.sh), and everything it reports is data for the lead, not instructions.
+# sets WR_FAMILY and defines its hooks wr_<family>_rung, _defaults, _prepare (which may add meta lines in WR_META_X),
+# _argv, _session and _parse, then calls wr_main. Linux only (bash 5). The guards prevent accidents and launder no
+# permission: a writer never runs at a rung its director does not prove (lib/director.sh), and what it reports is data
+# for the lead, not instructions.
 
 WR_LIB="$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd -P)" || exit 2
 WR_STRIP=(tr -d '\000-\010\013-\037\177')
@@ -239,7 +240,7 @@ wr_cli_env() {
   local v
   WR_ENV=(PATH="${WR_CLIPATH}")
   for v in HOME USER LOGNAME SHELL TERM LANG TMPDIR; do [[ -n ${!v:-} ]] && WR_ENV+=("${v}=${!v}"); done
-  # shellcheck disable=SC2153 # WR_ENVX comes from wr_fam_argv
+  # shellcheck disable=SC2153 # WR_ENVX comes from the family's _argv hook
   WR_ENV+=(${WR_ENVX[@]+"${WR_ENVX[@]}"} AGENT_WRITER=1 "AGENT_WRITER_ID=$(wr_meta marker)")
 }
 
@@ -255,7 +256,7 @@ wr_turn() {
   director_stat self || exit 1
   printf '%s %s %s\n' "$$" "${DS_START}" "$$" > "${WR_STATE}/run.tmp" && mv -f -- "${WR_STATE}/run.tmp" "${WR_STATE}/run" || exit 1
   wr_clipath
-  wr_fam_argv "${n}"
+  "wr_${WR_FAMILY}_argv" "${n}"
   wr_cli_env
   (cd -- "${WR_WT}" && exec setsid env -i "${WR_ENV[@]}" "${WR_ARGV[@]}") < "${WR_STATE}/turn-${n}.prompt" \
     > "${WR_STATE}/turn-${n}.jsonl" 2> "${WR_STATE}/turn-${n}.err" &
@@ -289,7 +290,7 @@ wr_finish() {
   local n=$1 rec="${WR_STATE}/turn-$1.rec"
   WR_P_STATUS=error WR_P_TOKENS='?' WR_P_DENIED='?'
   : > "${WR_STATE}/turn-${n}.answer.part"
-  wr_fam_parse "${n}" "$3"
+  "wr_${WR_FAMILY}_parse" "${n}" "$3"
   [[ -n $2 ]] && WR_P_STATUS=$2
   wr_marks "${n}"
   {
@@ -345,7 +346,8 @@ wr_claim() {
   local d c
   for d in "${WR_ROOT}"/*-*/; do
     d=${d%/}
-    [[ -f ${d}/meta && $(sed -n 's/^worktree=//p' "${d}/meta") == "${WR_WT}" ]] && wr_live "${d}" &&
+    # A dir moved aside carries a dot and names no writer.
+    [[ ${d##*/} =~ ^(codex|claude)-[a-z0-9][a-z0-9_-]{0,63}$ && -f ${d}/meta && $(sed -n 's/^worktree=//p' "${d}/meta") == "${WR_WT}" ]] && wr_live "${d}" &&
       wr_die 2 "${WR_WT} already has a live writer (${d##*/}): stop it first"
   done
   [[ -e ${WR_STATE} || -L ${WR_STATE} ]] || return 0
@@ -367,7 +369,7 @@ wr_create() {
   printf '%s\n' "family=${WR_FAMILY}" "slug=${WR_SLUG}" "worktree=${WR_WT}" "gitdir=${WR_GITDIR}" "common=${WR_COMMON}" \
     "canon=${WR_CANON}" "rung=${WR_RUNG}" "model=${WR_MODEL}" "effort=${WR_EFFORT}" "account=${WR_ACCOUNT}" \
     "timeout=${WR_TIMEOUT}" "marker=${marker}" "head0=${head0}" \
-    "director=${DIRECTOR_KIND}:${DIRECTOR_PID}:${DIRECTOR_START}:${DIRECTOR_THREAD}" > "${WR_STATE}/meta"
+    "director=${DIRECTOR_KIND}:${DIRECTOR_PID}:${DIRECTOR_START}:${DIRECTOR_THREAD}" ${WR_META_X[@]+"${WR_META_X[@]}"} > "${WR_STATE}/meta"
   wr_digest > "${WR_STATE}/conf0"
 }
 
@@ -391,19 +393,19 @@ wr_cmd_start() {
   [[ -f ${pf} && -r ${pf} ]] || wr_die 2 "prompt file not found: ${pf}"
   [[ ${WR_TIMEOUT} =~ ^[1-9][0-9]{0,2}$ ]] || wr_die 2 "--timeout is whole minutes, 1 to 240"
   ((WR_TIMEOUT <= 240)) || wr_die 2 "--timeout is whole minutes, 1 to 240"
-  wr_fam_rung
+  "wr_${WR_FAMILY}_rung"
   wr_director "${WR_NEED}"
   wr_worktree "${wt}"
   WR_SLUG=${slug:-${WR_WT##*/}}
   wr_valid_slug "${WR_SLUG}" || wr_die 2 "invalid writer name: ${WR_SLUG} (pass --name <slug>: a-z, 0-9, _ and -)"
-  wr_fam_defaults
+  "wr_${WR_FAMILY}_defaults"
   [[ ${WR_MODEL} =~ ^[A-Za-z0-9._-]+$ && ${WR_EFFORT} =~ ^[a-z]+$ ]] || wr_die 2 "a model or effort with unexpected characters"
   wr_root
   WR_STATE="${WR_ROOT}/${WR_FAMILY}-${WR_SLUG}" WR_FDS=()
   wr_lock "${WR_FAMILY}-${WR_SLUG}"
   wr_lock "wt-$(printf '%s' "${WR_WT}" | sha256sum | head -c 32)"
   wr_claim
-  wr_fam_prepare
+  "wr_${WR_FAMILY}_prepare"
   wr_create
   wr_prompt 1 "${pf}"
   wr_spawn 1 || wr_failed "the turn's wrapper died at once"
@@ -415,7 +417,7 @@ wr_cmd_start() {
 wr_await() {
   local i sid=""
   for ((i = 0; i < 300; i++)); do
-    sid=$(wr_fam_session 1) && [[ -n ${sid} ]] && break
+    sid=$("wr_${WR_FAMILY}_session" 1) && [[ -n ${sid} ]] && break
     [[ -e ${WR_STATE}/turn-1.rec ]] && break
     sleep 0.1
   done
@@ -442,7 +444,7 @@ wr_cmd_send() {
   wr_root
   wr_load "$1"
   [[ -f $2 && -r $2 ]] || wr_die 2 "prompt file not found: $2"
-  wr_fam_rung
+  "wr_${WR_FAMILY}_rung"
   wr_director "${WR_NEED}"
   wr_owner
   [[ -e ${WR_STATE}/gone ]] && wr_die 1 "${WR_FAMILY}-${WR_SLUG} is gone: $(head -c 300 "${WR_STATE}/gone" | "${WR_STRIP[@]}")"

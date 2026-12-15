@@ -83,7 +83,42 @@ s="${BASH_SOURCE[0]%/bin/*}"
 [[ $1 == home ]] && { echo "$2" >> "$s/calls/codex-usage"; echo "$s/codexhome"; exit 0; }
 exit 2
 STUB
-chmod 755 "$S/bin/codex" "$S/bin/codex-usage" || { echo "FAIL  fixture setup: stub modes"; exit 1; }
+# The claude stub: logs as the codex stub does, prints an init event with the session it was given and a result event;
+# deny reports two refused tool calls. claude-usage resolves best to k1 and runs the stub, logging the key.
+cat > "$S/bin/claude" << 'STUB' || { echo "FAIL  fixture setup: the claude stub"; exit 1; }
+#!/usr/bin/env bash
+s="${BASH_SOURCE[0]%/bin/*}"
+n=$(($(cat "$s/calls/cn" 2> /dev/null || echo 0) + 1))
+echo "$n" > "$s/calls/cn"
+printf '%s\n' "$@" > "$s/calls/claude-$n.argv"
+pwd -P > "$s/calls/claude-$n.cwd"
+env > "$s/calls/claude-$n.env"
+cat > "$s/calls/claude-$n.stdin"
+sid="" prev=""
+for a in "$@"; do
+  [[ $prev == --session-id || $prev == --resume ]] && sid=$a
+  prev=$a
+done
+printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
+d=0
+case $(cat "$s/mode/claude" 2> /dev/null) in
+  write) echo hello > hello.txt ;;
+  deny) d=2 ;;
+  sleep) exec -a "$(cat "$s/mode/tag")" sleep 300 ;;
+esac
+jq -cn --arg s "$sid" --argjson d "$d" '{type: "result", subtype: "success", is_error: false, session_id: $s, result: "claude answer",
+  usage: {input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4}, permission_denials: [range($d)]}'
+STUB
+cat > "$S/bin/claude-usage" << 'STUB' || { echo "FAIL  fixture setup: the claude-usage stub"; exit 1; }
+#!/usr/bin/env bash
+s="${BASH_SOURCE[0]%/bin/*}"
+case $1 in
+  resolve) echo "$2" >> "$s/calls/claude-usage.resolve"; echo k1 ;;
+  run) echo "$2" >> "$s/calls/claude-usage.run"; echo "banner: account label" >&2; shift 2; exec claude "$@" ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod 755 "$S/bin/codex" "$S/bin/codex-usage" "$S/bin/claude" "$S/bin/claude-usage" || { echo "FAIL  fixture setup: stub modes"; exit 1; }
 ws_mode tag "ws-stub-sleep-$$"
 
 # The clone: .env is carried by .worktreeinclude; w1, w2 and w3 are linked worktrees made with nothing carried.
@@ -287,6 +322,37 @@ ws_mode codex nothread
 ws_as afm "$W" start "$W3" "$S/p1.md" --name nine
 ws_t "a first turn that records no session: exit 4, its state moved aside" sh -c '[ "$0" = 4 ] && [ ! -e "$1/codex-nine" ] &&
   ls -d "$1"/codex-nine.* > /dev/null' "$RC" "$HOME/.cache/agent-writer"
+
+# --- the Claude writer ------------------------------------------------------------------------------------------------
+C="$ROOT/skills/claude/scripts/writer-claude.sh"
+ws_director cplan claude --permission-mode plan
+ws_director cplain claude
+git -C "$W3" checkout -q -- . && git -C "$W3" clean -qfd
+rm -f "$S/calls/n"
+ws_as cplan "$C" start "$W3" "$S/p1.md" --name c1
+ws_t "claude: a director proving --permission-mode plan is refused" sh -c '[ "$0" = 2 ] && grep -q "prove rung -1" "$1" && [ ! -e "$2" ]' "$RC" "$S/e" "$S/calls/cn"
+ws_mode claude write
+ws_as cplain env CODEX_HOME="$S/codexhome" CLAUDE_ACCOUNTS_ROOT=ca "$C" start "$W3" "$S/p1.md" --name c1
+ws_t "claude: a plain director starts a rung-1 writer" sh -c '[ "$0" = 0 ] && grep -qx WRITER_RUNG=1 "$1" && grep -qx WRITER_FAMILY=claude "$1"' "$RC" "$S/o"
+ws_as cplain "$C" wait c1 0 --timeout 30
+ws_t "claude: turn 1's line counts every token and no denial; hello.txt changed; the answer" sh -c '[ "$0" = 0 ] &&
+  grep -q "^turn 1: from=director status=ok tokens=10 denied=0 changed=1 head=same gitconfig=same$" "$1" && grep -qx "| claude answer" "$1"' "$RC" "$S/o"
+ws_t "claude: edit tools only, edits accepted, nothing else asked, the owner's setup dropped, the session given, on key k1" sh -c '
+  a="$0/claude-1.argv"
+  for f in -p --safe-mode --restricted --strict-mcp-config --verbose; do grep -qxF -- "$f" "$a" || exit 1; done
+  [ "$(grep -A1 -xF -- --tools "$a" | tail -n 1)" = Read,Grep,Glob,Edit,Write ] && [ "$(grep -A1 -xF -- --permission-mode "$a" | tail -n 1)" = acceptEdits ] &&
+  [ "$(grep -A1 -xF -- --permission-prompts "$a" | tail -n 1)" = none ] && grep -A1 -xF -- --session-id "$a" | tail -n 1 | grep -qE "^[0-9a-f-]{36}$" &&
+  [ "$(cat "$0/claude-usage.resolve")" = best ] && [ "$(cat "$0/claude-usage.run")" = =k1 ] && [ "$(cat "$0/claude-1.cwd")" = "$1" ]' "$S/calls" "$W3"
+ws_t "claude: no Codex variable, the roster root made absolute, the writer marks" sh -c 'e="$0/claude-1.env"
+  ! grep -q "^CODEX_" "$e" && grep -qx "CLAUDE_ACCOUNTS_ROOT=$1/ca" "$e" && grep -qE "^AGENT_WRITER_ID=claude-c1\.[0-9a-f]{32}$" "$e"' "$S/calls" "$S"
+ws_mode claude deny
+ws_as cplain "$C" send c1 "$S/p2.md" && ws_as cplain "$C" wait c1 1 --timeout 30
+ws_t "claude: turn 2 resumes the session, and refused tool calls count as denied" sh -c '[ "$0" = 0 ] && grep -q "^turn 2: .* denied=2 " "$1" &&
+  [ "$(grep -A1 -xF -- --resume "$2/claude-2.argv" | tail -n 1)" = "$(grep -A1 -xF -- --session-id "$2/claude-1.argv" | tail -n 1)" ]' "$RC" "$S/o" "$S/calls"
+ws_as cplain "$C" stop c1
+ws_t "claude: stop" sh -c '[ "$0" = 0 ]' "$RC"
+ws_as cplain "$W" start "$W3" "$S/p1.md" --name c2
+ws_t "codex from a plain Claude director: refused, rung 0" sh -c '[ "$0" = 2 ] && grep -q "prove rung 0" "$1"' "$RC" "$S/e"
 
 ((FAIL)) && exit 1
 echo "ALL WRITER SMOKE TESTS PASSED"

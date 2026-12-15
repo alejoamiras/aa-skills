@@ -70,7 +70,7 @@
         "source": "public agentic coding boards, read 2026-12-14",
         "confidence": "low",
         "as_of": "2026-12-15",
-        "needs": "the gemini skill's worker: Linux, and a Claude Code director started with --dangerously-skip-permissions that runs it in its foreground and is not itself a worker, a consult or an orchy lead"
+        "needs": "the gemini skill's worker: Linux, and a director started without permission checks (Claude Code or Codex) that runs it in its foreground and is not itself a worker, a consult or an orchy lead"
       }
     ],
     "review": [
