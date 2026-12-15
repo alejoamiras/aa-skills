@@ -66,6 +66,7 @@ s="${BASH_SOURCE[0]%/bin/*}"
 v=$(cat "$s/mode/codex-version" 2> /dev/null)
 [[ $1 == --version ]] && { echo "${v:-0.169.0}" >> "$s/calls/codex.version"; echo "codex-cli ${v:-0.169.0}"; exit 0; }
 printf '%s\n' "$@" > "$s/calls/codex.argv"
+pwd -P > "$s/calls/codex.cwd"
 export -p > "$s/calls/codex.env"
 cat > "$s/calls/codex.stdin"
 sid=0c0dec00-0000-4000-8000-000000000001 out="" dir="" prev=""
@@ -197,10 +198,12 @@ cs_failed() {
 }
 
 # --- codex -------------------------------------------------------------------------
-if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home log.jsonl model prompt.md response.md sandbox session_id" \
-  "codex_home followup-1.md followup-2.md log.jsonl model prompt.md response-1.md response-2.md response.md sandbox session_id" \
+if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home cwd log.jsonl model prompt.md response.md sandbox session_id" \
+  "codex_home cwd followup-1.md followup-2.md log.jsonl model prompt.md response-1.md response-2.md response.md sandbox session_id" \
   codex.stdin resume; then
   cs_t "codex run: the prompt is the memo line, a blank line and the prompt" cmp -s "$S/sent.md" "$D/prompt.md"
+  cs_t "codex: run and resume pass --ignore-rules, and the resume runs from the cwd the run recorded" sh -c 'grep -qxF -- --ignore-rules "$0" &&
+    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ]' "$S/calls/codex.argv" "$S/calls/codex.cwd" "$S/plain" "$D"
   CXD="$D"
   cs_refusals codex "$D" "$U"
 fi
@@ -267,11 +270,42 @@ cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" low gpt-5.6-luna "$S/re
 cs_mode codex ""
 cs_placed "$S/o" CODEX_DIR "codex image with a reference"
 cs_t "codex image: a reference image reaches the CLI after -i" sh -c '[ "$0" -eq 0 ] && [ "$(grep -A 1 -xF -- -i "$1" | tail -n 1)" = "$2" ]' "$rc" "$S/calls/codex.argv" "$S/ref.png"
-mkdir -p "$S/home/.codex/sessions/2026" && : > "$S/home/.codex/sessions/2026/rollout-0-$U.jsonl"
+mkdir -p "$S/home/.codex/sessions/2026" &&
+  printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s"}}\n' "$U" "$S/plain" > "$S/home/.codex/sessions/2026/rollout-0-$U.jsonl"
 cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex resume into a fresh dir"
-cs_t "codex resume: a UUID alone resumes in a fresh dir on the home that holds its rollout" sh -c '[ "$0" -eq 0 ] &&
-  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = "$2" ] && [ "$(cat "$(sed -n "s/^CODEX_DIR=//p" "$1")/codex_home")" = "$3" ]' "$rc" "$S/o" "$U" "$S/home/.codex"
+cs_t "codex resume: a UUID alone resumes in a fresh dir on the home that holds its rollout, from the session's cwd" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = "$2" ] && [ "$(cat "$(sed -n "s/^CODEX_DIR=//p" "$1")/codex_home")" = "$3" ] && [ "$(cat "$4")" = "$5" ]' \
+  "$rc" "$S/o" "$U" "$S/home/.codex" "$S/calls/codex.cwd" "$S/plain"
+# A .codex entry in the cwd's tree or at its clone's root would configure Codex from the repository: refused before any
+# prompt and before a dir exists.
+# cs_nocodex <label> <ERROR: line's start> <call...>: exit 2, no stdout, that one ERROR: line, no prompt sent, no new dir.
+cs_nocodex() {
+  local label=$1 err=$2 n rc
+  shift 2
+  n=$(cs_dirs)
+  rm -f "$S/calls/"*
+  cs_call "$@" > "$S/o" 2> "$S/e"; rc=$?
+  cs_t "$label" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(wc -l < "$2")" -eq 1 ] && grep -q "^ERROR: $3" "$2" && [ ! -e "$4" ] &&
+    [ "$(ls "$5" | wc -l)" -eq "$6" ]' "$rc" "$S/o" "$S/e" "$err" "$S/calls/codex.argv" "$CR" "$n"
+}
+GI=(-c user.name=s -c user.email=s@s.invalid)
+{ cs_call git init -q "$S/cx" && cs_call git -C "$S/cx" "${GI[@]}" commit -q --allow-empty -m i &&
+  cs_call git -C "$S/cx" worktree add -q "$S/cx/wt" 2> /dev/null && mkdir -p "$S/cx/sub" "$S/cx/.codex"; } ||
+  { echo "FAIL  fixture setup: a clone with a linked worktree"; exit 1; }
+cs_nocodex "codex run refuses a cwd below a .codex at its tree's top" "$S/cx holds a .codex entry" \
+  "$SK/codex/scripts/run-codex.sh" "$P" "$S/cx/sub"
+cs_nocodex "codex run refuses a linked worktree whose clone's root holds a .codex" "$S/cx, the clone's root, holds a .codex entry" \
+  "$SK/codex/scripts/run-codex.sh" "$P" "$S/cx/wt"
+if [ -n "${CXD:-}" ]; then
+  cp -R "$CXD" "$CR/codex-nocwd000" && rm -f "$CR/codex-nocwd000/cwd" || { echo "FAIL  fixture setup: a codex dir with no cwd"; exit 1; }
+  cs_nocodex "codex resume refuses a dir that records no cwd" "$CR/codex-nocwd000 records no cwd" \
+    "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-nocwd000"
+  mkdir "$S/plain/.codex"
+  cs_nocodex "codex resume refuses a recorded cwd that has since gained a .codex" "$S/plain holds a .codex entry" \
+    "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CXD"
+  rmdir "$S/plain/.codex"
+fi
 
 # --- claude ------------------------------------------------------------------------
 if cs_consult claude "$S/plain" log.json log-N.json "account cwd log.json model prompt.md prompt.original.md response.md role sandbox session_id stderr.log" \

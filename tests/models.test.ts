@@ -84,6 +84,7 @@ const SITES: [string, string[]][] = [
   ["skills/codex/scripts/run-codex.sh", ["codex.consult.effort", "codex.consult.model"]],
   ["skills/codex/scripts/resume-codex.sh", ["codex.consult.effort", "codex.consult.model"]],
   ["skills/codex/scripts/image-codex.sh", ["codex.image.effort", "codex.image.model"]],
+  ["skills/codex/scripts/writer-codex.sh", ["codex.writer.effort", "codex.writer.model"]],
   ["skills/claude/scripts/run-claude.sh", ["claude.consult.effort", "claude.consult.model"]],
   ["skills/claude/scripts/resume-claude.sh", ["claude.consult.effort", "claude.consult.model"]],
   ["skills/kimi/scripts/run-kimi.sh", ["kimi.consult.effort"]],

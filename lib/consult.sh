@@ -158,6 +158,83 @@ consult_codex_floor() {
   fi
 }
 
+# Exports CODEX_HOME as codex-usage roster account $1's home ("best": the one with headroom); an empty $1 leaves the
+# environment alone. A fallback pick (nothing usable, this one frees up first) still runs, with a warning: the caller
+# asked for whatever is best and the alternative is no run at all.
+consult_codex_home() {
+  local h rc=0
+  [[ -n ${1:-} ]] || return 0
+  if ! command -v codex-usage > /dev/null 2>&1; then
+    echo "ERROR: CODEX_ACCOUNT=$1 needs codex-usage on PATH" >&2
+    exit 2
+  fi
+  h=$(codex-usage home "$1" 2> /dev/null) || rc=$?
+  if ((rc != 0)) && [[ -z $h || ! -d $h ]]; then
+    echo "ERROR: cannot resolve CODEX_ACCOUNT=$1 (try: codex-usage list)" >&2
+    exit 2
+  fi
+  ((rc == 0)) || echo "WARNING: no Codex account has headroom right now; using the one that frees up first" >&2
+  CODEX_HOME=$(cd -P -- "$h" 2> /dev/null && pwd -P) || { echo "ERROR: CODEX_HOME is not a directory: $h" >&2; exit 2; }
+  export CODEX_HOME
+}
+
+# Sets ACCOUNT_KEY to the claude-usage key account $1 resolves to for model $2, and CLAUDE_CMD to the command that runs
+# claude on exactly that key ("=" pins it: no name matching, no selector words). Without claude-usage: an empty key and
+# a plain claude on the caller's environment, refused unless $1 is best; $3 non-empty says the caller chose $1.
+# shellcheck disable=SC2034 # ACCOUNT_KEY and CLAUDE_CMD are read by the sourcing scripts
+consult_claude_account() {
+  local rc=0
+  ACCOUNT_KEY=""
+  CLAUDE_CMD=(claude)
+  if command -v claude-usage > /dev/null 2>&1; then
+    # The model decides which bucket binds: Fable work needs Fable headroom.
+    ACCOUNT_KEY=$(CLAUDE_USAGE_MODEL="$2" claude-usage resolve "$1" 2> /dev/null) || rc=$?
+    if [[ -z $ACCOUNT_KEY && $1 != best ]]; then
+      # "other" lands here too: falling back to the caller's own account would defeat it.
+      echo "ERROR: cannot resolve CLAUDE_ACCOUNT=$1 (try: claude-usage list)" >&2
+      exit 2
+    elif [[ -z $ACCOUNT_KEY ]]; then
+      # Through claude-usage, so stray credentials in this env cannot pick the account.
+      echo "NOTE: claude-usage found no best account; using the ~/.claude login" >&2
+      ACCOUNT_KEY=main
+    elif ((rc != 0)); then
+      echo "WARNING: no Claude account has headroom right now; using the one that frees up first" >&2
+    fi
+    CLAUDE_CMD=(claude-usage run "=$ACCOUNT_KEY")
+  elif [[ $1 != best ]]; then
+    echo "ERROR: CLAUDE_ACCOUNT=$1 needs claude-usage on PATH" >&2
+    exit 2
+  elif [[ -n ${3:-} ]]; then
+    echo "NOTE: claude-usage is not on PATH; using the ~/.claude login" >&2
+  fi
+}
+
+# Refuses (exit 2) a Codex run in dir $1 when a .codex entry sits in it, in a dir above it up to its work tree's top, or
+# at the root of the clone the tree belongs to: Codex layers a project's .codex/config.toml from those places, and
+# repository content must not configure the CLI. The owner's own ~/.codex is not project content.
+consult_codex_tree() {
+  local d top common p
+  d=$(cd -P -- "$1" 2> /dev/null && pwd -P) || { echo "ERROR: not a directory: $1" >&2; exit 2; }
+  top=$(git -C "$d" rev-parse --show-toplevel 2> /dev/null) || top=$d
+  [[ $d == "$top" || $d == "$top"/* ]] || top=$d
+  common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2> /dev/null) || common=""
+  p=$d
+  while :; do
+    if [[ -e $p/.codex || -L $p/.codex ]] && ! [[ $p/.codex -ef ${HOME%/}/.codex ]]; then
+      echo "ERROR: $p holds a .codex entry, which would configure Codex from the repository: refusing" >&2
+      exit 2
+    fi
+    [[ $p == "$top" || -z $p || $p == / ]] && break
+    p=${p%/*}
+  done
+  [[ $common == */.git ]] || return 0
+  p=${common%/.git}
+  if [[ -e $p/.codex || -L $p/.codex ]] && ! [[ $p/.codex -ef ${HOME%/}/.codex ]]; then
+    echo "ERROR: $p, the clone's root, holds a .codex entry, which would configure Codex from the repository: refusing" >&2
+    exit 2
+  fi
+}
+
 # Prints CONSULT_HINT when codex log $1, from byte offset $2 on, holds the "not supported" 400. Error events only: a
 # consult that read this repository quotes the same text in its tool output. grep reads to the end, so no SIGPIPE.
 consult_codex_hint() {

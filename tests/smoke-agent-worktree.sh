@@ -50,6 +50,10 @@ git add .gitignore .worktreeinclude && git -c commit.gpgsign=false -c user.email
 t "carry: symlinked file NOT copied" test ! -e "$REPO/.claude/worktrees/symlink-case/.env.local"
 t "carry: regular .env still copied" test -f "$REPO/.claude/worktrees/symlink-case/.env"
 "$AW" 'done' symlink-case --force >/dev/null 2>&1
+"$AW" new nocarry-case --no-start --no-carry > "$S/nocarry.out" 2>&1
+t "new --no-carry: exit 0, the worktree made and nothing carried" sh -c '[ "$0" -eq 0 ] && [ -f "$1/README.md" ] && [ ! -e "$1/.env" ] && ! grep -q "^carried:" "$2"' \
+  "$?" "$REPO/.claude/worktrees/nocarry-case" "$S/nocarry.out"
+"$AW" 'done' nocarry-case --force >/dev/null 2>&1
 
 # --- unborn repo refused (codex should-fix) ---
 mkdir -p "$S/unborn" && git -C "$S/unborn" init -q -b main

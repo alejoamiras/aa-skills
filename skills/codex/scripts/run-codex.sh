@@ -3,7 +3,10 @@
 #
 # Usage: run-codex.sh <prompt-file> [cwd] [effort] [sandbox] [model]
 #   prompt-file  Required. Path to a file containing the prompt for codex.
-#   cwd          Optional. Defaults to $PWD. Passed to codex via -C.
+#   cwd          Optional. Defaults to $PWD. Passed to codex via -C, and
+#                recorded for resume-codex.sh. Refused when it, a dir above it
+#                in its work tree, or its clone's root holds a .codex entry.
+#                Prefix rules (~/.codex/rules) never apply: --ignore-rules.
 #   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
 #                Passed via -c model_reasoning_effort=...
 #   sandbox      Optional. Defaults to read-only. Passed via --sandbox, except
@@ -17,9 +20,10 @@
 #                CLI below its floor and names the fallback to pass.
 #
 # Env: CODEX_ACCOUNT  Optional. A `codex-usage` roster account to run on, or
-#                     "best" to let it pick the one with headroom. The run then
-#                     uses that account's CODEX_HOME instead of ~/.codex, and
-#                     the home is recorded so resume-codex.sh stays on it.
+#                     "best" to let it pick the one with headroom
+#                     (consult_codex_home). The run then uses that account's
+#                     CODEX_HOME instead of ~/.codex, and the home is recorded
+#                     so resume-codex.sh stays on it.
 #      ~/.agents/codex-sandbox  Optional machine-local file holding the single
 #                     word approve-for-me. It upgrades a read-only request on
 #                     hosts whose kernel policy blocks bwrap (nested containers,
@@ -101,26 +105,10 @@ if [[ ! -d "$CWD" ]]; then
   exit 2
 fi
 
-# Account routing. A roster account is just another CODEX_HOME; codex-usage
-# owns the mapping (and, for "best", the choice). A fallback pick — nothing
-# usable, this one frees up first — still runs, with a warning, because the
-# caller asked for whatever is best and the alternative is no consult at all.
-if [[ -n "${CODEX_ACCOUNT:-}" ]]; then
-  if ! command -v codex-usage > /dev/null 2>&1; then
-    echo "ERROR: CODEX_ACCOUNT=$CODEX_ACCOUNT needs codex-usage on PATH" >&2
-    exit 2
-  fi
-  set +e
-  ACCOUNT_HOME=$(codex-usage home "$CODEX_ACCOUNT" 2> /dev/null)
-  RC=$?
-  set -e
-  if [[ $RC -ne 0 && ( -z "$ACCOUNT_HOME" || ! -d "$ACCOUNT_HOME" ) ]]; then
-    echo "ERROR: cannot resolve CODEX_ACCOUNT=$CODEX_ACCOUNT (try: codex-usage list)" >&2
-    exit 2
-  fi
-  [[ $RC -ne 0 ]] && echo "WARNING: no Codex account has headroom right now; using the one that frees up first" >&2
-  export CODEX_HOME="$ACCOUNT_HOME"
-fi
+# A repository's own .codex/ would configure the CLI; a recorded cwd lets a resume run from the same tree.
+consult_codex_tree "$CWD"
+CWD=$(cd -P -- "$CWD" && pwd -P)
+consult_codex_home "${CODEX_ACCOUNT:-}"
 
 CODEX_DIR=$(consult_dir codex)
 RESPONSE_FILE="$CODEX_DIR/response.md"
@@ -148,6 +136,7 @@ if [[ -n "${CODEX_HOME:-}" ]]; then
 fi
 printf '%s' "${CODEX_HOME:-}" > "$CODEX_DIR/codex_home"
 printf '%s' "$SANDBOX" > "$CODEX_DIR/sandbox"
+printf '%s' "$CWD" > "$CODEX_DIR/cwd"
 printf '%s' "$MODEL" > "$CODEX_DIR/model"   # a resume stays on it; the script default would not
 
 echo "Running codex (model=${MODEL:-config default}, effort=$EFFORT, sandbox=$SANDBOX, cwd=$CWD, home=${CODEX_HOME:-~/.codex})..." >&2
@@ -157,6 +146,7 @@ set +e
 codex exec \
   --json \
   "${SANDBOX_ARGS[@]}" \
+  --ignore-rules \
   --skip-git-repo-check \
   ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} \
   -c "model_reasoning_effort=$EFFORT" \

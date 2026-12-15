@@ -55,6 +55,8 @@ HERE="$(cd -P -- "${HERE}" && pwd -P)" || exit 2
 . "${HERE}/../../../lib/director.sh" || exit 2
 # shellcheck source=SCRIPTDIR/../../../lib/agy-repo.sh
 . "${HERE}/../../../lib/agy-repo.sh" || exit 2
+# shellcheck source=SCRIPTDIR/../../../lib/sweep.sh
+. "${HERE}/../../../lib/sweep.sh" || exit 2
 SKILL="$(cd "${HERE}/.." && pwd -P)" || exit 2
 ENGINE="${SKILL}/engines/agy"
 SOCK="${GEMINI_WORKER_TMUX_SOCKET:-gemini-worker}"
@@ -101,16 +103,6 @@ gw_tmux() {
 
 # No dot: tmux turns one in a session name into "_", and a moved-aside state dir is "<slug>.<stamp>".
 gw_valid_slug() { [[ $1 =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]; }
-
-# /proc/<pid>/stat from its third field on, into GW_STAT (state, ppid, pgrp, session ... start at index 19); the
-# command name before them may hold spaces, parentheses and newlines, so the file is read whole.
-gw_stat() {
-  local s=""
-  GW_STAT=()
-  IFS= read -r -d '' s 2> /dev/null < "/proc/$1/stat"
-  [[ -n ${s} ]] || return 1
-  read -r -a GW_STAT <<< "${s##*) }"
-}
 
 # Start's director: CLAUDE_PID must name the nearest harness ancestor, a live Claude Code process started without
 # permission checks; a stale or borrowed one fails, since start runs in its director's foreground. Nothing below a
@@ -188,69 +180,6 @@ gw_ident() {
     [[ ${GW_MARKER} =~ ^[a-z0-9_-]+\.[0-9a-f]{32}$ ]]
 }
 
-# Every live process of this uid to end for the agy that was pid $1, session $2, start $3, with marker $4, as "<pid>
-# <start>" lines: agy's session while agy itself lives with that start, every process whose environment holds the marker
-# entry exactly, every "<pid>:<start>" after $4 still alive with that start, and every member of a session holding any of
-# those. Once agy is gone its session number can name an unrelated session with a dead leader, so the marker and the kept
-# identities are the only evidence. agy starts each command leading a session of its own, which the marker finds. Never
-# this script's own session.
-gw_targets() {
-  local entry="GEMINI_WORKER_ID=$4" own="" f p k
-  local -a sids=() found=()
-  local -A dup=()
-  gw_stat $$ && own="${GW_STAT[3]}"
-  gw_stat "$1" && [[ ${GW_STAT[19]} == "$3" ]] && sids+=("$2")
-  for k in "${@:5}"; do
-    gw_stat "${k%%:*}" && [[ ${GW_STAT[19]} == "${k#*:}" ]] && sids+=("${GW_STAT[3]}") && found+=("${k%%:*}")
-  done
-  # One grep over every environ: a process per pid would take seconds per scan.
-  while IFS= read -r f; do
-    p="${f#/proc/}"
-    p="${p%/environ}"
-    [[ -O /proc/${p} ]] && gw_stat "${p}" && sids+=("${GW_STAT[3]}") && found+=("${p}")
-  done < <(grep -lzxF -- "${entry}" /proc/[0-9]*/environ 2> /dev/null)
-  if ((${#sids[@]})); then
-    while read -r p; do found+=("${p}"); done < <(pgrep -U "${UID}" -s "$(IFS=,; printf '%s' "${sids[*]}")" 2> /dev/null)
-  fi
-  for p in "${found[@]}"; do
-    [[ -n ${dup[${p}]:-} ]] && continue
-    dup[${p}]=1
-    gw_stat "${p}" || continue
-    [[ ${GW_STAT[0]} == Z || ${GW_STAT[3]} == "${own}" ]] && continue
-    echo "${p} ${GW_STAT[19]}"
-  done
-}
-
-# TERM, then KILL from 5 s on, rescanning until nothing is left; fails if anything is left after 10 s.
-gw_sweep() {
-  local t0 ms termed=0 line
-  local -a found left kept=()
-  local -A have=()
-  t0="${EPOCHREALTIME/./}"
-  for (( ; ; )); do
-    # Kept across scans: TERM can kill a session's marked leader while a child that cleared its environment lives on.
-    mapfile -t found < <(gw_targets "$@" "${kept[@]}")
-    for line in "${found[@]}"; do
-      [[ -n ${have[${line}]:-} ]] || kept+=("${line% *}:${line#* }")
-      have[${line}]=1
-    done
-    left=("${found[@]%% *}")
-    ms=$(((${EPOCHREALTIME/./} - t0) / 1000))
-    ((${#left[@]})) || return 0
-    if ((ms >= 10000)); then
-      printf 'worker-gemini: still alive after KILL: %s\n' "${left[*]}" >&2
-      return 1
-    fi
-    if ((ms >= 5000)); then
-      kill -KILL "${left[@]}" 2> /dev/null
-    elif ((!termed)); then
-      kill -TERM "${left[@]}" 2> /dev/null
-      termed=1
-    fi
-    sleep 0.2
-  done
-}
-
 gw_check_engine() {
   if [[ -L ${SKILL}/engines || -L ${ENGINE} || ! -f ${ENGINE} || ! -x ${ENGINE} ]]; then
     gw_die 2 "the engine must be a regular executable file in a real directory: ${ENGINE}"
@@ -296,7 +225,7 @@ gw_state_dir() {
   gw_root
   if [[ -e ${state} || -L ${state} ]]; then
     # Moved aside, its log could no longer lead stop to what the earlier worker left running.
-    if gw_ident "${state}/log.ndjson" && [[ -n $(gw_targets "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}") ]]; then
+    if gw_ident "${state}/log.ndjson" && [[ -n $(sweep_targets GEMINI_WORKER_ID "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}") ]]; then
       gw_die 2 "an earlier gemini-$1 left processes running: run stop $1 first"
     fi
     mv -T -- "${state}" "${state}.$(date -u +%Y%m%dT%H%M%S.%NZ)" || gw_die 2 "cannot move ${state} aside"
@@ -388,7 +317,7 @@ gw_launch() {
   # Once the session is gone: a refusal written just before the pump exited.
   gw_refused "${log}" "${sid}"
   gw_tmux kill-session -t "${sid}" 2> /dev/null
-  gw_ident "${log}" && gw_sweep "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}"
+  gw_ident "${log}" && sweep_run GEMINI_WORKER_ID worker-gemini "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}"
   printf 'worker-gemini: gemini-%s died at startup, could not be tagged, or was not ready within 30 s; removed. The last lines of %s:\n' "${slug}" "${log}" >&2
   tail -n 20 "${log}" 2> /dev/null | "${STRIP[@]}" >&2
   exit 4
@@ -520,7 +449,7 @@ gw_stop() {
   else
     gw_tmux kill-session -t "=gemini-${slug}" 2> /dev/null
   fi
-  gw_sweep "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}" || return 1
+  sweep_run GEMINI_WORKER_ID worker-gemini "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}" || return 1
   echo "stopped gemini-${slug}"
 }
 
