@@ -67,7 +67,7 @@ done
 
 # Codex writes there, so a .codex in its tree would configure the run from the repository, as for every other launch;
 # a path through one, in any case since a filesystem may fold it, is refused before mkdir could create it.
-case /$(printf '%s' "$OUT_DIR" | tr '[:upper:]' '[:lower:]')/ in */.codex/*) echo "ERROR: $OUT_DIR runs through a .codex entry, which would configure Codex from the repository: refusing" >&2; exit 2 ;; esac
+case /$OUT_DIR/ in */.[cC][oO][dD][eE][xX]/*) echo "ERROR: $OUT_DIR runs through a .codex entry, which would configure Codex from the repository: refusing" >&2; exit 2 ;; esac
 mkdir -p "$OUT_DIR"
 consult_codex_tree "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
