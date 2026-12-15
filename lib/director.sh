@@ -6,7 +6,8 @@
 # Set in the environment of a Claude Code or Codex session, or of something an agent started: their presence means no
 # owner's own terminal.
 AGENT_MARKERS="CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID AGENT_WRITER AGENT_CONSULT"
-# Set by a worker or a consult for everything it runs: nothing below one starts or steers a worker.
+# Set by a worker or a consult for everything it runs. A consult or a writer below one starts and steers nothing; a
+# worker only as director_may_start and director_may_steer allow.
 WORKER_MARKERS="GEMINI_WORKER CREW_WORKER AGENT_WRITER AGENT_CONSULT"
 
 # Rungs, lowest to highest: -1 explicitly read-only, 0 unproven, 1 edits without a person, 2 a classifier or reviewer
@@ -122,31 +123,171 @@ director_is_worker() {
 # finish counts as marked, with DIRECTOR_MARK saying why, so a caller that refuses on a mark refuses then too. Off
 # Linux only this environment is read.
 director_marked() {
-  local v p n e u opened
+  local v
   DIRECTOR_MARK=""
   for v in "$@"; do [[ -n ${!v:-} ]] && { DIRECTOR_MARK=${v}; return 0; }; done
   [[ -r /proc/$$/stat ]] || return 1
-  director_stat self || { DIRECTOR_MARK="this process, which cannot be read"; return 0; }
-  p=${DS_PPID}
-  for ((n = 0; ; n++)); do
-    ((p > 0)) || return 1
-    ((n < 128)) || { DIRECTOR_MARK="more than 128 ancestors"; return 0; }
-    director_uid "${p}"
-    u=$?
-    ((u < 2)) || { DIRECTOR_MARK="ancestor ${p}, which vanished"; return 0; }
-    if ((u == 0)); then
-      opened=0
-      {
-        opened=1
-        while IFS= read -r -d '' e; do
-          for v in "$@"; do [[ ${e} == "${v}="?* ]] && { DIRECTOR_MARK=${v}; return 0; }; done
-        done
-      } 2> /dev/null < "/proc/${p}/environ"
-      ((opened)) || { DIRECTOR_MARK="ancestor ${p}, whose environment cannot be read"; return 0; }
-    fi
-    director_stat "${p}" || { DIRECTOR_MARK="ancestor ${p}, which vanished"; return 0; }
-    p=${DS_PPID}
+  DM_NAMES=("$@")
+  director_walk_env director_mark_one
+  case $? in
+    0) return 1 ;;
+    1) return 0 ;;
+  esac
+  DIRECTOR_MARK=${DW_WHY}
+  return 0
+}
+
+director_mark_one() {
+  local e v
+  for e in ${DW_ENV[@]+"${DW_ENV[@]}"}; do
+    for v in "${DM_NAMES[@]}"; do [[ ${e} == "${v}="?* ]] && { DIRECTOR_MARK=${v}; return 1; }; done
   done
+  return 0
+}
+
+# Linux only. Calls $1 with each ancestor's pid, from the parent up to pid 1, with DW_ENV holding that ancestor's
+# initial environment (empty for another user's, walked through unread). The callback must not call director_stat.
+# Returns 0 at the top, 1 when the callback returns non-zero, 2 when the walk cannot finish, with DW_WHY saying why.
+director_walk_env() {
+  local dw_p dw_n dw_u dw_e dw_open
+  DW_WHY=""
+  director_stat self || { DW_WHY="this process, which cannot be read"; return 2; }
+  dw_p=${DS_PPID}
+  for ((dw_n = 0; ; dw_n++)); do
+    ((dw_p > 0)) || return 0
+    ((dw_n < 128)) || { DW_WHY="more than 128 ancestors"; return 2; }
+    director_uid "${dw_p}"
+    dw_u=$?
+    ((dw_u < 2)) || { DW_WHY="ancestor ${dw_p}, which vanished"; return 2; }
+    DW_ENV=()
+    if ((dw_u == 0)); then
+      dw_open=0
+      {
+        dw_open=1
+        while IFS= read -r -d '' dw_e; do DW_ENV+=("${dw_e}"); done
+      } 2> /dev/null < "/proc/${dw_p}/environ"
+      ((dw_open)) || { DW_WHY="ancestor ${dw_p}, whose environment cannot be read"; return 2; }
+    fi
+    "$1" "${dw_p}" || return 1
+    director_stat "${dw_p}" || { DW_WHY="ancestor ${dw_p}, which vanished"; return 2; }
+    dw_p=${DS_PPID}
+  done
+}
+
+# --- who may start what ---------------------------------------------------------------------------------------------
+# A worker (CREW_WORKER or GEMINI_WORKER here or in an ancestor) starts a child only when its launch flags prove rung 3
+# and its grant names the child's kind. The grant is AGENT_MAY_START, a comma-separated list of DIRECTOR_KINDS that
+# crew.sh spawn --may-start puts in a worker's environment; it is read only from ancestors' initial environments, so a
+# command can narrow it below itself but never widen it. Consults and writers start and steer nothing. These checks
+# stop accidents and laundering from lower rungs, not a rung-3 session, which can run any command itself.
+DIRECTOR_KINDS="crew gemini writer-codex writer-claude"
+
+# Sets DK_OUT to list $1 (comma-separated, "all" for every kind) normalized against the space-separated kinds $2, in
+# $2's order without repeats; fails on an empty list, an empty item or an unknown kind.
+director_kinds() {
+  local list=$1 k item out="" ok
+  local -a items=()
+  DK_OUT=""
+  [[ -n ${list} && ${list} != ,* && ${list} != *, && ${list} != *,,* ]] || return 1
+  IFS=, read -r -a items <<< "${list}"
+  for item in "${items[@]}"; do
+    [[ ${item} == all ]] && continue
+    ok=0
+    for k in $2; do [[ ${item} == "${k}" ]] && ok=1; done
+    ((ok)) || return 1
+  done
+  for k in $2; do
+    for item in "${items[@]}"; do
+      [[ ${item} == "${k}" || ${item} == all ]] && { out+="${out:+,}${k}"; break; }
+    done
+  done
+  DK_OUT=${out}
+}
+
+# DIRECTOR_GRANT: the kinds named by the AGENT_MAY_START of every ancestor that carries a worker marker, intersected.
+# Empty when there is no such ancestor, when any lacks a well-formed grant, when the walk cannot finish, or off Linux.
+director_grant() {
+  DIRECTOR_GRANT=""
+  [[ -r /proc/$$/stat ]] || return 0
+  DG_HAVE=",${DIRECTOR_KINDS// /,},"
+  DG_SEEN=0
+  director_walk_env director_grant_one
+  (($? == 0 && DG_SEEN)) || return 0
+  DG_HAVE=${DG_HAVE#,}
+  DIRECTOR_GRANT=${DG_HAVE%,}
+}
+
+director_grant_one() {
+  local e marked=0 grant="" g k
+  for e in ${DW_ENV[@]+"${DW_ENV[@]}"}; do
+    case ${e} in
+      CREW_WORKER=?* | GEMINI_WORKER=?*) marked=1 ;;
+      AGENT_MAY_START=*) grant=${e#AGENT_MAY_START=} ;;
+    esac
+  done
+  ((marked)) || return 0
+  DG_SEEN=1
+  director_kinds "${grant}" "${DIRECTOR_KINDS}" || return 1
+  g=",${DK_OUT},"
+  for k in ${DIRECTOR_KINDS}; do [[ ${g} == *",${k},"* ]] || DG_HAVE=${DG_HAVE/,${k},/,}; done
+  return 0
+}
+
+# A refusal's cause when director_marked matched $1 or, for a walk that could not finish, something else.
+director_mark_why() {
+  [[ ${DIRECTOR_MARK} == "$1" ]] && DIRECTOR_WHY=$2 || DIRECTOR_WHY="the command's ancestry cannot be read (${DIRECTOR_MARK})"
+}
+
+# True when this caller may start a child of kind $1; sets DIRECTOR_WHY otherwise.
+director_may_start() {
+  local m
+  DIRECTOR_WHY=""
+  director_marked AGENT_CONSULT && { director_mark_why AGENT_CONSULT "a consult or review leg starts nothing (AGENT_CONSULT)"; return 1; }
+  director_marked AGENT_WRITER && { director_mark_why AGENT_WRITER "a writer starts nothing (AGENT_WRITER)"; return 1; }
+  director_marked CREW_WORKER GEMINI_WORKER || return 0
+  m=${DIRECTOR_MARK}
+  [[ ${m} == CREW_WORKER || ${m} == GEMINI_WORKER ]] || { DIRECTOR_WHY="the command's ancestry cannot be read (${m})"; return 1; }
+  director_find || { DIRECTOR_WHY="under a worker (${m}), no director: ${DIRECTOR_WHY}"; return 1; }
+  ((DIRECTOR_RANK == 3)) ||
+    { DIRECTOR_WHY="a worker (${m}) starts a child only when its launch flags prove rung 3; they prove rung ${DIRECTOR_RANK}"; return 1; }
+  director_grant
+  [[ ,${DIRECTOR_GRANT}, == *",$1,"* ]] ||
+    { DIRECTOR_WHY="a worker (${m}) starts only what its grant names (AGENT_MAY_START: ${DIRECTOR_GRANT:-none}), not $1"; return 1; }
+}
+
+# True when this caller may hand a child the grant $1, over the child's possible kinds $2 (default: every kind); sets
+# DIRECTOR_GRANT to it normalized, or DIRECTOR_WHY. Under a worker it must lie within the caller's own grant.
+director_may_grant() {
+  local kinds=${2:-${DIRECTOR_KINDS}} want k
+  DIRECTOR_WHY=""
+  director_kinds "$1" "${kinds}" ||
+    { DIRECTOR_WHY="a grant is a comma-separated list of: ${kinds// /, }; or all"; return 1; }
+  want=${DK_OUT}
+  if director_marked CREW_WORKER GEMINI_WORKER; then
+    director_grant
+    for k in ${want//,/ }; do
+      [[ ,${DIRECTOR_GRANT}, == *",${k},"* ]] ||
+        { DIRECTOR_WHY="a grant only narrows: ${k} is not in this worker's grant (${DIRECTOR_GRANT:-none})"; return 1; }
+    done
+  fi
+  DIRECTOR_GRANT=${want}
+}
+
+# True when this caller may send to, wait on or stop a child; the launcher's owner check decides the rest. Off Linux a
+# worker's owner cannot be proven, so a worker steers nothing there.
+director_may_steer() {
+  DIRECTOR_WHY=""
+  if director_marked AGENT_CONSULT AGENT_WRITER GEMINI_WORKER; then
+    case ${DIRECTOR_MARK} in
+      AGENT_CONSULT) DIRECTOR_WHY="a consult or review leg steers nothing (AGENT_CONSULT)" ;;
+      AGENT_WRITER) DIRECTOR_WHY="a writer steers nothing (AGENT_WRITER)" ;;
+      GEMINI_WORKER) DIRECTOR_WHY="a Gemini worker steers nothing (GEMINI_WORKER)" ;;
+      *) DIRECTOR_WHY="the command's ancestry cannot be read (${DIRECTOR_MARK})" ;;
+    esac
+    return 1
+  fi
+  [[ -r /proc/$$/stat ]] || ! director_marked CREW_WORKER ||
+    { DIRECTOR_WHY="off Linux a worker steers nothing (${DIRECTOR_MARK}): its owner cannot be proven there"; return 1; }
 }
 
 # 0 when pid $1 is this user's, 1 when another user's, 2 when it is gone. Read from status, which names the real owner

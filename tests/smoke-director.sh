@@ -27,6 +27,15 @@ director_sandboxed && echo "sandboxed=\${DIRECTOR_MARK}"
 exit 0
 EOF
 
+cat > "${S}/rule.sh" << EOF
+. "${ROOT}/lib/director.sh"
+case \$1 in
+  start) director_may_start "\$2" && echo pass || echo "refused: \${DIRECTOR_WHY}" ;;
+  steer) director_may_steer && echo pass || echo "refused: \${DIRECTOR_WHY}" ;;
+  grant) director_may_grant "\$2" \${3:+"\$3"} && echo "grant=\${DIRECTOR_GRANT}" || echo "refused: \${DIRECTOR_WHY}" ;;
+esac
+EOF
+
 # shellcheck source=../lib/director.sh
 . "${ROOT}/lib/director.sh"
 if [[ ! -r /proc/$$/stat ]]; then
@@ -39,6 +48,9 @@ if [[ ! -r /proc/$$/stat ]]; then
   sleep 1
   drs_t "off Linux: director_skips_checks reads CLAUDE_PID's argv" env CLAUDE_PID="${DRS_PIDS[0]}" bash -c '. "$0"; director_skips_checks' "${ROOT}/lib/director.sh"
   drs_t "off Linux: ...and refuses without the flag" env CLAUDE_PID=$$ bash -c '. "$0"; ! director_skips_checks' "${ROOT}/lib/director.sh"
+  drs_t "off Linux: a worker starts nothing and steers nothing" env CREW_WORKER=1 AGENT_MAY_START=all bash -c \
+    '. "$0"; ! director_may_start crew && ! director_may_steer' "${ROOT}/lib/director.sh"
+  drs_t "off Linux: ...while a non-worker passes" bash -c '. "$0"; director_may_start crew && director_may_steer' "${ROOT}/lib/director.sh"
   exit "${FAIL}"
 fi
 
@@ -148,6 +160,55 @@ drs_case "a marker set after start counts too" "worker=CREW_WORKER" plain "${S}/
   bash -c 'export CREW_WORKER=1; . "$0"; director_is_worker && echo "worker=${DIRECTOR_MARK}"' "${ROOT}/lib/director.sh"
 drs_case "a consult marks everything below it" "worker=AGENT_CONSULT" claude "${S}/r" -- \
   env AGENT_CONSULT=1 bash -c 'env -u AGENT_CONSULT "$@" | sed -n 2p' _ "${P[@]}"
+# Who may start what. Each "; exit $?" keeps bash from exec'ing the probe in place, which would drop the marked
+# process from the ancestry. A worker's grant is read from the environments of the ancestors that carry a worker marker,
+# intersected; the probe itself never carries one. drs_rule <label> <glob> <fd_run args...> matches the probe's line.
+drs_rule() {
+  local label=$1 want=$2 got
+  shift 2
+  fd_run "$@"
+  got=$(sed -n 1p "${S}/r.out" | sed "s/ancestor [0-9]*/ancestor N/")
+  # shellcheck disable=SC2053 # $want is a glob
+  if [[ ${got} == ${want} ]]; then echo "ok    ${label}"; else echo "FAIL  ${label} (got: ${got})"; FAIL=1; fi
+}
+R=(bash "${S}/rule.sh")
+W=("${FD_DIR}/claude" -c "${FD_CODE}" --dangerously-skip-permissions --)
+drs_rule "rule: a consult starts nothing" "refused: a consult or review leg starts nothing*" claude "${S}/r" \
+  --dangerously-skip-permissions -- env AGENT_CONSULT=1 bash -c 'env -u AGENT_CONSULT "$@"; exit $?' _ "${R[@]}" start crew
+drs_rule "rule: a writer starts nothing" "refused: a writer starts nothing*" claude "${S}/r" \
+  --dangerously-skip-permissions -- env AGENT_WRITER=1 bash -c 'env -u AGENT_WRITER "$@"; exit $?' _ "${R[@]}" start crew
+for m in AGENT_CONSULT AGENT_WRITER GEMINI_WORKER; do
+  drs_rule "rule: ${m} steers nothing" "refused: * steers nothing (${m})" claude "${S}/r" --dangerously-skip-permissions -- \
+    env "${m}=1" bash -c 'env -u "$0" "$@"; exit $?' "${m}" "${R[@]}" steer
+done
+drs_rule "rule: an ancestor whose environment cannot be read refuses, naming it" \
+  "refused: the command's ancestry cannot be read (ancestor N, whose environment cannot be read)" claude "${S}/r" -- \
+  python3 -c 'import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); sys.exit(subprocess.call(sys.argv[1:]))' \
+  "${R[@]}" start crew
+drs_rule "rule: a non-worker passes, whatever its rung" "pass" claude "${S}/r" -- "${R[@]}" start crew
+drs_rule "rule: a rung-3 worker starts what both marked ancestors grant" "pass" plain "${S}/r" -- \
+  env CREW_WORKER=1 AGENT_MAY_START=crew,writer-claude "${W[@]}" env AGENT_MAY_START=crew,gemini bash -c \
+  'env -u CREW_WORKER -u AGENT_MAY_START "$@"; exit $?' _ "${R[@]}" start crew
+for k in gemini writer-claude; do
+  drs_rule "rule: ...but not ${k}, which one of them leaves out" "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: crew), not ${k}" \
+    plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew,writer-claude "${W[@]}" env AGENT_MAY_START=crew,gemini bash -c \
+    'env -u CREW_WORKER -u AGENT_MAY_START "$@"; exit $?' _ "${R[@]}" start "${k}"
+done
+drs_rule "rule: a worker below rung 3 starts nothing, even with a grant" "refused: *launch flags prove rung 3; they prove rung 2" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=all "${FD_DIR}/claude" -c "${FD_CODE}" --permission-mode auto -- \
+  bash -c 'env -u CREW_WORKER -u AGENT_MAY_START "$@"' _ "${R[@]}" start crew
+drs_rule "rule: a grant only in the caller's own environment is not one" "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not crew" \
+  plain "${S}/r" -- env CREW_WORKER=1 "${W[@]}" env AGENT_MAY_START=all "${R[@]}" start crew
+drs_rule "rule: a malformed grant is none" "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not crew" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew,bogus "${W[@]}" "${R[@]}" start crew
+drs_rule "rule: a worker cannot widen what it hands on" "refused: a grant only narrows: gemini is not in this worker's grant (crew)" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew "${W[@]}" "${R[@]}" grant all
+drs_rule "rule: a non-worker hands on all of it" "grant=crew,gemini,writer-codex,writer-claude" claude "${S}/r" -- "${R[@]}" grant all
+drs_rule "rule: all means the child's possible kinds" "grant=gemini,writer-codex,writer-claude" claude "${S}/r" -- \
+  "${R[@]}" grant all "gemini writer-codex writer-claude"
+drs_rule "rule: ...and a kind the child cannot use is refused" "refused: a grant is a comma-separated list of*" claude "${S}/r" -- \
+  "${R[@]}" grant crew "gemini writer-codex writer-claude"
+drs_rule "rule: an empty grant is refused" "refused: a grant is a comma-separated list of*" claude "${S}/r" -- "${R[@]}" grant ""
 drs_case "Codex's sandbox marker in an ancestor counts after unset" "sandboxed=CODEX_SANDBOX_NETWORK_DISABLED" codex "${S}/r" -- \
   env CODEX_SANDBOX_NETWORK_DISABLED=1 bash -c 'env -u CODEX_SANDBOX_NETWORK_DISABLED "$@" | sed -n 2p' _ "${P[@]}"
 
