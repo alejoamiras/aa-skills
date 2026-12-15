@@ -477,10 +477,10 @@ json() {
     [[ -z ${name} ]] && continue
     ((first)) || printf ','
     first=0
-    printf '\n  {"account":"%s","active":%s,"email":"%s","plan":"%s","week_left_pct":%s,"week_resets_at":%s,"rolling_left_pct":%s,"rolling_resets_at":%s,"credits":%s,"unlimited":%s,"seen_at":%s,"note":"%s"}' \
+    printf '\n  {"account":"%s","active":%s,"email":"%s","plan":"%s","week_left_pct":%s,"week_resets_at":%s,"rolling_left_pct":%s,"rolling_resets_at":%s,"credits":%s,"unlimited":%s,"seen_at":%s,"note":"%s","rolling_window":"%s"}' \
       "$(jq_str "${name}")" "$([[ ${active} == 1 ]] && printf true || printf false)" "$(jq_str "${email}")" "$(jq_str "${plan}")" \
       "$(json_num "${wl}")" "$(json_num "${wr}")" "$(json_num "${rl}")" "$(json_num "${rr}")" \
-      "$(json_num "${cr}")" "${un}" "$(json_num "${seen}")" "$(jq_str "${note}")"
+      "$(json_num "${cr}")" "${un}" "$(json_num "${seen}")" "$(jq_str "${note}")" "$(case ${rl} in -) printf none ;; '?') printf unread ;; *) printf read ;; esac)"
   done <<< "${rows}"
   printf '\n]\n'
   return 0

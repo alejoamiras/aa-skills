@@ -3,7 +3,8 @@
 # Claude Code sets is_error, and a lead's own words reach the log only inside an escaped event or as a result without
 # it, so no text a lead writes can end the log as one. A Codex lead (its .started record's ninth field) stopped at one
 # when the last turn end after the log's last invocation is a top-level failure naming a usage limit; its reset is
-# the latest reset among its account's spent windows in the snapshot, never the message's text.
+# the latest reset among its account's spent windows in a reading taken since, never the message's text, and a
+# reading since with no window spent means the limit has passed.
 import json, os, re, sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -62,15 +63,19 @@ def codex_limited(p):  # the last turn end after the last invocation is a failur
         if ev.get("type") == "orchy_invocation": last = None
         elif ev.get("type") in ("turn.completed", "turn.failed", "error"): last = ev
     if not last or last.get("type") == "turn.completed": return False
-    m = last.get("message") if last.get("type") == "error" else (last.get("error") or {}).get("message")
+    e = last.get("error")
+    m = last.get("message") if last.get("type") == "error" else e.get("message") if isinstance(e, dict) else None
     return isinstance(m, str) and re.search(r"\busage limit\b", m, re.I) is not None
 
-def codex_reset(rows, acct, anchor):
-    r = next((x for x in rows if isinstance(x, dict) and x.get("account") == acct), None)
-    if r is None: return None
-    ts = [r.get(w + "_resets_at") for w in ("week", "rolling") if r.get(w + "_left_pct") == 0]
-    ts = [int(t) for t in ts if isinstance(t, (int, float)) and not isinstance(t, bool)]
-    return max(ts) if ts and max(ts) <= anchor + 7 * 86400 + 3600 else None
+def num(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+def codex_reset(rows, acct, anchor):  # an epoch, None (unknown: no reading since the log's last write), or False (passed)
+    r = next((x for x in rows if isinstance(x, dict) and (x.get("key") or x.get("account")) == acct), None)
+    if r is None or not num(r.get("seen_at")) or r["seen_at"] < anchor: return None
+    ts = [int(r[w + "_resets_at"]) for w in ("week", "rolling") if r.get(w + "_left_pct") == 0 and num(r.get(w + "_resets_at"))]
+    if ts: return max(ts) if max(ts) <= anchor + 7 * 86400 + 3600 else None
+    left = lambda w: num(r.get(w + "_left_pct")) and r[w + "_left_pct"] > 0
+    return False if left("week") and (left("rolling") or r.get("rolling_window") == "none") else None
 
 def out(p, t):
     print(os.path.basename(p)[:-4], "-" if t is None else t,
@@ -87,7 +92,9 @@ for p in args:
     acct, harness = started(p)
     if harness == "codex":
         try:
-            if codex_limited(p): out(p, codex_reset(rows or [], acct, os.stat(p).st_mtime))
+            if codex_limited(p):
+                t = codex_reset(rows or [], acct, os.stat(p).st_mtime)
+                if t is not False: out(p, t)
         except OSError: pass
         continue
     try: ev, anchor = json.loads(last_line(p) or b"null"), os.stat(p).st_mtime

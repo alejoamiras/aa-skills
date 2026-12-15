@@ -21,7 +21,7 @@ orchy_snapshot() {
     alive "$pid" "$st" || { [ -n "${lane:-}" ] && [ ! -d "$WT_ROOT/$lane" ]; } || logs+=("${f%.started}.log"); done
   # a Codex lead's reset is its snapshot's, refreshed first while Codex leads run, so auto never reads only stale rows
   if command -v codex-usage >/dev/null 2>&1; then oc_recent && codex-usage refresh >/dev/null 2>&1
-    lim=$([ ${#logs[@]} = 0 ] || python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(codex-usage --json --cached 2>/dev/null) "${logs[@]}")
+    lim=$([ ${#logs[@]} = 0 ] || python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(oc_rows) "${logs[@]}")
   else lim=$([ ${#logs[@]} = 0 ] || python3 -I "$SCRIPTS/orchy/limit.py" "${logs[@]}"); fi
   [ -z "$lim" ] || while read -r k e t; do
     echo "LIMITED $k resets $t$([[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -le "$tnow" ] && echo ' (passed)')"; done <<<"$lim"

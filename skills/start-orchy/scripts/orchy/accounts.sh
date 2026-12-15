@@ -17,8 +17,8 @@ policy() { # orchy.accounts/1 with its defaults filled in; a missing file is the
        heavy_per_account: (.heavy_per_account // 2), light_per_account: (.light_per_account // 3)}' <<<"$j" 2>/dev/null \
     || { echo "refused: $f is not orchy.accounts/1 (never: names; heavy_floor_pct, heavy_session_floor_pct: 0-100; heavy_per_account, light_per_account: 0-9)" >&2; return 1; }
 }
-roster_rows() { # [claude|codex]: "<key> <label>" per roster account, never the ~/.claude or ~/.codex slot: `run =` takes a
-  # directory key, the cached rows carry labels; a Codex account's key and label are both its name
+roster_rows() { # [claude|codex]: "<key> <label>" per roster account, never the ~/.claude or ~/.codex slot: `run =` and
+  # `home` take a directory key, the cached rows carry labels
   local f=${1:-claude} out; out=$("$f-usage" list 2>/dev/null) || { echo "refused: $f-usage list failed, so the roster is unknown" >&2; return 1; }
   awk '{ k = $2; sub(/.*\//, "", k) } $1 != "main" && k != "main" && $1 ~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/ && k ~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/ { print k, $1 }' <<<"$out"
 }
@@ -36,9 +36,9 @@ acct_view() { # [claude|codex]: {policy, orchestrator, known, accounts}: one row
   rows=$("$f-usage" --json --cached 2>/dev/null) && jq -e 'type == "array"' <<<"$rows" >/dev/null 2>&1 \
     || { echo "refused: no headroom snapshot to read; run $f-usage once" >&2; return 1; }
   # A Codex row in a Claude row's names. Codex reports a rolling window only where the plan has one: none reads as no
-  # such window, as a Claude account without a 5-hour one.
+  # such window, as a Claude account without a 5-hour one; one reported but unread is unknown headroom.
   [ "$f" = codex ] && rows=$(jq -c 'map(objects | {account, note, week_left_pct, week_resets_at, observed_at: .seen_at,
-    session_left_pct: .rolling_left_pct, session_resets_at: .rolling_resets_at, session_window: (if .rolling_left_pct == null then "none" else null end)})' <<<"$rows")
+    session_left_pct: .rolling_left_pct, session_resets_at: .rolling_resets_at, session_window: (if .rolling_window == "none" then "none" else null end)})' <<<"$rows")
   # after the cached read: a snapshot exists, so current never probes
   [ "$f" = codex ] || cur=$(claude-usage current 2>/dev/null) || { echo "refused: cannot tell which account this session runs on (claude-usage current)" >&2; return 1; }
   if [ -f "$LOCAL" ]; then never=$(jq -r '.accounts.never // [] | .[] | strings' "$LOCAL") || { echo "refused: cannot read accounts.never in $LOCAL" >&2; return 1; }; fi

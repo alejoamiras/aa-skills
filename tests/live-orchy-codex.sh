@@ -7,8 +7,14 @@
 set -uo pipefail
 [[ ${ORCHY_CODEX_LIVE:-} == spend ]] || { echo "skip  set ORCHY_CODEX_LIVE=spend: this starts a real Codex lead"; exit 0; }
 HERE=$(cd "$(dirname "$0")/.." && pwd -P); K="$HERE/skills/start-orchy"; ORCHY="$K/scripts/orchy.sh"
+export PATH="$HERE/bin:$PATH"   # this checkout's codex-usage beside its orchy.sh: the code under test, not the installed one
 mkdir -p "$HOME/.cache" && S=$(mktemp -d "$HOME/.cache/live-orchy-codex.XXXXXX") || { echo "FAIL  a scratch dir"; exit 1; }
-FAIL=0
+FAIL=0 pid=
+lo_end() {
+  [ -z "$pid" ] || "$ORCHY" stop live-a1 > /dev/null 2>&1
+  if [[ ${ORCHY_CODEX_LIVE_KEEP:-} == 1 ]]; then echo "note  scratch kept: $S"; else rm -rf "${S:?}"; fi
+}
+trap lo_end EXIT
 lo_t() { local label=$1; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 export ORCHY_CAPACITY_ROOT="$S/cap" ORCHY_HOME="$S/cap/home" ORCHY_REPO=example/live ORCHY_ASKS_DIR="$S/asks" ORCHY_ACCOUNTS="$S/accounts.json"
 H=$ORCHY_HOME; W="$S/repo/.claude/worktrees/live"
@@ -36,6 +42,7 @@ EOF
 codex-usage refresh > /dev/null 2>&1
 "$ORCHY" launch --harness codex live-a1 live auto > "$S/launch.out" 2>&1; lo_t "launch --harness codex starts a lead" grep -q 'launched on' "$S/launch.out"
 read -r pid _ _ _ _ _ _ _ hn _ < "$H/leads/live-a1.started" 2> /dev/null
+echo "note  the recorded lead runs: $(ps -o comm= -p "${pid:-0}" 2> /dev/null)"
 "$ORCHY" say live-a1 "Name the file note-was-read.txt." > /dev/null 2>&1
 lo_t "snapshot shows the lead alive" sh -c '"$0" snapshot 2>/dev/null | grep -q "^alive live-a1 "' "$ORCHY"
 lo_t "the lead runs codex under the allowlist: no CLAUDE_PID, its ORCHY_LEAD set" sh -c 'tr "\0" "\n" < /proc/$0/environ | grep -qx ORCHY_LEAD=live-a1 &&
@@ -51,8 +58,7 @@ echo "note  the pushed commit's signature: $(git -C "$S/repo" log -1 --format=%G
 for _ in $(seq 1 45); do kill -0 "$pid" 2> /dev/null || break; sleep 2; done
 kill -0 "$pid" 2> /dev/null && echo "note  the lead was still running 90 s after its report; stopping it"
 "$ORCHY" stop live-a1 > /dev/null 2>&1; sleep 2
-lo_t "the lead is gone after its report or stop" sh -c '! kill -0 "$0" 2>/dev/null' "$pid"
+lo_t "the lead is gone after its report or stop" sh -c '! kill -0 "$0" 2>/dev/null' "${pid:-0}"; pid=
 echo "note  harness=${hn:-?} tokens: $(jq -rR 'fromjson? // empty | objects | select(.type == "turn.completed") | .usage | "\(.input_tokens) in (\(.cached_input_tokens) cached), \(.output_tokens) out"' "$H/leads/live-a1.log" | paste -sd';' -)"
-if [[ ${ORCHY_CODEX_LIVE_KEEP:-} == 1 ]]; then echo "note  scratch kept: $S"; else rm -rf "${S:?}"; fi
 echo LIVE_DONE
 exit "$FAIL"

@@ -15,7 +15,8 @@ cursor
 [ "$size" -gt "$cur" ] || exit 0
 # a subagent's tool call fires this hook too; a note it consumed would never reach the lead
 [ $plain = 1 ] || [ -z "$(jq -r '.agent_id // empty' 2>/dev/null)" ] || exit 0
-exec 8>>"$f"; flock -w 5 8 || exit 0
+# --plain says why it printed nothing: a lead that cannot write here asks to run it outside its sandbox
+{ exec 8>>"$f" && flock -w 5 8; } 2>/dev/null || { [ $plain = 0 ] || echo "inbox: cannot lock $f" >&2; exit $plain; }
 cursor
 rest=$(tail -c +"$((cur + 1))" "$f" | head -c 65536; echo .); rest=${rest%.}
 # Whole lines only, at most 4 KiB, never fewer than one (say caps a line at 3 KiB); a line without its newline is still being written.
@@ -30,4 +31,5 @@ msg=$(printf '%s' "$take" | jq -Rrs 'split("\n") | map(select(length > 0) | from
 # Advance only after the output is written: a failed write leaves the notes for the next tool call.
 if [ -n "$msg" ] && [ $plain = 1 ]; then printf '%s\n' "$msg" || exit 0
 elif [ -n "$msg" ]; then jq -n --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}' || exit 0; fi
-printf '%s\n' "$((cur + ${#take}))" > "$c.tmp.$$" && mv "$c.tmp.$$" "$c"
+printf '%s\n' "$((cur + ${#take}))" 2>/dev/null > "$c.tmp.$$" && mv "$c.tmp.$$" "$c" \
+  || { [ $plain = 0 ] || { echo "inbox: cannot advance $c: the notes above come again" >&2; exit 1; }; }
