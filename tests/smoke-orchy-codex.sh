@@ -151,6 +151,10 @@ printf '999999 - acct-a 2026-01-01T00:00:00Z heavy prompts/c-z4.md - cl claude\n
 [ -z "$("$ORCHY" session-id c-z4)" ] || ox_fail "session-id named the session of a run before the last"; printf '{"type":"system","session_id":"%s"}\n' "$S7" > "$Z.log"; [ "$("$ORCHY" session-id c-z4)" = "$S7" ] || ox_fail "session-id lost a log without invocation lines"
 printf '999999 - cx-a 2026-01-01T00:00:00Z heavy prompts/c-z4.md - cl codex\n' > "$Z.started"; printf '%s\n' "$ci" '{"type":"system","session_id":"'"$S7"'"}' "$xi" '{"type":"thread.started","thread_id":"'"$S6"'"}' > "$Z.log"
 o=$("$ORCHY" resume c-z4 cl cx-a "$S7" 2>&1) && ox_fail "a Claude session resumed on a Codex account"; grep -q 'not on the claude-usage roster' <<<"$o" || ox_fail "a key's earlier Claude session was taken for its Codex run's: $o"
+Y=$ORCHY_HOME/leads/c-z5; S9=99999999-cccc-4ccc-8ccc-999999999999; printf '999999 - cx-a 2026-01-01T00:00:00Z heavy prompts/c-z5.md - cl codex\n' > "$Y.started"
+printf '%s\n' "${xi//c-z4/c-z5}" '{"type":"thread.started","thread_id":"'"$S6"'"}' '{"type":"item.completed","item":{"type":"mcp_tool_call","result":{"session_id":"'"$S9"'"}}}' > "$Y.log"
+o=$("$ORCHY" resume c-z5 cl acct-a "$S9" 2>&1) && ox_fail "a session id nested in a Codex event resumed as a Claude session"; "$ORCHY" stop c-z5 >/dev/null 2>&1 || :; rm -f "$Y".*
+grep -q 'no Codex lead of this home has session' <<<"$o" || ox_fail "a session id nested in a Codex event was read as a Claude session: $o"
 printf '{"type":"orchy_invocation","key":"c-z4","la' >> "$Z.log"; o=$("$ORCHY" resume c-z4 cl cx-a "$S6" 2>&1) || :; "$ORCHY" stop c-z4 >/dev/null 2>&1 || :
 grep -q '"cmd":"resume".*"harness":"codex","session":"'"$S6"'"' "$Z.log" || ox_fail "a half-written invocation line stranded a resumable thread: $o"; rm -f "$Z.started" "$Z.log" "$Z.err"
 # An arc resumes another key's session: the lead found by the session id gives the harness and the account.

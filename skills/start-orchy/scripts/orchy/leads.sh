@@ -212,7 +212,10 @@ codex_known() { # a Codex run of this home printed thread $1, or a Codex resume 
   grep -hF -- "$1" "$H"/leads/*.log 2>/dev/null | jq -enR --arg s "$1" 'any(inputs | fromjson? // empty | objects;
     (.type == "thread.started" and .thread_id == $s) or (.type == "orchy_invocation" and .harness == "codex" and .cmd == "resume" and .session == $s))' >/dev/null 2>&1
 }
-claude_known() { [ -n "$1" ] && grep -qF -- "\"session_id\":\"$1\"" "$H"/leads/*.log 2>/dev/null; }   # a Claude run here printed session $1
+claude_known() { # a Claude run of this home printed session $1: a top-level field of its own event, never one nested in another's
+  [ -n "$1" ] || return 1
+  grep -hF -- "$1" "$H"/leads/*.log 2>/dev/null | jq -enR --arg s "$1" 'any(inputs | fromjson? // empty | objects; .session_id == $s)' >/dev/null 2>&1
+}
 last_inv() { # key $1's last whole invocation line: a write cut short (a full disk) leaves one that parses as nothing
   grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | jq -cR 'fromjson? // empty | objects | select(.type == "orchy_invocation")' 2>/dev/null | tail -n 1
 }
