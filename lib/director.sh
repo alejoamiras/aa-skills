@@ -146,7 +146,7 @@ director_mark_one() {
 }
 
 # Linux only. Calls $1 with each ancestor's pid, from the parent up to pid 1, with DW_ENV holding that ancestor's
-# initial environment (empty for another user's, walked through unread). The callback must not call director_stat.
+# initial environment (empty for another user's, walked through unread). The callback must not start another walk.
 # Returns 0 at the top, 1 when the callback returns non-zero, 2 when the walk cannot finish, with DW_WHY saying why.
 director_walk_env() {
   local dw_p dw_n dw_u dw_e dw_open
@@ -183,21 +183,22 @@ director_walk_env() {
 DIRECTOR_KINDS="crew gemini writer-codex writer-claude"
 
 # Sets DK_OUT to list $1 (comma-separated, "all" for every kind) normalized against the space-separated kinds $2, in
-# $2's order without repeats; fails on an empty list, an empty item or an unknown kind.
+# $2's order without repeats; fails on an empty list, an empty item, an unknown kind or a line break (read stops at
+# the first, so the rest would go unchecked).
 director_kinds() {
   local list=$1 k item out="" ok
   local -a items=()
   DK_OUT=""
-  [[ -n ${list} && ${list} != ,* && ${list} != *, && ${list} != *,,* ]] || return 1
+  [[ -n ${list} && ${list} != *$'\n'* && ${list} != ,* && ${list} != *, && ${list} != *,,* ]] || return 1
   IFS=, read -r -a items <<< "${list}"
-  for item in "${items[@]}"; do
+  for item in ${items[@]+"${items[@]}"}; do
     [[ ${item} == all ]] && continue
     ok=0
     for k in $2; do [[ ${item} == "${k}" ]] && ok=1; done
     ((ok)) || return 1
   done
   for k in $2; do
-    for item in "${items[@]}"; do
+    for item in ${items[@]+"${items[@]}"}; do
       [[ ${item} == "${k}" || ${item} == all ]] && { out+="${out:+,}${k}"; break; }
     done
   done

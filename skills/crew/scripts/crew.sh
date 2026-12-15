@@ -287,7 +287,6 @@ cmd_peers() {
       rows+="${acct}"$'\t'"${name}"$'\t'"${status}"$'\t'"${pid}"$'\t'"${slug:--}"$'\t'"${by:--}"$'\t'"${cwd}"$'\t'"uds:${sockp}"$'\n'
     done
   done < <(homes)
-  # OWNER: the pid of the session that started a crew worker, so a worker's own workers show who started them.
   if ((json)); then
     jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {account: .[0], name: .[1], status: .[2], pid: (.[3] | tonumber), crew: .[4], owner: (.[5] | tonumber? // null), cwd: .[6], address: .[7]})' <<< "${rows}"
   else
@@ -330,7 +329,7 @@ cmd_tail() {
 stop_one() {
   local id="$1" s="$2" rec rpid rstart live
   if [[ $(T display -p -t "${id}" '#{pane_dead}' 2> /dev/null) == 1 ]]; then
-    T kill-session -t "${id}" && printf 'stopped %s (already exited)\n' "${s}"
+    T if-shell -F -t "${id}" '#{pane_dead}' "kill-session -t '${id}'" && printf 'stopped %s (already exited)\n' "${s}"
     return
   fi
   rec=$(opt "${id}" @crew_pid); rpid="${rec%%:*}"; rstart="${rec#*:}"
@@ -339,7 +338,9 @@ stop_one() {
     printf 'crew: refusing %s: its pane no longer runs the worker spawn started\n' "${s}" >&2
     return 1
   fi
-  T kill-session -t "${id}" || return 1
+  # One tmux command checks and kills: a server that emptied and restarted since could hand the same id to another
+  # director's worker.
+  T if-shell -F -t "${id}" "#{==:#{pane_pid},${rpid}}" "kill-session -t '${id}'" || return 1
   if ! reap "${rpid}" "${rstart}"; then
     printf 'crew: %s: pid %s did not exit even after KILL\n' "${s}" "${rpid}" >&2
     return 1

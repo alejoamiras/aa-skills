@@ -446,7 +446,7 @@ wr_spawn() {
     for fd in "${WR_FDS[@]}"; do exec {fd}>&-; done
     # start or send admitted this caller; the wrapper refuses every worker mark, and a worker's grant and identity stay
     # with the worker.
-    unset CREW_WORKER GEMINI_WORKER GEMINI_WORKER_ID AGENT_MAY_START
+    unset CREW_WORKER GEMINI_WORKER GEMINI_WORKER_ID AGENT_MAY_START CLAUDE_CODE_MESSAGING_TOKEN
     exec setsid -f "${WR_SELF}" _turn "${WR_STATE}" "$1" "${WR_MARKER}"
   ) < /dev/null > "${WR_STATE}/turn-$1.wrap" 2>&1
   for ((i = 0; i < 100; i++)); do

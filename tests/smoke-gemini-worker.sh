@@ -161,7 +161,7 @@ gws_as() {
   return 124
 }
 # Runs its arguments as a child with the markers unset, so they are set only in an ancestor's environment.
-printf '#!/usr/bin/env bash\nunset GEMINI_WORKER CREW_WORKER AGENT_CONSULT ORCHY_LEAD\n"$@"\n' > "$S/unmark" && chmod +x "$S/unmark" ||
+printf '#!/usr/bin/env bash\nunset GEMINI_WORKER CREW_WORKER AGENT_CONSULT AGENT_WRITER ORCHY_LEAD\n"$@"\n' > "$S/unmark" && chmod +x "$S/unmark" ||
   echo "FAIL  fixture: the marker-unsetting wrapper"
 # Refused: exit 2 ($0), one stderr line ($1), no gemini session on server $2, nothing under state root $3.
 NONE='[ "$0" = 2 ] && [ "$(grep -c . "$1")" = 1 ] && ! tmux -L "$2" list-sessions -F "#{session_name}" | grep -q "^gemini-" && [ -z "$(ls -A "$3" 2> /dev/null)" ]'
@@ -595,7 +595,10 @@ for m in AGENT_CONSULT GEMINI_WORKER; do
 done
 # A Claude Code session nearer than the worker, with the worker's CLAUDE_PID borrowed.
 fd_as "$S/q-cw" /dev/null "$S/e" "$FD_DIR/claude" -c "$FD_CODE" -- env CLAUDE_PID="$CW" "$CLI" wait cw 0 --timeout 5; rc=$?
-gws_t "sub-worker: wait with a borrowed CLAUDE_PID under another harness exits 2" sh -c '[ "$0" = 2 ] && grep -q "is not an ancestor of this command, or another harness is nearer" "$1"' "$rc" "$S/e"
+fd_as "$S/q-cw" /dev/null "$S/e2" "$FD_DIR/claude" -c "$FD_CODE" -- env CLAUDE_PID="$CW" "$CLI" stop cw; rc2=$?
+gws_t "sub-worker: wait and stop with a borrowed CLAUDE_PID under another harness exit 2, and the worker lives on" sh -c '[ "$0$1" = 22 ] &&
+  grep -q "is not an ancestor of this command, or another harness is nearer" "$2" && grep -q "is not an ancestor of this command, or another harness is nearer" "$3" &&
+  tmux -L "$4" has-session -t =gemini-cw' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK"
 fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop cw --force; rc=$?
 gws_t "sub-worker: stop --force exits 2, and the worker lives on" sh -c '[ "$0" = 2 ] && grep -q "force is the owner" "$1" && tmux -L "$2" has-session -t =gemini-cw' "$rc" "$S/e" "$SOCK"
 # A worker that recorded no director, and one whose ready line names another.
@@ -610,6 +613,10 @@ gws_t "sub-worker: send, wait and stop on a worker that recorded no director eac
   "$rc" "$rc2" "$rc3" "$S/e" "$S/e2" "$S/e3" "$SR/nobody"
 fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop theirs; rc=$?
 gws_t "sub-worker: stop on another director's worker exits 2" sh -c '[ "$0" = 2 ] && grep -q "belongs to another director" "$1"' "$rc" "$S/e"
+{ mkdir -p "$SR/badid" && jq -cn --argjson d "$CW" '{src: "gw", type: "ready", director: {pid: $d}, pid: 1, sid: 1, start: 1, marker: "x"}' > "$SR/badid/log.ndjson"; } ||
+  echo "FAIL  fixture: an own worker whose ready line names no process"
+fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop badid; rc=$?
+gws_t "sub-worker: stop on its own worker whose ready line names no process to stop exits 2" sh -c '[ "$0" = 2 ] && grep -q "names no process to stop" "$1"' "$rc" "$S/e"
 # A ready line naming the worker, and a live session of that name another director started since.
 { mkdir -p "$SR/mixed" && jq -cn --argjson d "$CW" --arg m "mixed.$(printf '%032x' 7)" '{src: "gw", type: "ready", director: {pid: $d}, pid: 999999, sid: 999999, start: 1, marker: $m}' > "$SR/mixed/log.ndjson" &&
   tmux -L "$SOCK" new-session -d -s gemini-mixed sleep 600 && tmux -L "$SOCK" set-option -t =gemini-mixed: @gemini_owner 1; } ||
@@ -618,7 +625,7 @@ fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop mixed; rc=$?
 gws_t "sub-worker: stop on a session of its worker's name that another director started since exits 2, and it lives on" sh -c '[ "$0" = 2 ] &&
   grep -q "belongs to another director" "$1" && tmux -L "$2" has-session -t =gemini-mixed' "$rc" "$S/e" "$SOCK"
 tmux -L "$SOCK" kill-session -t =gemini-mixed
-rm -rf -- "$SR/nobody" "$SR/theirs" "$SR/mixed"
+rm -rf -- "$SR/nobody" "$SR/theirs" "$SR/mixed" "$SR/badid"
 fd_as "$S/q-cw" "$S/cw3" "$S/cw3e" "$CLI" stop cw; rc=$?
 gws_t "sub-worker: its director stops it, and nothing agy started is left" sh -c '[ "$0" = 0 ] && ! tmux -L "$1" has-session -t =gemini-cw && sh -c "$3" "$2"' "$rc" "$SOCK" "$RW" "$EMPTY"
 : > "$S/q-cw/quit"

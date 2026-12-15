@@ -199,6 +199,16 @@ drs_rule "rule: a worker below rung 3 starts nothing, even with a grant" "refuse
   bash -c 'env -u CREW_WORKER -u AGENT_MAY_START "$@"' _ "${R[@]}" start crew
 drs_rule "rule: a grant only in the caller's own environment is not one" "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not crew" \
   plain "${S}/r" -- env CREW_WORKER=1 "${W[@]}" env AGENT_MAY_START=all "${R[@]}" start crew
+drs_rule "rule: a mark and grant in the caller's own environment, below no marked ancestor, are no grant" \
+  "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not crew" \
+  plain "${S}/r" -- "${W[@]}" env CREW_WORKER=1 AGENT_MAY_START=all "${R[@]}" start crew
+drs_rule "rule: a grant with a line break is malformed, whatever follows it" \
+  "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not gemini" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=$'all\n,crew' "${W[@]}" "${R[@]}" start gemini
+for g in $'all\n,crew' $'\n'; do
+  drs_rule "rule: handing on a grant with a line break is refused" "refused: a grant is a comma-separated list of*" claude "${S}/r" -- \
+    "${R[@]}" grant "${g}"
+done
 drs_rule "rule: a malformed grant is none" "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not crew" \
   plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew,bogus "${W[@]}" "${R[@]}" start crew
 drs_rule "rule: a worker cannot widen what it hands on" "refused: a grant only narrows: gemini is not in this worker's grant (crew)" \

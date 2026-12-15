@@ -132,13 +132,17 @@ gw_me() {
   if director_find && [[ ${DIRECTOR_KIND} == codex ]]; then printf '%s' "${DIRECTOR_PID}"; else printf '%s' "${CLAUDE_PID:-}"; fi
 }
 
-# Under a worker, which director_may_steer admitted, only a worker recorded as its own is steered: one killed before its
-# ready line has no owner. Sets GW_UNDER to 1 there.
-gw_worker_owns() {
+# GW_UNDER: 1 under a worker, which director_may_steer admitted, with DIRECTOR_MARK naming its marker.
+gw_under() {
   GW_UNDER=0
-  director_is_worker || return 0
-  GW_UNDER=1
-  [[ -n $2 ]] || gw_die 2 "gemini-$1 records no director, and under a worker (${DIRECTOR_MARK}) only that worker's own are steered"
+  director_is_worker && GW_UNDER=1
+  return 0
+}
+
+# Under a worker only a worker recorded as its own, owner $2, is steered: one killed before its ready line has none.
+gw_worker_owns() {
+  ((!GW_UNDER)) || [[ -n $2 ]] ||
+    gw_die 2 "gemini-$1 records no director, and under a worker (${DIRECTOR_MARK}) only that worker's own are steered"
 }
 
 # The last gw line of type $2 in log $1, as compact JSON; a line that does not parse is skipped.
@@ -366,6 +370,7 @@ gw_send() {
   [[ -d ${dir} && ! -L ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
   owner=$(gw_owner "${slug}")
   [[ -z ${owner} || ${owner} == "${me}" ]] || gw_die 2 "gemini-${slug} belongs to another director (pid ${owner})"
+  gw_under
   gw_worker_owns "${slug}" "${owner}"
   gw_nearest send
   gw_gone "${slug}" && exit 1
@@ -396,7 +401,7 @@ gw_wait() {
   [[ -f ${log} ]] || log=/dev/null
   director_may_steer || gw_die 2 "${DIRECTOR_WHY}"
   me=$(gw_me)
-  gw_worker_owns "${slug}" "$(gw_owner "${slug}")"
+  gw_under
   # gw_me alone trusts CLAUDE_PID, which a worker's commands may inherit from the session above it.
   ((GW_UNDER)) && gw_nearest wait
   deadline=$((SECONDS + timeout))
@@ -408,7 +413,7 @@ gw_wait() {
     # At every poll: between two, the worker can end and another director start one of the same name.
     owner=$(gw_owner "${slug}")
     [[ -z ${owner} || ${owner} == "${me}" ]] || gw_die 2 "gemini-${slug} belongs to another director (pid ${owner})"
-    ((GW_UNDER)) && gw_worker_owns "${slug}" "${owner}"
+    gw_worker_owns "${slug}" "${owner}"
     # The log only grows, so an unchanged size, queue and session leave the last parse current.
     now="${queued} ${alive} $(stat -c %s -- "${log}")"
     if [[ ${now} != "${last}" ]]; then
@@ -505,7 +510,8 @@ gw_stop_own() {
   if [[ -n ${sid} ]]; then
     [[ $(gw_tmux show-options -qv -t "${sid}" @gemini_owner 2> /dev/null) == "${me}" ]] ||
       gw_die 2 "gemini-$1 belongs to another director"
-    gw_tmux kill-session -t "${sid}" 2> /dev/null
+    # One tmux command checks and kills: a server that emptied and restarted since could reuse the id.
+    gw_tmux if-shell -F -t "${sid}" "#{==:#{@gemini_owner},${me}}" "kill-session -t '${sid}'" 2> /dev/null
   fi
   sweep_run GEMINI_WORKER_ID worker-gemini "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}" || return 1
   echo "stopped gemini-$1"

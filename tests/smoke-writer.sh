@@ -54,6 +54,8 @@ echo "$n" > "$s/calls/n"
 printf '%s\n' "$@" > "$s/calls/codex-$n.argv"
 pwd -P > "$s/calls/codex-$n.cwd"
 env > "$s/calls/codex-$n.env"
+# The parent is the turn's wrapper: its environment shows what the scrub before the CLI's env -i left.
+tr '\0' '\n' < "/proc/$PPID/environ" > "$s/calls/codex-$n.penv"
 cat > "$s/calls/codex-$n.stdin"
 sid=0c0dec00-0000-4000-8000-0000000000aa out="" prev=""
 for a in "$@"; do
@@ -392,10 +394,11 @@ ws_t "a child that leads its own session is ended with the turn (marker sweep)" 
 ws_as bypass "$W" stop seven
 ws_director gone codex --dangerously-bypass-approvals-and-sandbox
 ws_mode codex sleep
-ws_as gone env GEMINI_API_KEY=canary-gemini-key GEMINI_WORKER_ID=canary-worker-id "$W" start "$W3" "$S/p1.md" --name eight
+ws_as gone env GEMINI_API_KEY=canary-gemini-key GEMINI_WORKER_ID=canary-worker-id CLAUDE_CODE_MESSAGING_TOKEN=canary-token \
+  "$W" start "$W3" "$S/p1.md" --name eight
 ws_t "a writer under a director that will end starts" sh -c '[ "$0" = 0 ]' "$RC"
-ws_t "the turn's wrapper holds no Gemini key or worker id" sh -c 'p=$(cut -d" " -f1 "$0/run") && [ -r "/proc/$p/environ" ] &&
-  ! tr "\0" "\n" < "/proc/$p/environ" | grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID)="' "$HOME/.cache/agent-writer/codex-eight"
+ws_t "the turn's wrapper holds no Gemini key, worker id or messaging token" sh -c 'p=$(cut -d" " -f1 "$0/run") && [ -r "/proc/$p/environ" ] &&
+  ! tr "\0" "\n" < "/proc/$p/environ" | grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID|CLAUDE_CODE_MESSAGING_TOKEN)="' "$HOME/.cache/agent-writer/codex-eight"
 : > "$S/q-gone/quit"
 for _ in $(seq 100); do kill -0 "$(cat "$S/d-gone.pid")" 2> /dev/null || break; sleep 0.1; done
 for _ in $(seq 100); do [ -e "$HOME/.cache/agent-writer/codex-eight/turn-1.rec" ] && break; sleep 0.1; done
@@ -416,8 +419,9 @@ CREW_WORKER=1 AGENT_MAY_START=writer-claude ws_director cwc claude --dangerously
 CREW_WORKER=1 AGENT_MAY_START=writer-codex ws_director cwa codex --approve-for-me
 ws_as cw "$W" start "$W2" "$S/p1.md" --name sub && ws_as cw "$W" wait sub 0 --timeout 30
 N=$(cat "$S/calls/n")
-ws_t "sub-writer: a worker granted writer-codex gets a turn through the wrapper, and no worker variable reaches the CLI" sh -c '[ "$0" = 0 ] &&
-  grep -q "^turn 1: from=director status=ok" "$1" && ! grep -qE "^(CREW_WORKER|GEMINI_WORKER|AGENT_MAY_START)=" "$2"' "$RC" "$S/o" "$S/calls/codex-$N.env"
+ws_t "sub-writer: a worker granted writer-codex gets a turn through the wrapper, and no worker variable reaches the wrapper or the CLI" sh -c '[ "$0" = 0 ] &&
+  grep -q "^turn 1: from=director status=ok" "$1" && grep -qx "CLAUDE_PID=$4" "$3" &&
+  ! grep -qE "^(CREW_WORKER|GEMINI_WORKER|AGENT_MAY_START|CLAUDE_CODE_MESSAGING_TOKEN)=" "$2" "$3"' "$RC" "$S/o" "$S/calls/codex-$N.env" "$S/calls/codex-$N.penv" "$(cat "$S/d-cw.pid")"
 SD="$HOME/.cache/agent-writer/codex-sub"
 cp "$S/p2.md" "$SD/turn-2.prompt"
 ws_as cw env CREW_WORKER=1 "$W" _turn "$SD" 2 "$(sed -n 's/^marker=//p' "$SD/meta" | head -n 1)"
