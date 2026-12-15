@@ -1,6 +1,9 @@
-# python3 -I limit.py <lead log>...: one "<key> <epoch|-> <UTC time|unknown>" line per log whose last line is a usage-limit
-# result. Only Claude Code sets is_error, and a lead's own words reach the log only inside an escaped event or as a
-# result without it, so no text a lead writes can end the log as one.
+# python3 -I limit.py [--codex-rows <codex-usage --json --cached output>] <lead log>...: one "<key> <epoch|-> <UTC
+# time|unknown>" line per log whose lead stopped at a usage limit. A Claude lead's log ends in a usage-limit result: only
+# Claude Code sets is_error, and a lead's own words reach the log only inside an escaped event or as a result without
+# it, so no text a lead writes can end the log as one. A Codex lead (its .started record's ninth field) stopped at one
+# when the last turn end after the log's last invocation is a top-level failure naming a usage limit; its reset is
+# the latest reset among its account's spent windows in the snapshot, never the message's text.
 import json, os, re, sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -41,11 +44,54 @@ def reset(text, anchor):
     # no limit outlasts a week: a later date is not a reset, so it holds nothing
     return t if t <= anchor + 7 * 86400 + 3600 else None
 
-for p in sys.argv[1:]:
+def started(p):  # (account, harness) from the lead's record beside its log
+    try:
+        with open(p[:-4] + ".started") as f: w = f.read().split()
+    except OSError: return None, "claude"
+    return (w[2] if len(w) > 2 else None), (w[8] if len(w) > 8 else "claude")
+
+def codex_limited(p):  # the last turn end after the last invocation is a failure naming a usage limit
+    with open(p, "rb") as f:
+        end = f.seek(0, 2); f.seek(max(0, end - (4 << 20))); lines = f.read().split(b"\n")
+    if end > 4 << 20: lines = lines[1:]   # a partial first line; the window holds the whole run when no invocation is in it
+    last = None
+    for l in lines:
+        try: ev = json.loads(l)
+        except ValueError: continue
+        if not isinstance(ev, dict): continue
+        if ev.get("type") == "orchy_invocation": last = None
+        elif ev.get("type") in ("turn.completed", "turn.failed", "error"): last = ev
+    if not last or last.get("type") == "turn.completed": return False
+    m = last.get("message") if last.get("type") == "error" else (last.get("error") or {}).get("message")
+    return isinstance(m, str) and re.search(r"\busage limit\b", m, re.I) is not None
+
+def codex_reset(rows, acct, anchor):
+    r = next((x for x in rows if isinstance(x, dict) and x.get("account") == acct), None)
+    if r is None: return None
+    ts = [r.get(w + "_resets_at") for w in ("week", "rolling") if r.get(w + "_left_pct") == 0]
+    ts = [int(t) for t in ts if isinstance(t, (int, float)) and not isinstance(t, bool)]
+    return max(ts) if ts and max(ts) <= anchor + 7 * 86400 + 3600 else None
+
+def out(p, t):
+    print(os.path.basename(p)[:-4], "-" if t is None else t,
+          "unknown" if t is None else datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+args, rows = sys.argv[1:], None
+if args[:1] == ["--codex-rows"]:
+    try:
+        with open(args[1]) as f: rows = json.load(f)
+    except (OSError, ValueError, IndexError): rows = None
+    args = args[2:]
+    if not isinstance(rows, list): rows = []
+for p in args:
+    acct, harness = started(p)
+    if harness == "codex":
+        try:
+            if codex_limited(p): out(p, codex_reset(rows or [], acct, os.stat(p).st_mtime))
+        except OSError: pass
+        continue
     try: ev, anchor = json.loads(last_line(p) or b"null"), os.stat(p).st_mtime
     except (OSError, ValueError): continue
     if not (isinstance(ev, dict) and ev.get("type") == "result" and ev.get("is_error") is True
             and isinstance(ev.get("result"), str) and re.search(r"\blimit\b", ev["result"], re.I)): continue
-    t = reset(ev["result"], anchor)
-    print(os.path.basename(p)[:-4], "-" if t is None else t,
-          "unknown" if t is None else datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    out(p, reset(ev["result"], anchor))

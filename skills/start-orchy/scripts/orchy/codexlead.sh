@@ -1,0 +1,77 @@
+# shellcheck shell=bash disable=SC2154 # d, p, cands, cmd, sid, dirs and a are orchy_launch's, set before each call
+# A lane led by Codex (`launch|resume --harness codex`): its checks before the spawn lock and its command line. The lock,
+# the count, the pick and the .started record stay leads.sh's.
+oc_lib() { # the repository's lib/consult.sh: the CLI floors, the memo line, the host note and the features turned off
+  local f; f=$(realpath -m "$SCRIPTS/../../../lib/consult.sh")
+  [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || { echo "refused: $f is missing, a symlink or not yours" >&2; return 1; }
+  # shellcheck source=/dev/null
+  . "$f"
+}
+oc_need() { need codex; need codex-usage; oc_lib; }
+# oc_prepare <cands>: before the lock, everything a Codex spawn needs that can fail: the model and its CLI floor, the
+# permission flags, the refusals, each candidate's CODEX_HOME and the prompt the lead reads on stdin.
+oc_prepare() {
+  local c h sb=""
+  OC_MODEL=$(cfg_or leads.codex.model codex.lead.model) && OC_EFFORT=$(cfg_or leads.codex.effort codex.lead.effort) || exit 1
+  (consult_codex_floor "$OC_MODEL") || exit 1
+  OC_PM=$(cfg '.leads.codex.permission_mode // "auto"')
+  case $OC_PM in
+    auto) OC_PERM=(--approve-for-me);;
+    bypass) OC_PERM=(--dangerously-bypass-approvals-and-sandbox);;
+    *) echo "orchy: leads.codex.permission_mode must be auto or bypass" >&2; exit 1;;
+  esac
+  # A repository's .codex/ configures the CLI (hooks, MCP servers, trust) past --ignore-user-config.
+  for c in "$d/.codex" "$ROOT/.codex"; do
+    if [ -e "$c" ] || [ -L "$c" ]; then echo "refused: $c exists; a Codex lead never runs in a tree that configures Codex" >&2; exit 1; fi; done
+  if [ -e "$HOME/.agents/codex-sandbox" ]; then sb=$(tr -d '[:space:]' < "$HOME/.agents/codex-sandbox") && [ "$sb" = approve-for-me ] \
+    || { echo "refused: $HOME/.agents/codex-sandbox must contain exactly: approve-for-me" >&2; exit 1; }; fi
+  [ -f "$H/briefs/_codex.md" ] || { echo "refused: no briefs/_codex.md: render templates/codex-lead.md there before a Codex lead" >&2; exit 1; }
+  declare -gA OC_HOME=()
+  for c in $cands; do
+    h=$(codex-usage home "$c" 2>/dev/null) && [ -d "$h" ] && [ ! -L "$h" ] || { echo "refused: codex-usage has no home for $c" >&2; exit 1; }
+    OC_HOME[$c]=$h
+  done
+  # The roster homes link the owner's AGENTS.md, so the lead reads it: the memo line comes first, as in every consult.
+  OC_PROMPT="$H/leads/$k.codex.md"
+  { echo "$CONSULT_MEMO"; echo
+    [ -z "$sb" ] || [ "$OC_PM" != auto ] || { echo "$CONSULT_CODEX_NOTE"; echo; }
+    cat "$H/briefs/_codex.md"; echo; cat "$p"; } > "$OC_PROMPT" || { echo "orchy: cannot write $OC_PROMPT" >&2; exit 1; }
+}
+oc_recent() { # a Codex lead of any program is alive, or was launched in the last day
+  local f pid st t hn
+  for f in "$CAP"/*/leads/*.started; do [ -f "$f" ] || continue; read -r pid st _ t _ _ _ _ hn _ < "$f"; [ "$hn" = codex ] || continue
+    alive "$pid" "$st" && return 0
+    t=$(date -ud "$t" +%s 2>/dev/null) && [ $(( $(date +%s) - t )) -lt 86400 ] && return 0; done; return 1
+}
+oc_path() { # PATH's absolute entries outside the checkout and the home: a relative or planted one would pick the binary
+  local e out='' ps
+  IFS=: read -ra ps <<<"$PATH"
+  for e in "${ps[@]}"; do case $e in /*) ;; *) continue;; esac
+    case $(realpath -m "$e")/ in "$ROOT"/*|"$H"/*) continue;; esac; out=${out:+$out:}$e; done
+  printf '%s' "$out"
+}
+# oc_spawn: inside the lock, after the pick ($a). The lead's environment is an allowlist: no Claude session identity,
+# messaging socket or token, no SSH agent, and not ORCHY_ASKS_DIR. $! is the lead's pid when this returns.
+oc_spawn() {
+  local x f; local -a env=("HOME=$HOME" "PATH=$(oc_path)") common argv
+  for x in USER LOGNAME SHELL TERM LANG TMPDIR CLAUDE_ACCOUNTS_ROOT CODEX_ACCOUNTS_ROOT; do [ -z "${!x:-}" ] || env+=("$x=${!x}"); done
+  env+=("ORCHY_CAPACITY_ROOT=$CAP" "ORCHY_HOME=$H" "ORCHY_REPO=$REPO" "ORCHY_ROOT=$ROOT" "CODEX_HOME=${OC_HOME[$a]}" "ORCHY_LEAD=$k")
+  common=(--json --ignore-user-config --ignore-rules)
+  for f in "${CONSULT_CODEX_OFF[@]}"; do common+=(--disable "$f"); done
+  common+=(--skip-git-repo-check -m "$OC_MODEL" -c "model_reasoning_effort=$OC_EFFORT" -c project_doc_max_bytes=131072)
+  # A resume keeps the thread's cwd but not its sandbox: the permission flags and every root go again, before resume.
+  if [ "$cmd" = resume ]; then argv=(codex exec "${OC_PERM[@]}" "${dirs[@]}" resume "$sid" "${common[@]}" -)
+  else argv=(codex exec "${common[@]}" -C "$d" "${OC_PERM[@]}" "${dirs[@]}" -); fi
+  ( cd "$d" && exec 9>&- env -i "${env[@]}" setsid nohup "${argv[@]}" < "$OC_PROMPT" >> "$L" 2>> "$H/leads/$k.err" ) &
+}
+# inbox <key>: the lead's unread `say` notes as ORCHY-STEER: paragraphs, through the hook's reader and cursor, so status's
+# undelivered counts stay true. Only a process below that key's own lead reads them: a sibling lane's lead, or anyone
+# outside a lead, is refused.
+orchy_inbox() {
+  local k=${1:-} pid='' st='' me
+  name_ok "$k" || { echo "usage: inbox <key>" >&2; exit 1; }
+  [ -f "$H/leads/$k.started" ] && read -r pid st _ < "$H/leads/$k.started"
+  me=$(lead_below) && [ -n "$pid" ] && [ "$me" = "$pid" ] && [ "$(pid_start "$pid")" = "$st" ] \
+    || { echo "refused: inbox $k runs only under $k's own live lead" >&2; exit 1; }
+  [ ! -f "$H/inbox/$k.jsonl" ] || bash "$SCRIPTS/inbox-hook.sh" --plain "$H/inbox/$k.jsonl"
+}

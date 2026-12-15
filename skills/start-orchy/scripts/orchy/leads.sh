@@ -28,22 +28,30 @@ orchy_wt_new() {
 }
 orchy_launch() { # orchy_launch launch|resume <arg>...
   local cmd=$1; shift
-  need claude-usage; need flock; weight=heavy; force=0
-  while [ "${1:-}" = --light ] || [ "${1:-}" = --force-cap ]; do [ "$1" = --light ] && weight=light; [ "$1" = --force-cap ] && force=1; shift; done
+  need flock; weight=heavy; force=0; harness=
+  while :; do case "${1:-}" in --light) weight=light; shift;; --force-cap) force=1; shift;;
+    --harness) [ $# -ge 2 ] || { echo "usage: $cmd --harness claude|codex ..." >&2; exit 1; }; harness=$2; shift 2;; *) break;; esac; done
   k=${1:-}; w=${2:-}; a=${3:-}; sid=${4:-}
   # a dot-led key's .started file would be invisible to every *.started glob, so to the cap and to liveness
   [[ "$k" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && "$w" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || { echo "refused: key and slug are [A-Za-z0-9._-], not starting with a dot or a dash" >&2; exit 1; }
-  [ -n "$a" ] || { echo "usage: $cmd [--light] <key> <slug> <account|auto> ..." >&2; exit 1; }
+  [ -n "$a" ] || { echo "usage: $cmd [--light] [--harness claude|codex] <key> <slug> <account|auto> ..." >&2; exit 1; }
+  # a resume keeps the harness that made its session (a record without one is Claude's), read before either's tools
+  if [ "$cmd" = resume ]; then rh=; ra=; [ -f "$H/leads/$k.started" ] && read -r _ _ ra _ _ _ _ _ rh _ < "$H/leads/$k.started"; rh=${rh:-claude}
+    [ -z "$harness" ] || [ "$harness" = "$rh" ] || { echo "refused: $k's session is $rh's; a resume never changes harness" >&2; exit 1; }; harness=$rh; fi
+  harness=${harness:-claude}
+  case $harness in claude) need claude-usage;; codex) oc_need || exit 1;; *) echo "refused: --harness is claude or codex" >&2; exit 1;; esac
   cap_root_ok || exit 1; hold_guard; seat_held || exit 1
   [ "$cmd" = resume ] && [ "$a" = auto ] && { echo "refused: a resume runs on its session's own account; name it" >&2; exit 1; }
-  v=$(acct_view) || exit 1
-  jq -e .known <<<"$v" >/dev/null || { echo "refused: this session runs on $(jq -r .orchestrator <<<"$v"), which is not on the claude-usage roster, so no lead can be kept off it" >&2; exit 1; }
+  # a Codex session lives under the CODEX_HOME that made it
+  [ "$harness" = codex ] && [ "$cmd" = resume ] && [ -n "$ra" ] && [ "$a" != "$ra" ] && { echo "refused: $k's Codex session lives under $ra's home; resume it there" >&2; exit 1; }
+  v=$(acct_view "$harness") || exit 1
+  [ "$harness" = codex ] || jq -e .known <<<"$v" >/dev/null || { echo "refused: this session runs on $(jq -r .orchestrator <<<"$v"), which is not on the claude-usage roster, so no lead can be kept off it" >&2; exit 1; }
   if [ "$a" = auto ]; then
     cands=$(jq -r --arg w "$weight" --argjson f "$force" '.accounts[] | select(.verdict == "heavy" or (.verdict == "light" and ($w == "light" or ($f == 1 and .floor)))) | .key' <<<"$v")
     [ -n "$cands" ] || { echo "refused: no account may take a $weight lead now: $(jq -r '[.accounts[] | "\(.label) \(.verdict) (\(.why))"] | join("; ")' <<<"$v")" >&2; exit 1; }
   else
     acc=$(jq -c --arg a "$a" 'first(.accounts[] | select(.key == $a or .label == $a)) // empty' <<<"$v")
-    [ -n "$acc" ] || { echo "refused: $a is not on the claude-usage roster" >&2; exit 1; }
+    [ -n "$acc" ] || { echo "refused: $a is not on the $harness-usage roster" >&2; exit 1; }
     case "$(jq -r .verdict <<<"$acc")" in
       no) echo "refused: $a: $(jq -r .why <<<"$acc")" >&2; exit 1;;
       light) fl=$(jq -r .floor <<<"$acc"); [ "$weight" = light ] || { [ "$force" = 1 ] && [ "$fl" = true ]; } || {
@@ -69,7 +77,8 @@ orchy_launch() { # orchy_launch launch|resume <arg>...
     [ "$pfl" != null ] && [ "$pfl" -gt 0 ] && pfs="\"$(grep '^ARC_FAILED:' "$rp" | tail -1 | tr -d '\n' | sha256sum | cut -d' ' -f1)\""
   fi
   # Everything the lead reads passes the ban and the copy check; the owner's words reach it only as stored askN lines.
-  reads=("$p"); for b in _common _planner _implementer "$w"; do [ -f "$H/briefs/$b.md" ] && reads+=("$H/briefs/$b.md"); done
+  bs=(_common _planner _implementer "$w"); [ "$harness" = codex ] && bs+=(_codex)
+  reads=("$p"); for b in "${bs[@]}"; do [ -f "$H/briefs/$b.md" ] && reads+=("$H/briefs/$b.md"); done
   "$0" check-text "${reads[@]}" || exit 1
   "$0" check-private "${reads[@]}" || exit 1
   lb=(); [ -f "$H/briefs/$w.md" ] && lb=("$H/briefs/$w.md")
@@ -78,18 +87,22 @@ orchy_launch() { # orchy_launch launch|resume <arg>...
 }
 launch_spawn() {
   d="$WT_ROOT/$w"; [ -d "$d" ] || { echo "orchy: no worktree $d" >&2; exit 3; }
-  model=$(cfg_or leads.model orchy.lead.model) || exit 1; l1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo "?")
-  case "$(cfg '.leads.permission_mode // "auto"')" in
-    auto) perm=(--permission-mode auto --permission-prompts none);;
-    bypass) perm=(--dangerously-skip-permissions);;
-    *) echo "orchy: leads.permission_mode must be auto or bypass" >&2; exit 1;;
-  esac
-  extra=(); [ "$cmd" = resume ] && extra=(--resume "$sid")
-  mkdir -p "$H/scratch/$w"; S="$H/leads/$k.settings.json"; L="$H/leads/$k.log"
+  l1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo "?")
+  mkdir -p "$H/scratch/$w"; L="$H/leads/$k.log"
   dirs=(--add-dir "$H/reports" --add-dir "$H/scratch/$w")
   [ -f "$H/page/shots-plan/$k.json" ] && { mkdir -p "$H/page/shots"; dirs+=(--add-dir "$H/page/shots"); }
-  hook=$(printf '%q ' bash "$(realpath "$(dirname "$0")")/inbox-hook.sh" "$H/inbox/$k.jsonl"); hook=${hook% }
-  jq -n --arg c "$hook" '{hooks: {PostToolUse: [{matcher: "*", hooks: [{type: "command", command: $c}]}]}}' > "$S"
+  if [ "$harness" = codex ]; then oc_prepare; pm=$OC_PM; else
+    model=$(cfg_or leads.model orchy.lead.model) || exit 1; pm=$(cfg '.leads.permission_mode // "auto"')
+    case "$pm" in
+      auto) perm=(--permission-mode auto --permission-prompts none);;
+      bypass) perm=(--dangerously-skip-permissions);;
+      *) echo "orchy: leads.permission_mode must be auto or bypass" >&2; exit 1;;
+    esac
+    extra=(); [ "$cmd" = resume ] && extra=(--resume "$sid")
+    S="$H/leads/$k.settings.json"
+    hook=$(printf '%q ' bash "$(realpath "$(dirname "$0")")/inbox-hook.sh" "$H/inbox/$k.jsonl"); hook=${hook% }
+    jq -n --arg c "$hook" '{hooks: {PostToolUse: [{matcher: "*", hooks: [{type: "command", command: $c}]}]}}' > "$S"
+  fi
   # Seat and key checks, count, spawn and the .started write are one step: two programs cannot both take an account's last slot,
   # and a session that lost the seat while this launch waited spawns nothing.
   # Nothing in here touches the network; the lead starts with fd 9 closed, so no descendant ever holds the lock.
@@ -102,12 +115,14 @@ launch_spawn() {
     alive "$pid" "$st" && { echo "refused: planner $pl is alive (pid $pid); the lane's arcs start after it ends" >&2; exit 1; }; done; fi
   # a usage limit binds the account it hit; on another one the session resumes at once, since claude-usage run carries it over
   if [ "$cmd" = resume ] && [ -n "$la" ] && jq -e --arg x "$la" '.key == $x or .label == $x' <<<"$acc" >/dev/null; then
-    read -r _ rs rt < <(python3 -I "$SCRIPTS/orchy/limit.py" "$L"); [[ "${rs:-}" =~ ^[0-9]+$ ]] && [ "$rs" -gt "$(date +%s)" ] \
+    if [ "$harness" = codex ]; then lim=$(python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(codex-usage --json --cached 2>/dev/null) "$L")
+    else lim=$(python3 -I "$SCRIPTS/orchy/limit.py" "$L"); fi
+    read -r _ rs rt <<<"$lim"; [[ "${rs:-}" =~ ^[0-9]+$ ]] && [ "$rs" -gt "$(date +%s)" ] \
       && { echo "refused: $k stopped at $a's usage limit, which resets $rt; resume it then, or now on another allowed account" >&2; exit 1; }
   fi
   if [[ "$k" == *-closeout ]]; then other=$(lead_rows | awk -v k="$k" '$1 ~ /-closeout$/ && $1 != k {print $1; exit}')
     [ -z "$other" ] || { echo "refused: close-out lead $other is alive; close-outs run one at a time" >&2; exit 1; }; fi
-  cnt=$(lead_counts "$v"); pick=
+  cnt=$(lead_counts "$v" "$harness"); pick=
   for c in $cands; do n=$(jq -r --arg c "$c" --arg w "$weight" '.[$c][$w] // 0' <<<"$cnt")
     if [ "$force" = 1 ] || [ "$n" -lt "$capn" ]; then pick=$c; break; fi; done
   if [ -z "$pick" ]; then
@@ -124,16 +139,18 @@ launch_spawn() {
   # PRINT_BG_WAIT_CEILING=0: a headless turn that yields to a background task ends the session; the brief tells leads to poll inside one tool call instead.
   # ORCHY_LEAD: the Gemini worker refuses to start under it, wherever it sits among a command's ancestors.
   # setsid: the lead leads its own process group (a background subshell is not a group leader, so setsid does not fork and $! stays the lead).
-  ( cd "$d" && exec 9>&- env CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 ORCHY_LEAD="$k" setsid nohup claude-usage run "=$a" "${extra[@]}" -p "$(cat "$p")" --model "$model" "${perm[@]}" \
-      --settings "$S" "${dirs[@]}" --verbose --output-format stream-json >> "$L" 2>> "$H/leads/$k.err" ) &
+  if [ "$harness" = codex ]; then oc_spawn
+  else ( cd "$d" && exec 9>&- env CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 ORCHY_LEAD="$k" setsid nohup claude-usage run "=$a" "${extra[@]}" -p "$(cat "$p")" --model "$model" "${perm[@]}" \
+      --settings "$S" "${dirs[@]}" --verbose --output-format stream-json >> "$L" 2>> "$H/leads/$k.err" ) & fi
   pid=$!
-  record() { printf '%s %s %s %s %s %s %s %s\n' "$pid" "$(pid_start "$pid")" "$a" "$(utc_now)" "$weight" "prompts/$k.md" "$1" "$w" > "$H/leads/$k.started.tmp" && mv "$H/leads/$k.started.tmp" "$H/leads/$k.started"; }
+  # a lead already gone has no start time: "-" keeps every later field in place for the whitespace-split readers
+  record() { local s; s=$(pid_start "$pid"); printf '%s %s %s %s %s %s %s %s %s\n' "$pid" "${s:--}" "$a" "$(utc_now)" "$weight" "prompts/$k.md" "$1" "$w" "$harness" > "$H/leads/$k.started.tmp" && mv "$H/leads/$k.started.tmp" "$H/leads/$k.started"; }
   # recorded at once (exec keeps the pid and its start time), so a launcher killed during the wait still leaves the lead counted and stoppable
   record "?"
   for _ in 1 2 3 4 5 6 7 8 9 10; do alive "$pid" && break; sleep 0.2; done
   pg=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' '); record "${pg:-?}"
   exec 9>&-
-  echo "$k ${cmd%e}ed on $a pid $pid pgid ${pg:-?} ($weight, $(cfg '.leads.permission_mode // "auto"'), load1 $l1)"
+  echo "$k ${cmd%e}ed on $a pid $pid pgid ${pg:-?} ($weight, $([ "$harness" = codex ] && echo "codex ")$pm, load1 $l1)"
   ev "lead.$cmd" key="$k" lane="$w" weight="$weight" prior:="$prior" prior_failed_lines:="$pfl" prior_failed_sha:="$pfs"
 }
 orchy_stop() {
@@ -165,7 +182,13 @@ orchy_say() {
   ( flock -w 5 8 || exit 1; printf '%s\n' "$line" >&8 ) 8>>"$H/inbox/$k.jsonl" || { echo "refused: inbox lock busy" >&2; exit 1; }
   echo "queued for $k"
 }
-orchy_session_id() { grep -oE '"session_id":"[0-9a-f-]{36}"' "$H/leads/$1.log" 2>/dev/null | tail -1 | cut -d'"' -f4; }
+orchy_session_id() { # a Codex lead's thread: the first thread.started after the log's last invocation, so a run that died
+  # before its own prints nothing rather than the previous run's
+  local hn=; [ -f "$H/leads/$1.started" ] && read -r _ _ _ _ _ _ _ _ hn _ < "$H/leads/$1.started"
+  [ "$hn" = codex ] || { grep -oE '"session_id":"[0-9a-f-]{36}"' "$H/leads/$1.log" 2>/dev/null | tail -1 | cut -d'"' -f4; return; }
+  jq -rR 'fromjson? // empty | objects | select(.type == "orchy_invocation" or .type == "thread.started") | .type + " " + (.thread_id // "")' "$H/leads/$1.log" 2>/dev/null |
+    awk '$1 == "orchy_invocation" {t = ""; n = 1} $1 == "thread.started" && n && t == "" && $2 ~ /^[0-9a-f-]{36}$/ {t = $2} END {if (t != "") print t}'
+}
 orchy_teardown() {
   need gh; need agent-worktree; s=$1; W="$WT_ROOT/$s"; q="$(basename "$ROOT")/$s"
   end_hold() { # a release freeze is the lane's own hold: it ends with the lane, and a teardown that cannot end it fails

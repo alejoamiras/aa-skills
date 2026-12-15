@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# codex-usage mock: `list`, `--json --cached` and `home <name>` read fixtures in ${MOCK_XU:-$MOCK_DIR/xu} (list.txt,
+# rows.json, homes/<name>/); no list.txt is an empty roster, so a smoke without fixtures reads no Codex account;
+# MOCK_XU_FAIL=list|home makes that call fail; `refresh` is logged to $MOCK_DIR/xrefresh.log
+C=${MOCK_XU:-${MOCK_DIR:-/nonexistent}/xu}
+case "${1:-}" in
+list|ls) [ "${MOCK_XU_FAIL:-}" = list ] && { echo "codex-usage: mock list failure" >&2; exit 1; }; cat "$C/list.txt" 2>/dev/null; exit 0;;
+--json) [ "${2:-}" = --cached ] || { echo "MOCK codex-usage: a live --json probe" >&2; exit 1; }
+  [ -f "$C/rows.json" ] || { echo "no snapshot yet: run codex-usage refresh" >&2; exit 1; }; cat "$C/rows.json";;
+home) [ "${MOCK_XU_FAIL:-}" = home ] && { echo "codex-usage: mock home failure" >&2; exit 1; }
+  [ -d "$C/homes/${2:-}" ] || { echo "unknown account: ${2:-}" >&2; exit 1; }; echo "$C/homes/$2";;
+refresh) echo refresh >> "$MOCK_DIR/xrefresh.log";;
+*) exit 0;;
+esac
