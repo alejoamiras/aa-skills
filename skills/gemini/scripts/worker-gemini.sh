@@ -106,11 +106,10 @@ gw_tmux() {
 gw_valid_slug() { [[ $1 =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]; }
 
 # Start's director: the nearest harness ancestor, Claude Code or Codex, with every harness above it started without
-# permission checks; start runs in its director's foreground. Nothing below a worker, a consult or an orchy lead starts
-# a Gemini worker.
+# permission checks; start runs in its director's foreground. Nothing below a consult or a writer starts a Gemini
+# worker, and a worker starts one only when its grant names gemini (director_may_start).
 gw_director() {
-  director_is_worker && gw_die 2 "this runs under a worker or a consult (${DIRECTOR_MARK}); workers never start workers"
-  director_marked ORCHY_LEAD && gw_die 2 "an orchy lead starts no Gemini worker"
+  director_may_start gemini || gw_die 2 "${DIRECTOR_WHY}"
   gw_nearest start
   ((DIRECTOR_RANK == 3)) ||
     gw_die 2 "a Gemini worker runs everything-allowed: start it only from a session started without permission checks (Claude Code --dangerously-skip-permissions, Codex --dangerously-bypass-approvals-and-sandbox)"
@@ -131,6 +130,15 @@ gw_nearest() {
 # one, else CLAUDE_PID, which a Codex session's commands may inherit from a Claude Code session above it.
 gw_me() {
   if director_find && [[ ${DIRECTOR_KIND} == codex ]]; then printf '%s' "${DIRECTOR_PID}"; else printf '%s' "${CLAUDE_PID:-}"; fi
+}
+
+# Under a worker, which director_may_steer admitted, only a worker recorded as its own is steered: one killed before its
+# ready line has no owner. Sets GW_UNDER to 1 there.
+gw_worker_owns() {
+  GW_UNDER=0
+  director_is_worker || return 0
+  GW_UNDER=1
+  [[ -n $2 ]] || gw_die 2 "gemini-$1 records no director, and under a worker (${DIRECTOR_MARK}) only that worker's own are steered"
 }
 
 # The last gw line of type $2 in log $1, as compact JSON; a line that does not parse is skipped.
@@ -184,8 +192,13 @@ gw_ident() {
   local line
   line=$(gw_last "$1" ready)
   [[ -n ${line} ]] || line=$(gw_last "$1" spawned)
-  [[ -n ${line} ]] || return 1
-  read -r GW_PID GW_SID GW_START GW_MARKER < <(jq -r '[.pid, .sid, .start, .marker] | map(tostring) | join(" ")' <<< "${line}")
+  gw_ident_of "${line}"
+}
+
+# The same, from log line $1.
+gw_ident_of() {
+  [[ -n $1 ]] || return 1
+  read -r GW_PID GW_SID GW_START GW_MARKER < <(jq -r '[.pid, .sid, .start, .marker] | map(tostring) | join(" ")' <<< "$1")
   [[ ${GW_PID} =~ ^[1-9][0-9]*$ && ${GW_SID} =~ ^[1-9][0-9]*$ && ${GW_START} =~ ^[0-9]+$ ]] && ((GW_SID > 1)) &&
     [[ ${GW_MARKER} =~ ^[a-z0-9_-]+\.[0-9a-f]{32}$ ]]
 }
@@ -346,13 +359,14 @@ gw_send() {
   done
   [[ -f ${file} && -r ${file} ]] || gw_die 2 "not a readable regular file: ${file}"
   (($(stat -L -c %s -- "${file}") <= MESSAGE_MAX)) || gw_die 2 "over 256 KiB: ${file}"
-  director_is_worker && gw_die 2 "this runs under a worker or a consult (${DIRECTOR_MARK}); only the director steers a worker"
+  director_may_steer || gw_die 2 "${DIRECTOR_WHY}"
   me=$(gw_me)
   [[ ${me} =~ ^[1-9][0-9]*$ ]] || gw_die 2 "send runs only from a director: a Claude Code session (CLAUDE_PID) or a Codex session"
   dir="${STATE_ROOT}/${slug}"
   [[ -d ${dir} && ! -L ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
   owner=$(gw_owner "${slug}")
   [[ -z ${owner} || ${owner} == "${me}" ]] || gw_die 2 "gemini-${slug} belongs to another director (pid ${owner})"
+  gw_worker_owns "${slug}" "${owner}"
   gw_nearest send
   gw_gone "${slug}" && exit 1
   (($(gw_queued "${dir}") < QUEUE_MAX)) || gw_die 2 "${QUEUE_MAX} messages already queued: wait for a turn to end"
@@ -380,7 +394,11 @@ gw_wait() {
   log="${dir}/log.ndjson"
   [[ -d ${dir} && ! -L ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
   [[ -f ${log} ]] || log=/dev/null
+  director_may_steer || gw_die 2 "${DIRECTOR_WHY}"
   me=$(gw_me)
+  gw_worker_owns "${slug}" "$(gw_owner "${slug}")"
+  # gw_me alone trusts CLAUDE_PID, which a worker's commands may inherit from the session above it.
+  ((GW_UNDER)) && gw_nearest wait
   deadline=$((SECONDS + timeout))
   for (( ; ; )); do
     # The inbox before the log: the pump logs a message before it deletes it, so it is always in one or the other.
@@ -390,6 +408,7 @@ gw_wait() {
     # At every poll: between two, the worker can end and another director start one of the same name.
     owner=$(gw_owner "${slug}")
     [[ -z ${owner} || ${owner} == "${me}" ]] || gw_die 2 "gemini-${slug} belongs to another director (pid ${owner})"
+    ((GW_UNDER)) && gw_worker_owns "${slug}" "${owner}"
     # The log only grows, so an unchanged size, queue and session leave the last parse current.
     now="${queued} ${alive} $(stat -c %s -- "${log}")"
     if [[ ${now} != "${last}" ]]; then
@@ -443,7 +462,12 @@ gw_stop() {
     shift
   done
   gw_valid_slug "${slug}" || gw_die 2 "usage: worker-gemini.sh stop <slug> [--force]"
-  director_is_worker && gw_die 2 "this runs under a worker or a consult (${DIRECTOR_MARK}); only the director stops a worker"
+  director_may_steer || gw_die 2 "${DIRECTOR_WHY}"
+  if director_is_worker; then
+    ((!force)) || gw_die 2 "under a worker (${DIRECTOR_MARK}), stop ends only that worker's own: --force is the owner's"
+    gw_stop_own "${slug}"
+    return
+  fi
   dir="${STATE_ROOT}/${slug}"
   gw_tmux has-session -t "=gemini-${slug}" 2> /dev/null || [[ -d ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
   owner=$(gw_owner "${slug}")
@@ -464,6 +488,27 @@ gw_stop() {
   fi
   sweep_run GEMINI_WORKER_ID worker-gemini "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}" || return 1
   echo "stopped gemini-${slug}"
+}
+
+# Stop under a worker: the owner, the tmux session and the sweep identity are each read once, the identity from the
+# ready line whose owner is checked, so a worker of the same name started meanwhile by another director is never hit.
+gw_stop_own() {
+  local line me sid
+  [[ -d ${STATE_ROOT}/$1 ]] || gw_die 2 "no Gemini worker named $1"
+  gw_nearest stop
+  me=$(gw_me)
+  line=$(gw_last "${STATE_ROOT}/$1/log.ndjson" ready)
+  [[ -n ${line} ]] || gw_die 2 "gemini-$1 records no director, and under a worker (${DIRECTOR_MARK}) only that worker's own are stopped"
+  [[ $(jq -r '.director.pid // empty' <<< "${line}") == "${me}" ]] || gw_die 2 "gemini-$1 belongs to another director"
+  gw_ident_of "${line}" || gw_die 2 "gemini-$1's ready line names no process to stop"
+  sid=$(gw_tmux display -p -t "=gemini-$1:" '#{session_id}' 2> /dev/null)
+  if [[ -n ${sid} ]]; then
+    [[ $(gw_tmux show-options -qv -t "${sid}" @gemini_owner 2> /dev/null) == "${me}" ]] ||
+      gw_die 2 "gemini-$1 belongs to another director"
+    gw_tmux kill-session -t "${sid}" 2> /dev/null
+  fi
+  sweep_run GEMINI_WORKER_ID worker-gemini "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}" || return 1
+  echo "stopped gemini-$1"
 }
 
 # --- tui and signin -------------------------------------------------------------------------------------------------

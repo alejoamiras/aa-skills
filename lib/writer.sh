@@ -21,6 +21,8 @@ wr_die() {
 wr_init() {
   local -a parts
   local e clean="" c
+  # A Gemini worker in key mode carries its API key; nothing a writer runs needs it.
+  unset GEMINI_API_KEY
   IFS=: read -r -a parts <<< "${PATH:-}"
   for e in ${parts[@]+"${parts[@]}"}; do [[ ${e} == /* ]] && clean+="${clean:+:}${e}"; done
   [[ -n ${clean} ]] || wr_die 2 "PATH holds no absolute dir"
@@ -40,7 +42,7 @@ wr_valid_slug() { [[ $1 =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]; }
 
 # Checks 1 and 2: a director this writer may run under. $1 is the lowest DIRECTOR_RANK that may start rung WR_RUNG.
 wr_director() {
-  director_is_worker && wr_die 2 "this runs under a worker, a writer or a consult (${DIRECTOR_MARK}); they never start writers"
+  director_may_start "writer-${WR_FAMILY}" || wr_die 2 "${DIRECTOR_WHY}"
   director_sandboxed && wr_die 2 "this runs inside Codex's sandbox (${DIRECTOR_MARK}): run it escalated"
   director_find || wr_die 2 "no director: ${DIRECTOR_WHY}"
   ((DIRECTOR_RANK >= $1)) ||
@@ -441,6 +443,9 @@ wr_spawn() {
   local fd i
   (
     for fd in "${WR_FDS[@]}"; do exec {fd}>&-; done
+    # start or send admitted this caller; the wrapper refuses every worker mark, and a worker's grant and identity stay
+    # with the worker.
+    unset CREW_WORKER GEMINI_WORKER GEMINI_WORKER_ID AGENT_MAY_START
     exec setsid -f "${WR_SELF}" _turn "${WR_STATE}" "$1" "${WR_MARKER}"
   ) < /dev/null > "${WR_STATE}/turn-$1.wrap" 2>&1
   for ((i = 0; i < 100; i++)); do
@@ -655,7 +660,7 @@ wr_cmd_wait() {
   ((timeout <= 570)) || wr_die 2 "--timeout is whole seconds, 1 to 570"
   wr_root
   wr_load "$1"
-  director_is_worker && wr_die 2 "this runs under a worker, a writer or a consult (${DIRECTOR_MARK})"
+  director_may_steer || wr_die 2 "${DIRECTOR_WHY}"
   wr_owner
   deadline=$((SECONDS + timeout))
   for (( ; ; )); do
@@ -733,7 +738,9 @@ wr_cmd_stop() {
   [[ ${2:-} == --force ]] && force=1
   (($# == 1 + force)) || wr_die 2 "usage: writer-${WR_FAMILY}.sh stop <slug> [--force]"
   wr_valid_slug "$1" || wr_die 2 "invalid writer name: $1"
-  director_is_worker && wr_die 2 "this runs under a worker, a writer or a consult (${DIRECTOR_MARK}); only the director stops a writer"
+  director_may_steer || wr_die 2 "${DIRECTOR_WHY}"
+  ((force)) && director_is_worker &&
+    wr_die 2 "under a worker (${DIRECTOR_MARK}), stop ends only that worker's own writers: --force is the owner's"
   wr_root
   WR_FDS=()
   wr_lock "${WR_FAMILY}-$1"

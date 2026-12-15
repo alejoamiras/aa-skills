@@ -207,10 +207,12 @@ while IFS='|' read -r label flag cwd says words; do
   kill "${DIRS[-1]}"
   gws_t "refuse: $label: exit 2, one stderr line saying why, no session, no state dir" sh -c "$NONE"' && grep -qF -- "$4" "$1"' "$rc" "$S/r.err" "$SOCK" "$SR" "$says"
 done << EOF
-inside a Gemini worker|$FLAG|$S|workers never start workers|GEMINI_WORKER=1 $S/unmark $CLI start $WT1
-inside a crew worker|$FLAG|$S|workers never start workers|CREW_WORKER=1 $S/unmark $CLI start $WT1
-under a consult|$FLAG|$S|workers never start workers|AGENT_CONSULT=1 $S/unmark $CLI start $WT1
-under an orchy lead|$FLAG|$S|an orchy lead starts no Gemini worker|ORCHY_LEAD=lane $S/unmark $CLI start $WT1
+inside a Gemini worker with no grant|$FLAG|$S|starts only what its grant names (AGENT_MAY_START: none)|GEMINI_WORKER=1 $S/unmark $CLI start $WT1
+inside a crew worker with no grant|$FLAG|$S|starts only what its grant names (AGENT_MAY_START: none)|CREW_WORKER=1 $S/unmark $CLI start $WT1
+inside a granted crew worker started with permission checks|--plain|$S|they prove rung 0|CREW_WORKER=1 AGENT_MAY_START=gemini $S/unmark $CLI start $WT1
+under a consult|$FLAG|$S|a consult or review leg starts nothing|AGENT_CONSULT=1 $S/unmark $CLI start $WT1
+under a writer|$FLAG|$S|a writer starts nothing|AGENT_WRITER=1 $S/unmark $CLI start $WT1
+an orchy lead, past the director check, at the bad effort|$FLAG|$S|the effort must be|ORCHY_LEAD=lane $S/unmark $CLI start $WT1 --effort max
 a director started with permission checks|--plain|$S|everything-allowed|$CLI start $WT1
 a dir below the worktree's top|$FLAG|$S|is not the top dir|$CLI start $WT1/sub
 a repo that is not a linked worktree|$FLAG|$S|is not a linked worktree|$CLI start $REPO/.claude/worktrees/plain
@@ -334,7 +336,7 @@ gws_t "turn: head=moved after a commit in the worktree" sh -c '[ "$0" = 0 ] && g
 gws_as "$S/d1" /dev/null "$S/e" env AGENT_CONSULT=1 "$S/unmark" "$CLI" send w1 "$S/m1"; rc=$?
 gws_as "$S/d1" /dev/null "$S/e2" env AGENT_CONSULT=1 "$S/unmark" "$CLI" stop w1; rc2=$?
 gws_t "send and stop: refused under a consult, even with the owner's CLAUDE_PID, and the worker lives on" sh -c '[ "$0$1" = 22 ] &&
-  grep -q "under a worker or a consult" "$2" && grep -q "under a worker or a consult" "$3" && tmux -L "$4" has-session -t =gemini-w1' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK"
+  grep -q "a consult or review leg steers nothing" "$2" && grep -q "a consult or review leg steers nothing" "$3" && tmux -L "$4" has-session -t =gemini-w1' "$rc" "$rc2" "$S/e" "$S/e2" "$SOCK"
 CLAUDE_PID=$$ "$CLI" send w1 "$S/m1" > /dev/null 2> "$S/e"; rc=$?
 CLAUDE_PID=$$ "$CLI" stop w1 > /dev/null 2> "$S/e2"; rc2=$?
 CLAUDE_PID=$$ "$CLI" wait w1 0 --timeout 5 > "$S/w1f" 2> "$S/e3"; rc3=$?
@@ -568,6 +570,50 @@ gws_t "codex: its director sends, waits for the turn and stops it" sh -c '[ "$0$
 : > "$S/q-cx/quit"
 (cd "$S" && fd_run codex "$S/cp" -- "$CLI" start "$WT3" --name cp); rc=$?
 gws_t "codex: a Codex director without the flag is refused, nothing created" sh -c "$NONE"' && grep -q "everything-allowed" "$1"' "$rc" "$S/cp.err" "$SOCK" "$SR/cp"
+
+# --- a crew worker as the director: started without checks, its grant naming gemini -----------------------------------
+echo '{"child":true}' > "$HOME/stub.json"
+(cd "$S" && CREW_WORKER=1 AGENT_MAY_START=crew,gemini FD_QUEUE="$S/q-cw" fd_run claude "$S/cw" "$FLAG" -- "$CLI" start "$WT3" --name cw); rc=$?
+CW=$(cat "$S/cw.pid") && DIRS+=("$CW")
+gws_t "sub-worker: a crew worker started without checks, granted gemini, starts one tagged with its pid" sh -c '[ "$0" = 0 ] &&
+  [ "$(tmux -L "$1" show-options -qv -t =gemini-cw: @gemini_owner)" = "$2" ]' "$rc" "$SOCK" "$CW"
+RW=$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$SR/cw/log.ndjson")
+RW=$(ls "$HOME/stub/$RW.json" "$SUBH/stub/$RW.json" 2> /dev/null | head -n 1)
+(cd "$S" && CREW_WORKER=1 AGENT_MAY_START=crew fd_run claude "$S/cn" "$FLAG" -- "$CLI" start "$WT2" --name cn); rc=$?
+gws_t "sub-worker: a crew worker whose grant lacks gemini starts none" sh -c '[ "$0" = 2 ] && grep -q "starts only what its grant names (AGENT_MAY_START: crew)" "$1" &&
+  ! tmux -L "$2" has-session -t =gemini-cn && [ ! -e "$3" ]' "$rc" "$S/cn.err" "$SOCK" "$SR/cn"
+fd_as "$S/q-cw" "$S/cw1" "$S/cw1e" "$CLI" send cw "$S/mcx"; rc=$?
+fd_as "$S/q-cw" "$S/cw2" "$S/cw2e" "$CLI" wait cw 0 --timeout 30; rc2=$?
+gws_t "sub-worker: its director sends to it and waits for the turn" sh -c '[ "$0$1" = 00 ] && grep -q "^turn 1: from=director" "$2"' "$rc" "$rc2" "$S/cw2"
+for m in AGENT_CONSULT GEMINI_WORKER; do
+  fd_as "$S/q-cw" /dev/null "$S/e" env "$m=1" "$S/unmark" "$CLI" send cw "$S/mcx"; rc=$?
+  fd_as "$S/q-cw" /dev/null "$S/e2" env "$m=1" "$S/unmark" "$CLI" wait cw 0 --timeout 5; rc2=$?
+  fd_as "$S/q-cw" /dev/null "$S/e3" env "$m=1" "$S/unmark" "$CLI" stop cw; rc3=$?
+  gws_t "sub-worker: under $m, send, wait and stop on its own worker each exit 2, and it lives on" sh -c '[ "$0$1$2" = 222 ] &&
+    grep -q "steers nothing ($6)" "$3" && grep -q "steers nothing ($6)" "$4" && grep -q "steers nothing ($6)" "$5" && tmux -L "$7" has-session -t =gemini-cw' \
+    "$rc" "$rc2" "$rc3" "$S/e" "$S/e2" "$S/e3" "$m" "$SOCK"
+done
+# A Claude Code session nearer than the worker, with the worker's CLAUDE_PID borrowed.
+fd_as "$S/q-cw" /dev/null "$S/e" "$FD_DIR/claude" -c "$FD_CODE" -- env CLAUDE_PID="$CW" "$CLI" wait cw 0 --timeout 5; rc=$?
+gws_t "sub-worker: wait with a borrowed CLAUDE_PID under another harness exits 2" sh -c '[ "$0" = 2 ] && grep -q "is not an ancestor of this command, or another harness is nearer" "$1"' "$rc" "$S/e"
+fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop cw --force; rc=$?
+gws_t "sub-worker: stop --force exits 2, and the worker lives on" sh -c '[ "$0" = 2 ] && grep -q "force is the owner" "$1" && tmux -L "$2" has-session -t =gemini-cw' "$rc" "$S/e" "$SOCK"
+# A worker that recorded no director, and one whose ready line names another.
+mkdir -p "$SR/nobody" "$SR/theirs" && : > "$SR/nobody/log.ndjson" &&
+  jq -cn --arg m "theirs.$(printf '%032x' 7)" '{src: "gw", type: "ready", director: {pid: 1}, pid: 999999, sid: 999999, start: 1, marker: $m}' > "$SR/theirs/log.ndjson" ||
+  echo "FAIL  fixture: an ownerless and another director's worker"
+fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" send nobody "$S/mcx"; rc=$?
+fd_as "$S/q-cw" /dev/null "$S/e2" "$CLI" wait nobody 0 --timeout 5; rc2=$?
+fd_as "$S/q-cw" /dev/null "$S/e3" "$CLI" stop nobody; rc3=$?
+gws_t "sub-worker: send, wait and stop on a worker that recorded no director each exit 2, nothing queued" sh -c '[ "$0$1$2" = 222 ] &&
+  grep -q "records no director" "$3" && grep -q "records no director" "$4" && grep -q "records no director" "$5" && [ -z "$(ls -A "$6/inbox" 2> /dev/null)" ]' \
+  "$rc" "$rc2" "$rc3" "$S/e" "$S/e2" "$S/e3" "$SR/nobody"
+fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop theirs; rc=$?
+gws_t "sub-worker: stop on another director's worker exits 2" sh -c '[ "$0" = 2 ] && grep -q "belongs to another director" "$1"' "$rc" "$S/e"
+rm -rf -- "$SR/nobody" "$SR/theirs"
+fd_as "$S/q-cw" "$S/cw3" "$S/cw3e" "$CLI" stop cw; rc=$?
+gws_t "sub-worker: its director stops it, and nothing agy started is left" sh -c '[ "$0" = 0 ] && ! tmux -L "$1" has-session -t =gemini-cw && sh -c "$3" "$2"' "$rc" "$SOCK" "$RW" "$EMPTY"
+: > "$S/q-cw/quit"
 
 gws_t "stop: a crew-x session on another server survives every stop" tmux -L "$SOCK2" has-session -t =crew-x
 gws_t "stop: the non-worker session on the workers' server survives too" tmux -L "$SOCK" has-session -t =keep

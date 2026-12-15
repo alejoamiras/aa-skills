@@ -41,6 +41,7 @@ export PATH="$S/bin:/usr/bin:/bin"
 unset CODEX_ACCOUNT CODEX_HOME CLAUDE_ACCOUNT CLAUDE_ACCOUNTS_ROOT CLAUDE_PID CODEX_THREAD_ID AGENT_WRITER AGENT_CONSULT \
   GEMINI_WORKER CREW_WORKER CODEX_SANDBOX CODEX_SANDBOX_NETWORK_DISABLED
 W="$ROOT/skills/codex/scripts/writer-codex.sh"
+C="$ROOT/skills/claude/scripts/writer-claude.sh"
 
 # The codex stub: logs its argv, cwd, environment and stdin per call, prints a thread.started and a turn.completed, and
 # writes its -o answer; $S/mode/codex names what else it does in the worktree (its cwd).
@@ -158,6 +159,7 @@ ws_director bypass codex --dangerously-bypass-approvals-and-sandbox
 ws_director afm codex --approve-for-me
 ws_director plain codex
 ws_director ro codex -s read-only
+ws_director edit codex -s workspace-write -a never
 
 # --- refusals at start, before anything exists ------------------------------------------------------------------------
 # Detached, under a fake that is no harness: a session running this smoke must not count as the director.
@@ -208,9 +210,11 @@ rm "$HOME/.agents/codex-sandbox"
 ws_as bypass "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: rung 1 (Codex's own sandbox) is switched off" sh -c '[ "$0" = 2 ] && grep -q "switched off" "$1"' "$RC" "$S/e"
 printf 'approve-for-me\n' > "$HOME/.agents/codex-sandbox"
-ws_as afm "$W" start "$W1" "$S/p1.md"
-ws_t "refuse: a rung-2 director (--approve-for-me) on a host without Codex's sandbox: the writer needs rung 3" sh -c '[ "$0" = 2 ] &&
-  grep -q "prove rung 2; a rung-2 codex writer needs rung 3 or higher" "$1"' "$RC" "$S/e"
+ws_as edit "$W" start "$W1" "$S/p1.md"
+ws_t "refuse: a rung-1 director on a host without Codex's sandbox: the writer needs rung 2" sh -c '[ "$0" = 2 ] &&
+  grep -q "prove rung 1; a rung-2 codex writer needs rung 2 or higher" "$1"' "$RC" "$S/e"
+ws_as afm env CODEX_SANDBOX=seatbelt "$W" start "$W1" "$S/p1.md"
+ws_t "refuse: a rung-2 director's command inside Codex's sandbox" sh -c '[ "$0" = 2 ] && grep -q "run it escalated" "$1"' "$RC" "$S/e"
 ws_t "refusals left no state dir and called no CLI" ws_none
 
 # --- a writer's life --------------------------------------------------------------------------------------------------
@@ -263,6 +267,12 @@ ws_t "send: a .codex made since start is refused" sh -c '[ "$0" = 2 ] && grep -q
 rmdir "$W1/.codex"
 ws_as plain "$W" wait one 3 --timeout 5
 ws_t "wait: another director is refused" sh -c '[ "$0" = 2 ] && grep -q "another director" "$1"' "$RC" "$S/e"
+for m in AGENT_CONSULT AGENT_WRITER; do
+  ws_as bypass env "$m=1" "$W" wait one 3 --timeout 5
+  ws_t "wait: refused under $m, even from the owner" sh -c '[ "$0" = 2 ] && grep -q "steers nothing ($1)" "$2"' "$RC" "$m" "$S/e"
+  ws_as bypass env "$m=1" "$W" stop one
+  ws_t "stop: refused under $m, even from the owner" sh -c '[ "$0" = 2 ] && grep -q "steers nothing ($1)" "$2"' "$RC" "$m" "$S/e"
+done
 ws_as bypass "$W" wait one 3 --timeout 5
 ws_t "wait: idle with nothing new exits 3" sh -c '[ "$0" = 3 ] && grep -qx WRITER_STATE=idle "$1"' "$RC" "$S/o"
 # The state dir is read as data: what a turn's process writes there never runs, reaches an argv or names a target.
@@ -390,6 +400,40 @@ for _ in $(seq 100); do [ -e "$HOME/.cache/agent-writer/codex-eight/turn-1.rec" 
 ws_t "the director's end ends the turn: interrupted, gone, no process left" sh -c 'grep -q "status=interrupted" "$0/turn-1.rec" &&
   grep -q "director is gone" "$0/gone" && ! pgrep -f "ws-stub-sleep-$1" > /dev/null' "$HOME/.cache/agent-writer/codex-eight" "$$"
 
+# --- a rung-2 director, and workers as directors ----------------------------------------------------------------------
+rm -f "$S/mode/codex"
+git -C "$W2" checkout -q -- . && git -C "$W2" clean -qfd
+ws_as afm "$W" start "$W2" "$S/p1.md" --name afm && ws_as afm "$W" wait afm 0 --timeout 30 && ws_as afm "$W" send afm "$S/p2.md" &&
+  ws_as afm "$W" wait afm 1 --timeout 30
+ws_t "a rung-2 director (--approve-for-me) on a host without Codex's sandbox starts a Codex writer and sends it a turn" sh -c '[ "$0" = 0 ] &&
+  grep -q "^turn 2: from=director status=ok" "$1"' "$RC" "$S/o"
+ws_as afm "$W" stop afm
+# A crew worker started without permission checks: CREW_WORKER and its grant in its own environment, as crew sets them.
+CREW_WORKER=1 AGENT_MAY_START=gemini,writer-codex ws_director cw claude --dangerously-skip-permissions
+CREW_WORKER=1 AGENT_MAY_START=writer-claude ws_director cwc claude --dangerously-skip-permissions
+CREW_WORKER=1 AGENT_MAY_START=writer-codex ws_director cwa codex --approve-for-me
+ws_as cw "$W" start "$W2" "$S/p1.md" --name sub && ws_as cw "$W" wait sub 0 --timeout 30
+N=$(cat "$S/calls/n")
+ws_t "sub-writer: a worker granted writer-codex gets a turn through the wrapper, and no worker variable reaches the CLI" sh -c '[ "$0" = 0 ] &&
+  grep -q "^turn 1: from=director status=ok" "$1" && ! grep -qE "^(CREW_WORKER|GEMINI_WORKER|AGENT_MAY_START)=" "$2"' "$RC" "$S/o" "$S/calls/codex-$N.env"
+SD="$HOME/.cache/agent-writer/codex-sub"
+cp "$S/p2.md" "$SD/turn-2.prompt"
+ws_as cw env CREW_WORKER=1 "$W" _turn "$SD" 2 "$(sed -n 's/^marker=//p' "$SD/meta" | head -n 1)"
+ws_t "sub-writer: _turn called under a worker with the writer's own state is refused, and no CLI starts" sh -c '[ "$0" = 2 ] &&
+  grep -q "_turn runs only from start or send (CREW_WORKER is set)" "$1" && [ "$(cat "$2")" = "$3" ]' "$RC" "$S/e" "$S/calls/n" "$N"
+rm -f "$SD/turn-2.prompt"
+ws_as cw "$W" stop sub --force
+ws_t "sub-writer: stop --force under a worker is refused" sh -c '[ "$0" = 2 ] && grep -q "force is the owner" "$1"' "$RC" "$S/e"
+ws_as cw "$W" stop sub
+ws_t "sub-writer: the worker stops its own writer" sh -c '[ "$0" = 0 ] && grep -qx "stopped codex-sub" "$1"' "$RC" "$S/o"
+ws_as cw "$C" start "$W2" "$S/p1.md" --name subc
+ws_t "sub-writer: a Claude writer is refused to a worker granted only writer-codex" sh -c '[ "$0" = 2 ] &&
+  grep -q "starts only what its grant names (AGENT_MAY_START: gemini,writer-codex), not writer-claude" "$1"' "$RC" "$S/e"
+ws_as cwc "$W" start "$W2" "$S/p1.md" --name subx
+ws_t "sub-writer: a Codex writer is refused to a worker granted only writer-claude" sh -c '[ "$0" = 2 ] && grep -q "not writer-codex" "$1"' "$RC" "$S/e"
+ws_as cwa "$W" start "$W2" "$S/p1.md" --name suba
+ws_t "sub-writer: a worker at rung 2 is refused, grant or not" sh -c '[ "$0" = 2 ] && grep -q "they prove rung 2" "$1"' "$RC" "$S/e"
+
 # --- start's exit 4 ---------------------------------------------------------------------------------------------------
 ws_mode codex nothread
 ws_as bypass "$W" start "$W3" "$S/p1.md" --name nine
@@ -397,7 +441,6 @@ ws_t "a first turn that records no session: exit 4, its state moved aside" sh -c
   ls -d "$1"/codex-nine.* > /dev/null' "$RC" "$HOME/.cache/agent-writer"
 
 # --- the Claude writer ------------------------------------------------------------------------------------------------
-C="$ROOT/skills/claude/scripts/writer-claude.sh"
 ws_director cplain claude
 ws_director cedit claude --permission-mode acceptEdits
 git -C "$W3" checkout -q -- . && git -C "$W3" clean -qfd
