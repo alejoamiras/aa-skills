@@ -233,8 +233,9 @@ printf 'LEAD_DONE\nPR #7 x ready checks: green\nCODEX: converged in 5 rounds\nCL
 printf 'LEAD_DONE\nPR #8 x ready checks: green\nCODEX: converged in 3 rounds\nCLAUDE: converged in 9 rounds\n' > "$ORCHY_HOME/reports/x-1.md"
 st=$("$ORCHY" state) || ox_fail "state"
 [ "$(jq -c '[.reports[] | select(.key == "c-a1" or .key == "x-1") | .codex_rounds]' <<<"$st")" = '[2,3]' ] || ox_fail "state's rounds: $(jq -c .reports <<<"$st")"
-# a report is a lead's own file: a FIFO or a PR number too long to convert leaves both readers answering
-mkfifo "$ORCHY_HOME/reports/b-a1.md"; printf 'PR #%s \n' "$(printf '9%.0s' $(seq 5000))" > "$ORCHY_HOME/reports/b-a2.md"; echo '{"type":"orchy_invocation","key":"b-a1","lane":"b","cmd":"launch"}' > "$ORCHY_HOME/leads/b-a1.log"
+# a report is a lead's own file: a FIFO, or a last PR number too long to convert, leaves both readers answering, and the
+# number names no PR rather than the line before it
+mkfifo "$ORCHY_HOME/reports/b-a1.md"; printf 'PR #5 \nPR #%s \n' "$(printf '9%.0s' $(seq 5000))" > "$ORCHY_HOME/reports/b-a2.md"; echo '{"type":"orchy_invocation","key":"b-a1","lane":"b","cmd":"launch"}' > "$ORCHY_HOME/leads/b-a1.log"
 timeout 60 "$ORCHY" receipt --offline b >/dev/null && "$ORCHY" state | jq -e '[.reports[] | select(.key | startswith("b-")) | {key, pr}] == [{key: "b-a1", pr: null}, {key: "b-a2", pr: null}]' >/dev/null \
   || ox_fail "a FIFO report or an overlong PR number stalled or emptied the readers"; rm -f "$ORCHY_HOME/reports/b-a1.md" "$ORCHY_HOME/reports/b-a2.md" "$ORCHY_HOME/leads/b-a1.log"
 # a report name that is a directory holds no descriptor open: the real report after eighty of them still reads under a low limit

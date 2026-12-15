@@ -14,8 +14,8 @@ orchy_check_text() {
   # the live roster joins the ban, so an account added after the bootstrap is banned too; the slot label main never is
   rr=$(roster_re) || exit 2; [ -z "$rr" ] || ban="($ban)|$rr"
   rc=0; for f in "$@"; do [ -r "$f" ] || { echo "orchy: cannot read $f" >&2; rc=2; continue; }
-    # -a and the C locale: otherwise a NUL or an invalid byte makes grep print "binary file matches" instead of the hits
-    hits=$(LC_ALL=C grep -anE -- "$ban" "$f"); r=$?; [ "$r" -le 1 ] || { echo "orchy: cannot scan $f" >&2; rc=2; continue; }
+    # -a: otherwise a NUL or an invalid byte makes grep print "binary file matches" instead of the hits
+    hits=$(grep -anE -- "$ban" "$f"); r=$?; [ "$r" -le 1 ] || { echo "orchy: cannot scan $f" >&2; rc=2; continue; }
     [ "$r" = 1 ] || { echo "orchy: $f carries banned text:"; head -5 <<<"$hits" | cut -c1-160; rc=1; }; done; exit $rc
 }
 public_ok() { # public_ok <file> <what>: check-public, its refusal as one line naming the patterns hit
@@ -40,7 +40,7 @@ orchy_check_public() {
   elif [ ! -d "$H/page" ] || [ ! -x "$H/page" ]; then echo "refused: cannot tell whether decisions.json exists" >&2; exit 2; fi
   : "${sre:=\\bfindings?\\b|advisor(y|ies)|GHSA|vulnerab|exploit|\\battack|confidential}"   # apply-decisions.ts's default
   for kind in LEAK SENSITIVE; do
-    if [ $kind = LEAK ]; then hits=$(LC_ALL=C grep -anE -- "$leakre" "$f"); r=$?; else [ $sens = 1 ] || continue; hits=$(LC_ALL=C grep -aniE -- "$sre" "$f"); r=$?; fi
+    if [ $kind = LEAK ]; then hits=$(grep -anE -- "$leakre" "$f"); r=$?; else [ $sens = 1 ] || continue; hits=$(grep -aniE -- "$sre" "$f"); r=$?; fi
     [ "$r" -le 1 ] || { echo "refused: the $kind pattern is not a valid grep -E regex" >&2; exit 2; }
     [ "$r" = 1 ] || { echo "$kind:"; cut -c1-160 <<<"$hits" | head -5; rc=1; }
   done
@@ -80,11 +80,11 @@ orchy_scan() {
   # the local ban (roster names, page ids) never sits in the committed config, so it joins the leak pattern here
   leakre=$(cfg '.scan.leak'); ban=$(lcl '.prompt_ban // empty'); [ -n "$ban" ] && leakre="($leakre)|($ban)"
   rr=$(roster_re) || { echo "SCAN FAILED: the roster cannot be read"; exit 2; }; [ -z "$rr" ] || leakre="($leakre)|$rr"
-  # -a and the C locale: an invalid byte would otherwise hide its line; added lines are taken inside hunks only, since an
-  # added line whose text starts with "++" looks like a file header
-  gf=$(echo "$files" | LC_ALL=C grep -aE -- "$(cfg '.scan.gate_files')" || true)
-  add=$(echo "$d" | LC_ALL=C awk '/^diff --git /{h=0;next} /^@@ /{h=1;next} h && /^\+/' | LC_ALL=C grep -aE -- "$(cfg '.scan.weakening')" || true)
-  leak=$( (echo "$d" | LC_ALL=C grep -a '^+'; echo "$meta") | LC_ALL=C grep -aE -- "$leakre" || true)
+  # -a: an invalid byte would otherwise hide its line; added lines are taken inside hunks only, since an added line whose
+  # text starts with "++" looks like a file header
+  gf=$(echo "$files" | grep -aE -- "$(cfg '.scan.gate_files')" || true)
+  add=$(echo "$d" | LC_ALL=C awk '/^diff --git /{h=0;next} /^@@ /{h=1;next} h && /^\+/' | grep -aE -- "$(cfg '.scan.weakening')" || true)
+  leak=$( (echo "$d" | grep -a '^+'; echo "$meta") | grep -aE -- "$leakre" || true)
   echo "#$n files=$nf gatefiles=$(echo -n "$gf" | grep -c .) added=$(echo -n "$add" | grep -c .) leaks=$(echo -n "$leak" | grep -c .)"
   [ -n "$gf" ] && echo "$gf" | sed 's/^/  GATE FILE: /'
   [ -n "$add" ] && echo "$add" | cut -c1-200 | sed 's/^/  ADDED: /'

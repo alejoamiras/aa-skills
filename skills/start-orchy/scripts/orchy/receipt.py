@@ -73,7 +73,8 @@ def report(p, cap=4 << 20):   # a lead writes it: a regular file up to 4 MiB, ev
     try: fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError: return None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode): return None
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > cap: return None
         b = b""
         while len(b) <= cap:
             c = os.read(fd, cap + 1 - len(b))

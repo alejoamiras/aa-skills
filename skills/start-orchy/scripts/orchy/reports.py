@@ -7,7 +7,8 @@ def harness(key):  # the ninth field of the key's .started record; a record with
     except (OSError, TypeError): return "claude"
     return w[8] if len(w) > 8 else "claude"
 # codex_rounds holds the foreign review's rounds: a lead's own family's pass never stands in for it
-FOREIGN = {"codex": rb"CLAUDE: converged in (\d{1,9}) round"}
+FOREIGN = {"codex": rb"CLAUDE: converged in (\d+) round"}
+def num(b): return int(b) if len(b) <= 9 else None   # a lead's number: past nine digits it names nothing, never an older line
 MARK = re.compile(rb"(LEAD_DONE|LEAD_BLOCKED:.*|ARC_FAILED:.*|SHOTS_READY.*|SHOTS_BLOCKED:.*)")
 KEY = re.compile(r"([A-Za-z0-9_][A-Za-z0-9._-]*)-([A-Za-z0-9._]+)")   # <lane>-<arc>, the arc its last "-" segment, as marker_rx reads it
 def text(b, n): return b.decode("utf-8", "replace")[:n]
@@ -17,6 +18,7 @@ def bounded(p, cap=4 << 20):   # a lead writes it: (None, None) for a link, FIFO
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode): return None, None
+        if st.st_size > cap: return st, None
         b = b""
         while len(b) <= cap:
             c = os.read(fd, cap + 1 - len(b))
@@ -43,8 +45,8 @@ for p in sorted(glob.glob(os.path.join(d, "*.md"))):
         m = [re.match(rx, l) for l in lines]; m = [x for x in m if x]
         return conv(m[-1].group(1)) if m else None
     out["reports"].append({"key": key, "mtime": mtime, "marker": marker, "detail": detail,
-        "pr": lastm(rb"PR #(\d{1,9})(?: |$)", int), "head": lastm(rb"HEAD ([0-9a-f]{40})$", bytes.decode),
-        "codex_rounds": lastm(FOREIGN.get(harness(key), rb"CODEX: converged in (\d{1,9}) round"), int), "arc_failed_lines": len(failed),
+        "pr": lastm(rb"PR #(\d+)(?: |$)", num), "head": lastm(rb"HEAD ([0-9a-f]{40})$", bytes.decode),
+        "codex_rounds": lastm(FOREIGN.get(harness(key), rb"CODEX: converged in (\d+) round"), num), "arc_failed_lines": len(failed),
         "last_failed_sha": hashlib.sha256(failed[-1]).hexdigest() if failed else None})
 for p in sorted(glob.glob(os.path.join(d, "*.progress"))):
     if not regular(p): continue
