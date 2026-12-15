@@ -46,12 +46,11 @@ The `codex`, `claude` and `kimi` consult scripts share `lib/consult.sh` (the mem
 
 ## Default models: `lib/models.json`
 
-One table says which model and effort each script uses when the caller names none, which model each protocol role defaults to, and what the owner says each model is good at.
+One table says which model and effort each script uses when the caller names none, and which model each protocol role defaults to.
 
 - `lib/models.sh <group>.<role>.<model|effort>` prints one default (`lib/models.sh codex.consult.model`). A script reads it only when it needs it: an explicit argument wins, then the script's environment override (`CODEX_MODEL`, `CODEX_IMAGE_MODEL`, `CLAUDE_MODEL`), then the table. A resume keeps its session's recorded model: `resume-codex.sh` takes the argument, then the record, then `CODEX_MODEL`, then the table; `resume-claude.sh` takes the argument, then `CLAUDE_MODEL`, then the record (an empty one stays empty), then the table. An empty argument or variable falls through.
 - Reading a default needs `jq`. A table that is missing, a link, another user's, not one valid version-1 JSON document, or without the key stops the call with one `ERROR:` line before any CLI starts. A call that names its model and effort never reads it.
 - Blueprint, harden, start-orchy and the explainer read `protocol.*` where they pick a model: the recommended option, and the choice when nobody can be asked. Their efforts are rules in the skill text, not table entries.
-- `lib/models.sh best <kind>` prints the notes for a kind of work (`implement`, `review`, `research`, `video-edit`, `motion-video`, `3d`), one JSON object per line. A lead reads them before it picks a worker: `L=$(cd -P ~/.claude/skills/blueprint/../../lib && pwd -P) && "$L/models.sh" best implement`. Each entry names its `source` and a `confidence` (`low`, `moderate`, `high`); the reader refuses an entry without them. A `low` entry is a weak prior, not a ranking; a lead names its pick, and why, in its brief.
 - Not in the table: the Gemini consult model (the engines' `gemini-4-carbon`), `claude-usage`'s probe and ranking models, the explainer's narration model, the Codex CLI floors (`lib/consult.sh`) and each script's list of valid values.
 - `tests/models.test.ts` parses the table with strict `JSON.parse`, checks each family's effort words, and checks that every default has a reader.
 
