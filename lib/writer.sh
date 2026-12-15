@@ -46,12 +46,12 @@ wr_director() {
     wr_die 2 "the director's launch flags prove rung ${DIRECTOR_RANK}; a rung-${WR_RUNG} ${WR_FAMILY} writer needs rung $1 or higher"
 }
 
-# Git with no system or global config, no fsmonitor, no optional locks, killed at 10 s, in WR_WT; WR_INDEX names an
-# index copy when set. Repository config is read: wr_gitconf refuses what in it would run a command.
+# Git with no system or global config, no hooks, no fsmonitor, no optional locks, killed at 10 s, in WR_WT; WR_INDEX
+# names an index copy when set. Repository config is read: wr_gitconf refuses what in it would run a command.
 wr_git() {
   env -i PATH="${WR_CLIPATH:-${PATH}}" HOME="${HOME}" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     GIT_OPTIONAL_LOCKS=0 ${WR_INDEX:+GIT_INDEX_FILE="${WR_INDEX}"} \
-    timeout -s KILL 10 git -c core.fsmonitor=false -c core.untrackedCache=false -C "${WR_WT}" "$@"
+    timeout -s KILL 10 git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.untrackedCache=false -C "${WR_WT}" "$@"
 }
 
 # Check 3: the top of a linked worktree under .claude/worktrees/, not the caller's or the director's own, with nothing
@@ -86,7 +86,8 @@ wr_worktree() {
 }
 
 # Check 4: no repository config that git would follow, or that would run a command for the marks' git or the lead's
-# add, diff and commit. --file reads one file and follows no include. core.hooksPath stays: the lead's commit sets it.
+# add, diff and commit. --file reads one file and follows no include. core.hooksPath stays: wr_git and the director's
+# commit recipe each pass their own.
 WR_RUNKEYS='include\.path|includeif\..*|filter\..+\.(clean|smudge|process)|diff\..+\.(textconv|command)|diff\.external'
 WR_RUNKEYS+='|merge\..+\.driver|core\.(fsmonitor|sshcommand|editor|pager|askpass)|sequence\.editor|gpg\.program'
 WR_RUNKEYS+='|gpg\..+\.program|gpg\.ssh\.defaultkeycommand|credential\.helper|credential\..+\.helper|pager\..+'
