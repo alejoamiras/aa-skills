@@ -4,7 +4,8 @@
     "codex": {
       "consult": { "model": "gpt-6.2-astra", "effort": "xhigh" },
       "image": { "model": "gpt-5.6-luna", "effort": "low" },
-      "writer": { "model": "gpt-6.3-astra", "effort": "high" }
+      "writer": { "model": "gpt-6.3-astra", "effort": "high" },
+      "lead": { "model": "gpt-6.3-astra", "effort": "high" }
     },
     "claude": {
       "consult": { "model": "fable", "effort": "xhigh" },

@@ -65,6 +65,7 @@ const SITES: [string, string[]][] = [
   ["skills/gemini/scripts/run-gemini.sh", ["gemini.consult.effort"]],
   ["skills/gemini/scripts/worker-gemini.sh", ["gemini.worker.model", "gemini.worker.effort"]],
   ["skills/start-orchy/scripts/orchy/leads.sh", ["orchy.lead.model"]],
+  ["skills/start-orchy/scripts/orchy/codexlead.sh", ["codex.lead.effort", "codex.lead.model"]],
   ["skills/start-orchy/scripts/orchy/schedules.sh", ["orchy.lead.model", "protocol.codex_leg.model"]],
 ];
 const READ = /\b(?:consult_model|gc_default|gw_default|cfg_or [a-z_.]+) ([a-z_]+\.[a-z_]+\.(?:model|effort))\b/g;

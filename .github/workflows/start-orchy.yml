@@ -32,6 +32,8 @@ jobs:
               - 'skills/pause-orchy/**'
               - 'skills/my-stack/**'
               - 'lib/models.*'
+              - 'lib/consult.sh'
+              - 'bin/codex-usage'
               - 'tests/**'
               - 'checks/**'
               - '.github/workflows/start-orchy.yml'
@@ -109,8 +111,20 @@ jobs:
       - uses: ./.github/actions/setup-bun
       - run: bash tests/smoke-orchy-schedules.sh
 
+  smoke-orchy-codex:
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - run: bash tests/smoke-orchy-codex.sh
+
   start-orchy-status:
-    needs: [changes, test, smoke-orchy, smoke-orchy-release, smoke-orchy-requests, smoke-orchy-schedules]
+    needs: [changes, test, smoke-orchy, smoke-orchy-release, smoke-orchy-requests, smoke-orchy-schedules, smoke-orchy-codex]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
