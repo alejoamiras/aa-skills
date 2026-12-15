@@ -141,10 +141,11 @@ consult_followup() {
   touch -c -- "$1"
 }
 
-# Refuses model $1 (exit 2) on a Codex CLI below its floor, where the CLI's 400 reads like an entitlement problem ("not
-# supported when using Codex with a ChatGPT account"). An unreadable version or a sort without -V lets the call through;
-# a prerelease compares as its release, as Codex's own catalog request does. 6.3 Astra's floor is the help center's 0.177.1
-# for ChatGPT sign-in, not the catalog's 0.177.0. No line names an update command: updating is the owner's call.
+# Refuses model $1 (exit 2) on a Codex CLI ($2, default codex on PATH) below its floor, where the CLI's 400 reads like
+# an entitlement problem ("not supported when using Codex with a ChatGPT account"). An unreadable version or a sort
+# without -V lets the call through; a prerelease compares as its release, as Codex's own catalog request does. 6.3
+# Astra's floor is the help center's 0.177.1 for ChatGPT sign-in, not the catalog's 0.177.0. No line names an update
+# command: updating is the owner's call.
 consult_codex_floor() {
   local floor="" older="" v oldest=""
   case $1 in
@@ -153,7 +154,7 @@ consult_codex_floor() {
     gpt-6.2-sol) floor=0.166.0 older="gpt-6.1-sol (CLI >= 0.159.1; below that, gpt-6-astra)" ;;
     gpt-6.1-sol) floor=0.159.1 older=gpt-6-astra ;;
   esac
-  v=$(codex --version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+  v=$("${2:-codex}" --version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
   [[ -n $floor && -n $v ]] && oldest=$(printf '%s\n' "$floor" "$v" | sort -V 2> /dev/null | head -n 1 || true)
   if [[ -n $oldest && $oldest != "$floor" ]]; then
     echo "ERROR: $1 needs Codex CLI >= $floor (found $v): update the Codex CLI to >= $floor, or pass $older" >&2

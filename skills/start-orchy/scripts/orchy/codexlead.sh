@@ -22,7 +22,7 @@ oc_need() {
 oc_prepare() {
   local c h sb=""
   OC_MODEL=$(cfg_or leads.codex.model codex.lead.model) && OC_EFFORT=$(cfg_or leads.codex.effort codex.lead.effort) || exit 1
-  (consult_codex_floor "$OC_MODEL") || exit 1
+  (consult_codex_floor "$OC_MODEL" "$OC_CODEX") || exit 1
   OC_PM=$(cfg '.leads.codex.permission_mode // "auto"')
   case $OC_PM in
     auto) OC_PERM=(--approve-for-me);;
