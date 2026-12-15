@@ -69,6 +69,7 @@ case $(cat "$s/mode/codex" 2> /dev/null) in
     echo '* filter=x' > .gitattributes ;;
   gitfile) echo "gitdir: $s/elsewhere" > .git ;;
   child) setsid bash -c 'exec -a "$0" sleep 300' "$(cat "$s/mode/tag")" < /dev/null > /dev/null 2>&1 & ;;
+  hide) git update-index --assume-unchanged README.md && echo z >> README.md ;;
   late) setsid bash -c 'sleep 2; echo "gitdir: '"$s"'/elsewhere" > .git' < /dev/null > /dev/null 2>&1 & ;;
   sleep) exec -a "$(cat "$s/mode/tag")" sleep 300 ;;
   fail) echo '{"type":"turn.failed","error":{"message":"boom"}}'; exit 1 ;;
@@ -185,7 +186,7 @@ ws_as afm "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: a file .worktreeinclude carries" sh -c '[ "$0" = 2 ] && grep -q "no-carry" "$1"' "$RC" "$S/e"
 rm "$W1/.env"
 for kv in "filter.x.clean=cat" "include.path=/dev/null" "includeIf.gitdir:/nowhere/.path=/dev/null" "core.fsmonitor=true" \
-  "diff.y.textconv=cat" "gpg.program=cat"; do
+  "diff.y.textconv=cat" "gpg.program=cat" "gpg.ssh.defaultKeyCommand=cat"; do
   git config --file "$R/.git/config" "${kv%%=*}" "${kv#*=}"
   ws_as afm "$W" start "$W1" "$S/p1.md"
   ws_t "refuse: ${kv%%=*} in the clone's config" ws_none
@@ -253,8 +254,25 @@ ws_as plain "$W" wait one 3 --timeout 5
 ws_t "wait: another director is refused" sh -c '[ "$0" = 2 ] && grep -q "another director" "$1"' "$RC" "$S/e"
 ws_as afm "$W" wait one 3 --timeout 5
 ws_t "wait: idle with nothing new exits 3" sh -c '[ "$0" = 3 ] && grep -qx WRITER_STATE=idle "$1"' "$RC" "$S/o"
+# The state dir is read as data: what a turn's process writes there never runs, reaches an argv or names a target.
+SD="$HOME/.cache/agent-writer/codex-one"
+cp "$SD/last" "$S/last.keep" && cp "$SD/session_id" "$S/sid.keep"
+printf 'a[$(touch %s/calls/injected)]\n' "$S" > "$SD/last"
+ws_as afm "$W" wait one 3 --timeout 5
+ws_t "wait: a last that is not a turn number exits 2, and nothing in it runs" sh -c '[ "$0" = 2 ] && [ ! -e "$1" ]' "$RC" "$S/calls/injected"
+cp "$S/last.keep" "$SD/last" && printf -- '--dangerously-bypass-approvals-and-sandbox' > "$SD/session_id"
+n0=$(cat "$S/calls/n")
+ws_as afm "$W" send one "$S/p2.md"
+ws_t "send: a session id that is not one exits 2, and no CLI starts" sh -c '[ "$0" = 2 ] && [ "$(cat "$1")" = "$2" ]' "$RC" "$S/calls/n" "$n0"
+cp "$S/sid.keep" "$SD/session_id"
+setsid bash -c 'exec -a "$0" sleep 300' "ws-stub-sleep-$$-victim" < /dev/null > /dev/null 2>&1 &
+v=$!
+sleep 0.3
+printf '%s %s %s 4\n' "$v" "$(cut -d' ' -f22 "/proc/$v/stat")" "$v" > "$SD/run"
 ws_as afm "$W" stop one
-ws_t "stop: exit 0" sh -c '[ "$0" = 0 ] && grep -qx "stopped codex-one" "$1"' "$RC" "$S/o"
+ws_t "stop: exit 0, and a run record naming another process leaves it alone" sh -c '[ "$0" = 0 ] && grep -qx "stopped codex-one" "$1" &&
+  kill -0 "$2"' "$RC" "$S/o" "$v"
+kill "$v" 2> /dev/null
 ws_as afm "$W" wait one 3 --timeout 5
 ws_t "wait after stop: exit 1, gone" sh -c '[ "$0" = 1 ] && grep -qx WRITER_STATE=gone "$1"' "$RC" "$S/o"
 ws_as afm "$W" send one "$S/p2.md"
@@ -285,6 +303,11 @@ sleep 3
 ws_t "a background child left running is ended before the marks: its later .git rewrite never happens" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 1: .* gitconfig=same$" "$1" && cmp -s "$2" "$3/.git"' "$RC" "$S/o" "$S/gitfile.keep" "$W1"
 ws_as afm "$W" stop four
+ws_mode codex hide
+ws_as afm "$W" start "$W1" "$S/p1.md" --name hid && ws_as afm "$W" wait hid 0 --timeout 30
+ws_t "an edit hidden by assume-unchanged still shows in the marks" sh -c '[ "$0" = 0 ] && grep -qx "|  M README.md" "$1"' "$RC" "$S/o"
+ws_as afm "$W" stop hid
+git -C "$W1" update-index --no-assume-unchanged README.md && git -C "$W1" checkout -q -- README.md
 
 # --- locks, names, busy, stop, a director's end -----------------------------------------------------------------------
 ws_mode codex sleep

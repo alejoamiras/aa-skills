@@ -61,11 +61,13 @@ wr_claude_prepare() {
 }
 
 wr_claude_argv() {
-  local acct root
+  local acct root s0
   local tools="Read,Grep,Glob,Edit,Write"
   local -a a=(-p --safe-mode --restricted --strict-mcp-config --tools "$tools" --permission-mode acceptEdits
-    --permission-prompts none --output-format stream-json --verbose --model "$(wr_meta model)" --effort "$(wr_meta effort)")
-  if (($1 == 1)); then a+=(--session-id "$(wr_meta session0)"); else a+=(--resume "$(cat "$WR_STATE/session_id")"); fi
+    --permission-prompts none --output-format stream-json --verbose --model "$WR_MODEL" --effort "$WR_EFFORT")
+  s0=$(wr_meta session0)
+  [[ $s0 =~ $WR_UUID ]] || wr_die 2 "the recorded session0 is not a session id"
+  if (($1 == 1)); then a+=(--session-id "$s0"); else a+=(--resume "$WR_SID"); fi
   acct=$(wr_meta account) root=$(wr_meta accounts_root)
   WR_ARGV=(claude "${a[@]}")
   [[ -n $acct ]] && WR_ARGV=(claude-usage run "=$acct" "${a[@]}")

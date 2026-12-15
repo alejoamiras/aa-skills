@@ -76,12 +76,12 @@ wr_codex_argv() {
   local f
   local -a a=(--json --ignore-user-config --ignore-rules)
   for f in "${WR_FEATURES_OFF[@]}"; do a+=(--disable "$f"); done
-  a+=(--skip-git-repo-check -m "$(wr_meta model)" -c "model_reasoning_effort=$(wr_meta effort)" -c project_doc_max_bytes=131072
+  a+=(--skip-git-repo-check -m "$WR_MODEL" -c "model_reasoning_effort=$WR_EFFORT" -c project_doc_max_bytes=131072
     -o "$WR_STATE/turn-$1.out")
   if (($1 == 1)); then
-    WR_ARGV=(codex exec "${a[@]}" --approve-for-me -C "$(wr_meta worktree)" -)
+    WR_ARGV=(codex exec "${a[@]}" --approve-for-me -C "$WR_WT" -)
   else
-    WR_ARGV=(codex exec resume "$(cat "$WR_STATE/session_id")" "${a[@]}" -c 'approvals_reviewer="auto_review"' -)
+    WR_ARGV=(codex exec resume "$WR_SID" "${a[@]}" -c 'approvals_reviewer="auto_review"' -)
   fi
   WR_ENVX=("CODEX_HOME=$(wr_meta account)")
 }

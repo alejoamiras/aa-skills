@@ -23,8 +23,9 @@ sweep_targets() {
   local -a sids=() found=()
   local -A dup=()
   sweep_stat $$ && own="${SWEEP_STAT[3]}"
-  # The session counts only while it is still that process's own, and never session 0 or 1.
-  [[ $3 =~ ^[1-9][0-9]*$ ]] && (($3 > 1)) && sweep_stat "$2" && [[ ${SWEEP_STAT[19]} == "$4" && ${SWEEP_STAT[3]} == "$3" ]] && sids+=("$3")
+  # The session counts only while it is still that process's own, the process is this uid's, and never session 0 or 1.
+  [[ $3 =~ ^[1-9][0-9]*$ ]] && (($3 > 1)) && [[ -O /proc/$2 ]] && sweep_stat "$2" &&
+    [[ ${SWEEP_STAT[19]} == "$4" && ${SWEEP_STAT[3]} == "$3" ]] && sids+=("$3")
   for k in "${@:6}"; do
     sweep_stat "${k%%:*}" && [[ ${SWEEP_STAT[19]} == "${k#*:}" ]] && found+=("${k%%:*}") && ((SWEEP_STAT[3] > 1)) && sids+=("${SWEEP_STAT[3]}")
   done
@@ -43,6 +44,15 @@ sweep_targets() {
     sweep_stat "${p}" || continue
     [[ ${SWEEP_STAT[0]} == Z || ${SWEEP_STAT[3]} == "${own}" ]] && continue
     echo "${p} ${SWEEP_STAT[19]}"
+  done
+}
+
+# Signal $1 to each "<pid> <start>" after it whose pid still has that start, read again just before its signal.
+sweep_kill() {
+  local sig=$1 line
+  shift
+  for line in "$@"; do
+    sweep_stat "${line% *}" && [[ ${SWEEP_STAT[19]} == "${line#* }" ]] && kill "-${sig}" "${line% *}" 2> /dev/null
   done
 }
 
@@ -69,9 +79,9 @@ sweep_run() {
       return 1
     fi
     if ((ms >= 5000)); then
-      kill -KILL "${left[@]}" 2> /dev/null
+      sweep_kill KILL "${found[@]}"
     elif ((!termed)); then
-      kill -TERM "${left[@]}" 2> /dev/null
+      sweep_kill TERM "${found[@]}"
       termed=1
     fi
     sleep 0.2
