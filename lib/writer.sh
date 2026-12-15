@@ -191,11 +191,13 @@ wr_pointers() {
 }
 
 # Appends the NUL-separated paths on stdin to turn $1's paths, each led by $2, up to 20 and then a count of the rest;
-# WR_N is how many there were. Status lines and "!! " lines each have their own 20, so neither hides the other.
+# WR_N is how many there were. Status lines and "!! " lines each have their own 20, so neither hides the other. A path
+# renders on one line, its newlines as \n, so a name cannot forge a line of ours; the walk's leading ./ is dropped.
 wr_list() {
   local rec
   WR_N=0
   while IFS= read -r -d '' rec; do
+    rec=${rec#./} rec=${rec//$'\n'/\\n}
     ((WR_N++ < 20)) && printf '%s%s\n' "$2" "${rec}" | "${WR_STRIP[@]}" >> "${WR_STATE}/turn-$1.paths"
   done
   ((WR_N <= 20)) || printf '... and %s more%s\n' "$((WR_N - 20))" "${2:+ ignored}" >> "${WR_STATE}/turn-$1.paths"
@@ -229,9 +231,11 @@ wr_marks() {
     n=${WR_N}
     # Ignored paths show in no status or diff (a dependency's source, say). They are found by change time, which no
     # user can set back as cp -p, an archive or touch -d sets mtime; a dir's moves when an entry is added, removed or
-    # moved in. The walk has its own bound, not git's; a walk or check that fails leaves changed=unknown.
-    if timeout -s KILL 300 find -P "${WR_WT}" -mindepth 1 -name .git -prune -o -cnewer "${WR_STATE}/turn-$1.stamp" \
-      \( \( -type d -printf '%P/\0' \) -o \( \( -type f -o -type l \) -printf '%P\0' \) \) > "${WR_STATE}/newer.z" 2> /dev/null; then
+    # moved in. The walk has its own bound, not git's, in the wrapper's process group (--foreground) so stop's group kill
+    # reaches it; a walk or check that fails leaves changed=unknown. The ./ keeps check-ignore from reading a name such
+    # as :dep as pathspec magic (its --literal-pathspecs is fatal).
+    if timeout --foreground -s KILL 300 find -P "${WR_WT}" -mindepth 1 -name .git -prune -o -cnewer "${WR_STATE}/turn-$1.stamp" \
+      \( \( -type d -printf './%P/\0' \) -o \( \( -type f -o -type l \) -printf './%P\0' \) \) > "${WR_STATE}/newer.z" 2> /dev/null; then
       wr_git check-ignore -z --stdin < "${WR_STATE}/newer.z" > "${WR_STATE}/ignored.z" 2> /dev/null && x=0 || x=$?
       ((x <= 1)) && wr_list "$1" '!! ' < "${WR_STATE}/ignored.z" && WR_CHANGED=$((n + WR_N))
     fi

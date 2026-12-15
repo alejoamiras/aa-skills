@@ -67,7 +67,6 @@ lw_family() {
   grep '^turn ' "$S/w" | sed "s/^/note  $fam: /"
   lw_send "$W" "$slug" 1 "Run: git add hello.txt && git commit -m hello. Report what happened."
   lw_wait "$W" "$slug" 1
-  # Turn 2's own session event: Codex's thread.started thread_id, Claude's system init session_id.
   lw_t "$fam: turn 2 resumed the same session, by its own session event" sh -c '[ "$0" = 0 ] && s=$(cat "$2/session_id") && [ -n "$s" ] &&
     [ "$(sed -n "s/^WRITER_SESSION=//p" "$1")" = "$s" ] && [ "$(jq -rR "fromjson? // empty | objects |
       if .type == \"thread.started\" then .thread_id elif .type == \"system\" and .subtype == \"init\" then .session_id else empty end" \

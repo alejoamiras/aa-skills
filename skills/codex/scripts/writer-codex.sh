@@ -29,7 +29,9 @@
 #
 # Each turn line reads: turn <n>: from=director status=ok|error|limit|timeout|interrupted tokens=<n>|? denied=<n>|?
 # changed=<n>|unknown head=moved|same|unknown gitconfig=changed|same|unknown, then "| "-led changed paths and the
-# answer's last 8000 bytes. On gitconfig=changed or unknown run no git in that tree; on head=moved commit nothing.
+# answer's last 8000 bytes. On gitconfig=changed or unknown run no git in that tree; on head=moved commit nothing. On
+# changed=unknown with gitconfig=same the list of paths is incomplete (the scan of changed or ignored paths failed), so
+# run nothing from the tree until you have inspected it yourself; report it.
 
 set -uo pipefail
 # install.sh links the skill dir, so the repository's lib/ is reached through this file's physical dir; only a regular

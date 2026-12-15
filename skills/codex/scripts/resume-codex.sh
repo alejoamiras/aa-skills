@@ -20,7 +20,8 @@
 #
 # The session is resumed from the cwd run-codex.sh recorded (<codex-dir>/cwd;
 # without codex-dir, the session's own), which is checked for a .codex entry
-# as run-codex.sh checks it; a codex-dir with no recorded cwd is refused.
+# as run-codex.sh checks it; a codex-dir with no recorded cwd uses its session's
+# cwd too, and is refused when the session's rollout records none.
 # It runs in the CODEX_HOME recorded by run-codex.sh
 # (<codex-dir>/codex_home) — sessions live under the home that created them, so
 # CODEX_ACCOUNT is ignored here and the file wins over an inherited CODEX_HOME.

@@ -73,6 +73,7 @@ case $(cat "$s/mode/codex" 2> /dev/null) in
   backdated) echo planted > .env && touch -d 2000-01-01 .env ;;
   many) for i in $(seq 21); do echo "$i" > "f$i.txt"; done && echo planted > .env ;;
   locked) mkdir -p .claude/locked && chmod 000 .claude/locked ;;
+  odd) mkdir :.claude && echo x > "n"$'\n''... and 99 more ignored' ;;
   late) setsid bash -c 'sleep 2; echo "gitdir: '"$s"'/elsewhere" > .git' < /dev/null > /dev/null 2>&1 & ;;
   sleep) exec -a "$(cat "$s/mode/tag")" sleep 300 ;;
   fail) echo '{"type":"turn.failed","error":{"message":"boom"}}'; exit 1 ;;
@@ -346,6 +347,12 @@ if [ "$(id -u)" != 0 ]; then
   ws_as bypass "$W" stop ign3
   chmod 755 "$W1/.claude/locked" && rmdir "$W1/.claude/locked"
 fi
+ws_mode codex odd
+ws_as bypass "$W" start "$W1" "$S/p1.md" --name ign4 && ws_as bypass "$W" wait ign4 0 --timeout 30
+ws_t "a colon-led dir is not read as pathspec magic, and a newline in a name forges no line" sh -c '[ "$0" = 0 ] &&
+  ! grep -q "^| !! :" "$1" && ! grep -qx "| \.\.\. and 99 more ignored" "$1" && grep -qxF "| ?? n\\n... and 99 more ignored" "$1"' "$RC" "$S/o"
+ws_as bypass "$W" stop ign4
+rmdir "$W1/:.claude" && rm -f -- "$W1/n"$'\n''... and 99 more ignored'
 
 # --- locks, names, busy, stop, a director's end -----------------------------------------------------------------------
 ws_mode codex sleep
