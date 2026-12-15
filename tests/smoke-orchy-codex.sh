@@ -41,7 +41,7 @@ cd "$T/repo"; R=$(pwd -P)
 mkdir -p "$ORCHY_HOME"; jq '.install="true"' "$K/examples/orchy.example.json" > "$ORCHY_HOME/orchy.json"; cp "$K/examples/local.example.json" "$ORCHY_HOME/local.json"
 "$ORCHY" lock >/dev/null || ox_fail "lock"
 mkdir -p "$ORCHY_HOME/prompts" "$ORCHY_HOME/briefs" .claude/worktrees/cl .claude/worktrees/c2 .claude/worktrees/x
-for k in c-a1 c-a2 c-a3 c-a4 c-b1 c-l1 c-n1 c-r1 x-1 x-9; do printf 'You are a subagent. Do lane work %s.\n' "$k" > "$ORCHY_HOME/prompts/$k.md"; done
+for k in c-a1 c-a2 c-a3 c-a4 c-b1 c-l1 c-n1 c-q1 c-q2 c-q3 c-r1 x-1 x-9; do printf 'You are a subagent. Do lane work %s.\n' "$k" > "$ORCHY_HOME/prompts/$k.md"; done
 LM=$("$HERE/lib/models.sh" codex.lead.model) && LE=$("$HERE/lib/models.sh" codex.lead.effort) || ox_fail "read the model table"
 
 # The addendum renders with the lane-bound tokens kept, and it, like the common brief, passes the text checks.
@@ -116,6 +116,14 @@ grep -qF -- "exec --approve-for-me --add-dir $ORCHY_HOME/reports --add-dir $ORCH
 sleep 3; touch "$MOCK_DIR/cx.nothread"; "$ORCHY" resume c-a1 cl cx-a "$S1" >/dev/null || ox_fail "resume c-a1 again"; sleep 1
 rm -f "$MOCK_DIR/cx.nothread" "$MOCK_DIR/cx.thread"; echo 120 > "$MOCK_DIR/cx.secs"
 [ -z "$("$ORCHY" session-id c-a1)" ] || ox_fail "a resume that died before its thread printed the previous one"
+# An arc resumes another key's session: the lead found by the session id gives the harness and the account.
+S3=33333333-3333-4333-8333-333333333333; echo "$S3" > "$MOCK_DIR/cx.thread"; echo 2 > "$MOCK_DIR/cx.secs"
+"$ORCHY" launch --harness codex c-q1 cl cx-e >/dev/null || ox_fail "launch c-q1"; ox_env c-q1 >/dev/null; sleep 3
+o=$("$ORCHY" resume c-q3 cl cx-a "$S3" 2>&1) && ox_fail "an arc resume on another account"; grep -q "lives under cx-e's home" <<<"$o" || ox_fail "arc account: $o"
+"$ORCHY" resume c-q2 cl cx-e "$S3" >/dev/null || ox_fail "an arc resume of a Codex session"; ox_env c-q2 >/dev/null
+read -r _ _ _ _ _ _ _ _ qh _ < "$ORCHY_HOME/leads/c-q2.started"; [ "$qh" = codex ] && tail -1 "$MOCK_DIR/cx.log" | grep -qF "resume $S3" || ox_fail "the arc resume ran as $qh"
+o=$("$ORCHY" resume --harness codex c-q3 cl cx-e 44444444-4444-4444-8444-444444444444 2>&1) && ox_fail "a Codex resume of an unknown session"
+grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "unknown session: $o"; rm -f "$MOCK_DIR/cx.thread"; echo 120 > "$MOCK_DIR/cx.secs"; sleep 2
 
 # Limits: a usage-limit failure in the current run reports the reset of a reading taken since; with no reading since,
 # the reset is unknown and a resume waits; a reading since with headroom ends it. One from an earlier run, another
@@ -125,13 +133,17 @@ L1="$ORCHY_HOME/leads/c-l1"; mk() { printf '{"type":"orchy_invocation","key":"c-
 mk '{"type":"thread.started","thread_id":"x"}' '{"type":"error","message":"You have hit your usage limit."}' '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'
 ox_ago "$L1.log" 3600; grep -q "^LIMITED c-l1 resets $(date -ud "@$rs" +%FT%TZ)" <<<"$(ox_snap)" || ox_fail "no LIMITED line with the snapshot's reset"
 ox_xset cx-e '.week_left_pct = 90'; touch "$L1.log"; grep -q '^LIMITED c-l1 resets unknown' <<<"$(ox_snap)" || ox_fail "a reading older than the limit gave its reset"
-o=$("$ORCHY" resume c-l1 c2 cx-e "$S1" 2>&1) && ox_fail "a resume past a limit with no reading since"; grep -q 'no reading since' <<<"$o" || ox_fail "limit resume: $o"
+o=$("$ORCHY" resume c-l1 c2 cx-e "$S1" 2>&1) && ox_fail "a resume past a limit with no reading since"; grep -q 'usage limit holds cx-e (c-l1)' <<<"$o" || ox_fail "limit resume: $o"
+o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a fresh launch on an account a limit holds"; grep -q 'usage limit holds cx-e' <<<"$o" || ox_fail "held launch: $o"
 ox_xset cx-e ".seen_at = $(( $(date +%s) + 60 ))"; ! grep -q '^LIMITED c-l1' <<<"$(ox_snap)" || ox_fail "a reading since with headroom left the limit standing"
 ox_xset cx-e ".week_left_pct = 0 | .seen_at = $(( $(date +%s) - 60 ))"
 mk '{"type":"error","message":"You have hit your usage limit."}' '{"type":"orchy_invocation","key":"c-l1"}' '{"type":"turn.completed"}'
 ! grep -q '^LIMITED c-l1' <<<"$(ox_snap)" || ox_fail "an earlier run's limit counted"
 mk '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; ! grep -q '^LIMITED c-l1' <<<"$(ox_snap)" || ox_fail "a failure that is not a limit counted"
 mk '{"type":"turn.failed","error":"usage limit"}'; python3 -I "$K/scripts/orchy/limit.py" --codex-rows <(echo '[]') "$L1.log" >/dev/null || ox_fail "limit.py failed on an error that is no object"
+now=$(date +%s); printf '[{"account":"cx-e","seen_at":%s,"week_left_pct":0,"week_resets_at":null,"rolling_left_pct":0,"rolling_resets_at":%s}]' $((now + 60)) $((now + 600)) > "$T/pw.json"
+mk '{"type":"turn.failed","error":{"message":"usage limit"}}'; [ "$(python3 -I "$K/scripts/orchy/limit.py" --codex-rows "$T/pw.json" "$L1.log" | cut -d' ' -f2)" = - ] || ox_fail "a spent week with no reset time read as known"
+mk '{"type":"turn.completed"}'
 "$ORCHY" launch --harness codex c-r1 c2 cx-r >/dev/null || ox_fail "launch on a renamed account"; read -r _ _ ra _ < "$ORCHY_HOME/leads/c-r1.started"
 [ "$ra" = cx-rdir ] || ox_fail "c-r1's record names $ra, not the directory key"; ox_env c-r1 >/dev/null; "$ORCHY" stop c-r1 >/dev/null
 "$ORCHY" resume c-r1 c2 cx-r "$S1" >/dev/null || ox_fail "a resume by the label of a renamed account"; ox_env c-r1 >/dev/null; "$ORCHY" stop c-r1 >/dev/null
@@ -143,6 +155,8 @@ grep -q "^LIMITED c-r1 resets $(date -ud "@$rr" +%FT%TZ)" <<<"$(ox_snap)" || ox_
 # neither lose nor repeat one; a pull that cannot lock says so.
 "$ORCHY" launch --harness codex c-b1 c2 cx-a >/dev/null || ox_fail "launch c-b1"
 for n in 1 2 3; do "$ORCHY" say c-b1 "note number $n" >/dev/null || ox_fail "say c-b1"; done
+pi=$(stat -c '%i %y' "$ORCHY_HOME/leads/c-b1.codex.md"); "$ORCHY" launch --harness codex c-b1 c2 cx-a >/dev/null 2>&1 && ox_fail "a second launch of live c-b1"
+[ "$(stat -c '%i %y' "$ORCHY_HOME/leads/c-b1.codex.md")" = "$pi" ] || ox_fail "a refused launch rewrote the live lead's prompt"
 o=$("$ORCHY" inbox c-b1 2>&1) && ox_fail "inbox outside the lead"; grep -q "runs only under c-b1's own live lead" <<<"$o" || ox_fail "inbox outside: $o"
 # a command run as a child of lead $1's mock, so it descends from the lead's pid; its output in $2
 ox_below() { local p; read -r p _ < "$ORCHY_HOME/leads/$1.started"; rm -f "$2" "$2.done"

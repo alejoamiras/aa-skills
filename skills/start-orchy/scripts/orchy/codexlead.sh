@@ -32,11 +32,7 @@ oc_prepare() {
     h=$(codex-usage home "$c" 2>/dev/null) && [ -d "$h" ] && [ ! -L "$h" ] || { echo "refused: codex-usage has no home for $c" >&2; exit 1; }
     OC_HOME[$c]=$h
   done
-  # The roster homes link the owner's AGENTS.md, so the lead reads it: the memo line comes first, as in every consult.
-  OC_PROMPT="$H/leads/$k.codex.md"
-  { echo "$CONSULT_MEMO"; echo
-    [ -z "$sb" ] || [ "$OC_PM" != auto ] || { echo "$CONSULT_CODEX_NOTE"; echo; }
-    cat "$H/briefs/_codex.md"; echo; cat "$p"; } > "$OC_PROMPT" || { echo "orchy: cannot write $OC_PROMPT" >&2; exit 1; }
+  OC_NOTE=0; [ -z "$sb" ] || [ "$OC_PM" != auto ] || OC_NOTE=1
 }
 # shellcheck disable=SC2034 # leads.sh's: a session id is a thread's UUID, never a flag
 OC_UUID='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -44,6 +40,17 @@ oc_rows() { # the Codex snapshot's rows, each with its roster key beside the lab
   local ro; ro=$(roster_rows codex 2>/dev/null) || ro=
   codex-usage --json --cached 2>/dev/null | jq -c --arg ro "$ro" '($ro | split("\n") | map(select(. != "") | split(" ") | {(.[1]): .[0]})
     | add // {}) as $k | map(objects | . + {key: ($k[.account] // .account)})' 2>/dev/null
+}
+# oc_held: "<account key> <lead key>" per Codex account that a lead of any program left at a usage limit whose reset is
+# unknown or ahead, read under the spawn lock: past its included quota an account answers on credits. A log that
+# cannot be read holds its account.
+oc_held() {
+  local f lg rows acct hn lim rs now; now=$(date +%s); rows=$(oc_rows)
+  for f in "$CAP"/*/leads/*.started; do [ -f "$f" ] || continue; read -r _ _ acct _ _ _ _ _ hn _ < "$f"; [ "$hn" = codex ] || continue
+    lg=${f%.started}.log; [ -n "$(find "$lg" -maxdepth 0 -mmin -11520 2>/dev/null)" ] || continue   # no limit outlasts a week
+    lim=$(python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(printf '%s' "$rows") "$lg") || { echo "$acct ${f##*/}"; continue; }
+    read -r _ rs _ <<<"$lim"; [ -n "${rs:-}" ] || continue
+    { [ "$rs" = - ] || [ "$rs" -gt "$now" ]; } && echo "$acct ${f##*/}"; done
 }
 oc_recent() { # a Codex lead of any program is alive, or was launched in the last day
   local f pid st t hn
@@ -64,7 +71,12 @@ oc_path() { # PATH's absolute entries outside the checkout, the worktrees, the c
 # oc_spawn: inside the lock, after the pick ($a). The lead's environment is an allowlist: no Claude session identity,
 # messaging socket or token, no SSH agent, and not ORCHY_ASKS_DIR. $! is the lead's pid when this returns.
 oc_spawn() {
-  local x f; local -a env=("HOME=$HOME" "PATH=$PATH") common argv
+  local x f t; local -a env=("HOME=$HOME" "PATH=$PATH") common argv
+  # Written past every refusal and renamed into place, so a refused launch never touches a live lead's stdin. The roster
+  # homes link the owner's AGENTS.md, so the lead reads it: the memo line comes first, as in every consult.
+  OC_PROMPT="$H/leads/$k.codex.md"
+  t=$(mktemp "$H/leads/.$k.codex.md.XXXXXX") && { echo "$CONSULT_MEMO"; echo; [ "$OC_NOTE" = 0 ] || { echo "$CONSULT_CODEX_NOTE"; echo; }
+    cat "$H/briefs/_codex.md"; echo; cat "$p"; } > "$t" && mv -f "$t" "$OC_PROMPT" || { rm -f "${t:-}"; echo "orchy: cannot write $OC_PROMPT" >&2; exit 1; }
   for x in USER LOGNAME SHELL TERM LANG TMPDIR CLAUDE_ACCOUNTS_ROOT CODEX_ACCOUNTS_ROOT; do [ -z "${!x:-}" ] || env+=("$x=${!x}"); done
   env+=("ORCHY_CAPACITY_ROOT=$CAP" "ORCHY_HOME=$H" "ORCHY_REPO=$REPO" "ORCHY_ROOT=$ROOT" "CODEX_HOME=${OC_HOME[$a]}" "ORCHY_LEAD=$k")
   common=(--json --ignore-user-config --ignore-rules)
@@ -80,11 +92,11 @@ oc_spawn() {
 # its npm launcher started where node cannot exec in place: a sibling's lead, a session the lead runs below it (a
 # reviewer, a writer) and anyone outside a lead are refused.
 orchy_inbox() {
-  local k=${1:-} pid='' st='' ok=0
+  local k=${1:-} pid='' st='' hn='' ok=0
   name_ok "$k" || { echo "usage: inbox <key>" >&2; exit 1; }
-  [ -f "$H/leads/$k.started" ] && read -r pid st _ < "$H/leads/$k.started"
+  [ -f "$H/leads/$k.started" ] && read -r pid st _ _ _ _ _ _ hn _ < "$H/leads/$k.started"
   oc_lib director.sh || exit 1
-  if [[ $pid =~ ^[0-9]+$ ]] && [ "$(pid_start "$pid")" = "$st" ] && director_find; then
+  if [ "$hn" = codex ] && [[ $pid =~ ^[0-9]+$ ]] && [ "$(pid_start "$pid")" = "$st" ] && director_find; then
     if [ "$DIRECTOR_PID" = "$pid" ] && [ "$DIRECTOR_START" = "$st" ]; then ok=1
     elif [ "$DIRECTOR_KIND" = codex ] && director_stat "$DIRECTOR_PID" && [ "$DS_PPID" = "$pid" ] \
       && [[ $(ps -o comm= -p "$pid" 2>/dev/null) =~ ^(node|bun)$ ]]; then ok=1; fi

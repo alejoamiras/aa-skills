@@ -69,11 +69,12 @@ def codex_limited(p):  # the last turn end after the last invocation is a failur
 
 def num(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
 
-def codex_reset(rows, acct, anchor):  # an epoch, None (unknown: no reading since the log's last write), or False (passed)
+def codex_reset(rows, acct, anchor):  # an epoch, None (unknown), or False (a reading since shows headroom: passed)
     r = next((x for x in rows if isinstance(x, dict) and (x.get("key") or x.get("account")) == acct), None)
     if r is None or not num(r.get("seen_at")) or r["seen_at"] < anchor: return None
-    ts = [int(r[w + "_resets_at"]) for w in ("week", "rolling") if r.get(w + "_left_pct") == 0 and num(r.get(w + "_resets_at"))]
-    if ts: return max(ts) if max(ts) <= anchor + 7 * 86400 + 3600 else None
+    spent = [r.get(w + "_resets_at") for w in ("week", "rolling") if r.get(w + "_left_pct") == 0]
+    if spent:   # every spent window must say when it resets
+        return int(max(spent)) if all(map(num, spent)) and max(spent) <= anchor + 7 * 86400 + 3600 else None
     left = lambda w: num(r.get(w + "_left_pct")) and r[w + "_left_pct"] > 0
     return False if left("week") and (left("rolling") or r.get("rolling_window") == "none") else None
 

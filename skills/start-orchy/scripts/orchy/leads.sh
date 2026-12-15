@@ -36,8 +36,11 @@ orchy_launch() { # orchy_launch launch|resume <arg>...
   [[ "$k" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && "$w" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || { echo "refused: key and slug are [A-Za-z0-9._-], not starting with a dot or a dash" >&2; exit 1; }
   [ -n "$a" ] || { echo "usage: $cmd [--light] [--harness claude|codex] <key> <slug> <account|auto> ..." >&2; exit 1; }
   # a resume keeps the harness that made its session (a record without one is Claude's), read before either's tools
-  if [ "$cmd" = resume ]; then rh=; ra=; [ -f "$H/leads/$k.started" ] && read -r _ _ ra _ _ _ _ _ rh _ < "$H/leads/$k.started"; rh=${rh:-claude}
-    [ -z "$harness" ] || [ "$harness" = "$rh" ] || { echo "refused: $k's session is $rh's; a resume never changes harness" >&2; exit 1; }; harness=$rh; fi
+  # an arc resumes its planner's session under a key of its own: the session's record is then the lead it came from
+  if [ "$cmd" = resume ]; then rh=; ra=; src=$k; [ -f "$H/leads/$k.started" ] || src=$(session_key "$sid")
+    if [ -n "$src" ]; then read -r _ _ ra _ _ _ _ _ rh _ < "$H/leads/$src.started"; rh=${rh:-claude}; else rh=${harness:-claude}; fi
+    [ -z "$harness" ] || [ "$harness" = "$rh" ] || { echo "refused: $k's session is $rh's; a resume never changes harness" >&2; exit 1; }; harness=$rh
+    [ "$harness" = claude ] || [ -n "$src" ] || { echo "refused: no Codex lead of this home has session $sid; launch a fresh lead" >&2; exit 1; }; fi
   harness=${harness:-claude}
   case $harness in claude) need claude-usage;; codex) PATH=$(oc_path); export PATH; oc_need || exit 1;; *) echo "refused: --harness is claude or codex" >&2; exit 1;; esac
   cap_root_ok || exit 1; hold_guard; seat_held || exit 1
@@ -115,14 +118,13 @@ launch_spawn() {
     read -r pid st _ _ _ _ _ pw _ < "$f"; [[ "${pw:-}" == "$w" || "${pl,,}" == "${w,,}-plan" || "${pl,,}" == "$kl-plan" ]] || continue
     alive "$pid" "$st" && { echo "refused: planner $pl is alive (pid $pid); the lane's arcs start after it ends" >&2; exit 1; }; done; fi
   # a usage limit binds the account it hit; on another one the session resumes at once, since claude-usage run carries it over
-  if [ "$cmd" = resume ] && [ -n "$la" ] && jq -e --arg x "$la" '.key == $x or .label == $x' <<<"$acc" >/dev/null; then
-    if [ "$harness" = codex ]; then lim=$(python3 -I "$SCRIPTS/orchy/limit.py" --codex-rows <(oc_rows) "$L")
-    else lim=$(python3 -I "$SCRIPTS/orchy/limit.py" "$L"); fi
-    read -r _ rs rt <<<"$lim"; [[ "${rs:-}" =~ ^[0-9]+$ ]] && [ "$rs" -gt "$(date +%s)" ] \
+  if [ "$harness" = claude ] && [ "$cmd" = resume ] && [ -n "$la" ] && jq -e --arg x "$la" '.key == $x or .label == $x' <<<"$acc" >/dev/null; then
+    lim=$(python3 -I "$SCRIPTS/orchy/limit.py" "$L"); read -r _ rs rt <<<"$lim"; [[ "${rs:-}" =~ ^[0-9]+$ ]] && [ "$rs" -gt "$(date +%s)" ] \
       && { echo "refused: $k stopped at $a's usage limit, which resets $rt; resume it then, or now on another allowed account" >&2; exit 1; }
-    # past a Codex limit an account answers on credits: no resume until a reading taken since shows the reset or headroom
-    [ "$harness" = codex ] && [ "${rs:-}" = - ] && { echo "refused: $k stopped at $a's usage limit and no reading since tells when it resets; run codex-usage refresh" >&2; exit 1; }
   fi
+  # a Codex account a lead left at its limit takes no lead until a reading taken since shows the reset passed or headroom
+  if [ "$harness" = codex ]; then held=$(oc_held); cands=$(for c in $cands; do awk -v c="$c" '$1 == c {f = 1} END {exit f}' <<<"$held" && echo "$c"; done)
+    [ -n "$cands" ] || { echo "refused: a lead's usage limit holds $([ "$a" = auto ] && echo "every allowed Codex account" || echo "$a") ($(awk '{print $2}' <<<"$held" | sed 's/\.started$//' | sort -u | paste -sd' ' -)); its reset is unknown or ahead: codex-usage refresh, then retry" >&2; exit 1; }; fi
   if [[ "$k" == *-closeout ]]; then other=$(lead_rows | awk -v k="$k" '$1 ~ /-closeout$/ && $1 != k {print $1; exit}')
     [ -z "$other" ] || { echo "refused: close-out lead $other is alive; close-outs run one at a time" >&2; exit 1; }; fi
   cnt=$(lead_counts "$v" "$harness"); pick=
@@ -186,12 +188,18 @@ orchy_say() {
   ( flock -w 5 8 || exit 1; printf '%s\n' "$line" >&8 ) 8>>"$H/inbox/$k.jsonl" || { echo "refused: inbox lock busy" >&2; exit 1; }
   echo "queued for $k"
 }
+session_key() { # the key of this home's lead whose session is $1, or nothing
+  local f x; [ -n "$1" ] || return 0
+  for f in "$H"/leads/*.started; do [ -f "$f" ] || continue; x=${f##*/}; x=${x%.started}
+    [ "$(orchy_session_id "$x")" = "$1" ] && { echo "$x"; return 0; }; done; return 0
+}
 orchy_session_id() { # a Codex lead's thread: the first thread.started after the log's last invocation, so a run that died
   # before its own prints nothing rather than the previous run's
   local hn=; [ -f "$H/leads/$1.started" ] && read -r _ _ _ _ _ _ _ _ hn _ < "$H/leads/$1.started"
   [ "$hn" = codex ] || { grep -oE '"session_id":"[0-9a-f-]{36}"' "$H/leads/$1.log" 2>/dev/null | tail -1 | cut -d'"' -f4; return; }
-  local t; t=$(jq -rR 'fromjson? // empty | objects | select(.type == "orchy_invocation" or .type == "thread.started") | .type + " " + (.thread_id // "")' "$H/leads/$1.log" 2>/dev/null |
-    awk '$1 == "orchy_invocation" {t = ""; n = 1} $1 == "thread.started" && n && t == "" && $2 ~ /^[0-9a-f-]{36}$/ {t = $2} END {if (t != "") print t}')
+  local t; t=$(jq -rR --arg u "$OC_UUID" 'fromjson? // empty | objects | ((.thread_id | strings) // "") as $t
+    | select(.type == "orchy_invocation" or (.type == "thread.started" and ($t | test($u)))) | .type + " " + $t' "$H/leads/$1.log" 2>/dev/null |
+    awk '$1 == "orchy_invocation" {t = ""; n = 1} $1 == "thread.started" && n && t == "" {t = $2} END {if (t != "") print t}')
   [[ $t =~ $OC_UUID ]] && echo "$t"; return 0
 }
 orchy_teardown() {
