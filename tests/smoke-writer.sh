@@ -306,6 +306,14 @@ ws_as afm "$W" stop four
 ws_mode codex hide
 ws_as afm "$W" start "$W1" "$S/p1.md" --name hid && ws_as afm "$W" wait hid 0 --timeout 30
 ws_t "an edit hidden by assume-unchanged still shows in the marks" sh -c '[ "$0" = 0 ] && grep -qx "|  M README.md" "$1"' "$RC" "$S/o"
+HD="$HOME/.cache/agent-writer/codex-hid"
+d=$(sh -c 'echo $$')
+printf '%s 1 %s 2\n' "$d" "$d" > "$HD/run"
+ws_as afm "$W" wait hid 1 --timeout 5
+ws_t "wait: a run record with no wrapper reads as gone, and wait records nothing" sh -c '[ "$0" = 1 ] && grep -qx WRITER_STATE=gone "$1" &&
+  [ ! -e "$2/gone" ]' "$RC" "$S/o" "$HD"
+ws_as afm "$W" send hid "$S/p2.md"
+ws_t "send: under the lock, a dead wrapper is recorded as gone" sh -c '[ "$0" = 1 ] && [ -e "$1/gone" ]' "$RC" "$HD"
 ws_as afm "$W" stop hid
 git -C "$W1" update-index --no-assume-unchanged README.md && git -C "$W1" checkout -q -- README.md
 

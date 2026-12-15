@@ -177,10 +177,10 @@ wr_pointers() {
   IFS= read -r g < "${WR_WT}/.git" 2> /dev/null && [[ ${g} == "gitdir: "* ]] || return 1
   g=${g#gitdir: }
   [[ ${g} == /* ]] || g="${WR_WT}/${g}"
-  [[ $(cd -P -- "${g}" 2> /dev/null && pwd -P) == "$(cd -P -- "${WR_GITDIR}" && pwd -P)" ]] || return 1
+  g=$(cd -P -- "${g}" 2> /dev/null && pwd -P) && [[ -n ${g} && ${g} == "$(cd -P -- "${WR_GITDIR}" && pwd -P)" ]] || return 1
   IFS= read -r c < "${WR_GITDIR}/commondir" 2> /dev/null || return 1
   [[ ${c} == /* ]] || c="${WR_GITDIR}/${c}"
-  [[ $(cd -P -- "${c}" 2> /dev/null && pwd -P) == "$(cd -P -- "${WR_COMMON}" && pwd -P)" ]]
+  c=$(cd -P -- "${c}" 2> /dev/null && pwd -P) && [[ -n ${c} && ${c} == "$(cd -P -- "${WR_COMMON}" && pwd -P)" ]]
 }
 
 # The marks after turn $1, once its processes are gone (WR_SWEPT=1): WR_CONF, WR_HEAD and WR_CHANGED, and up to 20
@@ -198,7 +198,10 @@ wr_marks() {
   rm -f -- "${WR_INDEX}"
   [[ -f ${WR_GITDIR}/index ]] && cp -- "${WR_GITDIR}/index" "${WR_INDEX}"
   # Flags that hide an entry's edits from status (assume-unchanged, skip-worktree) are cleared on the copy, one per pass.
-  for x in --no-assume-unchanged --no-skip-worktree; do wr_git ls-files -z | wr_git update-index -z "${x}" --stdin 2> /dev/null; done
+  for x in --no-assume-unchanged --no-skip-worktree; do
+    wr_git ls-files -z | wr_git update-index -z "${x}" --stdin 2> /dev/null || { x=fail; break; }
+  done
+  [[ ${x} == fail ]] && { WR_INDEX=""; rm -f -- "${WR_STATE}/index.copy"; return 0; }
   x=""
   head=$(wr_git rev-parse --verify -q HEAD 2> /dev/null) && x=same
   [[ -n ${x:-} && ${head} != "${WR_HEAD0}" ]] && x=moved
@@ -298,6 +301,9 @@ wr_last() {
   [[ ${WR_LAST} =~ ^(0|[1-9][0-9]{0,5})$ ]] || { WR_LAST=""; return 1; }
 }
 
+# The wrapper's cwd is still the dir its state path names.
+wr_here() { [[ $(stat -c %d:%i -- . 2> /dev/null) == "$(stat -c %d:%i -- "${WR_STATE}" 2> /dev/null)" ]]; }
+
 wr_advance() { printf '%s\n' "$1" > "${WR_STATE}/last.tmp" && mv -f -- "${WR_STATE}/last.tmp" "${WR_STATE}/last"; }
 
 # The caller's director must be the one that started the writer: exit 2 otherwise.
@@ -328,18 +334,26 @@ wr_turn() {
   for v in ${WORKER_MARKERS}; do [[ -z ${!v:-} ]] || wr_die 2 "_turn runs only from start or send (${v} is set)"; done
   WR_STATE=$1
   [[ -d ${WR_STATE} && ! -L ${WR_STATE} && -O ${WR_STATE} && -f ${WR_STATE}/meta ]] || wr_die 2 "_turn: no writer state"
+  # The wrapper holds its state dir as its cwd: the claim and the run record land in that dir even if the path is
+  # moved aside and reused meanwhile, and wr_here tells whether the path still names it.
+  cd -- "${WR_STATE}" || exit 1
   WR_SLUG=$(wr_meta slug)
   wr_snap
-  [[ -z ${WR_BAD} && ${WR_MARKER} == "$3" ]] || wr_die 2 "_turn: not the writer start or send named (${WR_BAD:-marker})"
+  wr_here && [[ -z ${WR_BAD} && ${WR_MARKER} == "$3" ]] || wr_die 2 "_turn: not the writer start or send named (${WR_BAD:-marker})"
   wr_last && [[ ${n} == "$((WR_LAST + 1))" && -f ${WR_STATE}/turn-${n}.prompt && ! -e ${WR_STATE}/turn-${n}.rec && ! -e ${WR_STATE}/gone ]] ||
     wr_die 2 "_turn: turn ${n} is not the next turn"
   ((n == 1)) || [[ -n ${WR_SID} ]] || wr_die 2 "_turn: no session id to resume"
   wr_busy && wr_die 2 "_turn: a turn's wrapper already runs"
-  mkdir -- "${WR_STATE}/turn-${n}.claim" 2> /dev/null || wr_die 2 "_turn: turn ${n} is taken"
+  mkdir -- "turn-${n}.claim" 2> /dev/null || wr_die 2 "_turn: turn ${n} is taken"
   WR_STOP=0
   trap 'WR_STOP=1' TERM INT HUP
   director_stat self || exit 1
-  printf '%s %s %s %s\n' "$$" "${DS_START}" "$$" "${n}" > "${WR_STATE}/run.tmp" && mv -f -- "${WR_STATE}/run.tmp" "${WR_STATE}/run" || exit 1
+  printf '%s %s %s %s\n' "$$" "${DS_START}" "$$" "${n}" > run.tmp && mv -f -- run.tmp run || exit 1
+  # Cancelled while it was getting here (send gave up and wrote gone, or start moved the state aside): no CLI.
+  if ! wr_here || [[ -e gone || $(wr_meta marker) != "$3" ]]; then
+    rm -f -- run
+    wr_die 2 "_turn: cancelled before turn ${n} started"
+  fi
   wr_clipath
   "wr_${WR_FAMILY}_argv" "${n}"
   wr_cli_env
@@ -366,6 +380,7 @@ wr_turn() {
   wait "${cli}" || rc=$?
   wr_finish "${n}" "${status}" "${rc}"
   # The record, gone, then last: a wait that sees last advance also sees why the writer ended.
+  ((WR_SWEPT)) || why="something turn ${n} started outlived KILL: run stop"
   [[ -z ${why} ]] || printf '%s\n' "${why}" > "${WR_STATE}/gone"
   wr_advance "${n}"
   rm -f -- "${WR_STATE}/run"
@@ -553,8 +568,8 @@ wr_cmd_send() {
   "wr_${WR_FAMILY}_rung"
   wr_director "${WR_NEED}"
   wr_owner
-  wr_state
-  [[ ${WR_W_STATE} == gone ]] && wr_die 1 "${WR_FAMILY}-${WR_SLUG} is gone: $(head -c 300 "${WR_STATE}/gone" | "${WR_STRIP[@]}")"
+  wr_state locked
+  [[ ${WR_W_STATE} == gone ]] && wr_die 1 "${WR_FAMILY}-${WR_SLUG} is gone: ${WR_W_WHY}"
   [[ ${WR_W_STATE} == busy ]] && wr_die 3 "busy: turn ${WR_RUN_TURN} is running: wait first"
   [[ -z ${WR_BAD} ]] || wr_die 2 "${WR_STATE}: its ${WR_BAD} does not parse: run stop"
   wr_last || wr_die 2 "${WR_STATE}/last holds no turn number: run stop"
@@ -572,18 +587,27 @@ wr_cmd_send() {
   printf 'WRITER_TURN=%s\n' "${n}"
 }
 
-# WR_W_STATE: gone (stopped, director gone, or a wrapper that died without its record), busy or idle.
+# WR_W_STATE: gone (stopped, director gone, or a wrapper that died without its record), busy or idle, with WR_W_WHY
+# for gone. A wrapper is dead only when the run record read before the check is the same after it; only a caller
+# holding the writer's lock ($1 = locked) records that as gone.
 wr_state() {
-  if [[ -e ${WR_STATE}/gone ]]; then
-    WR_W_STATE=gone
-  elif wr_busy; then
-    WR_W_STATE=busy
-  elif [[ -e ${WR_STATE}/run ]]; then
-    printf '%s\n' "the turn's wrapper died without its record: run stop" > "${WR_STATE}/gone"
-    WR_W_STATE=gone
-  else
-    WR_W_STATE=idle
-  fi
+  local r i
+  for ((i = 0; i < 3; i++)); do
+    WR_W_WHY=""
+    if [[ -e ${WR_STATE}/gone ]]; then
+      WR_W_STATE=gone WR_W_WHY=$(head -c 300 "${WR_STATE}/gone" | "${WR_STRIP[@]}")
+      return
+    fi
+    r=$(cat -- "${WR_STATE}/run" 2> /dev/null)
+    [[ -n ${r} ]] || { WR_W_STATE=idle; return; }
+    wr_busy && { WR_W_STATE=busy; return; }
+    if [[ $(cat -- "${WR_STATE}/run" 2> /dev/null) == "${r}" ]]; then
+      WR_W_STATE=gone WR_W_WHY="the turn's wrapper died without its record: run stop"
+      [[ ${1:-} == locked ]] && printf '%s\n' "${WR_W_WHY}" > "${WR_STATE}/gone"
+      return
+    fi
+  done
+  WR_W_STATE=busy WR_RUN_TURN=0
 }
 
 wr_cmd_wait() {
@@ -618,7 +642,7 @@ wr_cmd_wait() {
   sid=$(cat -- "${WR_STATE}/session_id" 2> /dev/null)
   [[ ${sid} =~ ${WR_UUID} ]] || sid=""
   body=$(for ((k = seen + 1; k <= last; k++)); do cat -- "${WR_STATE}/turn-${k}.rec" 2> /dev/null; done; echo .)
-  [[ ${WR_W_STATE} != gone ]] || why=$(head -c 300 "${WR_STATE}/gone" | "${WR_STRIP[@]}")
+  why=${WR_W_WHY}
   # Everything printed was read from this writer, not from one started under its name since.
   [[ $(wr_meta marker) == "${WR_MARKER}" ]] || wr_die 1 "${WR_FAMILY}-${WR_SLUG} was moved aside or started again: wait on the new one from 0"
   printf 'WRITER_SEEN=%s\nWRITER_STATE=%s\nWRITER_SESSION=%s\n' "${last}" "${WR_W_STATE}" "${sid}"
