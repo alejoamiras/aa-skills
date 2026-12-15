@@ -327,8 +327,8 @@ rm -f "$S/calls/"*
 cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high danger-full-access > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex run refuses a sandbox that is not read-only, workspace-write or approve-for-me, before any CLI call" sh -c '[ "$0" -eq 2 ] &&
   [ ! -s "$1" ] && grep -q "^ERROR: sandbox must be " "$2" && [ -z "$(ls "$3")" ]' "$rc" "$S/o" "$S/e" "$S/calls"
-cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/plain/.codex/assets" > "$S/o" 2> "$S/e"; rc=$?
-cs_t "codex image refuses an out dir through a .codex, and creates none" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/plain/.codex"
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/plain/.Codex/assets" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses an out dir through a .codex in any case, and creates none" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/plain/.Codex"
 # An image run's own dir resumes it for a revision, with --ignore-rules like every launch.
 cs_imgdir() {
   local d rc
