@@ -192,8 +192,8 @@ wr_pointers() {
 
 # Appends the NUL-separated paths on stdin to turn $1's paths, each led by $2, up to 20 and then a count of the rest;
 # WR_N is how many there were. Status lines and "!! " lines each have their own 20, so neither hides the other. A path
-# renders on one line and one-to-one, a backslash as \\ and a newline as \n: no name forges a line of ours or reads
-# as another name.
+# renders on one line, a backslash as \\ and a newline as \n, so no name forges a line of ours; WR_STRIP then drops the
+# other control characters, so names that differ only in those render alike.
 wr_list() {
   local rec bs='\'
   WR_N=0
