@@ -307,14 +307,15 @@ cs_nocodex "codex run refuses a cwd below a .codex at its tree's top" "$S/cx hol
 cs_nocodex "codex run refuses a linked worktree whose clone's root holds a .codex" "$S/cx, the clone's root, holds a .codex entry" \
   "$SK/codex/scripts/run-codex.sh" "$P" "$S/cx/wt"
 cs_nocodex "codex image refuses an out dir below a .codex at its tree's top" "$S/cx holds a .codex entry" \
-  "$SK/codex/scripts/image-codex.sh" "$P" "$S/cx/sub"
+  "$SK/codex/scripts/image-codex.sh" "$P" "$S/cx/sub/new"
+cs_t "codex image: that refusal creates no out dir" test ! -e "$S/cx/sub/new"
 # A resume reads its dir's records as the session's own and writes its turns there: only a dir a run made is one.
 cs_foreign() {
   local k rc
   for k in codex claude kimi; do
-    mkdir -m 700 "$S/$k-out" && { [ "$k" = kimi ] && printf session_0c0dec01 || printf '%s' "$U"; } > "$S/$k-out/session_id" || return 1
+    mkdir -m 700 "$S/$k-outside1" && { [ "$k" = kimi ] && printf session_0c0dec01 || printf '%s' "$U"; } > "$S/$k-outside1/session_id" || return 1
     rm -f "$S/calls/"*
-    cs_call "$SK/$k/scripts/resume-$k.sh" "" "$P" "$S/$k-out" > "$S/o" 2> "$S/e"; rc=$?
+    cs_call "$SK/$k/scripts/resume-$k.sh" "" "$P" "$S/$k-outside1" > "$S/o" 2> "$S/e"; rc=$?
     [ "$rc" -eq 2 ] && grep -q "^ERROR: not a $k consult dir" "$S/e" && [ ! -e "$S/calls/$k.argv" ] || return 1
   done
   mkdir -m 700 "$CR/codex-linked00" && printf '%s' "$U" > "$CR/codex-linked00/session_id" && ln -s "$S/plain" "$CR/codex-linked00/cwd" || return 1

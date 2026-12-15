@@ -66,8 +66,12 @@ for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
 done
 
 # Codex writes there, so a .codex in its tree would configure the run from the repository, as for every other launch;
-# a path through one, in any case since a filesystem may fold it, is refused before mkdir could create it.
+# both checks run before mkdir, so a refusal leaves nothing behind: a .codex component in any case (a filesystem may fold
+# it), then the tree of the deepest dir that already exists.
 case /$OUT_DIR/ in */.[cC][oO][dD][eE][xX]/*) echo "ERROR: $OUT_DIR runs through a .codex entry, which would configure Codex from the repository: refusing" >&2; exit 2 ;; esac
+EXISTING=$OUT_DIR
+while [[ ! -d $EXISTING ]]; do EXISTING=$(dirname -- "$EXISTING"); done
+consult_codex_tree "$EXISTING"
 mkdir -p "$OUT_DIR"
 consult_codex_tree "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
