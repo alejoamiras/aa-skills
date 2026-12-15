@@ -68,6 +68,7 @@ tn "status: unknown slug dies" "$AW" status nope "x"
 "$AW" status escrow-refund "pipe | injection attempt" >/dev/null 2>&1
 t "status: pipes sanitized" grep -q "pipe / injection attempt" "$AGENTS_DIR/workspaces.md"
 "$AW" status escrow-refund 'octal \174 x \174 /elsewhere' >/dev/null 2>&1
+# git records the physical path, which differs from $REPO when the temp dir is reached through a symlink (macOS /var).
 t "status: a backslash escape stays text" bash -c 'grep -qF "| octal \174 x \174 /elsewhere |" "$1" && "$2" resume escrow-refund 2>&1 | grep -qF "cd \"$3/.claude/worktrees/escrow-refund\""' _ "$AGENTS_DIR/workspaces.md" "$AW" "$(cd "$REPO" && pwd -P)"
 
 # --- register (upsert from inside worktree, simulating blueprint) ---

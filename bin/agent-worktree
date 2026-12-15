@@ -195,8 +195,7 @@ resolve_row() {
   RESOLVED_PATH="$(field_of "$matches" 7)"
 }
 
-# rewrite_manifest <awk-body> [NAME=value...]: the body reads each value as ENVIRON["NAME"], never through awk -v,
-# which expands backslash escapes (a status text's \174 would become a column separator)
+# rewrite_manifest <awk-body> [NAME=value...]: values reach awk as ENVIRON["NAME"]; -v would decode \174 into a separator.
 rewrite_manifest() {
   local body="$1"; shift
   local prog tmp
