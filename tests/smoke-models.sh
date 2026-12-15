@@ -30,7 +30,7 @@ sm_t "run as bash models.sh from inside lib/, it finds its table" sh -c 'cd "$0/
 mkdir -p "$T/onlyjq" && ln -s "$(command -v jq)" "$T/onlyjq/jq"
 sm_t "best needs jq and nothing else on PATH" sh -c '[ "$(PATH="$1" "$0"/lib/models.sh best research)" = "$(jq -c ".best_for.research[]" "$0"/lib/models.json)" ]' "$T/good" "$T/onlyjq"
 "$T/good/lib/models.sh" best implement > "$T/best" 2> "$T/err"
-sm_objects() { # <file> <n>: n lines, each one JSON object with a family
+sm_objects() { # <file> <n>
   [ "$(wc -l < "$1" | tr -d ' ')" = "$2" ] && jq -e -n --argjson n "$2" '[inputs] | length == $n and all(.[]; type == "object" and (.family | type == "string"))' "$1" > /dev/null &&
     ! grep -qv '^{.*}$' "$1"
 }
@@ -61,9 +61,9 @@ sm_lib eff '.defaults.codex.consult.effort = "ultra"'
 sm_t "an effort outside the list" sm_refused "$T/eff" "is not an effort" codex.consult.effort
 sm_lib entry '.best_for.research[0].family = "gpt"'
 sm_t "a malformed best_for entry" sm_refused "$T/entry" "malformed best_for entry under research" best research
-sm_lib nosrc 'del(.best_for.research[0].source)'
+sm_lib nosrc 'del(.best_for.research[-1].source)'
 sm_t "an entry without a source" sm_refused "$T/nosrc" "malformed best_for entry under research" best research
-sm_lib conf '.best_for.research[0].confidence = "certain"'
+sm_lib conf '.best_for.research[-1].confidence = "certain"'
 sm_t "a confidence outside low, moderate, high" sm_refused "$T/conf" "malformed best_for entry under research" best research
 sm_lib empty '.best_for.research = []'
 sm_lib nul '.best_for["x\u0000y"] = []'
