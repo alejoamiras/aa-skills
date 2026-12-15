@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034 # WR_HOST_NOTE and the WR_P_* results are shared with the family scripts
+# shellcheck shell=bash disable=SC2034 # the WR_P_* results are shared with the family scripts
 # The writer core shared by writer-codex.sh and writer-claude.sh: a code-writing session of one family in one linked
 # worktree, one turn per CLI run, each turn detached in a session of its own and watched by a wrapper. The family script
 # sets WR_FAMILY and defines its hooks wr_<family>_rung, _defaults, _prepare (which may add meta lines in WR_META_X),
@@ -8,7 +8,6 @@
 
 WR_LIB="$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd -P)" || exit 2
 WR_STRIP=(tr -d '\000-\010\013-\037\177')
-WR_HOST_NOTE="[Host note: the command sandbox cannot start here (bwrap fails). When a command fails with a bwrap/sandbox error, rerun it requesting escalated permissions with a one-line justification.]"
 
 wr_die() {
   local rc=$1

@@ -1,4 +1,4 @@
-# shellcheck shell=bash
+# shellcheck shell=bash disable=SC2034 # the CONSULT_CODEX_* constants are read by the scripts that source this file
 # The consult steps shared by the codex, claude and kimi skills' run-*.sh and resume-*.sh (and image-codex.sh), each of
 # which sources this file through its own physical dir; the gemini skill's run-gemini.sh and claude-usage's prune use its
 # consult dirs. Bash 3.2 syntax: the scripts run on stock macOS too. Every refusal is exit 2 with no trailer, as the
@@ -7,6 +7,14 @@
 # A consult's prompt opens with it: reviewers and workers never touch the shared memory the owner's AGENTS.md tells
 # sessions to use.
 CONSULT_MEMO="You are a subagent. Don't run memo."
+
+# Where Codex's sandbox cannot start (~/.agents/codex-sandbox says approve-for-me), a session told nothing reports the
+# bwrap failure as its answer instead of asking the reviewer for an unsandboxed rerun.
+CONSULT_CODEX_NOTE="[Host note: the command sandbox cannot start here (bwrap fails). When a command fails with a bwrap/sandbox error, rerun it requesting escalated permissions with a one-line justification.]"
+
+# Stable Codex features that reach outside a turn's shell (`codex features list`); writers and orchy leads turn each off.
+CONSULT_CODEX_OFF=(apps plugins remote_plugin browser_use browser_use_external computer_use image_generation
+  in_app_browser in_app_local_automation hooks skill_mcp_dependency_install)
 
 # Marks everything this consult starts with lib/director.sh's AGENT_CONSULT: a reviewer, read-only by intent, starts no
 # worker. The CLI's initial environment carries it, so it holds for every command still below the CLI. A Claude Code
