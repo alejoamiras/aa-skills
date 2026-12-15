@@ -93,6 +93,8 @@ drs_case "claude --permission-mode=auto: rung 2" "kind=claude rank=2 above=3" cl
 drs_case "claude without permission checks: rung 3" "kind=claude rank=3 above=3" claude "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 drs_case "claude plan beats the skip flag: rung -1" "kind=claude rank=-1 above=3" claude "${S}/r" --permission-mode plan --dangerously-skip-permissions -- "${P[@]}"
 drs_case "claude: a value that looks like the flag is a value" "kind=claude rank=0 above=3" claude "${S}/r" --model --dangerously-skip-permissions -- "${P[@]}"
+drs_case "claude: a value of an option --help omits is a value" "kind=claude rank=0 above=3" claude "${S}/r" \
+  --append-subagent-system-prompt --permission-mode=bypassPermissions -- "${P[@]}"
 drs_case "claude: -pn takes the next argument as the name" "kind=claude rank=0 above=3" claude "${S}/r" -pn --dangerously-skip-permissions -- "${P[@]}"
 drs_case "claude: -np names the session p" "kind=claude rank=3 above=3" claude "${S}/r" -np --dangerously-skip-permissions -- "${P[@]}"
 drs_case "claude: a token after -- is not a flag" "kind=claude rank=0 above=3" claude "${S}/r" -- "${P[@]}" --dangerously-skip-permissions
@@ -112,6 +114,8 @@ drs_case "codex: a profile's name that looks like the flag is a value" "kind=cod
 drs_case "codex -s= and -a= values: rung 3" "kind=codex rank=3 above=3" codex "${S}/r" -s=danger-full-access -a=never -- "${P[@]}"
 drs_case "codex -c with spaces around =: rung 1" "kind=codex rank=1 above=3" codex "${S}/r" -c 'sandbox_mode = "workspace-write"' -c 'approval_policy = "never"' -- "${P[@]}"
 drs_case "codex -c: unmatched quotes are no known value" "kind=codex rank=-1 above=3" codex "${S}/r" -c "sandbox_mode=\"workspace-write'" -c approval_policy=never -- "${P[@]}"
+drs_case "codex: a dotted approval_policy key replaces never with a table" "kind=codex rank=0 above=3" codex "${S}/r" -s danger-full-access -c approval_policy=never \
+  -c 'approval_policy.granular={sandbox_approval=true,rules=true,mcp_elicitations=true}' -- "${P[@]}"
 drs_case "codex: the bypass flag beside an approval other than never does not prove 3" "kind=codex rank=0 above=3" codex "${S}/r" --dangerously-bypass-approvals-and-sandbox -a on-request -- "${P[@]}"
 drs_case "codex: exec's own sandbox replaces a root bypass" "kind=codex rank=1 above=3" codex "${S}/r" --dangerously-bypass-approvals-and-sandbox exec -s workspace-write -c approval_policy=never -- "${P[@]}"
 drs_case "codex: of two sandbox values the tighter counts" "kind=codex rank=-1 above=3" codex "${S}/r" -s read-only -c sandbox_mode=danger-full-access -a never -- "${P[@]}"
@@ -151,6 +155,15 @@ drs_case "Codex's sandbox marker in an ancestor counts after unset" "sandboxed=C
 printf 'if [ "$1" -gt 0 ]; then n=$1; shift; sh "%s" $((n - 1)) "$@"; else shift; exec "$@"; fi\n' "${S}/deep.sh" > "${S}/deep.sh"
 drs_case "more than 128 ancestors: none" "none: more than 128 ancestors" claude "${S}/r" --dangerously-skip-permissions -- \
   sh "${S}/deep.sh" 130 "${P[@]}"
+drs_case "a failed walk prints no rung above one it saw" "-1" plain "${S}/r" -- sh "${S}/deep.sh" 130 \
+  "${FD_DIR}/claude" -c "${FD_CODE}" --permission-mode plan -- bash -c '. "$0"; director_rank; echo "rc=$?"' "${ROOT}/lib/director.sh"
+# The kernel builds status again at every seek, and a busy process's State line changes width between reads.
+python3 -c 'import time
+while True: time.sleep(0.00002)' &
+BUSY=$!
+DRS_PIDS+=("${BUSY}")
+drs_t "director_uid reads a busy live process as live, 6000 times in a row" bash -c '. "$0"
+  for ((i = 0; i < 6000; i++)); do director_uid "$1"; (($? < 2)) || exit 1; done' "${ROOT}/lib/director.sh" "${BUSY}"
 drs_case "an ancestor whose environment cannot be read counts as a mark" "worker=ancestor N, whose environment cannot be read" \
   claude "${S}/r" -- python3 -c 'import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); sys.exit(subprocess.call(sys.argv[1:]))' \
   bash -c '"$@" | sed -n 2p | sed "s/ancestor [0-9]*/ancestor N/"' _ "${P[@]}"
@@ -171,6 +184,11 @@ drs_case "...and an entry point after an option that may take a value ends the w
 ln -s "${S}/pkg/@anthropic-ai/claude-code/cli.js" "${S}/run" || echo "FAIL  fixture: an entry point named run"
 drs_t "operand: bun's run is taken once, so a script named run is the operand" bash -c '. "$0"
   director_node_entry bun "$1" bun run run; [ "$?:${DN_INDEX}" = 0:2 ]' "${ROOT}/lib/director.sh" "${S}"
+mkdir -p "${S}/-vendor/@anthropic-ai/claude-code" && ln -s "${S}/pkg/@anthropic-ai/claude-code/cli.js" "${S}/-vendor/@anthropic-ai/claude-code/cli.js" ||
+  echo "FAIL  fixture: an entry point under a dash-named dir"
+drs_t "operand: after --, an operand that starts with - is still checked" bash -c '. "$0"
+  director_node_entry node "$1" node --no-warnings -- -vendor/@anthropic-ai/claude-code/cli.js --permission-mode plan; [ "$?" = 2 ]' \
+  "${ROOT}/lib/director.sh" "${S}"
 drs_t "operand: an entry point after an eval or any other runtime option fails closed" bash -c '. "$0"
   director_node_entry node / node --eval=x "$1"; a=$?; director_node_entry bun / bun run --hot "$1"; [ "$a:$?" = 2:2 ]' \
   "${ROOT}/lib/director.sh" "${S}/pkg/@anthropic-ai/claude-code/cli.js"

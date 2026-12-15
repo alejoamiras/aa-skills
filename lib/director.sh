@@ -35,7 +35,8 @@ director_skips_checks() {
 
 # Linux only. Walks from this process's parent up to and including pid 1, and sets:
 #   DIRECTOR_KIND  claude or codex: the nearest harness ancestor
-#   DIRECTOR_PID, DIRECTOR_START  its pid and /proc start time; DIRECTOR_THREAD  $CODEX_THREAD_ID for codex
+#   DIRECTOR_PID, DIRECTOR_START  its pid and /proc start time
+#   DIRECTOR_THREAD  for codex, $CODEX_THREAD_ID as this environment gives it: unverified
 #   DIRECTOR_RANK  the lowest rung any harness ancestor's argv proves, so a looser one started below a tighter one
 #                  proves only the tighter rung
 #   DIRECTOR_ABOVE  the lowest rung of the harness ancestors above the nearest (3 when there are none)
@@ -93,8 +94,15 @@ director_find() {
   return 0
 }
 
+# Prints DIRECTOR_RANK. When the walk fails it prints the lower of 0 and the lowest rung seen before it stopped, and
+# returns 1: a number compared against a rung never exceeds one the walk saw.
 director_rank() {
-  director_find && printf '%s\n' "${DIRECTOR_RANK}" || printf '0\n'
+  if director_find; then
+    printf '%s\n' "${DIRECTOR_RANK}"
+    return 0
+  fi
+  printf '%s\n' "$((DIRECTOR_RANK < 0 ? DIRECTOR_RANK : 0))"
+  return 1
 }
 
 # True when Codex's sandbox runs this command: its marker in this environment or in any ancestor's.
@@ -142,15 +150,16 @@ director_marked() {
 }
 
 # 0 when pid $1 is this user's, 1 when another user's, 2 when it is gone. Read from status, which names the real owner
-# of a process that made itself non-dumpable (its other /proc entries then show root).
+# of a process that made itself non-dumpable (its other /proc entries then show root). The kernel builds a /proc file
+# again at every seek, so a line-at-a-time read, which seeks back after each line, comes out torn when a field such as
+# State changes width between lines; one read to the end never seeks, and sees one snapshot.
 director_uid() {
-  local k v IFS=$' \t\n'
-  while read -r k v _; do
-    [[ ${k} == Uid: ]] || continue
-    [[ ${v} == "${UID}" ]]
-    return
-  done 2> /dev/null < "/proc/$1/status"
-  return 2
+  local s=""
+  IFS= read -r -d '' s 2> /dev/null < "/proc/$1/status"
+  [[ ${s} == *$'\nUid:'* ]] || return 2
+  s=${s#*$'\nUid:'}
+  s=${s#"${s%%[![:space:]]*}"}
+  [[ ${s%%[[:space:]]*} == "${UID}" ]]
 }
 
 # DS_COMM, DS_PPID and DS_START of pid $1 (self: the calling shell, a subshell included). The stat line is split after
@@ -159,7 +168,7 @@ director_stat() {
   local s="" IFS=$' \t\n'
   DS_COMM="" DS_PPID="" DS_START=""
   IFS= read -r DS_COMM 2> /dev/null < "/proc/$1/comm" || return 1
-  # To end of file, not of line: a comm may hold a newline.
+  # To end of file, not of line: one snapshot (director_uid), and a comm may hold a newline.
   IFS= read -r -d '' s 2> /dev/null < "/proc/$1/stat"
   [[ ${s} == *") "* ]] || return 1
   s=${s##*) }
@@ -183,9 +192,9 @@ director_node_claude() {
 # argument after "--", or after bun's "run" once. A runtime option before it may take the next argument as its value or
 # leave no script at all (an eval), so then the operand is unsure, and any argument that could be Claude Code's entry
 # point returns 2. 2 also for an empty argv, or an operand that names Claude Code but no longer resolves (an upgrade
-# removed it); 1 otherwise. A process that rewrote its argv is not one.
+# removed it); 1 otherwise. argv and the paths are read as they are now: a process can rewrite its own argv.
 director_node_entry() {
-  local rt=$1 cwd=$2 i v unsure=0 sub=0
+  local rt=$1 cwd=$2 i j v unsure=0 sub=0
   shift 2
   local -a argv=("$@")
   DN_INDEX=0
@@ -205,9 +214,10 @@ director_node_entry() {
     ((v)) || DN_INDEX=${i}
     return "${v}"
   fi
-  for ((; i < ${#argv[@]}; i++)); do
-    [[ ${argv[i]} == -* ]] && continue
-    director_node_cli "${cwd}" "${argv[i]}"
+  # The argument at i is the operand's place, whatever it looks like after "--".
+  for ((j = i; j < ${#argv[@]}; j++)); do
+    ((j > i)) && [[ ${argv[j]} == -* ]] && continue
+    director_node_cli "${cwd}" "${argv[j]}"
     (($? == 1)) || return 2
   done
   return 1
@@ -242,11 +252,8 @@ director_exe() {
 }
 
 # Prints the rung pid $2's argv proves for CLI $1, read from after index $3 (Claude Code's entry point under node or
-# bun, else 0). Options are read in order up to "--": both "--opt value" and
-# "--opt=value", attached short values ("-sread-only", "-s=read-only"), and every option that takes a value skips that
-# value. For the options the value lists name (those of the CLI's --help: Claude Code 2.1, Codex 0.177), a value or a
-# prompt that looks like a flag never counts; one missing from them is taken as a flag, so its value would count as
-# itself, which tests/smoke-director.sh's --help check guards against.
+# bun, else 0). Options are read in order up to "--", and an option that takes a value (director_takes_value, or an
+# attached or "=" form) consumes it, so a value or a prompt that looks like a flag never counts as one.
 director_argv_rank() {
   local -a argv=()
   local a i v l=0
@@ -308,7 +315,7 @@ director_claude_cluster() {
   return 1
 }
 
-# The rung of DA_MODE and DA_SKIP for Claude Code. A mode given beside the skip flag is taken, as the lower of the two.
+# A mode given beside the skip flag is taken, as the lower of the two.
 director_claude_rank() {
   case ${DA_MODE} in
     plan) echo -1 ;;
@@ -365,8 +372,7 @@ director_codex_sub() {
   return 3
 }
 
-# Codex's -s, -a or -c (level $1, letter $2) with value $3, which an attached form may start with "=". Which of two
-# values Codex applies is not read here: see director_codex_set.
+# Codex's -s, -a or -c (level $1, letter $2) with value $3.
 director_codex_short() {
   local v=${3#=}
   case $2 in
@@ -394,7 +400,8 @@ director_codex_set() {
 }
 
 # A -c key=value at level $1 that sets the sandbox or the approval policy. Codex trims both sides and drops a value's
-# TOML quotes; a quoted key is not read as one, so what it sets never counts.
+# TOML quotes; a quoted key is not read as one, so what it sets never counts. A dotted key under approval_policy
+# replaces the policy with a table (Codex's granular form), which proves nothing.
 director_codex_kv() {
   local k=${2%%=*} v=${2#*=}
   [[ $2 == *=* ]] || return 0
@@ -404,14 +411,19 @@ director_codex_kv() {
   case ${k} in
     sandbox_mode) director_codex_set s "$1" "${v}" ;;
     approval_policy) director_codex_set a "$1" "${v}" ;;
+    approval_policy.*) director_codex_set a "$1" mixed ;;
   esac
 }
 
-# True when option $2 of CLI $1 takes the next argument as its value.
+# True when option $2 of CLI $1 takes the next argument as its value: each CLI's --help, and for Claude Code the
+# options its CLI reference documents that --help omits.
 director_takes_value() {
   case $1:$2 in
     claude:--add-dir | claude:--agent | claude:--agents | claude:--allowedTools | claude:--allowed-tools | \
+      claude:--append-subagent-system-prompt | claude:--append-subagent-system-prompt-file | \
       claude:--append-system-prompt | claude:--append-system-prompt-file | claude:--autocompact | claude:--betas | \
+      claude:--channels | claude:--dangerously-load-development-channels | claude:--exec | claude:--max-turns | \
+      claude:--teammate-mode | \
       claude:--debug-file | claude:--disallowedTools | claude:--disallowed-tools | claude:--effort | \
       claude:--environment | claude:--fallback-model | claude:--file | claude:--input-format | claude:--json-schema | \
       claude:--max-budget-usd | claude:--mcp-config | claude:--model | claude:-n | claude:--name | \
