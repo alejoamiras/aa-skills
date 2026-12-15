@@ -12,7 +12,8 @@ ar_setup() { "$@" || { echo "FAIL  fixture setup: $*"; exit 1; }; }
 . "${ROOT}/lib/agy-repo.sh"
 # The folder names Google documents for customizations, kept apart from the lib's own list.
 AR_DIRS=".agents .agent _agents _agent"
-ar_runs() { agy_repo_runs_code "$1" > "${S}/why" && grep -qF -- "$2" "${S}/why"; }
+# A substring match, not grep -F, which would split a path holding a newline into two patterns.
+ar_runs() { local w; agy_repo_runs_code "$1" > "${S}/why" && w=$(< "${S}/why") && [[ ${w} == *"$2"* ]]; }
 ar_passes() { ! agy_repo_runs_code "$1" > "${S}/why" && [ ! -s "${S}/why" ]; }
 ar_git() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 
@@ -84,6 +85,15 @@ ar_setup git init -q --separate-git-dir="${S}/sep.git" "${S}/sep"
 ar_setup ar_git -C "${S}/sep" commit -q --allow-empty -m init
 ar_setup git -C "${S}/sep" worktree add -q "${S}/sep/.claude/worktrees/wt" -b wt
 ar_t "refuse: a linked worktree of a repository whose git dir is kept apart, which records no main checkout" ar_runs "${S}/sep/.claude/worktrees/wt" "records no main checkout"
+# Main worktree paths holding a newline: one ending in one, and one whose next line reads as git's "bare" mark.
+for n in $'nl\n' $'m\nbare'; do
+  ar_setup git init -q "${S}/${n}"
+  ar_setup ar_git -C "${S}/${n}" commit -q --allow-empty -m init
+  ar_setup git -C "${S}/${n}" worktree add -q "${S}/${n}/.claude/worktrees/wt" -b wt
+  ar_setup mkdir -p "${S}/${n}/.agents"
+  echo '{}' > "${S}/${n}/.agents/hooks.json"
+  ar_t "refuse: the main worktree's root at a path holding a newline: ${n%%$'\n'*}" ar_runs "${S}/${n}/.claude/worktrees/wt" "${S}/${n}/.agents/hooks.json"
+done
 echo 'gitdir: /nonexistent' > "${S}/plain/.git"
 ar_t "refuse: a .git entry git cannot read" ar_runs "${S}/plain" "git cannot read its repository"
 rm -f "${S}/plain/.git"
@@ -104,7 +114,7 @@ ar_t "refuse: an absolute personal folder with mcp_config.json" ar_runs "${W}" "
 ar_setup mkdir -p "${M}/nl"$'\n'"/.agents"
 echo '{}' > "${M}/nl"$'\n'"/.agents/hooks.json"
 printf '{"personal_customization_dir": "nl\\n"}\n' > "${M}/.gemini/config.json"
-ar_t "refuse: a personal folder whose name ends in a newline" ar_runs "${W}" "${M}/nl"
+ar_t "refuse: a personal folder whose name ends in a newline" ar_runs "${W}" "${M}/nl"$'\n'"/.agents/hooks.json"
 ar_setup mkdir -p "${M}/amp/a&b/.agents"
 echo '{}' > "${M}/amp/a&b/.agents/hooks.json"
 printf '{"personal_customization_dir": "amp/{user}"}\n' > "${M}/.gemini/config.json"

@@ -9,27 +9,31 @@ AGY_REPO_DIRS=".agents .agent _agents _agent"
 # would not. A git top level is checked with every folder above it up to its main worktree's root, which holds a linked
 # worktree under .claude/worktrees/; any other dir is checked alone.
 agy_repo_runs_code() {
-  local top root p gitdir common bare
-  top=$(cd -P -- "$1" 2> /dev/null && pwd -P) || {
+  local top root gitdir common p w="" b=""
+  agy_repo_line agy_repo_pwd "$1" || {
     printf '%s cannot be read\n' "$1"
     return 0
   }
+  top=${AGY_REPO_LINE}
   root=$top
   if [[ -e ${top}/.git || -L ${top}/.git ]]; then
-    p=$(agy_repo_git "${top}" rev-parse --show-toplevel) && p=$(cd -P -- "${p}" 2> /dev/null && pwd -P) && [[ ${p} == "${top}" ]] &&
-      gitdir=$(agy_repo_git "${top}" rev-parse --path-format=absolute --git-dir) &&
-      common=$(agy_repo_git "${top}" rev-parse --path-format=absolute --git-common-dir) || {
+    agy_repo_line agy_repo_git "${top}" rev-parse --show-toplevel && agy_repo_line agy_repo_pwd "${AGY_REPO_LINE}" &&
+      [[ ${AGY_REPO_LINE} == "${top}" ]] &&
+      agy_repo_line agy_repo_git "${top}" rev-parse --path-format=absolute --git-dir && gitdir=${AGY_REPO_LINE} &&
+      agy_repo_line agy_repo_git "${top}" rev-parse --path-format=absolute --git-common-dir && common=${AGY_REPO_LINE} || {
       printf '%s has a .git entry, but git cannot read its repository\n' "${top}"
       return 0
     }
     if [[ ${gitdir} != "${common}" ]]; then
-      root=$(agy_repo_git "${top}" worktree list --porcelain | sed -n '1s/^worktree //p')
-      bare=$(agy_repo_git "${top}" worktree list --porcelain | sed -n '2p')
+      # The first record is the main worktree: its path, then "bare" for a bare repository. -z, as a path can hold a
+      # newline.
+      { IFS= read -r -d '' w && IFS= read -r -d '' b; } < <(agy_repo_git "${top}" worktree list --porcelain -z)
+      root=${w#worktree }
       # A bare repository has no main checkout above; one whose git dir is kept apart records none.
-      if [[ ${bare} == bare ]]; then
+      if [[ ${w} == 'worktree '* && ${b} == bare ]]; then
         root=$top
-      elif [[ ${root} == /* && ${root}/.git -ef ${common} ]]; then
-        root=$(cd -P -- "${root}" && pwd -P)
+      elif [[ ${w} == 'worktree /'* && ${root}/.git -ef ${common} ]] && agy_repo_line agy_repo_pwd "${root}"; then
+        root=${AGY_REPO_LINE}
         [[ ${top} == "${root}"/* ]] || root=$top
       else
         printf 'git records no main checkout for %s, so the folders above it cannot be checked\n' "${top}"
@@ -46,6 +50,12 @@ agy_repo_runs_code() {
   done
 }
 
+# Runs "$@" and sets AGY_REPO_LINE to its one line of output, a newline a path ends with kept, which $(…) would strip.
+agy_repo_line() {
+  AGY_REPO_LINE=$("$@" && printf x) && [[ ${AGY_REPO_LINE} == *$'\n'x ]] || return 1
+  AGY_REPO_LINE=${AGY_REPO_LINE%$'\n'x}
+}
+agy_repo_pwd() { cd -P -- "$1" 2> /dev/null && pwd -P; }
 # git in dir $1 with no inherited GIT_* setting, which could point its discovery elsewhere.
 agy_repo_git() {
   local v
