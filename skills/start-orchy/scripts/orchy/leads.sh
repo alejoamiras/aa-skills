@@ -203,8 +203,14 @@ session_key() { # the key of this home's lead whose session is $1, or nothing
     [ "$(session_of "$x")" = "$1" ] && { echo "$x"; return 0; }; done; return 0
 }
 # A key's session for a resume: its thread, or, when its last run ended before printing one, the session that run asked
-# for, which passed this same check to start
-session_of() { local s; s=$(orchy_session_id "$1"); [ -n "$s" ] || s=$(last_asked "$1"); printf '%s\n' "$s"; }
+# for, counted only from a Codex resume (which passed this check to start) whose lane, account and harness are the
+# key's record's: a launch's stray argument, or an invocation whose record was never written, proves nothing
+session_of() {
+  local s ra rw rh; s=$(orchy_session_id "$1"); [ -n "$s" ] && { printf '%s\n' "$s"; return 0; }
+  [ -f "$H/leads/$1.started" ] && read -r _ _ ra _ _ _ _ rw rh _ < "$H/leads/$1.started" && [ "$rh" = codex ] || return 0
+  grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | tail -n 1 | jq -r --arg a "$ra" --arg l "$rw" \
+    'select(.cmd == "resume" and .harness == "codex" and .account == $a and .lane == $l) | .session // empty' 2>/dev/null
+}
 last_asked() { grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | tail -n 1 | jq -r '.session // empty' 2>/dev/null; }
 orchy_session_id() { # a Codex lead's thread: the first thread.started after the log's last invocation, so a run that died
   # before its own prints nothing rather than the previous run's

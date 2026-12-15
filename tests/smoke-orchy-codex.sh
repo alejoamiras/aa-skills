@@ -45,7 +45,7 @@ cd "$T/repo"; R=$(pwd -P)
 mkdir -p "$ORCHY_HOME"; jq '.install="true"' "$K/examples/orchy.example.json" > "$ORCHY_HOME/orchy.json"; cp "$K/examples/local.example.json" "$ORCHY_HOME/local.json"
 "$ORCHY" lock >/dev/null || ox_fail "lock"
 mkdir -p "$ORCHY_HOME/prompts" "$ORCHY_HOME/briefs" .claude/worktrees/cl .claude/worktrees/c2 .claude/worktrees/x
-for k in c-a1 c-a2 c-a3 c-a4 c-b1 c-l1 c-n1 c-q1 c-q2 c-q3 c-r1 x-1 x-9; do printf 'You are a subagent. Do lane work %s.\n' "$k" > "$ORCHY_HOME/prompts/$k.md"; done
+for k in c-a1 c-a2 c-a3 c-a4 c-b1 c-l1 c-n1 c-q1 c-q2 c-q3 c-r1 c-z1 c-z2 c-z4 x-1 x-9; do printf 'You are a subagent. Do lane work %s.\n' "$k" > "$ORCHY_HOME/prompts/$k.md"; done
 LM=$("$HERE/lib/models.sh" codex.lead.model) && LE=$("$HERE/lib/models.sh" codex.lead.effort) || ox_fail "read the model table"
 
 # The addendum renders with the lane-bound tokens kept, and it, like the common brief, passes the text checks.
@@ -129,6 +129,13 @@ rm -f "$MOCK_DIR/cx.nothread" "$MOCK_DIR/cx.thread"; echo 120 > "$MOCK_DIR/cx.se
 [ -z "$("$ORCHY" session-id c-a1)" ] || ox_fail "a resume that died before its thread printed the previous one"
 echo 1 > "$MOCK_DIR/cx.secs"; "$ORCHY" resume c-a1 cl cx-a 22222222-2222-4222-8222-222222222222 >/dev/null || ox_fail "a resume that died before its thread left that thread unresumable"
 ox_env c-a1 >/dev/null; sleep 2; echo 120 > "$MOCK_DIR/cx.secs"
+S9=99999999-9999-4999-8999-999999999999; touch "$MOCK_DIR/cx.nothread"
+o=$("$ORCHY" launch --harness codex c-z1 cl cx-a "$S9" 2>&1) || ox_fail "launch c-z1: $o"; sleep 1; rm -f "$MOCK_DIR/cx.nothread"
+o=$("$ORCHY" resume --harness codex c-z2 cl cx-a "$S9" 2>&1) && ox_fail "a launch's stray session argument made a thread resumable"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "stray: $o"
+printf '999999 - cx-a 2026-01-01T00:00:00Z heavy prompts/c-z3.md - cl codex\n' > "$ORCHY_HOME/leads/c-z3.started"
+printf '%s\n' '{"type":"orchy_invocation","key":"c-z3","lane":"other","cmd":"resume","account":"cx-a","harness":"codex","session":"'"$S9"'"}' > "$ORCHY_HOME/leads/c-z3.log"
+o=$("$ORCHY" resume --harness codex c-z4 cl cx-a "$S9" 2>&1) && ox_fail "an invocation without its record lent a thread to the record's lane"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "stale record: $o"
+rm -f "$ORCHY_HOME/leads/c-z3.started" "$ORCHY_HOME/leads/c-z3.log"
 # An arc resumes another key's session: the lead found by the session id gives the harness and the account.
 S3=33333333-3333-4333-8333-333333333333; echo "$S3" > "$MOCK_DIR/cx.thread"; echo 2 > "$MOCK_DIR/cx.secs"
 "$ORCHY" launch --harness codex c-q1 cl cx-e >/dev/null || ox_fail "launch c-q1"; ox_env c-q1 >/dev/null; sleep 3
@@ -207,7 +214,7 @@ printf 'LEAD_DONE\nPR #7 x ready checks: green\nCODEX: converged in 5 rounds\nCL
 printf 'LEAD_DONE\nPR #8 x ready checks: green\nCODEX: converged in 3 rounds\nCLAUDE: converged in 9 rounds\n' > "$ORCHY_HOME/reports/x-1.md"
 st=$("$ORCHY" state) || ox_fail "state"
 [ "$(jq -c '[.reports[] | select(.key == "c-a1" or .key == "x-1") | .codex_rounds]' <<<"$st")" = '[2,3]' ] || ox_fail "state's rounds: $(jq -c .reports <<<"$st")"
-awk '1; !d && /"type":"orchy_invocation"/ {print "{\"type\":\"thread.started\",\"thread_id\":{}}"; d=1}' "$ORCHY_HOME/leads/c-a1.log" > "$T/l" && cp "$T/l" "$ORCHY_HOME/leads/c-a1.log"; o=$("$ORCHY" receipt --offline cl) || ox_fail "receipt cl"; grep -qF 'Codex, whose tokens are not counted' <<<"$o" && grep -qF 'foreign review rounds 2' <<<"$o" || ox_fail "receipt: $o"
+awk '1; !d && /"type":"orchy_invocation"/ {print "{\"type\":\"thread.started\",\"thread_id\":{\"x\":1}}"; d=1}' "$ORCHY_HOME/leads/c-a1.log" > "$T/l" && cp "$T/l" "$ORCHY_HOME/leads/c-a1.log"; o=$("$ORCHY" receipt --offline cl) || ox_fail "receipt cl"; grep -qF 'Codex, whose tokens are not counted' <<<"$o" && grep -qF 'foreign review rounds 2' <<<"$o" || ox_fail "receipt: $o"
 
 # The public-text ban: both rosters' names, read even with no codex CLI on PATH; a roster that cannot be read refuses.
 printf 'run it on cx-e\n' > "$T/bad.md"; o=$("$ORCHY" check-text "$T/bad.md" 2>&1) && ox_fail "check-text passed a Codex roster name"
