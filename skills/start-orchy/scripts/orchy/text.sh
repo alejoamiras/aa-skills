@@ -52,44 +52,47 @@ orchy_check_public() {
   exit $rc
 }
 orchy_scan() {
-  # the base is the one the PR lands on (the trunk, or an act's --base): a diff read against another base is not what merges
-  need gh; quick=0; full=0; want=$TRUNK; a=()
-  while [ $# -gt 0 ]; do case $1 in --quick) quick=1;; --full) full=1;; --base) want=${2:-}; shift;; *) a+=("$1");; esac; shift; done
+  # the base is the one the PR lands on (the trunk, or an act's --base), read at one commit: a diff against another base,
+  # or against a base that moved between the two compare reads, is not what merges
+  need gh; quick=0; full=0; want=$TRUNK; a=(); use="usage: scan <pr> [<full-sha>] [--base <branch>] [--quick] [--full]"
+  while [ $# -gt 0 ]; do case $1 in --quick) quick=1;; --full) full=1;; --base) ref_ok "${2:-}" || { echo "$use" >&2; exit 2; }; want=$2; shift;;
+    *) a+=("$1");; esac; shift; done
   n=${a[0]:-}; pin=${a[1]:-}
-  [[ "$n" =~ ^[1-9][0-9]*$ ]] && { [ -z "$pin" ] || sha_ok "$pin"; } && ref_ok "$want" && [ "${#a[@]}" -le 2 ] \
-    || { echo "usage: scan <pr> [<full-sha>] [--base <branch>] [--quick] [--full]" >&2; exit 2; }
-  hb=$(gh pr view "$n" --repo "$REPO" --json headRefOid,baseRefName --jq '"\(.headRefOid) \(.baseRefName)"') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
-  read -r h base <<<"$hb"; pin=${pin:-$h}
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] && { [ -z "$pin" ] || sha_ok "$pin"; } && ref_ok "$want" && [ "${#a[@]}" -le 2 ] || { echo "$use" >&2; exit 2; }
+  hb=$(gh pr view "$n" --repo "$REPO" --json headRefOid,baseRefName,baseRefOid --jq '"\(.headRefOid) \(.baseRefName) \(.baseRefOid)"') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
+  read -r h base bo <<<"$hb"; pin=${pin:-$h}
   [ "$h" = "$pin" ] || { echo "SCAN FAILED: head moved"; exit 2; }
-  [[ "$base" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] && sha_ok "$pin" || { echo "SCAN FAILED: #$n's base or head is unreadable"; exit 2; }
+  [[ "$base" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] && sha_ok "$pin" && sha_ok "$bo" || { echo "SCAN FAILED: #$n's base or head is unreadable"; exit 2; }
   [ "$base" = "$want" ] || { echo "SCAN FAILED: #$n targets $base, not $want"; exit 2; }
-  # the content is read at the sha, never through the PR: a head can move during the reads and back before the last check
-  c="repos/$REPO/compare/$base...$pin"
-  d=$(gh api "$c" -H 'Accept: application/vnd.github.diff') || { echo "SCAN FAILED: the diff of #$n"; exit 2; }
+  # the content is read at the shas, never through the PR: a head can move during the reads and back before the last check.
+  # A capture drops NUL bytes, joining the text on either side, so each becomes a newline first.
+  c="repos/$REPO/compare/$bo...$pin"
+  d=$(set -o pipefail; gh api "$c" -H 'Accept: application/vnd.github.diff' | tr '\0' '\n') || { echo "SCAN FAILED: the diff of #$n"; exit 2; }
   cj=$(gh api "$c") || { echo "SCAN FAILED: the files of #$n"; exit 2; }
   # compare stops at 300 files and 250 commits without saying so
   jq -e '(.files | type) == "array" and (.files | length) < 300 and .total_commits == (.commits | length)' <<<"$cj" >/dev/null \
     || { echo "SCAN FAILED: #$n is more than one compare lists (300 files, 250 commits); read it by hand"; exit 2; }
   files=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<<"$cj" | sort -u)   # a rename touches its old path too
   nf=$(jq '[.files[] | .filename, (.previous_filename // empty)] | unique | length' <<<"$cj")   # a name with a newline is one file
-  meta=$(gh pr view "$n" --repo "$REPO" --json title,body --jq '.title, .body') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
-  meta=$meta$'\n'$(jq -r '.commits[].commit.message' <<<"$cj")
-  hb=$(gh pr view "$n" --repo "$REPO" --json headRefOid,baseRefName --jq '"\(.headRefOid) \(.baseRefName)"') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
-  read -r h b2 <<<"$hb"; [ "$h" = "$pin" ] || { echo "SCAN FAILED: head moved"; exit 2; }
+  meta=$(set -o pipefail; gh pr view "$n" --repo "$REPO" --json title,body --jq '.title, .body' | tr '\0' '\n') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
+  meta=$meta$'\n'$(jq -r '.commits[].commit.message' <<<"$cj" | tr '\0' '\n')
+  hb=$(gh pr view "$n" --repo "$REPO" --json headRefOid,baseRefName,baseRefOid --jq '"\(.headRefOid) \(.baseRefName) \(.baseRefOid)"') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
+  read -r h b2 bo2 <<<"$hb"; [ "$h" = "$pin" ] || { echo "SCAN FAILED: head moved"; exit 2; }
   [ "$b2" = "$want" ] || { echo "SCAN FAILED: #$n was retargeted to $b2 during the scan"; exit 2; }
+  [ "$bo2" = "$bo" ] || { echo "SCAN FAILED: #$n's base moved during the scan"; exit 2; }
   # the local ban (roster names, page ids) never sits in the committed config, so it joins the leak pattern here
   leakre=$(cfg '.scan.leak'); ban=$(lcl '.prompt_ban // empty'); [ -n "$ban" ] && leakre="($leakre)|($ban)"
   rr=$(roster_re) || { echo "SCAN FAILED: the roster cannot be read"; exit 2; }; [ -z "$rr" ] || leakre="($leakre)|$rr"
   # -a: an invalid byte would otherwise hide its line; added lines are taken inside hunks only, since an added line whose
   # text starts with "++" looks like a file header
-  gf=$(echo "$files" | grep -aE -- "$(cfg '.scan.gate_files')" || true)
-  add=$(echo "$d" | LC_ALL=C awk '/^diff --git /{h=0;next} /^@@ /{h=1;next} h && /^\+/' | grep -aE -- "$(cfg '.scan.weakening')" || true)
-  leak=$( (echo "$d" | grep -a '^+'; echo "$meta") | grep -aE -- "$leakre" || true)
+  gf=$(echo "$files" | grep -aE -- "$(cfg '.scan.gate_files')"); r1=$?
+  add=$(echo "$d" | LC_ALL=C awk '/^diff --git /{h=0;next} /^@@ /{h=1;next} h && /^\+/' | grep -aE -- "$(cfg '.scan.weakening')"); r2=$?
+  leak=$( (echo "$d" | grep -a '^+'; echo "$meta") | grep -aE -- "$leakre"); r3=$?
+  [ $r1 -le 1 ] && [ $r2 -le 1 ] && [ $r3 -le 1 ] || { echo "SCAN FAILED: grep could not run a pattern (gate_files $r1, weakening $r2, leak $r3)"; exit 2; }
   echo "#$n files=$nf gatefiles=$(echo -n "$gf" | grep -c .) added=$(echo -n "$add" | grep -c .) leaks=$(echo -n "$leak" | grep -c .)"
   [ -n "$gf" ] && echo "$gf" | sed 's/^/  GATE FILE: /'
   [ -n "$add" ] && echo "$add" | cut -c1-200 | sed 's/^/  ADDED: /'
   [ -n "$leak" ] && echo "$leak" | cut -c1-200 | sed 's/^/  LEAK: /'
-  # the whole diff the scan read at the pinned head, for a reader who must see every line, not the matches
   [ "$full" = 0 ] || { echo "-- diff $base...$pin"; printf '%s\n' "$d"; }
   [ "$quick" = 1 ] || exit 0
   # the bounds a script can see: a manifest holds the dependencies and the scripts the gates run. One surface, persisted

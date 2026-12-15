@@ -253,7 +253,7 @@ for x in "9x lane-9 r9.md" "9 ../x r9.md" "9 lane-9 ../r.md"; do read -r p l r <
 o=$("$ORCHY" arm-merge 9 "$SHA" lane-9 r9.md "" "1;touch $T/pwn" 2>&1 || true); grep -qx 'refused: the delay is whole seconds' <<<"$o" || fail "a delay that is not seconds: $o"
 [ ! -e "$T/pwn" ] || fail "a delay ran as shell"
 # a pinned scan reads the content at that sha, and fails when the head is elsewhere before or after the reads
-cmpfix "$SHA" "feat: y" x; mkpr "$SHA"; dr() { grep -c "^api repos/example/app/compare/dev...$SHA -H" "$MOCK_DIR/gh.log"; }
+cmpfix "$SHA" "feat: y" x; mkpr "$SHA"; dr() { grep -c "^api repos/example/app/compare/ba5e0\{36\}...$SHA -H" "$MOCK_DIR/gh.log"; }
 o=$("$ORCHY" scan 9 "$SHA"); grep -q '^#9 files=1 ' <<<"$o" && [ "$(dr)" = 1 ] || fail "a pinned scan at its head: $o"
 ! grep -q '^pr diff' "$MOCK_DIR/gh.log" || fail "a scan read the diff through the PR"
 pr9 '.headRefOid="3333333333333333333333333333333333333333"'; o=$("$ORCHY" scan 9 "$SHA" || true); grep -qx 'SCAN FAILED: head moved' <<<"$o" || fail "a scan whose head moved: $o"

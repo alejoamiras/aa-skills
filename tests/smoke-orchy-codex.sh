@@ -266,7 +266,15 @@ printf 'diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1 +1,2 @@\n+++i; i
 grep -qx '  ADDED: +++i; it.skip(x)' <<<"$o" || ox_fail "an added line that starts with ++ was not read as added: $o"
 printf 'diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1 +1,2 @@\n+\377 it.skip(y)\n' > "$MOCK_DIR/diff-$S5.txt"; o=$(LC_ALL=C.UTF-8 "$ORCHY" scan 5 "$S5")
 LC_ALL=C grep -aqF 'ADDED: +' <<<"$o" || ox_fail "an invalid byte hid an added line from the scan: $o"
-# the diff is read against the base the PR lands on (the trunk, or the branch --base names), at both reads
+B0=ba5e000000000000000000000000000000000000; n0=$(wc -l < "$MOCK_DIR/gh.log"); "$ORCHY" scan 5 "$S5" >/dev/null
+[ "$(tail -n +$((n0 + 1)) "$MOCK_DIR/gh.log" | grep -cF "compare/$B0...$S5")" = 2 ] || ox_fail "the scan's two compare reads did not name one base commit"
+printf '%s\n' "$B0" ba5e000000000000000000000000000000000001 > "$MOCK_DIR/baseoids-5.txt"; o=$("$ORCHY" scan 5 "$S5" 2>&1) && ox_fail "a scan passed while its base moved"
+rm -f "$MOCK_DIR/baseoids-5.txt"; grep -qx "SCAN FAILED: #5's base moved during the scan" <<<"$o" || ox_fail "a base that moved during the scan: $o"
+printf 'diff --git a/x.sh b/x.sh\n+++ b/x.sh\n@@ -0,0 +1 @@\n+run it on cx-e\0x\n' > "$MOCK_DIR/diff-$S5.txt"; o=$("$ORCHY" scan 5 "$S5")
+grep -q ' leaks=1$' <<<"$o" || ox_fail "a NUL byte joined a roster name to the next word in the scan: $o"
+cp "$ORCHY_HOME/orchy.json" "$T/o.bak"; jq '.scan.gate_files = "("' "$T/o.bak" > "$ORCHY_HOME/orchy.json"; rc=0; o=$("$ORCHY" scan 5 "$S5" --quick 2>&1) || rc=$?
+cp "$T/o.bak" "$ORCHY_HOME/orchy.json"; [ $rc = 2 ] && grep -q '^SCAN FAILED: grep could not run a pattern' <<<"$o" || ox_fail "a scan pattern grep cannot run passed the scan: $o"
+rc=0; "$ORCHY" scan 5 "$S5" --base --quick --base dev >/dev/null 2>&1 || rc=$?; [ $rc = 2 ] || ox_fail "scan took --quick for a base name"
 jq '.baseRefName = "rel"' "$MOCK_DIR/pr-5.json" > "$T/p5" && cp "$T/p5" "$MOCK_DIR/pr-5.json"; o=$("$ORCHY" scan 5 "$S5" 2>&1) && ox_fail "a scan against rel passed"
 grep -qx 'SCAN FAILED: #5 targets rel, not dev' <<<"$o" && "$ORCHY" scan 5 "$S5" --base rel | grep -q '^#5 files=' || ox_fail "a scan read a PR against a base it does not land on: $o"
 printf 'rel\ndev\n' > "$MOCK_DIR/bases-5.txt"; o=$("$ORCHY" scan 5 "$S5" --base rel 2>&1) && ox_fail "a retargeted scan passed"; rm -f "$MOCK_DIR/bases-5.txt"
