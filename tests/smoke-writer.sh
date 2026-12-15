@@ -54,8 +54,9 @@ echo "$n" > "$s/calls/n"
 printf '%s\n' "$@" > "$s/calls/codex-$n.argv"
 pwd -P > "$s/calls/codex-$n.cwd"
 env > "$s/calls/codex-$n.env"
-# The parent is the turn's wrapper: its environment shows what the scrub before the CLI's env -i left.
-tr '\0' '\n' < "/proc/$PPID/environ" > "$s/calls/codex-$n.penv"
+# The parent is the turn's wrapper: the names in its environment show what the scrub before the CLI's env -i left.
+# Names only, and CLAUDE_PID's value, so no inherited secret lands on disk.
+tr '\0' '\n' < "/proc/$PPID/environ" | sed -n -e '/^CLAUDE_PID=/p' -e 's/=.*//p' > "$s/calls/codex-$n.penv"
 cat > "$s/calls/codex-$n.stdin"
 sid=0c0dec00-0000-4000-8000-0000000000aa out="" prev=""
 for a in "$@"; do
@@ -421,7 +422,8 @@ ws_as cw "$W" start "$W2" "$S/p1.md" --name sub && ws_as cw "$W" wait sub 0 --ti
 N=$(cat "$S/calls/n")
 ws_t "sub-writer: a worker granted writer-codex gets a turn through the wrapper, and no worker variable reaches the wrapper or the CLI" sh -c '[ "$0" = 0 ] &&
   grep -q "^turn 1: from=director status=ok" "$1" && grep -qx "CLAUDE_PID=$4" "$3" &&
-  ! grep -qE "^(CREW_WORKER|GEMINI_WORKER|AGENT_MAY_START|CLAUDE_CODE_MESSAGING_TOKEN)=" "$2" "$3"' "$RC" "$S/o" "$S/calls/codex-$N.env" "$S/calls/codex-$N.penv" "$(cat "$S/d-cw.pid")"
+  ! grep -qE "^(CREW_WORKER|GEMINI_WORKER|AGENT_MAY_START|CLAUDE_CODE_MESSAGING_TOKEN)=" "$2" &&
+  ! grep -qxE "CREW_WORKER|GEMINI_WORKER|AGENT_MAY_START|CLAUDE_CODE_MESSAGING_TOKEN" "$3"' "$RC" "$S/o" "$S/calls/codex-$N.env" "$S/calls/codex-$N.penv" "$(cat "$S/d-cw.pid")"
 SD="$HOME/.cache/agent-writer/codex-sub"
 cp "$S/p2.md" "$SD/turn-2.prompt"
 ws_as cw env CREW_WORKER=1 "$W" _turn "$SD" 2 "$(sed -n 's/^marker=//p' "$SD/meta" | head -n 1)"

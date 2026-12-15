@@ -152,9 +152,6 @@ homes() {
   done
 }
 
-# By session id ($N): a name can be freed and taken again between two calls.
-opt() { T show-options -v -t "$1" "$2" 2> /dev/null; }
-
 # Waits for a HUP'd worker to exit, escalating to TERM, then KILL. Every signal
 # is preceded by an identity check, so a recycled pid is never hit. Fails only
 # if the same process is still alive at the end.
@@ -326,21 +323,22 @@ cmd_tail() {
 }
 
 # --- stop ---------------------------------------------------------------------
+# Stops session $1 ($2 by name) from the snapshot cmd_stop read: launch $3, @crew_pid $4, pane pid $5, pane dead $6.
+# Each kill is one tmux command that checks the launch id, unique per spawn, so a server that emptied and restarted
+# since, reusing the session id, never has another director's worker killed.
 stop_one() {
-  local id="$1" s="$2" rec rpid rstart live
-  if [[ $(T display -p -t "${id}" '#{pane_dead}' 2> /dev/null) == 1 ]]; then
-    T if-shell -F -t "${id}" '#{pane_dead}' "kill-session -t '${id}'" && printf 'stopped %s (already exited)\n' "${s}"
+  local id="$1" s="$2" launch="$3" rpid="${4%%:*}" rstart="${4#*:}" live="$5"
+  if [[ $6 == 1 ]]; then
+    T if-shell -F -t "${id}" "#{&&:#{==:#{@crew_launch},${launch}},#{pane_dead}}" "kill-session -t '${id}'" &&
+      printf 'stopped %s (already exited)\n' "${s}"
     return
   fi
-  rec=$(opt "${id}" @crew_pid); rpid="${rec%%:*}"; rstart="${rec#*:}"
-  live=$(T display -p -t "${id}" '#{pane_pid}' 2> /dev/null)
-  if [[ ${live} != "${rpid}" ]] || ! alive_as "${rpid}" "${rstart}"; then
+  if [[ -z ${launch} || ${live} != "${rpid}" ]] || ! alive_as "${rpid}" "${rstart}"; then
     printf 'crew: refusing %s: its pane no longer runs the worker spawn started\n' "${s}" >&2
     return 1
   fi
-  # One tmux command checks and kills: a server that emptied and restarted since could hand the same id to another
-  # director's worker.
-  T if-shell -F -t "${id}" "#{==:#{pane_pid},${rpid}}" "kill-session -t '${id}'" || return 1
+  T if-shell -F -t "${id}" "#{&&:#{==:#{@crew_launch},${launch}},#{==:#{pane_pid},${rpid}}}" "kill-session -t '${id}'" ||
+    return 1
   if ! reap "${rpid}" "${rstart}"; then
     printf 'crew: %s: pid %s did not exit even after KILL\n' "${s}" "${rpid}" >&2
     return 1
@@ -349,7 +347,7 @@ stop_one() {
 }
 
 cmd_stop() {
-  local what="" force=0 me s owner rc=0 any=0
+  local what="" force=0 me id s launch rec live dead owner rc=0 any=0
   while (($#)); do
     case "$1" in
       --force) force=1 ;;
@@ -365,10 +363,8 @@ cmd_stop() {
     die "under a worker (${DIRECTOR_MARK}), stop ends only that worker's own: --force and --orphans are the owner's"
   fi
   me=$(my_owner)
-  while read -r id s; do
-    [[ ${s} == crew-* ]] || continue
-    owner=$(opt "${id}" @crew_owner)
-    [[ -n ${owner} ]] || continue
+  while IFS='|' read -r id s launch rec live dead owner; do
+    [[ ${s} == crew-* && -n ${owner} ]] || continue
     case "${what}" in
       --mine) [[ -n ${me} && ${owner} == "${me}" ]] || continue ;;
       --orphans) ! alive_as "${owner%%:*}" "${owner#*:}" || continue ;;
@@ -381,8 +377,10 @@ cmd_stop() {
         ;;
     esac
     any=1
-    stop_one "${id}" "${s}" || rc=1
-  done < <(T list-sessions -F '#{session_id} #{session_name}' 2> /dev/null)
+    stop_one "${id}" "${s}" "${launch}" "${rec}" "${live}" "${dead}" || rc=1
+  # One snapshot per session: the owner is checked and the kill bound to the same launch. '|' is in no field, and a
+  # tab would print as '_' under the bare client's C locale.
+  done < <(T list-sessions -F '#{session_id}|#{session_name}|#{@crew_launch}|#{@crew_pid}|#{pane_pid}|#{pane_dead}|#{@crew_owner}' 2> /dev/null)
   if ((!any)) && [[ ${what} != --* ]]; then
     die "no crew session crew-${what#crew-}"
   fi

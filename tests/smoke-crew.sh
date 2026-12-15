@@ -256,6 +256,11 @@ t "stop: --orphans reaps a worker whose director is gone" sh -c '"$@" && ! tmux 
 t "stop: ...and its process exited" sh -c 'sleep 1; ! kill -0 "$0"' "$P3"
 t "stop: the director stops its own worker" "$CREW" stop wa-a
 t "stop: ...whose process exited" sh -c 'sleep 1; ! kill -0 "$0"' "$P1"
+# A crew session tagged with this director as its owner, but by no spawn: no launch id to bind a kill to.
+T new-session -d -s crew-nolaunch sleep 600 && NP=$(T display -p -t =crew-nolaunch: '#{pane_pid}') &&
+  T set-option -t =crew-nolaunch: @crew_owner "$CLAUDE_PID:$(pstart "$CLAUDE_PID")" && T set-option -t =crew-nolaunch: @crew_pid "$NP:$(pstart "$NP")"
+t "stop: a session with no launch id is refused, and lives on" sh -c '! "$@" 2> /dev/null && tmux -L "$0" has-session -t =crew-nolaunch' "$CREW_TMUX_SOCKET" "$CREW" stop nolaunch
+T kill-session -t =crew-nolaunch
 echo register-exit > "$CLAUDE_ACCOUNTS_ROOT/wb/mode"
 "$CREW" spawn wb "$S/work/h" --permission-mode auto > "$S/sp4" 2> /dev/null; sleep 2
 t "stop: a crashed worker's dead pane is removed" sh -c '[ "$(tmux -L "$0" display -p -t =crew-wb-h: "#{pane_dead}")" = 1 ] && "$@" && ! tmux -L "$0" has-session -t =crew-wb-h' "$CREW_TMUX_SOCKET" "$CREW" stop wb-h
