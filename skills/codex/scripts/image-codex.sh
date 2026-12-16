@@ -8,7 +8,7 @@
 #                text (verbatim), avoid-list, and the filename(s) to save as.
 #                One paragraph per asset when asking for several.
 #   out-dir      Required. Directory the images land in (created if missing).
-#                Codex runs there read-only and writes nothing: image_gen saves
+#                Codex's shell commands run there read-only; image_gen saves
 #                each image itself, outside the sandbox, under
 #                $CODEX_HOME/generated_images/<session id>/, and this script
 #                copies the ones the reply names. A copy never replaces an
@@ -67,7 +67,7 @@ img_phys() {
   [[ $p != *$'\n'* ]] && printf '%s' "$p"
 }
 
-# Model text reaches the terminal only through this: stdin, or $1, to stderr with control characters but newline gone.
+# Reply text reaches the terminal through this: $1, or stdin, on stderr with every control character but newline gone.
 img_msg() {
   if (($#)); then printf '%s\n' "$1"; else cat; fi | LC_ALL=C tr -d '\000-\011\013-\037\177' >&2
 }
@@ -79,11 +79,11 @@ IMG_NAME="^[$IMG_N][$IMG_N._-]{0,99}\\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][
 IMG_LINE="^IMAGE=([^$IMG_B]+)[$IMG_B]+AS=([^$IMG_B]+)[$IMG_B]*\$"
 img_kind() { case $1 in [pP][nN][gG]) echo png ;; [wW][eE][bB][pP]) echo webp ;; *) echo jpeg ;; esac; }
 
-# Copies into OUT_DIR each image the reply's IMAGE= lines name, adding each copy to IMAGE_FILES. A source is only a
-# file this session's image_gen saved, each copied once; a copy never replaces an entry of OUT_DIR, and one that fails
-# midway is removed. Every refusal is a WARNING; images left uncopied are a NOTE naming their dir.
+# Copies into OUT_DIR each image the reply's IMAGE= lines name, adding each copy to IMAGE_FILES. The session dir is
+# trusted to hold only this session's image_gen output, so a source must be one of its entries by exact name; each is
+# copied once, and a copy never replaces an entry of OUT_DIR. Every refusal is a WARNING; images left uncopied, a NOTE.
 image_copy() {
-  local home=${CODEX_HOME:-$HOME/.codex} gen line src as stem ext dst v f rc copied=" " left=0
+  local home=${CODEX_HOME:-$HOME/.codex} gen line src as stem ext dst v f rc msg names=" " copied=" " nn=0 nc=0
   if [[ ! $SID =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
     img_msg "WARNING: no session id in $LOG_FILE, so nothing is copied; image_gen saves under $home/generated_images"
     return 0
@@ -93,6 +93,10 @@ image_copy() {
     img_msg "WARNING: $home/generated_images/$SID is missing or a link, so nothing is copied"
     return 0
   fi
+  # Listed rather than tested by name: a case-folding volume finds exec-1.png as EXEC-1.PNG, a second source.
+  for f in "$gen"/*; do
+    if [[ ${f##*/} =~ $IMG_NAME && -f $f && ! -L $f && -O $f ]]; then names="$names${f##*/} " nn=$((nn + 1)); fi
+  done
   while IFS= read -r line; do
     line=${line%$'\r'}
     [[ $line =~ $IMG_LINE ]] || { img_msg "WARNING: not an IMAGE=<file> AS=<name> line: $line"; continue; }
@@ -102,10 +106,7 @@ image_copy() {
       [[ $(img_phys "${src%/*}/") == "$gen" ]] || { img_msg "WARNING: not in this session's image dir: $line"; continue; }
       src=${src##*/}
     fi
-    if [[ ! $src =~ $IMG_NAME || ! -f $gen/$src || -L $gen/$src || ! -O $gen/$src ]]; then
-      img_msg "WARNING: not an image this session saved: $line"
-      continue
-    fi
+    [[ $names == *" $src "* ]] || { img_msg "WARNING: not an image this session saved: $line"; continue; }
     [[ $copied != *" $src "* ]] || { img_msg "WARNING: already copied: $line"; continue; }
     [[ $as =~ $IMG_NAME ]] || { img_msg "WARNING: not a plain image file name: $line (the image: $gen/$src)"; continue; }
     ext=${src##*.} stem=${as%.*}
@@ -124,15 +125,22 @@ image_copy() {
     rc=0
     (set -C; command exec 3> "$dst" || exit 9; cat -- "$gen/$src" >&3) 2> /dev/null || rc=$?
     case $rc in
-      0) copied="$copied$src " IMAGE_FILES="${IMAGE_FILES:+$IMAGE_FILES;}$dst" ;;
-      9) img_msg "WARNING: $dst appeared meanwhile: not copied (the image: $gen/$src)" ;;
-      *) rm -f -- "$dst"; img_msg "WARNING: copying $gen/$src to $dst failed: removed it" ;;
+      0) copied="$copied$src " nc=$((nc + 1)) IMAGE_FILES="${IMAGE_FILES:+$IMAGE_FILES;}$dst" ;;
+      9)
+        if [[ -e $dst || -L $dst ]]; then msg="$dst appeared meanwhile"; else msg="could not create $dst"; fi
+        img_msg "WARNING: $msg: not copied (the image: $gen/$src)"
+        ;;
+      *)
+        msg="WARNING: copying $gen/$src to $dst failed"
+        if rm -f -- "$dst" 2> /dev/null; then
+          img_msg "$msg: removed it"
+        else
+          img_msg "$msg, and the partial copy could not be removed: $dst"
+        fi
+        ;;
     esac
   done < <(grep -E '^IMAGE=' "$RESPONSE_FILE" || true)
-  for f in "$gen"/*; do
-    if [[ -f $f && ! -L $f && $copied != *" ${f##*/} "* ]]; then left=$((left + 1)); fi
-  done
-  ((left == 0)) || img_msg "NOTE: $left image(s) in $gen were not copied"
+  ((nn == nc)) || img_msg "NOTE: $((nn - nc)) image(s) in $gen were not copied"
 }
 
 PROMPT_FILE="${1:-}" OUT_DIR="${2:-}"
@@ -189,7 +197,6 @@ LOG_FILE="$CODEX_DIR/log.jsonl"
 SESSION_ID_FILE="$CODEX_DIR/session_id"
 FULL_PROMPT="$CODEX_DIR/prompt.md"
 
-# The preamble pins codex to the built-in tool and fixes the reply the copy step reads.
 {
   echo "$CONSULT_MEMO"
   cat <<'EOF'
@@ -248,7 +255,6 @@ if [[ -f "$RESPONSE_FILE" ]] && grep -qE '^IMAGEGEN_UNAVAILABLE=' "$RESPONSE_FIL
   grep -E '^IMAGEGEN_UNAVAILABLE=' "$RESPONSE_FILE" | img_msg
   [[ $EXIT -eq 0 ]] && EXIT=3
 fi
-# Only a clean turn publishes: a failed or unavailable one leaves the out dir as it was.
 [[ $EXIT -eq 0 && -f "$RESPONSE_FILE" ]] && image_copy
 if [[ $EXIT -eq 0 && -z "$IMAGE_FILES" ]]; then
   echo "ERROR: codex finished without saving any image (see $RESPONSE_FILE)" >&2
