@@ -35,7 +35,7 @@
 #
 # Exit codes: 0 at least one image saved (a refused reply line is a WARNING on
 # stderr, so compare IMAGE_FILES with the request); 3 codex reported image
-# generation unavailable; 4 nothing saved; anything else is codex's own exit status.
+# generation unavailable; 4 no complete copy; anything else is codex's own exit status.
 # Once codex has run every exit ends with the trailer; the script's own checks
 # refuse with exit 2 and none, and a failure before codex runs prints none either.
 
@@ -67,7 +67,7 @@ img_phys() {
   [[ $p != *$'\n'* ]] && printf '%s' "$p"
 }
 
-# Reply text reaches the terminal through this: $1, or stdin, on stderr with every control character but newline gone.
+# Reply text reaches the terminal through this: $1, or stdin, on stderr with ASCII control bytes but LF removed.
 img_msg() {
   if (($#)); then printf '%s\n' "$1"; else cat; fi | LC_ALL=C tr -d '\000-\011\013-\037\177' >&2
 }
@@ -79,9 +79,8 @@ IMG_NAME="^[$IMG_N][$IMG_N._-]{0,99}\\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][
 IMG_LINE="^IMAGE=([^$IMG_B]+)[$IMG_B]+AS=([^$IMG_B]+)[$IMG_B]*\$"
 img_kind() { case $1 in [pP][nN][gG]) echo png ;; [wW][eE][bB][pP]) echo webp ;; *) echo jpeg ;; esac; }
 
-# Copies into OUT_DIR each image the reply's IMAGE= lines name, adding each copy to IMAGE_FILES. The session dir is
-# trusted to hold only this session's image_gen output, so a source must be one of its entries by exact name; each is
-# copied once, and a copy never replaces an entry of OUT_DIR. Every refusal is a WARNING; images left uncopied, a NOTE.
+# The session dir is trusted to hold only this session's image_gen output: its entries are the only sources, each
+# copied at most once, and no copy replaces an entry of OUT_DIR.
 image_copy() {
   local home=${CODEX_HOME:-$HOME/.codex} gen line src as stem ext dst v f rc msg names=" " copied=" " nn=0 nc=0
   if [[ ! $SID =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
