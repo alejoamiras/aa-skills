@@ -1,7 +1,5 @@
 # shellcheck shell=bash disable=SC2034 # the AW_* results are read by bin/agent-worktree, which sources this file
-# The deletion rule and the pre-removal checks of bin/agent-worktree's `done`, which sources this file through its own
-# physical path. Bash 3.2 syntax and BSD tools: the smoke runs on stock macOS too. A branch tip may go only when it is
-# on origin's trunk, or inside the head of a PR from origin's own GitHub repository merged into that trunk.
+# The deletion rule and pre-removal checks of agent-worktree's `done`. Bash 3.2 and BSD tools: CI runs it on stock macOS.
 
 AW_OID='^[0-9a-f]{40}([0-9a-f]{24})?$'
 AW_NAME='^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
@@ -17,50 +15,63 @@ aw_github() {
     https://github.com/*) p=${1#https://github.com/} ;;
     *) return 1 ;;
   esac
-  p=${p%.git} o=${p%%/*} r=${p#*/}
+  p=${p%.git}
+  case "$p" in */*) ;; *) return 1 ;; esac
+  o=${p%%/*} r=${p#*/}
   [[ $o =~ $AW_NAME ]] && [[ $r =~ $AW_NAME ]] || return 1
   printf '%s/%s\n' "$o" "$r"
 }
 
-# aw_origin <root>: AW_FETCH_URL and AW_PUSH_URL are origin's one effective URL each, as fetch and push resolve them
-# (insteadOf, pushInsteadOf and pushurl applied). AW_REMOTE_OK=1 when both name one repository: the same github.com
-# repository, or the same string. AW_REPO=<owner>/<repo> when that repository is on github.com. AW_REMOTE_WHY says why not.
+# aw_url <root> [--push]: origin's effective URL (insteadOf, pushInsteadOf and pushurl applied); fails unless there is
+# exactly one and it is not empty. The trailing `.` keeps an empty last URL from vanishing in the substitution.
+aw_url() {
+  local u
+  u=$(git -C "$1" remote get-url ${2:+"$2"} --all origin 2>/dev/null && echo .) || return 1
+  u=${u%.}; u=${u%$'\n'}
+  case "$u" in "" | *$'\n'*) return 1 ;; esac
+  printf '%s\n' "$u"
+}
+
+# aw_origin <root>: AW_REPO=<owner>/<repo> when origin fetches from and pushes to one github.com repository.
+# AW_REMOTE_OK=1 when, besides, its fetch refspecs map each branch to refs/remotes/origin/<same name>: a push that
+# deletes a branch also deletes the local ref the refspec maps it to. AW_REMOTE_WHY says why not.
 aw_origin() {
-  local f p fr pr
+  local f p fr pr r src
   AW_FETCH_URL="" AW_PUSH_URL="" AW_REMOTE_OK=0 AW_REPO="" AW_REMOTE_WHY=""
-  { f=$(git -C "$1" remote get-url --all origin 2>/dev/null) && p=$(git -C "$1" remote get-url --push --all origin 2>/dev/null); } \
-    || { AW_REMOTE_WHY="origin has no URL"; return 0; }
-  case "$f$p" in *$'\n'*) AW_REMOTE_WHY="origin has more than one URL"; return 0 ;; esac
+  { f=$(aw_url "$1") && p=$(aw_url "$1" --push); } || { AW_REMOTE_WHY="origin needs exactly one fetch and one push URL"; return 0; }
   AW_FETCH_URL=$f AW_PUSH_URL=$p
   fr=$(aw_github "$f") || fr=""
   pr=$(aw_github "$p") || pr=""
-  if [ -n "$fr" ] && [ "$(aw_lower "$fr")" = "$(aw_lower "$pr")" ]; then
-    AW_REMOTE_OK=1 AW_REPO=$fr
-  elif [ -z "$fr" ] && [ -z "$pr" ] && [ "$f" = "$p" ]; then
-    AW_REMOTE_OK=1 AW_REMOTE_WHY="origin is not a github.com repository"
-  else
-    AW_REMOTE_WHY="origin fetches from $f but pushes to $p"
-  fi
+  [ -n "$fr" ] && [ -n "$pr" ] || { AW_REMOTE_WHY="origin is not a github.com repository"; return 0; }
+  [ "$(aw_lower "$fr")" = "$(aw_lower "$pr")" ] || { AW_REMOTE_WHY="origin fetches from $f but pushes to $p"; return 0; }
+  AW_REPO=$fr
+  while read -r r; do
+    r=${r#+} src=${r%%:*}
+    case "$r" in "" | ^* | "$src") continue ;; esac
+    case "$src" in refs/heads/*) [ "${r#*:}" != "refs/remotes/origin/${src#refs/heads/}" ] || continue ;; esac
+    AW_REMOTE_WHY="origin's fetch refspec $r maps a branch outside refs/remotes/origin/"; return 0
+  done <<< "$(git -C "$1" config --get-all remote.origin.fetch 2>/dev/null)"
+  AW_REMOTE_OK=1
 }
 
 # aw_origin_same <root>: origin still resolves to the URLs aw_origin read. Run right before each network call, since
 # every call goes through the name `origin` (a literal URL would be rewritten again by pushInsteadOf).
 aw_origin_same() {
-  local f p
-  f=$(git -C "$1" remote get-url --all origin 2>/dev/null) && p=$(git -C "$1" remote get-url --push --all origin 2>/dev/null) \
-    && [ "$f" = "$AW_FETCH_URL" ] && [ "$p" = "$AW_PUSH_URL" ]
+  [ -n "$AW_FETCH_URL" ] && [ "$(aw_url "$1")" = "$AW_FETCH_URL" ] && [ "$(aw_url "$1" --push)" = "$AW_PUSH_URL" ]
 }
 
 # aw_trunk <root> [<name>]: AW_DEFAULT is origin's default branch, read now (a cached origin/HEAD can be stale);
 # AW_TRUNK the branch proven against (<name>, else the default); AW_TRUNK_SHA its tip, fetched now and pinned. Only
 # that tracking ref is written: `--refmap=` switches off the configured refspecs, which could move local branches.
 aw_trunk() {
-  local root="$1" g
+  local root="$1" g out
+  AW_WHY="can't read the clone's git dir"
   g=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || return 1
   [ ! -e "$g/info/grafts" ] || { AW_WHY="the clone has info/grafts, which can fake ancestry"; return 1; }
-  AW_DEFAULT=$(GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote --symref origin HEAD 2>/dev/null \
-    | awk -F'\t' '$2 == "HEAD" && $1 ~ /^ref: refs\/heads\// { sub(/^ref: refs\/heads\//, "", $1); print $1; exit }') || true
-  [ -n "$AW_DEFAULT" ] || { AW_WHY="can't read origin's default branch (offline, or pass --trunk <branch>)"; return 1; }
+  out=$(GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote --symref origin HEAD 2>/dev/null) \
+    || { AW_WHY="can't read origin's default branch (offline?)"; return 1; }
+  AW_DEFAULT=$(awk -F'\t' '$2 == "HEAD" && $1 ~ /^ref: refs\/heads\// { sub(/^ref: refs\/heads\//, "", $1); print $1; exit }' <<< "$out")
+  [ -n "$AW_DEFAULT" ] || { AW_WHY="origin names no default branch"; return 1; }
   AW_TRUNK=${2:-$AW_DEFAULT}
   { [ "$AW_TRUNK" != HEAD ] && git check-ref-format --branch "$AW_TRUNK" >/dev/null 2>&1; } \
     || { AW_WHY="--trunk needs an exact branch name: $AW_TRUNK"; return 1; }
@@ -73,8 +84,8 @@ aw_trunk() {
 # aw_walk <worktree> <checked-out branch, or empty when detached>: reads the worktree's HEAD reflog newest first and
 # prints `W <branch> <oid>` once per branch this worktree changed (oid: the newest commit it left there), and
 # `O <oid>` for each commit HEAD held while detached. A checkout entry ("moving from A to B") puts HEAD back on A for
-# the older entries. Inside a finished rebase, HEAD is detached but every commit ends on the rebased branch, so those
-# entries are skipped; an amend's old commit was replaced on purpose. An expired or disabled reflog yields less.
+# the older entries. A rebase's own entries are skipped: a finished one leaves its result on the branch, an aborted
+# one discards its commits on purpose, as an amend discards the commit it replaces. An expired reflog yields less.
 aw_walk() {
   local log
   log=$(git -C "$1" rev-parse --path-format=absolute --git-path logs/HEAD) || return 1
@@ -108,10 +119,11 @@ aw_walk() {
 }
 
 # aw_busy <worktree>: prints the operation in progress there (a rebase, merge, cherry-pick, revert or bisect), if any.
+# `sequencer` outlives CHERRY_PICK_HEAD when a multi-commit pick stops and the user commits the resolution.
 aw_busy() {
   local g f
   g=$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null) || { echo "an unreadable git dir"; return 0; }
-  for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do
+  for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer BISECT_LOG; do
     [ ! -e "$g/$f" ] || { echo "$f"; return 0; }
   done
 }
@@ -127,7 +139,7 @@ aw_hidden() {
 
 # aw_live <worktree> <1|0>: prints the pid of each process whose cwd is the worktree or below it; with 1, the caller's
 # own ancestors are spared, so a session resumed inside its worktree can run its own teardown. Fails when it cannot
-# look: /proc must show this shell's own cwd, else lsof must succeed and list this shell.
+# look: the /proc listing, else lsof's, must show this shell.
 aw_live() {
   local w spare=" " a out proc="${AW_PROC:-/proc}"   # AW_PROC: tests point it elsewhere to take the lsof path
   w=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
@@ -138,11 +150,16 @@ aw_live() {
       a=$(ps -o ppid= -p "$a" 2>/dev/null | tr -d ' ') || a=""
     done
   fi
+  out=""
   if [ -n "$(readlink "$proc/$$/cwd" 2>/dev/null)" ]; then
-    # One ls for every process: a readlink per pid costs a fork each while the manifest lock is held.
-    # ls fails on every process it may not read (another user's), so its status says nothing.
-    out=$(LC_ALL=C ls -l "$proc"/[0-9]*/cwd 2>/dev/null | sed -n 's#^[^/]* /proc/\([0-9][0-9]*\)/cwd -> #\1	#p') || true
-  else
+    # One ls for every process: a readlink per pid costs a fork each while the manifest lock is held. ls fails on
+    # every process it may not read (another user's), so its status says nothing; a listing without this shell in it
+    # was not parsed (QUOTING_STYLE and the like change the format) and is not trusted.
+    out=$(QUOTING_STYLE=literal LC_ALL=C ls -l "$proc"/[0-9]*/cwd 2>/dev/null \
+      | sed -n 's#^[^/]* /proc/\([0-9][0-9]*\)/cwd -> #\1	#p') || true
+    grep -q "^$$"$'\t' <<< "$out" || out=""
+  fi
+  if [ -z "$out" ]; then
     out=$(lsof -nP -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) || return 1
     grep -qx "p$$" <<< "$out" || return 1
     out=$(printf '%s\n' "$out" | awk '/^p/ { p = substr($0, 2) } /^n/ { print p "\t" substr($0, 2) }')
@@ -184,7 +201,7 @@ aw_proof() {
       elif ! [[ $oid =~ $AW_OID ]] || ! [[ $mc =~ $AW_OID ]]; then why="PR #$n has no head or merge commit"
       elif ! git -C "$root" merge-base --is-ancestor "$mc" "$AW_TRUNK_SHA" 2>/dev/null; then
         why="PR #$n's merge commit ${mc:0:9} is not on origin/$AW_TRUNK"
-      elif ! aw_pull_head "$root" "$n" "$oid"; then why="origin's refs/pull/$n/head is not ${oid:0:9}"
+      elif ! aw_pull_head "$root" "$n" "$oid"; then why=$AW_PULL_WHY
       elif ! git -C "$root" merge-base --is-ancestor "$tip" "$oid" 2>/dev/null; then
         why="PR #$n's head ${oid:0:9} does not hold ${tip:0:9}"
       else
@@ -203,15 +220,20 @@ aw_proof() {
 }
 
 # aw_pull_head <root> <n> <oid>: origin's refs/pull/<n>/head is exactly <oid> (ls-remote matches suffixes, so the ref
-# must be the one row and exactly that name), and the commit is here, fetched from that ref when missing.
+# must be the one row and exactly that name), and the commit is here, fetched from that ref when missing; else
+# AW_PULL_WHY says why. The fetch writes no ref, prunes nothing and takes no tags, whatever fetch.* config says.
 aw_pull_head() {
   local root="$1" ref="refs/pull/$2/head" row
+  AW_PULL_WHY="origin's URL changed during the run"
   aw_origin_same "$root" || return 1
+  AW_PULL_WHY="can't read origin's $ref"
   row=$(GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote origin "$ref" 2>/dev/null) || return 1
+  AW_PULL_WHY="origin's $ref is not ${3:0:9}"
   [ "$row" = "$3	$ref" ] || return 1
   git -C "$root" cat-file -e "$3^{commit}" 2>/dev/null && return 0
-  GIT_TERMINAL_PROMPT=0 git -C "$root" fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head --refmap= \
-    origin "$ref" 2>/dev/null && git -C "$root" cat-file -e "$3^{commit}" 2>/dev/null
+  AW_PULL_WHY="PR #$2's head ${3:0:9} could not be fetched from origin"
+  GIT_TERMINAL_PROMPT=0 git -C "$root" fetch --quiet --no-tags --no-prune --no-prune-tags --no-recurse-submodules \
+    --no-write-fetch-head --refmap= origin "$ref" 2>/dev/null && git -C "$root" cat-file -e "$3^{commit}" 2>/dev/null
 }
 
 # aw_lost <root> <worktree> <doomed branch>...: prints the commits removing the worktree would leave on no ref: those
