@@ -17,23 +17,17 @@ wr_die() {
   exit "${rc}"
 }
 
-# A relative PATH entry would let a worktree supply the binaries, so only absolute ones stay, before anything runs. So
-# does this repository's shims dir, which leads a Gemini worker's PATH: the writer's CLI and account tools are the real
-# ones.
+# Before anything runs, PATH loses its relative entries and this repository's shims dir: the writer's CLI and account
+# tools are the real ones.
 wr_init() {
-  local -a parts
-  local e clean="" c
+  local c
   # shellcheck source=SCRIPTDIR/director.sh
   . "${WR_LIB}/director.sh" || wr_die 2 "cannot load lib/director.sh"
   director_home || wr_die 2 "${DIRECTOR_WHY}"
   # A Gemini worker in key mode carries its API key; nothing a writer runs needs it.
   unset GEMINI_API_KEY
-  IFS=: read -r -a parts <<< "${PATH:-}"
-  for e in ${parts[@]+"${parts[@]}"}; do
-    [[ ${e} == /* && ! ${e} -ef ${WR_LIB}/../skills/gemini/shims ]] && clean+="${clean:+:}${e}"
-  done
-  [[ -n ${clean} ]] || wr_die 2 "PATH holds no absolute dir"
-  export PATH="${clean}" LC_ALL=C
+  director_unshim "${WR_LIB}/../skills/gemini/shims" || wr_die 2 "PATH holds no absolute dir"
+  export LC_ALL=C
   unset CDPATH
   [[ $(uname -s) == Linux ]] || wr_die 2 "writers run on Linux only: the director is read from /proc"
   [[ ${HOME:-} == /* ]] || wr_die 2 "HOME is not an absolute path"

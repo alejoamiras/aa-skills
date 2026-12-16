@@ -53,7 +53,7 @@ cs_turn() {
   ln -s "$ROOT/skills/claude" "$S/home/.agents/skills/claude" && ln -s "$S/home/.agents/skills/claude" "$SK/claude" &&
   printf png > "$S/ref.png" && printf 'Review this.\nSecond line.\n' > "$P" && { printf "You are a subagent. Don't run memo.\n\n"; cat "$P"; } > "$S/sent.md"; } ||
   { echo "FAIL  fixture setup: dirs, skill links and the prompt"; exit 1; }
-for c in bash cat head tail grep tr sort wc mktemp mkdir cp find awk diff git jq basename dirname ls rm touch; do
+for c in bash cat head tail grep tr sort wc mktemp mkdir cp find awk diff git jq basename dirname ls rm touch readlink; do
   p=$(command -v "$c") && [[ $p == /* ]] && ln -s "$p" "$S/bin/$c" || { echo "FAIL  fixture setup: $c is not on PATH"; exit 1; }
 done
 # Optional: run-claude.sh falls back to /proc on Linux, and stock macOS has it.
@@ -693,6 +693,60 @@ cs_marked() {
 }
 cs_t "marker: each CLI, run, resumed or making an image, starts marked as a consult's, without a Claude Code session's identity" cs_marked
 cs_mode codex ""
+
+# --- under a Gemini worker ----------------------------------------------------------
+# Each script runs as a command of a fake agy started the way the Gemini engine starts it (tests/fixtures/fake-director.sh),
+# in a worker's environment: its shims first on PATH, the subscription home as HOME, its markers and a canary API key.
+if [[ ! -r /proc/$$/stat ]] || ! command -v python3 > /dev/null || ! command -v setsid > /dev/null; then
+  echo "skip  gemini worker: Linux with python3 and setsid only"
+else
+  FD_DIR="$S/fd"
+  # shellcheck source=fixtures/fake-director.sh
+  . "$ROOT/tests/fixtures/fake-director.sh"
+  GH="$S/home/.gemini-accounts/sub"
+  { fd_init && mkdir -p "$GH"; } || { echo "FAIL  fixture setup: the fake agy and the subscription home"; exit 1; }
+  # cs_gw <prefix> <grant> <agy's flag or ""> <name=value or script>...: stdout and stderr in <prefix>.out and .err.
+  cs_gw() {
+    local p=$1 g=$2 f=$3
+    shift 3
+    rm -f "$S/calls/"*
+    GEMINI_WORKER=1 CREW_WORKER=1 GEMINI_WORKER_ID=gw.canary AGENT_MAY_START=$g fd_run agyfd "$p" ${f:+"$f"} -- \
+      "$ENV_BIN" -i HOME="$GH" PATH="$ROOT/skills/gemini/shims:$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" \
+      GIT_CEILING_DIRECTORIES="$S" GIT_CONFIG_NOSYSTEM=1 LC_ALL=C GEMINI_WORKER=1 CREW_WORKER=1 GEMINI_WORKER_ID=gw.canary \
+      AGENT_MAY_START="$g" GEMINI_API_KEY=canary-gemini-key "$@"
+  }
+  # cs_gw_env <cli>: it ran in the home above the subscription home, without the shims or the key, marked as a consult
+  # and still as the worker's, so stopping the worker ends it.
+  cs_gw_env() {
+    local e="$S/calls/$1.env"
+    grep -qxF "declare -x HOME=\"$S/home\"" "$e" && ! grep -q '^declare -x PATH=.*skills/gemini/shims' "$e" &&
+      ! grep -q GEMINI_API_KEY "$e" && grep -qx 'declare -x AGENT_CONSULT="1"' "$e" && grep -qx 'declare -x GEMINI_WORKER_ID="gw.canary"' "$e"
+  }
+  # cs_gw_refused <prefix> <exit> <message>: exit 2, one ERROR line holding the message, no trailer and no CLI started.
+  cs_gw_refused() {
+    [ "$2" = 2 ] && [ ! -s "$1.out" ] && grep -q "^ERROR: .*$3" "$1.err" && [ -z "$(ls "$S/calls")" ]
+  }
+  cs_gw "$S/gw1" gemini,consult --dangerously-skip-permissions "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"; RC=$?
+  D=$(cs_key CODEX_DIR "$S/gw1.out")
+  cs_t "gemini worker: granted consult, a review runs Codex in the home above the subscription home, past the shims and without the key" \
+    sh -c '[ "$0" = 0 ] && [ "${1%/*}" = "$2" ] && [ -d "$1" ] && grep -qx "codex answer" "$1/response.md"' "$RC" "$D" "$CR"
+  cs_t "gemini worker: that Codex run is marked a consult and still the worker's" cs_gw_env codex
+  cs_gw "$S/gw2" consult --dangerously-skip-permissions "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D"; RC=$?
+  cs_t "gemini worker: granted consult, the review resumes the same way" sh -c '[ "$0" = 0 ] && [ -f "$1/response-1.md" ]' "$RC" "$D"
+  cs_t "gemini worker: the resumed Codex is marked the same way" cs_gw_env codex
+  cs_gw "$S/gw3" consult --dangerously-skip-permissions CLAUDE_CONSULT_ROLE=worker "$SK/claude/scripts/run-claude.sh" "$P" "$S/plain"; RC=$?
+  cs_t "gemini worker: granted consult, the Claude research worker runs the same way" \
+    sh -c '[ "$0" = 0 ] && [ "$(sed -n "s/^CLAUDE_DIR=//p" "$1")" != "" ]' "$RC" "$S/gw3.out"
+  cs_t "gemini worker: that Claude run is marked the same way" cs_gw_env claude
+  cs_gw "$S/gw4" gemini,writer-codex --dangerously-skip-permissions "$SK/claude/scripts/resume-claude.sh" "" "$P" "$S/plain"; RC=$?
+  cs_t "gemini worker: a grant without consult refuses a review before anything runs" \
+    cs_gw_refused "$S/gw4" "$RC" "starts only what its grant names (AGENT_MAY_START: gemini,writer-codex), not consult"
+  cs_gw "$S/gw5" consult "" "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"; RC=$?
+  cs_t "gemini worker: granted consult under an agy whose flags prove rung 0, a review is refused" \
+    cs_gw_refused "$S/gw5" "$RC" "launch flags prove rung 3; they prove rung 0"
+  cs_gw "$S/gw6" consult --dangerously-skip-permissions AGENT_CONSULT=1 "$SK/claude/scripts/run-claude.sh" "$P" "$S/plain"; RC=$?
+  cs_t "gemini worker: a review started below a review is refused, granted or not" cs_gw_refused "$S/gw6" "$RC" "a consult or review leg starts nothing"
+fi
 
 # --- the library -------------------------------------------------------------------
 # A skill dir copied out of the clone reaches whatever sits three levels up. Another user's file there is refused too,

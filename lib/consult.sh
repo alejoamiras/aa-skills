@@ -24,6 +24,27 @@ consult_mark() {
   export AGENT_CONSULT=1
 }
 
+# Under a Gemini worker (GEMINI_WORKER), a review or research run starts only when the worker's grant names consult and
+# its launch flags prove rung 3 (lib/director.sh's director_may_start, which also refuses below a consult or a writer).
+# It then takes the home above the subscription home, drops the worker's shims from PATH and its API key, as a writer
+# does, and keeps the worker's markers, so stopping the worker still ends it. Elsewhere it changes nothing. Called before
+# consult_mark, whose AGENT_CONSULT it would otherwise read as its own.
+consult_admit() {
+  local d
+  [[ -n ${GEMINI_WORKER:-} ]] || return 0
+  d=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" 2> /dev/null && pwd -P) || d=""
+  if [[ -z $d || ! -O $d || ! -f $d/director.sh || -L $d/director.sh || ! -r $d/director.sh || ! -O $d/director.sh ]]; then
+    echo "ERROR: lib/director.sh is missing, unreadable, a symlink or not yours" >&2
+    return 2
+  fi
+  # shellcheck source=director.sh
+  . "$d/director.sh" || return 2
+  director_may_start consult || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
+  director_home || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
+  director_unshim "$d/../skills/gemini/shims" || { echo "ERROR: PATH holds no absolute dir" >&2; return 2; }
+  unset GEMINI_API_KEY
+}
+
 # Prints prompt file $1 as a turn sends it: the memo line, a blank line, then the prompt.
 consult_preamble() {
   echo "$CONSULT_MEMO"

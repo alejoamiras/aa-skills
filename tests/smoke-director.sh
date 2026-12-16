@@ -258,7 +258,7 @@ drs_rule "rule: a malformed grant is none" "refused: a worker (CREW_WORKER) star
   plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew,bogus "${W[@]}" "${R[@]}" start crew
 drs_rule "rule: a worker cannot widen what it hands on" "refused: a grant only narrows: gemini is not in this worker's grant (crew)" \
   plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew "${W[@]}" "${R[@]}" grant all
-drs_rule "rule: a non-worker hands on all of it" "grant=crew,gemini,writer-codex,writer-claude" claude "${S}/r" -- "${R[@]}" grant all
+drs_rule "rule: a non-worker hands on all of it" "grant=crew,gemini,writer-codex,writer-claude,consult" claude "${S}/r" -- "${R[@]}" grant all
 drs_rule "rule: all means the child's possible kinds" "grant=gemini,writer-codex,writer-claude" claude "${S}/r" -- \
   "${R[@]}" grant all "gemini writer-codex writer-claude"
 drs_rule "rule: ...and a kind the child cannot use is refused" "refused: a grant is a comma-separated list of*" claude "${S}/r" -- \

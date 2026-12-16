@@ -656,20 +656,20 @@ NEST
 { jq -n --arg c "bash $S/nest.sh" '{child: true, turns: [{sh: $c}]}' > "$HOME/stub.json" && mkdir -p "$SR/theirs" &&
   jq -cn '{src: "gw", type: "ready", director: {pid: 1}, pid: 999999, sid: 999999, start: 1, marker: "theirs.x"}' > "$SR/theirs/log.ndjson"; } ||
   echo "FAIL  fixture: the nesting stub and another director's worker"
-(cd "$S" && FD_QUEUE="$S/q-gp" fd_run claude "$S/gp" "$FLAG" -- "$CLI" start "$WT1" --name gp --may-start gemini,writer-codex); rc=$?
+(cd "$S" && FD_QUEUE="$S/q-gp" fd_run claude "$S/gp" "$FLAG" -- "$CLI" start "$WT1" --name gp --may-start consult,gemini,writer-codex); rc=$?
 GP=$(cat "$S/gp.pid") && DIRS+=("$GP")
 RP=$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$SR/gp/log.ndjson")
 RP="$SUBH/stub/$RP.json"
 fd_as "$S/q-gp" /dev/null /dev/null "$CLI" send gp "$S/mcx"; rc2=$?
 for _ in $(seq 600); do [ -e "$S/nest.done" ] && break; sleep 0.5; done
 fd_as "$S/q-gp" "$S/gpw" /dev/null "$CLI" wait gp 0 --timeout 30; rc3=$?
-gws_t "gemini parent: a director started without checks starts one granted gemini,writer-codex, whose agy alone carries it" sh -c '[ "$0$1$2" = 000 ] &&
-  [ -e "$3" ] && jq -e --arg h "$4" ".env.AGENT_MAY_START == \"gemini,writer-codex\" and .env.HOME == \$h" "$5" &&
-  [ "$(cat "$6")" = "$(printf "%s\ngemini,writer-codex" "$4")" ] && grep -q "^turn 1: from=director" "$7"' \
+gws_t "gemini parent: a director started without checks starts one granted gemini,writer-codex,consult, whose agy alone carries it" sh -c '[ "$0$1$2" = 000 ] &&
+  [ -e "$3" ] && jq -e --arg h "$4" ".env.AGENT_MAY_START == \"gemini,writer-codex,consult\" and .env.HOME == \$h" "$5" &&
+  [ "$(cat "$6")" = "$(printf "%s\ngemini,writer-codex,consult" "$4")" ] && grep -q "^turn 1: from=director" "$7"' \
   "$rc" "$rc2" "$rc3" "$S/nest.done" "$SUBH" "$RP" "$S/nest.env.out" "$S/gpw"
 gws_t "gemini parent: --may-start all, crew or empty under it exit 2 and start nothing" sh -c '[ "$(cat "$0.all.rc" "$0.crew.rc" "$0.empty.rc")" = "$(printf "2\n2\n2")" ] &&
-  grep -q "a grant only narrows: writer-claude is not in this worker.s grant (gemini,writer-codex)" "$0.all.err" &&
-  grep -q "a grant is a comma-separated list of: gemini, writer-codex, writer-claude; or all" "$0.crew.err" &&
+  grep -q "a grant only narrows: writer-claude is not in this worker.s grant (gemini,writer-codex,consult)" "$0.all.err" &&
+  grep -q "a grant is a comma-separated list of: gemini, writer-codex, writer-claude, consult; or all" "$0.crew.err" &&
   grep -q "a grant is a comma-separated list of" "$0.empty.err" && [ ! -e "$1/na" ] && [ ! -e "$1/nc" ] && [ ! -e "$1/ne" ]' "$S/nest" "$SR"
 RN=$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$SR/nest/log.ndjson")
 RN="$SUBH/stub/$RN.json"

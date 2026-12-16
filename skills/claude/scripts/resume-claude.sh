@@ -55,6 +55,7 @@ if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/
 fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
+consult_admit || exit 2
 consult_mark
 
 SID="${1-}"

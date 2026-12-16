@@ -10,8 +10,8 @@
 #       SendMessage, never as an argument. bypassPermissions is accepted
 #       only when the director itself was started without permission checks.
 #       --may-start (bypassPermissions only) lets the worker start the kinds
-#       its brief names: crew, gemini, writer-codex, writer-claude, comma-
-#       separated, or all; without it the worker starts nothing.
+#       its brief names: crew, gemini, writer-codex, writer-claude, consult,
+#       comma-separated, or all; without it the worker starts nothing.
 #       exit 1 refused · 2 account busy or locked · 3 started but not
 #       registered (kept) · 4 died or could not be tagged (removed)
 #   crew.sh peers [--json]      live Claude Code sessions on every account,

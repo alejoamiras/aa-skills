@@ -1,7 +1,8 @@
 # shellcheck shell=bash disable=SC2034 # the DIRECTOR_* results and the marker lists are read by the sourcing scripts
-# Who directs this command and what that director's launch flags prove. Sourced by crew.sh, worker-gemini.sh and
-# gemini-usage; crew.sh also runs on stock macOS, so this file parses on bash 3.2. On Linux the director is read from
-# /proc; elsewhere director_skips_checks reads CLAUDE_PID's ps argv and director_marked this environment only.
+# Who directs this command and what that director's launch flags prove. Sourced by crew.sh, worker-gemini.sh,
+# gemini-usage, lib/writer.sh and lib/consult.sh's consult_admit; crew.sh also runs on stock macOS, so this file parses
+# on bash 3.2. On Linux the director is read from /proc; elsewhere director_skips_checks reads CLAUDE_PID's ps argv and
+# director_marked this environment only.
 
 # Set in the environment of a Claude Code or Codex session, or of something an agent started: their presence means no
 # owner's own terminal.
@@ -201,7 +202,8 @@ director_walk_env() {
 # A worker's grant (AGENT_MAY_START) counts only as read from marked ancestors' initial environments, which no command
 # below them can change: a command can narrow it for its children, never widen it. These checks stop accidents and
 # laundering from lower rungs, not a rung-3 session, which can run any command itself.
-DIRECTOR_KINDS="crew gemini writer-codex writer-claude"
+# consult: the review and research runs of lib/consult.sh's consult_admit, which only a Gemini worker's grant gates.
+DIRECTOR_KINDS="crew gemini writer-codex writer-claude consult"
 
 # Sets DK_OUT to list $1 (comma-separated, "all" for every kind) normalized against the space-separated kinds $2, in
 # $2's order without repeats; fails on an empty list, an empty item, an unknown kind or a line break (read stops at
@@ -288,6 +290,19 @@ director_home() {
   h=${h%/.gemini-accounts/sub}
   [[ -n ${h} ]] || { DIRECTOR_WHY="HOME is a Gemini subscription home with nothing above it: ${HOME}"; return 1; }
   export HOME="${h}"
+}
+
+# Keeps PATH's absolute entries other than shims dir $1, which leads a Gemini worker's PATH: a relative one would let a
+# worktree supply the binaries. False, with PATH unchanged, when none is left, since an empty PATH looks in the working dir.
+director_unshim() {
+  local -a parts=()
+  local e clean=""
+  IFS=: read -r -a parts <<< "${PATH:-}"
+  for e in ${parts[@]+"${parts[@]}"}; do
+    [[ ${e} == /* && ! ${e} -ef $1 ]] && clean+="${clean:+:}${e}"
+  done
+  [[ -n ${clean} ]] || return 1
+  export PATH="${clean}"
 }
 
 # True when this caller may hand a child the grant $1, over the child's possible kinds $2 (default: every kind); sets

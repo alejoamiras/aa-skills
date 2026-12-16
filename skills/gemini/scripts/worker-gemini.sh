@@ -9,7 +9,7 @@
 #   worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>]
 #       [--may-start <kinds>]
 #       (the model and effort default to gemini.worker.* in lib/models.json; --may-start lets the worker start the kinds
-#       listed, from gemini, writer-codex and writer-claude, or all three, within the caller's own grant)
+#       listed, from gemini, writer-codex, writer-claude and consult, or all four, within the caller's own grant)
 #       exit 0 ready, printing GEMINI_WORKER, GEMINI_WORKER_LOG and GEMINI_WORKER_ATTACH · 2 refused, nothing
 #       started · 4 the pump or agy died first, or neither was ready within 30 s (removed, its last log lines shown)
 #   worker-gemini.sh send <slug> <file>
@@ -301,7 +301,7 @@ gw_start() {
     gw_die 2 "usage: worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>] [--may-start <kinds>]"
   gw_director
   if ((granted)); then
-    director_may_grant "${grant}" "gemini writer-codex writer-claude" || gw_die 2 "--may-start: ${DIRECTOR_WHY}"
+    director_may_grant "${grant}" "gemini writer-codex writer-claude consult" || gw_die 2 "--may-start: ${DIRECTOR_WHY}"
     grant=${DIRECTOR_GRANT}
   fi
   gw_check_worktree "${wt}"
