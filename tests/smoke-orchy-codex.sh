@@ -245,13 +245,15 @@ timeout 60 "$ORCHY" receipt --offline b >/dev/null && "$ORCHY" state | jq -e '[.
 # a CR-only report reads as lines, as a text-mode read did; a .progress swapped for a FIFO as it is opened stalls nothing
 printf 'PR #5 x\rPR #6 y\r' > "$ORCHY_HOME/reports/b-a3.md"; echo '{"type":"orchy_invocation","key":"b-a3","lane":"b","cmd":"launch"}' > "$ORCHY_HOME/leads/b-a3.log"
 "$ORCHY" receipt --json --offline b | jq -e '[.lanes[] | select(.lane == "b") | .prs] == [[5,6]]' >/dev/null || ox_fail "a CR-only report lost its later PR lines"
-rm -f "$ORCHY_HOME/reports/b-a3.md" "$ORCHY_HOME/leads/b-a3.log"; printf 'phase 2\n' > "$ORCHY_HOME/reports/b-a4.progress"
-timeout 30 python3 -I -c 'import os, sys, runpy
-p, d = sys.argv[1:3]; t = os.path.join(d, "b-a4.progress"); done = []
+rm -f "$ORCHY_HOME/reports/b-a3.md" "$ORCHY_HOME/leads/b-a3.log"; printf 'phase 2\n' | tee "$ORCHY_HOME/reports/b-a4.progress" > "$ORCHY_HOME/reports/b-a5.progress"
+timeout 30 python3 -I -c 'import contextlib, io, json, os, sys, runpy
+p, d = sys.argv[1:3]; t = os.path.join(d, "b-a4.progress"); done = []; buf = io.StringIO()
 def hook(ev, a):
     if ev == "open" and not done and a[0] == t: done.append(1); os.unlink(t); os.mkfifo(t)
-sys.addaudithook(hook); sys.argv = [p, d]; runpy.run_path(p, run_name="__main__")' "$K/scripts/orchy/reports.py" "$ORCHY_HOME/reports" >/dev/null \
-  || ox_fail "a .progress swapped for a FIFO between its check and its open stalled the reader"; rm -f "$ORCHY_HOME/reports/b-a4.progress"
+sys.addaudithook(hook); sys.argv = [p, d]
+with contextlib.redirect_stdout(buf): runpy.run_path(p, run_name="__main__")
+g = json.loads(buf.getvalue())["progress"]; sys.exit(0 if done and "b-a4" not in g and "b-a5" in g else 1)' "$K/scripts/orchy/reports.py" "$ORCHY_HOME/reports" \
+  || ox_fail "a .progress swapped for a FIFO between its check and its open stalled the reader, or was read"; rm -f "$ORCHY_HOME/reports/b-a"[45].progress
 # a report name that is a directory holds no descriptor open: the real report after eighty of them still reads under a low limit
 for i in $(seq 10 89); do mkdir "$ORCHY_HOME/reports/b-a$i.md"; done; printf 'PR #7 \n' > "$ORCHY_HOME/reports/b-a9.md"
 printf '%s\n' '{"type":"orchy_invocation","key":"b-a9","lane":"b","cmd":"launch","at":"2026-01-01T00:00:00Z"}' '{"type":"system","subtype":"init","session_id":"11111111-2222-4333-8444-555555555555"}' > "$ORCHY_HOME/leads/b-a9.log"

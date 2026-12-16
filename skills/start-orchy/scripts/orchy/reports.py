@@ -13,8 +13,9 @@ MARK = re.compile(rb"(LEAD_DONE|LEAD_BLOCKED:.*|ARC_FAILED:.*|SHOTS_READY.*|SHOT
 KEY = re.compile(r"([A-Za-z0-9_][A-Za-z0-9._-]*)-([A-Za-z0-9._]+)")   # <lane>-<arc>, the arc its last "-" segment, as marker_rx reads it
 def text(b, n): return b.decode("utf-8", "replace")[:n]
 def regular(p): return os.path.isfile(p) and not os.path.islink(p)
-# A lead's file, read through one descriptor that never blocks: OSError for a link, (None, None) for a FIFO or dir,
-# (st, None) past cap; reading cap+1 bytes tells a file at the cap from one that grew past it. tail reads the last bytes.
+# A lead's file, read through one descriptor opened nonblocking, so a swapped-in FIFO is not waited on: OSError for a
+# link, (None, None) for a FIFO or dir, (st, None) past cap; reading cap+1 bytes tells a file at the cap from one that
+# grew past it. tail reads the last bytes.
 def bounded(p, cap=4 << 20, tail=0):
     fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
