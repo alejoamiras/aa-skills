@@ -111,15 +111,15 @@ drs_case "claude, no flag: rung 0" "kind=claude rank=0 above=3" claude "${S}/r" 
 drs_case "claude acceptEdits: rung 1" "kind=claude rank=1 above=3" claude "${S}/r" --permission-mode acceptEdits -- "${P[@]}"
 drs_case "claude --permission-mode=auto: rung 2" "kind=claude rank=2 above=3" claude "${S}/r" --permission-mode=auto -- "${P[@]}"
 drs_case "claude without permission checks: rung 3" "kind=claude rank=3 above=3" claude "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
-# agy as the Gemini engine starts it: exec'd from a descriptor, so its comm is a number and only its executable says agy.
+# agy as the Gemini engine starts it: exec'd from a descriptor (its comm a number, only its executable says agy), marked.
 AGY=(bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/agy" -c "${FD_CODE}")
-drs_case "agy from a descriptor, without permission checks: rung 3" "kind=agy rank=3 above=3" agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
-drs_case "agy without the flag: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" -- "${P[@]}"
-drs_case "agy with the flag only as an option's value: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --model --dangerously-skip-permissions -- "${P[@]}"
-drs_case "agy with the flag as --conversation's value: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --conversation --dangerously-skip-permissions -- "${P[@]}"
-drs_case "agy with --permission-mode beside the flag: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --dangerously-skip-permissions --permission-mode acceptEdits -- "${P[@]}"
-drs_case "agy with --permission-mode bypassPermissions alone: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --permission-mode bypassPermissions -- "${P[@]}"
-drs_case "agy without checks below a gated claude proves only rung 0" "kind=agy rank=0 above=0" claude "${S}/r" -- "${AGY[@]}" --dangerously-skip-permissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy from a descriptor, without permission checks: rung 3" "kind=agy rank=3 above=3" agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy without the flag: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy with the flag only as an option's value: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --model --dangerously-skip-permissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy with the flag as --conversation's value: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --conversation --dangerously-skip-permissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy with --permission-mode beside the flag: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --dangerously-skip-permissions --permission-mode acceptEdits -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy with --permission-mode bypassPermissions alone: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --permission-mode bypassPermissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy without checks below a gated claude proves only rung 0" "kind=agy rank=0 above=0" claude "${S}/r" -- "${AGY[@]}" --dangerously-skip-permissions -- "${P[@]}"
 drs_case "an agy started by name is no harness" "none: no Claude Code or Codex session above this command" agy "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 drs_case "a numeric comm whose executable is not agy is no harness" "none: no Claude Code or Codex session above this command" plainfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 mkdir -p "${S}/lnk" && ln -s "$(command -v python3)" "${S}/lnk/agy"
@@ -219,6 +219,9 @@ GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini drs_rule "rule: a granted a
   "refused: *they prove rung 0" agyfd "${S}/r" --dangerously-skip-permissions --permission-mode acceptEdits -- "${R[@]}" start gemini
 GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini drs_rule "rule: a granted agy started by name is no director" \
   "refused: under a worker (CREW_WORKER), no director: *" agy "${S}/r" --dangerously-skip-permissions -- "${R[@]}" start gemini
+drs_rule "an agy from a descriptor without GEMINI_WORKER, even without permission checks, fails the walk" \
+  "none: ancestor N runs agy without GEMINI_WORKER: only an agy the Gemini engine started directs" \
+  agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 drs_rule "rule: a numeric comm whose executable cannot be read fails the walk" \
   "none: ancestor N has a numeric name and an executable that cannot be read" plain "${S}/r" -- \
   bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/plain" -c \
