@@ -84,7 +84,7 @@ If kimi's response is unclear, seems wrong, or you want to push back, **resume t
 ~/.claude/skills/kimi/scripts/resume-kimi.sh <session-id> <followup-prompt-file> <kimi-dir>
 ```
 
-Pass the same `<kimi-dir>` you got back from the first call so follow-up files (`response-1.md`, `followup-1.md`, `log-1.txt`, …) accumulate in one place and the run reuses the original cwd. The script auto-numbers suffixes so prior turns aren't overwritten. If both `<session-id>` and `<kimi-dir>` are passed, the script verifies they match and refuses to run on mismatch, which prevents writing follow-up artifacts into an unrelated prior run's directory.
+Pass the same `<kimi-dir>` you got back from the first call (a resume takes only a dir shaped and placed as a run's: a real dir of yours, mode 700, directly under `~/.cache/consult`, named `kimi-XXXXXXXX`, holding no link) so follow-up files (`response-1.md`, `followup-1.md`, `log-1.txt`, …) accumulate in one place and the run reuses the original cwd. The script auto-numbers suffixes so prior turns aren't overwritten. If both `<session-id>` and `<kimi-dir>` are passed, the script verifies they match when the directory records an id and refuses to run on mismatch, which prevents writing follow-up artifacts into an unrelated prior run's directory.
 
 If you only have the dir (the SESSION_ID scrolled out of context), pass an empty string for the session id and the script will read it from `<kimi-dir>/session_id`:
 

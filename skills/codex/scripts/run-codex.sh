@@ -14,9 +14,7 @@
 #                plus a model auto-reviewer that may rerun a command outside
 #                the sandbox. Refused unless this machine opted in (see Env).
 #   model        Optional. Defaults to $CODEX_MODEL, else codex.consult.model
-#                in lib/models.json. Blueprint and harden pass their own
-#                (protocol.codex_leg.model there, or the owner's opt-in).
-#                consult_codex_floor (lib/consult.sh) refuses a model on a
+#                in lib/models.json. consult_codex_floor (lib/consult.sh) refuses a model on a
 #                CLI below its floor and names the fallback to pass.
 #
 # Env: CODEX_ACCOUNT  Optional. A `codex-usage` roster account to run on, or
@@ -65,6 +63,7 @@ PROMPT_FILE="${1:-}"
 CWD="${2:-$PWD}"
 EFFORT="${3:-$(consult_model codex.consult.effort)}" || exit 2
 SANDBOX="${4:-read-only}"
+case $SANDBOX in read-only | workspace-write | approve-for-me) ;; *) echo "ERROR: sandbox must be read-only, workspace-write or approve-for-me: $SANDBOX" >&2; exit 2 ;; esac
 MODEL="${5:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 # A roster home carries AGENTS.md but no config.toml, so a global
 # project_doc_max_bytes never reaches it and instructions silently truncate at
@@ -107,7 +106,7 @@ fi
 
 # A repository's own .codex/ would configure the CLI; a recorded cwd lets a resume run from the same tree.
 consult_codex_tree "$CWD"
-CWD=$(cd -P -- "$CWD" && pwd -P)
+CWD=$CODEX_TREE
 consult_codex_home "${CODEX_ACCOUNT:-}"
 
 CODEX_DIR=$(consult_dir codex)

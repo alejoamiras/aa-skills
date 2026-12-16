@@ -162,10 +162,11 @@ cs_refusals() {
   cs_call "$x/resume-$k.sh" "not an id" "$P" "$2" > "$S/o" 2> "$S/e"; rc=$?
   cs_t "$k resume refuses a malformed id" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && grep -q "^ERROR: session id does not look like .*: not an id$" "$2" &&
     [ ! -e "$3/followup-3.md" ] && [ ! -e "$4" ]' "$rc" "$S/o" "$S/e" "$2" "$S/calls/$k.argv"
-  mkdir "$S/nosid-$k"
-  cs_call "$x/resume-$k.sh" "" "$P" "$S/nosid-$k" > "$S/o" 2> "$S/e"; rc=$?
+  mkdir -m 700 "$CR/$k-nosid000"
+  cs_call "$x/resume-$k.sh" "" "$P" "$CR/$k-nosid000" > "$S/o" 2> "$S/e"; rc=$?
   cs_t "$k resume refuses no id when its dir records none" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && grep -q "^ERROR: no session id supplied and no " "$2" &&
-    [ -z "$(ls "$3")" ] && [ ! -e "$4" ]' "$rc" "$S/o" "$S/e" "$S/nosid-$k" "$S/calls/$k.argv"
+    [ -z "$(ls "$3")" ] && [ ! -e "$4" ]' "$rc" "$S/o" "$S/e" "$CR/$k-nosid000" "$S/calls/$k.argv"
+  rmdir "$CR/$k-nosid000"
   cp "$P" "$2/followup-3.md"
   cs_call "$x/resume-$k.sh" "" "$2/followup-3.md" "$2" > "$S/o" 2> "$S/e"; rc=$?
   cs_t "$k resume refuses its turn's own followup file as the prompt, and leaves it" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
@@ -305,6 +306,79 @@ cs_nocodex "codex run refuses a cwd below a .codex at its tree's top" "$S/cx hol
   "$SK/codex/scripts/run-codex.sh" "$P" "$S/cx/sub"
 cs_nocodex "codex run refuses a linked worktree whose clone's root holds a .codex" "$S/cx, the clone's root, holds a .codex entry" \
   "$SK/codex/scripts/run-codex.sh" "$P" "$S/cx/wt"
+cs_nocodex "codex image refuses an out dir below a .codex at its tree's top" "$S/cx holds a .codex entry" \
+  "$SK/codex/scripts/image-codex.sh" "$P" "$S/cx/sub/new"
+cs_t "codex image: that refusal creates no out dir" test ! -e "$S/cx/sub/new"
+cs_foreign() {
+  local k rc
+  for k in codex claude kimi; do
+    mkdir -m 700 "$S/$k-outside1" && { [ "$k" = kimi ] && printf session_0c0dec01 || printf '%s' "$U"; } > "$S/$k-outside1/session_id" || return 1
+    rm -f "$S/calls/"*
+    cs_call "$SK/$k/scripts/resume-$k.sh" "" "$P" "$S/$k-outside1" > "$S/o" 2> "$S/e"; rc=$?
+    [ "$rc" -eq 2 ] && grep -q "^ERROR: not a $k consult dir" "$S/e" && [ ! -e "$S/calls/$k.argv" ] || return 1
+  done
+  mkdir -m 700 "$CR/codex-linked00" && printf '%s' "$U" > "$CR/codex-linked00/session_id" && ln -s "$S/plain" "$CR/codex-linked00/cwd" || return 1
+  cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-linked00" > "$S/o" 2> "$S/e"; rc=$?
+  rm -r "${CR:?}/codex-linked00"
+  [ "$rc" -eq 2 ] && grep -q "^ERROR: not a codex consult dir" "$S/e" && [ ! -e "$S/calls/codex.argv" ]
+}
+cs_t "resumes refuse a dir outside the consult root, and one holding a link" cs_foreign
+rm -f "$S/calls/"*
+cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" high danger-full-access > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex run refuses a sandbox that is not read-only, workspace-write or approve-for-me, before any CLI call" sh -c '[ "$0" -eq 2 ] &&
+  [ ! -s "$1" ] && grep -q "^ERROR: sandbox must be " "$2" && [ -z "$(ls "$3")" ]' "$rc" "$S/o" "$S/e" "$S/calls"
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/plain/.Codex/assets" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses an out dir through a .codex in any case, and creates none" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/plain/.Codex"
+mkdir -p "$S/dd/sub/.codex" "$S/u/.codex" "$S/al-clean" "$S/dirty/x" && ln -s "$S/al-clean" "$S/al" && cs_call git init -q "$S/u/.codex" ||
+  { echo "FAIL  fixture setup: image out dirs"; exit 1; }
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/dd/new/../sub/assets" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses a .. in the out dir, and creates nothing" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1/new" ] && [ ! -e "$1/sub/assets" ]' "$rc" "$S/dd"
+rm -f "$S/calls/"*
+(cd "$S/u/.codex" && cs_call "$SK/codex/scripts/image-codex.sh" "$P" assets) > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses a relative out dir inside a repository named .codex" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ] && [ ! -e "$2" ]' "$rc" \
+  "$S/u/.codex/assets" "$S/calls/codex.argv"
+mkdir -p "$S/cl" "$S/lk" "$S/nl/out" "$S/nl/out"$'\n' && ln -s "$S/cl" "$S/lk/.CoDeX" && ln -s "$S/nl/out"$'\n' "$S/nl/alias" &&
+  mkdir -m 700 "$CR/codex-nlcwd000" && printf '%s' "$U" > "$CR/codex-nlcwd000/session_id" && : > "$CR/codex-nlcwd000/codex_home" &&
+  printf '%s' "$S/nl/out"$'\n' > "$CR/codex-nlcwd000/cwd" ||
+  { echo "FAIL  fixture setup: aliased out dirs"; exit 1; }
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/lk/.CoDeX/assets" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses an out path typed through a .codex alias, whatever it points to" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/cl/assets"
+cs_nocodex "codex run refuses a cwd holding a newline" "a path holding a newline" "$SK/codex/scripts/run-codex.sh" "$P" "$S/nl/out"$'\n'
+cs_nocodex "codex image refuses an out dir holding a newline as typed" "a path holding a newline" "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl/out"$'\n/assets'
+cs_nocodex "codex image refuses an out dir holding a newline once resolved" "a path holding a newline" "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl/alias/assets"
+cs_t "codex image: those refusals create no out dir" sh -c '[ ! -e "$0/assets" ] && [ ! -e "$1/assets" ]' "$S/nl/out"$'\n' "$S/nl/out"
+cs_nocodex "codex resume refuses a recorded cwd holding a newline" "a path holding a newline" "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-nlcwd000"
+rm -r "${CR:?}/codex-nlcwd000"
+mkdir -m 700 "$CR/kimi-nlsib000" "$CR/kimi-nlsib000"$'\n' || { echo "FAIL  fixture setup: a resume dir and its newline sibling"; exit 1; }
+cs_call "$SK/kimi/scripts/resume-kimi.sh" session_nl "$P" "$CR/kimi-nlsib000"$'\n' > "$S/o" 2> "$S/e"; rc=$?
+cs_t "kimi resume refuses a dir holding a newline, and writes nothing into the dir without it" sh -c '[ "$0" -eq 2 ] &&
+  [ "$(wc -l < "$1")" -eq 1 ] && grep -q "^ERROR: a path holding a newline" "$1" && [ -z "$(ls -A "$2")" ]' "$rc" "$S/e" "$CR/kimi-nlsib000"
+rm -r "${CR:?}/kimi-nlsib000" "${CR:?}/kimi-nlsib000"$'\n'
+# A git that repoints the out dir's link while the tree is checked: the launch stays on the path that was checked.
+cs_relink() {
+  local c
+  mkdir -p "$S/rl/bin" && ln -s "$S/calls" "$S/rl/calls" && ln -s "$S/mode" "$S/rl/mode" &&
+    for c in "$S/bin/"*; do ln -s "$c" "$S/rl/bin/${c##*/}"; done && rm "$S/rl/bin/git" &&
+    printf '#!%s\ncase "$*" in *--show-toplevel*) n=$(($(cat %s 2> /dev/null || echo 0) + 1)); echo $n > %s; [ $n = 2 ] && %s -sfn %s %s ;; esac\nexec %s "$@"\n' \
+      "$(readlink "$S/bin/bash")" "$S/rl.n" "$S/rl.n" "$(command -v ln)" "$S/dirty/x" "$S/al" "$(readlink "$S/bin/git")" > "$S/rl/bin/git" &&
+    chmod 755 "$S/rl/bin/git" || return 1
+  rm -f "$S/calls/"*
+  cs_call PATH="$S/rl/bin" "$SK/codex/scripts/image-codex.sh" "$P" "$S/al" > "$S/o" 2> "$S/e"
+  [ "$(cat "$S/rl.n")" = 2 ] && [ "$(cs_arg "$S/calls/codex.argv" -C)" = "$S/al-clean" ]
+}
+cs_imgdir() {
+  local d rc
+  cs_mode codex image
+  cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e" && grep -qx -- --ignore-rules "$S/calls/codex.argv" || { cs_mode codex ""; return 1; }
+  cs_mode codex ""
+  d=$(cs_key CODEX_DIR "$S/o") && [[ ${d##*/} == codex-img-* ]] || return 1
+  # An image dir records no cwd: its revision takes the cwd from the session's rollout.
+  printf '{"type":"session_meta","payload":{"id":"x","cwd":"%s"}}\n' "$S/out" > "$S/home/.codex/sessions/2026/rollout-2-$(cat "$d/session_id").jsonl"
+  cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
+  rm -f "$S/home/.codex/sessions/2026/rollout-2-"*
+  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ]
+}
+cs_t "codex image: the run passes --ignore-rules, and its dir resumes it" cs_imgdir
 if [ -n "${CXD:-}" ]; then
   cp -R "$CXD" "$CR/codex-nocwd000" && rm -f "$CR/codex-nocwd000/cwd" || { echo "FAIL  fixture setup: a codex dir with no cwd"; exit 1; }
   cs_nocodex "codex resume refuses a dir that records no cwd when its session's rollout has none" "$CR/codex-nocwd000 records no cwd" \
@@ -365,10 +439,10 @@ cs_kimi_cwd() {
     [ "$(cs_key SESSION_ID "$S/o")" = session_fresh ] && [ "$(cat "$S/calls/kimi.pwd")" = "$S/plain" ]
 }
 cs_t "kimi: a run and a fresh-dir resume record the physical cwd and the id, so \"\" resumes stay there when a link moves" cs_kimi_cwd
-mkdir "$S/bare-kimi"
-(cd "$S/plain" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_bare "$P" "$S/bare-kimi") > "$S/o" 2> "$S/e"; rc=$?
+mkdir -m 700 "$CR/kimi-bare0000"
+(cd "$S/plain" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_bare "$P" "$CR/kimi-bare0000") > "$S/o" 2> "$S/e"; rc=$?
 cs_t "kimi resume: a supplied dir that records nothing runs in the caller's cwd and is given no id or cwd" sh -c '[ "$0" -eq 0 ] &&
-  [ "$(ls "$1" | tr "\n" " ")" = "followup-1.md log-1.txt response-1.md " ] && [ "$(cat "$2")" = "$3" ]' "$rc" "$S/bare-kimi" "$S/calls/kimi.pwd" "$S/plain"
+  [ "$(ls "$1" | tr "\n" " ")" = "followup-1.md log-1.txt response-1.md " ] && [ "$(cat "$2")" = "$3" ]' "$rc" "$CR/kimi-bare0000" "$S/calls/kimi.pwd" "$S/plain"
 cs_t "kimi resume: a cwd in no repo is FILES_CHANGED=unknown, wherever the fixture sits" grep -qx FILES_CHANGED=unknown "$S/o"
 cs_mode kimi write
 cs_call "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo" max kimi-code/k3 > "$S/o" 2> "$S/e"; rc=$?
@@ -383,6 +457,7 @@ cs_t "kimi run: a model reaches the CLI after -m; a write in the cwd is FILES_CH
 cs_def() { local rc=0; rm -f "$S/calls/"*; cs_call "$@" > "$S/o" 2> "$S/e" || rc=$?; echo "$rc" > "$S/rc"; }
 cs_ok() { [ "$(cat "$S/rc")" = 0 ]; }
 cs_arg() { grep -A 1 -xF -- "$2" "$1" | tail -n 1; }
+cs_t "codex image: the launch stays on the out dir that was checked when its link moves" cs_relink
 # cs_codex <model> <effort>: the last codex call ran with exactly that model and reasoning effort.
 cs_codex() { cs_ok && [ "$(cs_arg "$S/calls/codex.argv" -m)" = "$1" ] && grep -qx "model_reasoning_effort=$2" "$S/calls/codex.argv"; }
 # cs_claude <model> <effort>: the last claude call got that model, and that effort as flag and environment.

@@ -8,8 +8,8 @@
 #   codex-dir    Optional. The CODEX_DIR returned by run-codex.sh. If supplied,
 #                response/log files are written under it with numbered suffixes
 #                so prior turns are preserved. If both session-id and codex-dir
-#                are supplied, the script verifies they match and refuses to run
-#                if they do not. If codex-dir is omitted, a fresh dir is created.
+#                are supplied, the script verifies they match when the dir
+#                records an id, and refuses to run if they do not. If codex-dir is omitted, a fresh dir is created.
 #   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
 #   model        Optional. Defaults to the model run-codex.sh recorded in
 #                <codex-dir>/model, so a session stays on the model it
@@ -67,14 +67,9 @@ if [[ ! -f "$PROMPT_FILE" ]]; then
   exit 2
 fi
 
-consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
-
-if [[ -n "$CODEX_DIR" && ! -d "$CODEX_DIR" ]]; then
-  echo "ERROR: codex dir does not exist: $CODEX_DIR" >&2
-  exit 2
-fi
 # Absolute before the cd into the recorded tree below.
-[[ -z "$CODEX_DIR" ]] || CODEX_DIR=$(cd -P -- "$CODEX_DIR" && pwd -P) || exit 2
+[[ -z "$CODEX_DIR" ]] || { consult_resume_dir "$CODEX_DIR" codex codex-img; CODEX_DIR=$RESUME_DIR; }
+consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 # The session's own model beats the script default: a resume that silently
 # switched a Sol session to Astra would change the reviewer mid-conversation.
 # Resolved before a fresh dir exists, so a floor refusal leaves none behind.
@@ -83,7 +78,8 @@ MODEL="${MODEL:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 consult_codex_floor "$MODEL"
 # The tree the consult ran in: the dir's record, else the session's own (rollout_cwd). Never wherever the caller stands.
 TREE=""
-[[ -n "$CODEX_DIR" && -s "$CODEX_DIR/cwd" ]] && TREE=$(cat "$CODEX_DIR/cwd")
+# Read whole, so the .codex check sees a newline that ends the recorded path.
+[[ -n "$CODEX_DIR" && -s "$CODEX_DIR/cwd" ]] && TREE=$(cat "$CODEX_DIR/cwd" && echo .) && TREE=${TREE%.}
 # The cwd of session SID, from the first line (session_meta) of its rollout under home $1; empty without one. An
 # escaped path is not parsed.
 rollout_cwd() {
@@ -132,7 +128,7 @@ fi
 [[ -n "$TREE" ]] || TREE=$(rollout_cwd "${CODEX_HOME:-$HOME/.codex}")
 [[ -n "$TREE" ]] || { echo "ERROR: $CODEX_DIR records no cwd, and its session's rollout has none: start a fresh consult with run-codex.sh" >&2; exit 2; }
 consult_codex_tree "$TREE"
-TREE=$(cd -P -- "$TREE" && pwd -P)
+TREE=$CODEX_TREE
 [[ -n "$CODEX_DIR" ]] || CODEX_DIR=$(consult_dir codex)
 [[ -n "${CODEX_ACCOUNT:-}" ]] && echo "NOTE: CODEX_ACCOUNT is ignored on resume; staying on ${CODEX_HOME:-~/.codex}" >&2
 

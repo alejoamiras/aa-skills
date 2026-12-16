@@ -218,15 +218,48 @@ consult_claude_account() {
   fi
 }
 
+# Sets RESUME_DIR to dir $1 when it is shaped and placed as a run's dir, else exits 2: a resume trusts that dir's records
+# and writes its turns there.
+consult_resume_dir() {
+  local d=$1 what=$2 r k ok="" l
+  shift
+  consult_no_newline "$d"
+  while [[ $d == ?*/ ]]; do d=${d%/}; done
+  r=0; consult_root || r=$?
+  ((r != 2)) || exit 2
+  if ((r == 0)) && [[ -d $d && ! -L $d ]] && d=$(cd -P -- "$d" 2> /dev/null && pwd -P) && [[ ${d%/*} == "$CONSULT_ROOT" ]]; then
+    for k in "$@"; do [[ ${d##*/} =~ ^$k-[A-Za-z0-9]{8}$ ]] && ok=1; done
+  fi
+  if [[ -n $ok ]] && consult_private "$d" && l=$(find "$d" -mindepth 1 -type l 2> /dev/null) && [[ -z $l ]]; then
+    RESUME_DIR=$d
+    return 0
+  fi
+  echo "ERROR: not a $what consult dir (a real dir of yours, mode 700, right under ~/.cache/consult, with no link in it): $1" >&2
+  exit 2
+}
+
+# Refuses (exit 2) a path holding a newline: a command substitution strips one that ends a path, so a check and the
+# step after it could name different dirs.
+consult_no_newline() {
+  [[ $1 != *$'\n'* ]] || { echo "ERROR: a path holding a newline is refused: ${1//$'\n'/\\n}" >&2; exit 2; }
+}
+
 # Refuses (exit 2) a Codex run in dir $1 when a .codex entry sits in it, in a dir above it up to its work tree's top, or
 # at the root of the clone the tree belongs to: Codex layers a project's .codex/config.toml from those places, and
-# repository content must not configure the CLI. The owner's own ~/.codex is not project content.
+# repository content must not configure the CLI. The owner's own ~/.codex is not project content. Sets CODEX_TREE to
+# the physical dir it checked, the one the caller launches in.
 consult_codex_tree() {
   local d top common p
-  d=$(cd -P -- "$1" 2> /dev/null && pwd -P) || { echo "ERROR: not a directory: $1" >&2; exit 2; }
+  consult_no_newline "$1"
+  # the trailing "." keeps a newline that ends the name, which the capture would strip, for the refusal to see
+  d=$(cd -P -- "$1" 2> /dev/null && pwd -P && echo .) || { echo "ERROR: not a directory: $1" >&2; exit 2; }
+  d=${d%.} && d=${d%$'\n'}
+  consult_no_newline "$d"
   top=$(git -C "$d" rev-parse --show-toplevel 2> /dev/null) || top=$d
   [[ $d == "$top" || $d == "$top"/* ]] || top=$d
   common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2> /dev/null) || common=""
+  consult_no_newline "$top$common"
+  CODEX_TREE=$d
   p=$d
   while :; do
     if [[ -e $p/.codex || -L $p/.codex ]] && ! [[ $p/.codex -ef ${HOME%/}/.codex ]]; then

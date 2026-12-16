@@ -10,8 +10,8 @@
 #                response/log files are written under it with numbered suffixes
 #                so prior turns are preserved, and the run resumes in the cwd
 #                (and, by default, the model) recorded there. If both session-id
-#                and claude-dir are supplied, the script verifies they match and
-#                refuses to run if they do not. If claude-dir is omitted, a fresh
+#                and claude-dir are supplied, the script verifies they match when
+#                the dir records an id, and refuses to run if they do not. If claude-dir is omitted, a fresh
 #                dir is created with the same metadata, so it too can be resumed
 #                later with "" as the id; the session then resumes in $PWD.
 #   effort       Optional. Defaults to claude.consult.effort in lib/models.json.
@@ -73,6 +73,7 @@ if ! command -v jq > /dev/null 2>&1; then
   exit 2
 fi
 
+[[ -z "$CLAUDE_DIR" ]] || { consult_resume_dir "$CLAUDE_DIR" claude; CLAUDE_DIR=$RESUME_DIR; }
 consult_sid CLAUDE "$SID" "$CLAUDE_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 
 # Everything below cd's into the recorded cwd, so resolve caller-relative paths first.
@@ -87,11 +88,7 @@ SANDBOX=""  # only ever read back from the records, never inherited
 if [[ -z "$CLAUDE_DIR" ]]; then
   CLAUDE_DIR=$(consult_dir claude)
   printf '%s' "$SID" > "$CLAUDE_DIR/session_id"
-elif [[ ! -d "$CLAUDE_DIR" ]]; then
-  echo "ERROR: claude dir does not exist: $CLAUDE_DIR" >&2
-  exit 2
 else
-  CLAUDE_DIR="$(cd "$CLAUDE_DIR" && pwd -P)"
   [[ -f "$CLAUDE_DIR/cwd" ]] && CWD="$(cat "$CLAUDE_DIR/cwd")"
   [[ -f "$CLAUDE_DIR/model" ]] && MODEL="$(cat "$CLAUDE_DIR/model")"
   if [[ -f "$CLAUDE_DIR/sandbox" ]]; then

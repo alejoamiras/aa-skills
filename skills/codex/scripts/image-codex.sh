@@ -65,8 +65,24 @@ for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
   fi
 done
 
-mkdir -p "$OUT_DIR"
-OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
+# cd -P resolves only what exists, so the missing rest is appended to the resolved prefix: the tree checks and the launch
+# use that one physical path.
+while [[ $OUT_DIR == ?*/ ]]; do OUT_DIR=${OUT_DIR%/}; done
+case /$OUT_DIR/ in */../*) echo "ERROR: $OUT_DIR holds a .. component: name the output dir without one" >&2; exit 2 ;; esac
+consult_no_newline "$OUT_DIR"
+TYPED=$OUT_DIR EXISTING=$OUT_DIR REST=""
+while [[ ! -d $EXISTING ]]; do
+  case ${EXISTING##*/} in . | "") ;; *) REST=${EXISTING##*/}${REST:+/$REST} ;; esac
+  EXISTING=$(dirname -- "$EXISTING")
+done
+consult_codex_tree "$EXISTING"
+OUT_DIR=${CODEX_TREE%/}${REST:+/$REST}
+OUT_DIR=${OUT_DIR:-/}
+# As typed and as resolved, in any letter case, since a filesystem may fold it.
+case /$TYPED/$OUT_DIR/ in */.[cC][oO][dD][eE][xX]/*) echo "ERROR: $OUT_DIR runs through a .codex entry, which would configure Codex from the repository: refusing" >&2; exit 2 ;; esac
+mkdir -p -- "$OUT_DIR"
+consult_codex_tree "$OUT_DIR"
+[[ $CODEX_TREE == "$OUT_DIR" ]] || { echo "ERROR: $OUT_DIR changed while it was made: refusing" >&2; exit 2; }
 
 CODEX_DIR=$(consult_dir codex-img)
 RESPONSE_FILE="$CODEX_DIR/response.md"
@@ -105,6 +121,7 @@ set +e
 codex exec \
   --json \
   --sandbox workspace-write \
+  --ignore-rules \
   --skip-git-repo-check \
   -m "$MODEL" \
   -c "model_reasoning_effort=$EFFORT" \
