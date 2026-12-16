@@ -83,7 +83,7 @@ director_find() {
             director_env "${p}" || { DIRECTOR_WHY="ancestor ${p} runs agy, and its environment cannot be read"; return 1; }
             for e in ${DW_ENV[@]+"${DW_ENV[@]}"}; do [[ ${e} == GEMINI_WORKER=?* ]] && kind=agy; done
             [[ -n ${kind} ]] ||
-              { DIRECTOR_WHY="ancestor ${p} runs agy without GEMINI_WORKER: only an agy the Gemini engine started directs"; return 1; }
+              { DIRECTOR_WHY="ancestor ${p} runs agy, and the environment it started with holds no GEMINI_WORKER: an agy directs only with that marker"; return 1; }
           fi
         fi
         ;;

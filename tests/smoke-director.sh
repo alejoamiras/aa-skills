@@ -220,7 +220,7 @@ GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini drs_rule "rule: a granted a
 GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini drs_rule "rule: a granted agy started by name is no director" \
   "refused: under a worker (CREW_WORKER), no director: *" agy "${S}/r" --dangerously-skip-permissions -- "${R[@]}" start gemini
 drs_rule "an agy from a descriptor without GEMINI_WORKER, even without permission checks, fails the walk" \
-  "none: ancestor N runs agy without GEMINI_WORKER: only an agy the Gemini engine started directs" \
+  "none: ancestor N runs agy, and the environment it started with holds no GEMINI_WORKER: an agy directs only with that marker" \
   agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 drs_rule "rule: a numeric comm whose executable cannot be read fails the walk" \
   "none: ancestor N has a numeric name and an executable that cannot be read" plain "${S}/r" -- \
