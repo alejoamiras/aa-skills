@@ -36,7 +36,7 @@ aw_url() {
 # AW_REMOTE_OK=1 when, besides, its fetch refspecs map each branch to refs/remotes/origin/<same name>: a push that
 # deletes a branch also deletes the local ref the refspec maps it to. AW_REMOTE_WHY says why not.
 aw_origin() {
-  local f p fr pr r src
+  local f p fr pr r src fs
   AW_FETCH_URL="" AW_PUSH_URL="" AW_REMOTE_OK=0 AW_REPO="" AW_REMOTE_WHY=""
   { f=$(aw_url "$1") && p=$(aw_url "$1" --push); } || { AW_REMOTE_WHY="origin needs exactly one fetch and one push URL"; return 0; }
   AW_FETCH_URL=$f AW_PUSH_URL=$p
@@ -45,12 +45,14 @@ aw_origin() {
   [ -n "$fr" ] && [ -n "$pr" ] || { AW_REMOTE_WHY="origin is not a github.com repository"; return 0; }
   [ "$(aw_lower "$fr")" = "$(aw_lower "$pr")" ] || { AW_REMOTE_WHY="origin fetches from $f but pushes to $p"; return 0; }
   AW_REPO=$fr
+  fs=$(git -C "$1" config --get-all remote.origin.fetch 2>/dev/null) \
+    || { [ $? = 1 ] && fs=""; } || { AW_REMOTE_WHY="can't read origin's fetch refspecs"; return 0; }
   while read -r r; do
     r=${r#+} src=${r%%:*}
     case "$r" in "" | ^* | "$src") continue ;; esac
     case "$src" in refs/heads/*) [ "${r#*:}" != "refs/remotes/origin/${src#refs/heads/}" ] || continue ;; esac
     AW_REMOTE_WHY="origin's fetch refspec $r maps a branch outside refs/remotes/origin/"; return 0
-  done <<< "$(git -C "$1" config --get-all remote.origin.fetch 2>/dev/null)"
+  done <<< "$fs"
   AW_REMOTE_OK=1
 }
 
@@ -76,46 +78,58 @@ aw_trunk() {
   { [ "$AW_TRUNK" != HEAD ] && git check-ref-format --branch "$AW_TRUNK" >/dev/null 2>&1; } \
     || { AW_WHY="--trunk needs an exact branch name: $AW_TRUNK"; return 1; }
   GIT_TERMINAL_PROMPT=0 git -C "$root" fetch --quiet --refmap= --no-prune --no-prune-tags --no-tags --no-recurse-submodules \
-    origin "+refs/heads/$AW_TRUNK:refs/remotes/origin/$AW_TRUNK" 2>/dev/null \
+    --no-write-fetch-head origin "+refs/heads/$AW_TRUNK:refs/remotes/origin/$AW_TRUNK" 2>/dev/null \
     && AW_TRUNK_SHA=$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$AW_TRUNK^{commit}") \
     || { AW_WHY="can't fetch origin/$AW_TRUNK"; return 1; }
 }
 
 # aw_walk <worktree> <checked-out branch, or empty when detached>: reads the worktree's HEAD reflog newest first and
-# prints `W <branch> <oid>` once per branch this worktree changed (oid: the newest commit it left there), and
-# `O <oid>` for each commit HEAD held while detached. A checkout entry ("moving from A to B") puts HEAD back on A for
-# the older entries. A rebase's own entries are skipped: a finished one leaves its result on the branch, an aborted
-# one discards its commits on purpose, as an amend discards the commit it replaces. An expired reflog yields less.
+# prints `W <branch> <oid>` once per branch this worktree changed (oid: the newest commit it left there), `w <branch>
+# <oid>` for the last commit of each older stretch on that branch, and `O <oid>` for each commit HEAD held while
+# detached. A checkout entry ("moving from A to B") puts HEAD back on A for the older entries. Whole rebase spans are
+# skipped, detached entries included: a finished rebase leaves its result on the branch, an aborted one discards on
+# purpose; an amend, a reset or a rebase also marks the tip it replaced as given up. An expired reflog yields less.
 aw_walk() {
   local log
+  [ "$(git -C "$1" config --get extensions.refStorage 2>/dev/null)" != reftable ] || return 1   # no logs/HEAD to read
   log=$(git -C "$1" rev-parse --path-format=absolute --git-path logs/HEAD) || return 1
   [ -f "$log" ] || return 0
+  # A rebase's prefix is GIT_REFLOG_ACTION's (`rebase`, `pull --rebase`, ...): `pull` logs the start and a later
+  # `rebase --continue` the finish, so both ends match any prefix. An unclosed span fails rather than hide what is older.
   awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$log" | awk -v cur="$2" '
     function hex(s) { return (length(s) == 40 || length(s) == 64) && s ~ /^[0-9a-f]+$/ }
     function orphan(s) { if (s !~ /^0+$/ && !(s in sup) && !(s in seen)) { seen[s] = 1; print "O " s } }
-    function wrote(b, s) { if (!(b in w)) { w[b] = 1; print "W " b " " s } }
+    function wrote(b, s) {
+      if (!(b in w)) { w[b] = 1; fresh = 0; print "W " b " " s }
+      else if (fresh) { fresh = 0; if (!(s in sup)) print "w " b " " s }
+    }
     {
       t = index($0, "\t"); msg = t ? substr($0, t + 1) : ""
       split(t ? substr($0, 1, t - 1) : $0, f, " "); old = f[1]; new = f[2]
-      if (msg ~ /^rebase( -i)? \((finish|abort)\): returning to refs\/heads\//) {
-        sub(/^rebase( -i)? \((finish|abort)\): returning to refs\/heads\//, "", msg)
-        if (cur != "") wrote(cur, new)
+      if (msg ~ /^[^:]* \((finish|abort)\): returning to refs\/heads\//) {
+        if (cur != "" && msg ~ /^[^:]* \(finish\)/) wrote(cur, new)
+        sub(/^[^:]* \((finish|abort)\): returning to refs\/heads\//, "", msg)
         rb = msg; inrb = 1; cur = ""
-      } else if (inrb && msg ~ /^rebase( -i)? \(start\)/) {
-        inrb = 0; cur = rb
+      } else if (inrb && msg ~ /^[^:]* \(start\): checkout /) {
+        inrb = 0; cur = rb; sup[old] = 1; fresh = 1
       } else if (inrb) {
       } else if (msg ~ /^checkout: moving from /) {
         rest = substr(msg, 23); from = substr(rest, 1, index(rest, " to ") - 1)
         if (cur == "") orphan(new)
         if (hex(from)) { orphan(old); cur = "" } else cur = from
+        fresh = 1
       } else if (msg == "" || msg == "reset: moving to HEAD") {
         if (cur == "") orphan(new)
       } else if (cur == "") {
         if (msg ~ /^commit \(amend\)/) sup[old] = 1
         else if (msg ~ /^reset:/) orphan(old)
         orphan(new)
-      } else wrote(cur, new)
-    }'
+      } else {
+        if (msg ~ /^commit \(amend\)/ || msg ~ /^reset:/) sup[old] = 1
+        wrote(cur, new)
+      }
+    }
+    END { if (inrb) exit 1 }'
 }
 
 # aw_busy <worktree>: prints the operation in progress there (a rebase, merge, cherry-pick, revert or bisect), if any.
@@ -156,7 +170,7 @@ aw_live() {
     # every process it may not read (another user's), so its status says nothing; a listing without this shell in it
     # was not parsed (QUOTING_STYLE and the like change the format) and is not trusted.
     out=$(QUOTING_STYLE=literal LC_ALL=C ls -l "$proc"/[0-9]*/cwd 2>/dev/null \
-      | sed -n 's#^[^/]* /proc/\([0-9][0-9]*\)/cwd -> #\1	#p') || true
+      | sed -n 's#^[^/]* [^ ]*/\([0-9][0-9]*\)/cwd -> #\1	#p') || true
     grep -q "^$$"$'\t' <<< "$out" || out=""
   fi
   if [ -z "$out" ]; then
@@ -205,7 +219,7 @@ aw_proof() {
       elif ! git -C "$root" merge-base --is-ancestor "$tip" "$oid" 2>/dev/null; then
         why="PR #$n's head ${oid:0:9} does not hold ${tip:0:9}"
       else
-        AW_KIND=pr AW_PR=$n AW_H=$oid AW_HEADS="${AW_HEADS:+$AW_HEADS$'\n'}$n $oid"
+        AW_KIND=pr AW_PR=$n AW_H=$oid AW_HEADS="$AW_HEADS$n $oid"$'\n'
         return 0
       fi
     done <<< "$out"
@@ -236,6 +250,16 @@ aw_pull_head() {
     --no-write-fetch-head --refmap= origin "$ref" 2>/dev/null && git -C "$root" cat-file -e "$3^{commit}" 2>/dev/null
 }
 
+# aw_covered <root> <oid>: the commit is on the pinned trunk or inside a PR head proven in this run.
+aw_covered() {
+  local n h
+  git -C "$1" merge-base --is-ancestor "$2" "$AW_TRUNK_SHA" 2>/dev/null && return 0
+  while read -r n h; do
+    [ -n "$h" ] && git -C "$1" merge-base --is-ancestor "$2" "$h" 2>/dev/null && return 0
+  done <<< "${AW_HEADS:-}"
+  return 1
+}
+
 # aw_lost <root> <worktree> <doomed branch>...: prints the commits removing the worktree would leave on no ref: those
 # HEAD held while detached (AW_ORPHANS, and AW_DETACHED, a detached HEAD itself) and the tips of its private refs
 # (refs/worktree, refs/bisect and refs/rewritten die with it), minus what the trunk, a proven PR head, a surviving
@@ -251,6 +275,6 @@ aw_lost() {
   local ex=() exr=() b
   for b in "$@"; do ex+=("--exclude=$b"); exr+=("--exclude=origin/$b"); done
   # shellcheck disable=SC2046,SC2086  # oids: one word each
-  git -C "$root" rev-list $list --not "$AW_TRUNK_SHA" $(printf '%s\n' "${AW_HEADS:-}" | cut -s -d' ' -f2) \
+  git -C "$root" rev-list $list --not "$AW_TRUNK_SHA" $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) \
     ${ex[@]+"${ex[@]}"} --branches ${exr[@]+"${exr[@]}"} --remotes --tags
 }

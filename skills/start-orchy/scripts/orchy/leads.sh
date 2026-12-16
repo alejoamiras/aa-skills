@@ -264,6 +264,7 @@ orchy_teardown() {
     { [ "$base" = "$TRUNK" ] || jq -e --arg b "$base" '(.merge.branches // {}) | has($b)' "$CFG" >/dev/null; } && ref_ok "$base" \
       || { echo "$s: wt/$s.base names neither the trunk nor a merge.branches base; refusing"; exit 2; }; fi
   if out=$(cd "$ROOT" && agent-worktree "done" "$q" --merged --trunk "$base" 2>&1); then printf '%s\n' "$out"; end_hold; exit 0; fi
-  echo "$out" | grep -qi 'refus' || { echo "$s: agent-worktree failed: $(echo "$out" | tail -1)"; exit 5; }
-  printf '%s\n' "$out"; echo "$s: agent-worktree refused; relay the refusal to the owner"; exit 2
+  printf '%s\n' "$out"
+  echo "$out" | grep -qi 'refus' || { echo "$s: agent-worktree failed (output above)"; exit 5; }
+  echo "$s: agent-worktree refused; relay the refusal to the owner"; exit 2
 }
