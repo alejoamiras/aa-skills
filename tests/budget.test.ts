@@ -68,14 +68,25 @@ test("functions: braces it cannot pair, or a body it cannot measure, throw inste
   expect(() => functions('echo "x\nf() {\n:\n}\n')).toThrow(/never closes/);
 });
 
-test("no function measured in this repo is cut short: each span parses on its own", () => {
-  const broken: string[] = [];
-  for (const [path, text] of Object.entries(shellSources(join(import.meta.dir, "..")))) {
+// One bash -n per span, 16 at a time: one after another, the repo's ~1,100 spans ran near bun's 5 s default timeout
+// and crossed it on a loaded host.
+test("no function measured in this repo is cut short: each span parses on its own", async () => {
+  const spans = Object.entries(shellSources(join(import.meta.dir, ".."))).flatMap(([path, text]) => {
     const lines = text.split("\n");
-    for (const f of functions(text))
-      if (bash(["-n"], `${lines.slice(f.line - 1, f.line - 1 + f.lines).join("\n")}\n`).exitCode !== 0) broken.push(`${path}:${f.line} ${f.name}`);
-  }
-  expect(broken).toEqual([]);
+    return functions(text).map((f) => ({ at: `${path}:${f.line} ${f.name}`, text: `${lines.slice(f.line - 1, f.line - 1 + f.lines).join("\n")}\n` }));
+  });
+  const broken: string[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < spans.length) {
+      const { at, text } = spans[next++];
+      const p = Bun.spawn(["bash", "-n"], { stdin: Buffer.from(text), stdout: "ignore", stderr: "ignore" });
+      if ((await p.exited) !== 0) broken.push(at);
+    }
+  };
+  await Promise.all(Array.from({ length: 16 }, worker));
+  expect(spans.length).toBeGreaterThan(0);
+  expect(broken.sort()).toEqual([]);
 });
 
 test("check: growth past a record, or past the default without one, fails whatever the name; a rename gets the default", () => {
