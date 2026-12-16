@@ -337,6 +337,16 @@ rm -f "$S/calls/"*
 (cd "$S/u/.codex" && cs_call "$SK/codex/scripts/image-codex.sh" "$P" assets) > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex image refuses a relative out dir inside a repository named .codex" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ] && [ ! -e "$2" ]' "$rc" \
   "$S/u/.codex/assets" "$S/calls/codex.argv"
+mkdir -p "$S/cl" "$S/lk" "$S/nl/out" "$S/nl/out"$'\n' && ln -s "$S/cl" "$S/lk/.CoDeX" && ln -s "$S/nl/out"$'\n' "$S/nl/alias" ||
+  { echo "FAIL  fixture setup: aliased out dirs"; exit 1; }
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/lk/.CoDeX/assets" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image refuses an out path typed through a .codex alias, whatever it points to" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/cl/assets"
+cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl/alias/assets" > /dev/null 2>&1
+cs_t "codex image: a parent whose name ends in a newline is the one the run uses, not its sibling" sh -c '[ -d "$0"/assets ] && [ ! -e "$1/assets" ]' \
+  "$S/nl/out"$'\n' "$S/nl/out"
+mkdir -p "$S/nl2/x" "$S/nl2/x"$'\n'/.codex || { echo "FAIL  fixture setup: a dir whose name ends in a newline"; exit 1; }
+rm -f "$S/calls/"*; cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl2/x"$'\n' > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex image checks the tree of an out dir whose name ends in a newline, not its sibling's" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/calls/codex.argv"
 # A git that repoints the out dir's link while the tree is checked: the launch stays on the path that was checked.
 cs_relink() {
   local c

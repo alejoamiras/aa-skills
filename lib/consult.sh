@@ -238,12 +238,16 @@ consult_resume_dir() {
   exit 2
 }
 
+# Sets PHYS to dir $1's physical path, keeping a newline that ends its name, which a bare $(pwd -P) strips.
+consult_phys() { PHYS=$(cd -P -- "$1" 2> /dev/null && pwd -P && echo .) || return 1; PHYS=${PHYS%.}; PHYS=${PHYS%$'\n'}; }
+
 # Refuses (exit 2) a Codex run in dir $1 when a .codex entry sits in it, in a dir above it up to its work tree's top, or
 # at the root of the clone the tree belongs to: Codex layers a project's .codex/config.toml from those places, and
 # repository content must not configure the CLI. The owner's own ~/.codex is not project content.
 consult_codex_tree() {
   local d top common p
-  d=$(cd -P -- "$1" 2> /dev/null && pwd -P) || { echo "ERROR: not a directory: $1" >&2; exit 2; }
+  consult_phys "$1" || { echo "ERROR: not a directory: $1" >&2; exit 2; }
+  d=$PHYS
   top=$(git -C "$d" rev-parse --show-toplevel 2> /dev/null) || top=$d
   [[ $d == "$top" || $d == "$top"/* ]] || top=$d
   common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2> /dev/null) || common=""
