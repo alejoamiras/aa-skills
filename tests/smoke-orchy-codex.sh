@@ -287,6 +287,8 @@ printf '%s\n' "$B0" ba5e000000000000000000000000000000000001 > "$MOCK_DIR/baseoi
 rm -f "$MOCK_DIR/baseoids-5.txt"; grep -qx "SCAN FAILED: #5's base moved during the scan" <<<"$o" || ox_fail "a base that moved during the scan: $o"
 printf 'diff --git a/x.sh b/x.sh\n+++ b/x.sh\n@@ -0,0 +1 @@\n+run it on cx-e\0x\n' > "$MOCK_DIR/diff-$S5.txt"; o=$("$ORCHY" scan 5 "$S5")
 grep -q ' leaks=1$' <<<"$o" || ox_fail "a NUL byte joined a roster name to the next word in the scan: $o"
+printf 'diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1 +1,2 @@\n+x /*\0*/ it.skip(z)\n' > "$MOCK_DIR/diff-$S5.txt"; o=$("$ORCHY" scan 5 "$S5")
+grep -q ' added=1 ' <<<"$o" || ox_fail "a weakening match after a NUL on an added line was missed: $o"
 cp "$ORCHY_HOME/orchy.json" "$T/o.bak"; jq '.scan.gate_files = "("' "$T/o.bak" > "$ORCHY_HOME/orchy.json"; rc=0; o=$("$ORCHY" scan 5 "$S5" --quick 2>&1) || rc=$?
 cp "$T/o.bak" "$ORCHY_HOME/orchy.json"; [ $rc = 2 ] && grep -q '^SCAN FAILED: grep could not run a pattern' <<<"$o" || ox_fail "a scan pattern grep cannot run passed the scan: $o"
 rc=0; "$ORCHY" scan 5 "$S5" --base --quick --base dev >/dev/null 2>&1 || rc=$?; [ $rc = 2 ] || ox_fail "scan took --quick for a base name"

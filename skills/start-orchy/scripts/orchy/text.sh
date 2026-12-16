@@ -66,17 +66,17 @@ orchy_scan() {
   [[ "$base" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] && sha_ok "$pin" && sha_ok "$bo" || { echo "SCAN FAILED: #$n's base or head is unreadable"; exit 2; }
   [ "$base" = "$want" ] || { echo "SCAN FAILED: #$n targets $base, not $want"; exit 2; }
   # the content is read at the shas, never through the PR: a head can move during the reads and back before the last check.
-  # A capture drops NUL bytes, joining the text on either side, so each becomes a newline first.
+  # A capture drops NUL bytes, joining the text on either side, so each becomes a space first: the line stays whole.
   c="repos/$REPO/compare/$bo...$pin"
-  d=$(set -o pipefail; gh api "$c" -H 'Accept: application/vnd.github.diff' | tr '\0' '\n') || { echo "SCAN FAILED: the diff of #$n"; exit 2; }
+  d=$(set -o pipefail; gh api "$c" -H 'Accept: application/vnd.github.diff' | tr '\0' ' ') || { echo "SCAN FAILED: the diff of #$n"; exit 2; }
   cj=$(gh api "$c") || { echo "SCAN FAILED: the files of #$n"; exit 2; }
   # compare stops at 300 files and 250 commits without saying so
   jq -e '(.files | type) == "array" and (.files | length) < 300 and .total_commits == (.commits | length)' <<<"$cj" >/dev/null \
     || { echo "SCAN FAILED: #$n is more than one compare lists (300 files, 250 commits); read it by hand"; exit 2; }
   files=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<<"$cj" | sort -u)   # a rename touches its old path too
   nf=$(jq '[.files[] | .filename, (.previous_filename // empty)] | unique | length' <<<"$cj")   # a name with a newline is one file
-  meta=$(set -o pipefail; gh pr view "$n" --repo "$REPO" --json title,body --jq '.title, .body' | tr '\0' '\n') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
-  meta=$meta$'\n'$(jq -r '.commits[].commit.message' <<<"$cj" | tr '\0' '\n')
+  meta=$(set -o pipefail; gh pr view "$n" --repo "$REPO" --json title,body --jq '.title, .body' | tr '\0' ' ') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
+  meta=$meta$'\n'$(jq -r '.commits[].commit.message' <<<"$cj" | tr '\0' ' ')
   hb=$(gh pr view "$n" --repo "$REPO" --json headRefOid,baseRefName,baseRefOid --jq '"\(.headRefOid) \(.baseRefName) \(.baseRefOid)"') || { echo "SCAN FAILED: gh pr view #$n"; exit 2; }
   read -r h b2 bo2 <<<"$hb"; [ "$h" = "$pin" ] || { echo "SCAN FAILED: head moved"; exit 2; }
   [ "$b2" = "$want" ] || { echo "SCAN FAILED: #$n was retargeted to $b2 during the scan"; exit 2; }
