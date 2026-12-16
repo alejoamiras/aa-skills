@@ -41,7 +41,7 @@ consult_admit() {
   . "$d/director.sh" || return 2
   director_marked GEMINI_WORKER && [[ $DIRECTOR_MARK == GEMINI_WORKER ]] || return 0
   director_may_start consult || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
-  GEMINI_WORKER=1 director_home || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
+  director_home || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
   director_unshim "$d/../skills/gemini/shims" || { echo "ERROR: PATH holds no absolute dir" >&2; return 2; }
   unset GEMINI_API_KEY
 }

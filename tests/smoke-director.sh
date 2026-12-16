@@ -113,6 +113,9 @@ drs_case "claude --permission-mode=auto: rung 2" "kind=claude rank=2 above=3" cl
 drs_case "claude without permission checks: rung 3" "kind=claude rank=3 above=3" claude "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 # agy as the Gemini engine starts it: exec'd from a descriptor (its comm a number, only its executable says agy), marked.
 AGY=(bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/agy" -c "${FD_CODE}")
+GEMINI_WORKER=1 fd_run agyfd "${S}/hm" -- env -u GEMINI_WORKER HOME=/h/u/.gemini-accounts/sub bash -c \
+  '. "$0" && director_home && printf "%s" "${HOME}"' "${ROOT}/lib/director.sh"
+drs_t "home: a command that cleared GEMINI_WORKER below a Gemini worker's agy still gets the home above" test "$(cat "${S}/hm.out")" = /h/u
 GEMINI_WORKER=1 drs_case "agy from a descriptor, without permission checks: rung 3" "kind=agy rank=3 above=3" agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 GEMINI_WORKER=1 drs_case "agy without the flag: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" -- "${P[@]}"
 GEMINI_WORKER=1 drs_case "agy with the flag only as an option's value: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --model --dangerously-skip-permissions -- "${P[@]}"

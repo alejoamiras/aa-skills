@@ -280,13 +280,14 @@ director_may_start() {
 }
 
 # Under a Gemini worker on the subscription, HOME is the home the engine gave agy; a launcher's state and its children's
-# accounts belong in the one above it. A string operation: nothing under that home is read.
+# accounts belong in the one above it. The marker counts here or in an ancestor's starting environment, so a command
+# that cleared its own still gets that home. A string operation: nothing under that home is read.
 director_home() {
   local h=${HOME:-}
   DIRECTOR_WHY=""
-  [[ -n ${GEMINI_WORKER:-} ]] || return 0
   while [[ ${h} == */ ]]; do h=${h%/}; done
   [[ ${h} == */.gemini-accounts/sub ]] || return 0
+  director_marked GEMINI_WORKER && [[ ${DIRECTOR_MARK} == GEMINI_WORKER ]] || return 0
   h=${h%/.gemini-accounts/sub}
   [[ -n ${h} ]] || { DIRECTOR_WHY="HOME is a Gemini subscription home with nothing above it: ${HOME}"; return 1; }
   export HOME="${h}"

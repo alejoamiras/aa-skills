@@ -22,7 +22,7 @@ case " \$* " in
   *" new-session "*)
     i=0
     while [ "\$(ls "\$r" | grep -c '^ls\.')" -lt 2 ] && [ "\$i" -lt 40 ]; do sleep 0.1; i=\$((i + 1)); done ;;
-  *"#{session_id} #{pane_pid}"*) held prehold ;;
+  *"#{pane_id} #{pane_pid}"*) held prehold ;;
 esac
 "$(command -v tmux)" "\$@"
 rc=\$?
@@ -139,6 +139,13 @@ fd_as "$S/q-zy" /dev/null "$S/e" "$CLI" send rp "$S/m1"; rc=$?
 fd_as "$S/q-zy" /dev/null "$S/e2" "$CLI" stop rp; rc2=$?
 gws_t "upgrade: a worker tagged with its director's pid alone is still its director's to send to and stop" sh -c '[ "$0$1" = 00 ] &&
   ! tmux -L "$2" has-session -t =gemini-rp' "$rc" "$rc2" "$SOCK"
+# The owner splits the worker's window: the active pane is no longer the pump's, which still runs.
+fd_as "$S/q-zy" /dev/null /dev/null "$CLI" start "$WT5" --name rw && tmux -L "$SOCK" split-window -t =gemini-rw: sleep 600 ||
+  echo "FAIL  fixture: a worker with a second, active pane"
+fd_as "$S/q-zy" "$S/o" "$S/e" "$CLI" wait rw 0 --timeout 3; rc=$?
+gws_t "pane: a wait on a worker whose active pane is another one still finds it running, idle" sh -c '[ "$0" = 3 ] &&
+  grep -qx GEMINI_WORKER_STATE=idle "$1"' "$rc" "$S/o"
+fd_as "$S/q-zy" /dev/null /dev/null "$CLI" stop rw
 # A name equal to the worktree lock's file name under the old scheme, wt-<its hash>: one start, both locks.
 H="wt-$(printf '%s' "$WT5" | sha256sum | head -c 32)"
 fd_as "$S/q-zy" /dev/null "$S/e" "$CLI" start "$WT5" --name "$H"; rc=$?
@@ -149,7 +156,9 @@ cat "$S/zy.pid" > "$HOME/director-swap"
 (cd "$S" && fd_run claude "$S/zs" "$FLAG" -- "$CLI" start "$WT5" --name rs); rc=$?
 rm -f "$HOME/director-swap"
 gws_t "start: a pump that recorded another director than start checked is removed, exit 4" sh -c '[ "$0" = 4 ] &&
-  grep -q "recorded another director" "$1" && ! tmux -L "$2" has-session -t =gemini-rs' "$rc" "$S/zs.err" "$SOCK"
+  grep -q "recorded director $3:[0-9]*, not $4:[0-9]* that start checked" "$1" && ! tmux -L "$2" has-session -t =gemini-rs &&
+  jq -eR --argjson p "$3" "fromjson? | select(.type == \"ready\") | .director.pid == \$p" "$5"' "$rc" "$S/zs.err" "$SOCK" "$(cat "$S/zy.pid")" \
+  "$(cat "$S/zs.pid")" "$SR/rs/log.ndjson"
 : > "$S/q-zy/quit"
 
 # --- a server that emptied and restarted reuses session ids ---------------------------------------------------------
@@ -187,6 +196,13 @@ W4=$(cat "$S/w4.pid") && DIRS+=("$W4")
 gws_reuse "$S/q-w4" r5 "$W4" "$(sed 's/.*) //' "/proc/$W4/stat" | cut -d' ' -f20)" "$CLI" stop r5
 gws_t "reuse: a worker's stop of its own child leaves the session that took the child's id, its owner's too" \
   sh -c '[ "$0$1" = 01 ] && tmux -L "$2" has-session -t =gemini-other' "$RX" "$REUSED" "$SOCK4"
+# Its child tagged with the pid alone, with a second pane that outlives the pump: only the kill ends the session.
+fd_as "$S/q-w4" /dev/null /dev/null env GEMINI_WORKER_TMUX_SOCKET="$SOCK4" "$CLI" start "$WT5" --name r7 &&
+  tmux -L "$SOCK4" set-option -u -t =gemini-r7: @gemini_owner_start \; split-window -d -t =gemini-r7: sleep 600 ||
+  echo "FAIL  fixture: a sub-worker's child tagged with the pid alone"
+fd_as "$S/q-w4" /dev/null /dev/null env GEMINI_WORKER_TMUX_SOCKET="$SOCK4" "$CLI" stop r7; rc=$?
+gws_t "upgrade: a worker's stop of its own child tagged with the pid alone kills its session, every pane" sh -c '[ "$0" = 0 ] &&
+  ! tmux -L "$1" has-session -t =gemini-r7' "$rc" "$SOCK4"
 : > "$S/q-w4/quit"
 tmux -L "$SOCK4" kill-server
 
