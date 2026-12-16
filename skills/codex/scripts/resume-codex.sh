@@ -81,10 +81,12 @@ if ((CONSULT_GEMINI)); then
   [[ -n "$CODEX_DIR" && -f "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
   [[ -n "$CODEX_DIR" && -f "$CODEX_DIR/session_id" ]] && RECORDED_SID=$(cat "$CODEX_DIR/session_id")
   if ! [[ "$RECORDED_SANDBOX" == read-only || ("$RECORDED_SANDBOX" == approve-for-me && "$HOST_OPT_IN" == approve-for-me) ]] ||
-    [[ ! "$RECORDED_SID" =~ ^[0-9a-f-]{36}$ ]]; then
+    [[ ! "$RECORDED_SID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ || -n "$SID" && "$SID" != "$RECORDED_SID" ]]; then
     echo "ERROR: under a Gemini worker a resume needs the CODEX_DIR of a read-only run that recorded its session id" >&2
     exit 2
   fi
+  # The id checked here, never one a later read of the record might give.
+  SID=$RECORDED_SID
 fi
 consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 # The session's own model beats the script default: a resume that silently

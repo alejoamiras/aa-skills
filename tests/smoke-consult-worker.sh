@@ -71,9 +71,13 @@ else
   cs_t "gemini worker: granted consult, a Codex run that asks for workspace-write is refused" \
     cs_gw_refused "$S/gw9" "$RC" "a consult runs read-only, not workspace-write"
   cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" workspace-write > "$S/o" 2> "$S/e"
-  W=$(cs_key CODEX_DIR "$S/o") && mkdir -m 700 "$CR/codex-norec000" "$CR/codex-noid0000" && printf '%s' "$U" > "$CR/codex-norec000/session_id" &&
-    printf read-only > "$CR/codex-noid0000/sandbox" && echo > "$CR/codex-noid0000/session_id" ||
-    { echo "FAIL  fixture setup: a writing run's dir, one with no record and one with no id"; exit 1; }
+  # Each made dir also records a home and a cwd, so only the sandbox record or the id stands between it and the CLI.
+  W=$(cs_key CODEX_DIR "$S/o") && for d in norec000 noid0000 hexid000; do
+    mkdir -m 700 "$CR/codex-$d" && : > "$CR/codex-$d/codex_home" && printf '%s' "$S/plain" > "$CR/codex-$d/cwd" || exit 1
+  done && printf '%s' "$U" > "$CR/codex-norec000/session_id" && printf read-only > "$CR/codex-noid0000/sandbox" &&
+    echo > "$CR/codex-noid0000/session_id" && printf read-only > "$CR/codex-hexid000/sandbox" &&
+    printf '%s' "${U//-/}abcd" > "$CR/codex-hexid000/session_id" ||
+    { echo "FAIL  fixture setup: a writing run's dir, one with no record, one with no id and one with an id not a UUID"; exit 1; }
   # cs_gw_resumes <id> <dir> <label>: a granted worker's Codex resume of <dir> (none: "") is refused.
   cs_gw_resumes() {
     local rc
@@ -84,6 +88,8 @@ else
   cs_gw_resumes "" "$W" "a workspace-write run's dir"
   cs_gw_resumes "$U" "$CR/codex-norec000" "a dir with no sandbox record"
   cs_gw_resumes "$U" "$CR/codex-noid0000" "a read-only dir that records no session id, by another id"
+  cs_gw_resumes "" "$CR/codex-hexid000" "a read-only dir whose recorded id is not a UUID"
+  cs_gw_resumes "$U" "$D" "a read-only run's dir by another id"
   # This machine's upgrade of read-only still applies, and its run resumes; asking for approve-for-me outright does not.
   echo approve-for-me > "$S/home/.agents/codex-sandbox" || { echo "FAIL  fixture setup: the host opt-in"; exit 1; }
   cs_gw "$S/gw11" consult --dangerously-skip-permissions "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"; RC=$?

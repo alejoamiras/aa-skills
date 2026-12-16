@@ -11,8 +11,8 @@
 # another start past its checks, or with $S/rz/squat first makes the session that file names, as a launcher without the
 # lock would. Until $S/rz/go: with $S/rz/hold, the first read of an owner tag outside a pane listing holds after
 # reading; with $S/rz/prehold, wait's first look for the pump's pane holds before it reads; with $S/rz/stophold, a stop's
-# first look at the session holds, after a has-session or before reading its name and tags; with $S/rz/killhold, a failed
-# start's removal holds before it runs; with $S/rz/killed, a stop's kill holds after it ran.
+# first look at the session holds, after a has-session or before reading its name and tags; with $S/rz/killhold, a
+# failed start's removal holds before it runs.
 { mkdir -p "$S/rz-bin" && cat > "$S/rz-bin/tmux" << EOF && chmod +x "$S/rz-bin/tmux"; } || echo "FAIL  fixture: the holding tmux"
 #!/bin/sh
 r="$S/rz"
@@ -28,7 +28,7 @@ case " \$* " in
     while [ ! -e "\$r/squat" ] && [ "\$(ls "\$r" | grep -c '^ls\.')" -lt 2 ] && [ "\$i" -lt 40 ]; do sleep 0.1; i=\$((i + 1)); done ;;
   *"#{pane_id},#{pane_pid}"*) held prehold ;;
   *"#{session_name},#{@gemini_owner}"*) held stophold ;;
-  *"#{==:#{session_id},"*) held killhold ;;
+  *kill-session*) held killhold ;;
 esac
 "$(command -v tmux)" "\$@"
 rc=\$?
@@ -36,11 +36,20 @@ case " \$* " in
   *" list-sessions "*) : > "\$r/ls.\$\$" ;;
   *" new-session "*) ;;
   *" has-session "*) held stophold ;;
-  *kill-session*) held killed ;;
   *" list-panes "*) ;;
   *@gemini_owner*) held hold ;;
 esac
 exit \$rc
+EOF
+# And a sleep that, with $S/rz/sweephold, holds its first call until $S/rz/go: in a stop, the sweep's first pause.
+{ cat > "$S/rz-bin/sleep" << EOF && chmod +x "$S/rz-bin/sleep"; } || echo "FAIL  fixture: the holding sleep"
+#!/bin/sh
+r="$S/rz"
+if [ -e "\$r/sweephold" ] && mkdir "\$r/held" 2> /dev/null; then
+  i=0
+  while [ ! -e "\$r/go" ] && [ "\$i" -lt 300 ]; do "$(command -v sleep)" 0.1; i=\$((i + 1)); done
+fi
+exec "$(command -v sleep)" "\$@"
 EOF
 echo '{}' > "$HOME/stub.json"
 RZ=(env GEMINI_WORKER_TMUX_SOCKET="$SOCK3" PATH="$S/rz-bin:$PATH")
@@ -172,13 +181,19 @@ fd_as "$S/q-zy" /dev/null "$S/e" "$CLI" start "$WT5" --name "$H"; rc=$?
 gws_t "locks: a name that looks like a worktree lock still starts: the two kinds of lock never share a file" sh -c '[ "$0" = 0 ]' "$rc"
 fd_as "$S/q-zy" /dev/null /dev/null "$CLI" stop "$H"
 # The pump told another live director than start checked, as when that pid ends and is reused before the pump reads it.
+# Before the removal a second pane joins its session, so only the removal itself, not the sweep, can end the session.
 cat "$S/zy.pid" > "$HOME/director-swap"
-(cd "$S" && fd_run claude "$S/zs" "$FLAG" -- "$CLI" start "$WT5" --name rs); rc=$?
+rm -rf "$S/rz" && mkdir -p "$S/rz" && : > "$S/rz/killhold"
+(cd "$S" && fd_run claude "$S/zs" "$FLAG" -- env PATH="$S/rz-bin:$PATH" "$CLI" start "$WT5" --name rs) & px=$!
+for _ in $(seq 150); do [ -d "$S/rz/held" ] && break; sleep 0.1; done
+tmux -L "$SOCK" split-window -d -t =gemini-rs: sleep 600 || echo "FAIL  fixture: a second pane in rs"
+: > "$S/rz/go"
+wait "$px"; rc=$?
 rm -f "$HOME/director-swap"
-gws_t "start: a pump that recorded another director than start checked is removed, exit 4" sh -c '[ "$0" = 4 ] &&
+gws_t "start: a pump that recorded another director than start checked is removed, exit 4" sh -c '[ "$0" = 4 ] && [ -d "$6" ] &&
   grep -q "recorded director $3:[0-9]*, not $4:[0-9]* that start checked" "$1" && ! tmux -L "$2" has-session -t =gemini-rs &&
   jq -eR --argjson p "$3" "fromjson? | select(.type == \"ready\") | .director.pid == \$p" "$5"' "$rc" "$S/zs.err" "$SOCK" "$(cat "$S/zy.pid")" \
-  "$(cat "$S/zs.pid")" "$SR/rs/log.ndjson"
+  "$(cat "$S/zs.pid")" "$SR/rs/log.ndjson" "$S/rz/held"
 # The owner splits the pump's window and the pump then ends: the owner's pane is now the first, and a wait that binds
 # after that finds no pump. A session with neither the start tag nor the pane tag has its pump in its first pane.
 fd_as "$S/q-zy" /dev/null /dev/null "$CLI" start "$WT5" --name rx && tmux -L "$SOCK" split-window -d -t =gemini-rx:0 sleep 600 &&
@@ -204,40 +219,49 @@ gws_t "start: a name taken in between by a launcher without the lock ends start 
   tmux -L "$1" has-session -t =gemini-rk && grep -q "nothing was removed" "$2"' "$rc" "$SOCK" "$S/e"
 tmux -L "$SOCK" kill-session -t =gemini-rk
 rm -f "$S/rz/squat"
-# gws_stoplock <queue> <socket> <name>: that director's stop of worker <name> in WT5 holds after its kill, while another
-# director starts in WT5. Sets WAITED, 1 when that start was still waiting on the worktree lock a second after it
-# reached it, with no session made, and RS, its exit once the stop ended.
+# gws_stoplock <queue> <socket> <name>: that director's stop of worker <name> in WT5, whose child ignores TERM, holds at
+# its sweep's first pause while another director starts in WT5. Sets WAITED, 1 when a second after reaching the worktree
+# lock that start still waited on it with no session made, and RX and RS, the stop's and the start's exits.
+LIVE='{ sub(/.*\) /, ""); exit ($1 == "Z") }'
 gws_stoplock() {
   local px py cli=""
-  fd_as "$1" /dev/null /dev/null env GEMINI_WORKER_TMUX_SOCKET="$2" "$CLI" start "$WT5" --name "$3" || echo "FAIL  fixture: $3"
-  rm -rf "$S/rz" && mkdir -p "$S/rz" && : > "$S/rz/killed"
+  echo '{"child":true}' > "$HOME/stub.json"
+  fd_as "$1" /dev/null /dev/null env GEMINI_WORKER_TMUX_SOCKET="$2" "$CLI" start "$WT5" --name "$3" || echo "FAIL  fixture: $3 and its child"
+  echo '{}' > "$HOME/stub.json"
+  rm -rf "$S/rz" && mkdir -p "$S/rz" && : > "$S/rz/sweephold"
   fd_as "$1" /dev/null /dev/null env GEMINI_WORKER_TMUX_SOCKET="$2" PATH="$S/rz-bin:$PATH" "$CLI" stop "$3" & px=$!
   for _ in $(seq 100); do [ -d "$S/rz/held" ] && break; sleep 0.1; done
   rm -f "$S/zt$3.pid"
   (cd "$S" && fd_run claude "$S/zt$3" "$FLAG" -- env GEMINI_WORKER_TMUX_SOCKET="$2" "$CLI" start "$WT5" --name "${3}b") & py=$!
-  for _ in $(seq 50); do
+  for _ in $(seq 30); do
     [ -s "$S/zt$3.pid" ] && cli=$(pgrep -P "$(cat "$S/zt$3.pid")") && pgrep -P "$cli" -fx "flock -w 10 9" > /dev/null && break
     sleep 0.1
   done
   sleep 1
-  WAITED=0 && [ -n "$cli" ] && pgrep -P "$cli" -fx "flock -w 10 9" > /dev/null && ! tmux -L "$2" has-session -t "=gemini-${3}b" 2> /dev/null && WAITED=1
+  WAITED=0 && [ -d "$S/rz/held" ] && [ -n "$cli" ] && pgrep -P "$cli" -fx "flock -w 10 9" > /dev/null &&
+    ! tmux -L "$2" has-session -t "=gemini-${3}b" 2> /dev/null && WAITED=1
   : > "$S/rz/go"
-  wait "$px"
+  wait "$px"; RX=$?
   wait "$py"; RS=$?
   env GEMINI_WORKER_TMUX_SOCKET="$2" "$CLI" stop "${3}b" --force > /dev/null 2>&1
 }
 gws_stoplock "$S/q-zy" "$SOCK" rl
-gws_t "stop: a start in the stopped worker's worktree waits on its lock from the kill until the stop ends, then starts" \
-  sh -c '[ "$0$1" = 10 ]' "$WAITED" "$RS"
-# The owner's stop takes the worktree lock before it reads the owner, so no wait for it falls between that check and the kill.
+gws_t "stop: a start in the stopped worker's worktree waits on its lock through the sweep, then starts" \
+  sh -c '[ "$0$1$2" = 100 ]' "$WAITED" "$RX" "$RS"
+# The owner's stop holds the worktree lock when it reads the owner, so no wait for it falls between that check and the
+# kill; and when a client without the lock swaps in a session of that name meanwhile, the kill leaves it.
 fd_as "$S/q-zy" /dev/null /dev/null "$CLI" start "$WT5" --name rn || echo "FAIL  fixture: rn"
 rm -rf "$S/rz" && mkdir -p "$S/rz" && : > "$S/rz/hold"
 fd_as "$S/q-zy" /dev/null /dev/null env PATH="$S/rz-bin:$PATH" "$CLI" stop rn & px=$!
 for _ in $(seq 100); do [ -d "$S/rz/held" ] && break; sleep 0.1; done
 L=0 && flock -n "$SR/.locks/wt.$(printf '%s' "$WT5" | sha256sum | head -c 32)" true || L=1
+tmux -L "$SOCK" kill-session -t =gemini-rn && tmux -L "$SOCK" new-session -d -s gemini-rn sleep 600 \; set-option @gemini_owner 1 \; \
+  set-option @gemini_owner_start 1 || echo "FAIL  fixture: a session swapped in under rn's name"
 : > "$S/rz/go"
 wait "$px"; rc=$?
-gws_t "stop: the worktree lock is held when the owner is read" sh -c '[ "$0$1" = 01 ]' "$rc" "$L"
+gws_t "stop: the worktree lock is held when the owner is read, and the kill leaves a session swapped in since" sh -c '[ "$0$1" = 01 ] &&
+  [ "$(tmux -L "$2" show-options -qv -t =gemini-rn: @gemini_owner)" = 1 ]' "$rc" "$L" "$SOCK"
+tmux -L "$SOCK" kill-session -t =gemini-rn
 # A start whose pump dies at once, alone on a fresh server: before its removal the server empties and exits, and a
 # launcher without the lock makes the name on a new one, which reuses the id. The removal leaves that session alone.
 echo '{"mode":"exit"}' > "$HOME/stub.json"
@@ -245,13 +269,12 @@ rm -rf "$S/rz" && mkdir -p "$S/rz" && : > "$S/rz/killhold"
 fd_as "$S/q-zy" /dev/null /dev/null env GEMINI_WORKER_TMUX_SOCKET="$SOCK5" PATH="$S/rz-bin:$PATH" "$CLI" start "$WT5" --name rj & px=$!
 for _ in $(seq 150); do [ -d "$S/rz/held" ] && break; sleep 0.1; done
 for _ in $(seq 50); do tmux -L "$SOCK5" list-sessions > /dev/null 2>&1 || break; sleep 0.1; done
-sleep 1
 tmux -L "$SOCK5" -f /dev/null new-session -d -s gemini-rj sleep 600
 : > "$S/rz/go"
 wait "$px"; rc=$?
 echo '{}' > "$HOME/stub.json"
-gws_t "start: a failed launch removes only its own session, never one that took its name and id" sh -c '[ "$0" = 4 ] &&
-  [ "$(tmux -L "$1" display -p -t =gemini-rj: "#{session_id}")" = "\$0" ]' "$rc" "$SOCK5"
+gws_t "start: a failed launch removes only its own session, never one that took its name and id" sh -c '[ "$0" = 4 ] && [ -d "$2" ] &&
+  [ "$(tmux -L "$1" display -p -t =gemini-rj: "#{session_id}")" = "\$0" ]' "$rc" "$SOCK5" "$S/rz/held"
 tmux -L "$SOCK5" kill-server
 : > "$S/q-zy/quit"
 
@@ -298,7 +321,6 @@ fd_as "$S/q-w4" /dev/null /dev/null env GEMINI_WORKER_TMUX_SOCKET="$SOCK4" "$CLI
 gws_t "upgrade: a worker's stop of its own child tagged with the pid alone kills its session, every pane" sh -c '[ "$0" = 0 ] &&
   ! tmux -L "$1" has-session -t =gemini-r7' "$rc" "$SOCK4"
 # The child's session ends between its stop's look at it and its read of the tags: that stop still sweeps what agy left.
-LIVE='{ sub(/.*\) /, ""); exit ($1 == "Z") }'
 echo '{"child":true}' > "$HOME/stub.json"
 fd_as "$S/q-w4" /dev/null /dev/null env GEMINI_WORKER_TMUX_SOCKET="$SOCK4" "$CLI" start "$WT5" --name r8 || echo "FAIL  fixture: a sub-worker's child r8"
 echo '{}' > "$HOME/stub.json"
@@ -312,8 +334,8 @@ wait "$px"; rc=$?
 gws_t "stop: a worker's child whose session ends while its stop reads it is swept, not refused as another's" sh -c '[ "$0" = 0 ] &&
   ! awk "$1" "/proc/$2/stat" 2> /dev/null' "$rc" "$LIVE" "$C"
 gws_stoplock "$S/q-w4" "$SOCK4" r9
-gws_t "stop: under a worker too, a start in the stopped child's worktree waits on its lock until the stop ends" \
-  sh -c '[ "$0$1" = 10 ]' "$WAITED" "$RS"
+gws_t "stop: under a worker too, a start in the stopped child's worktree waits on its lock through the sweep" \
+  sh -c '[ "$0$1$2" = 100 ]' "$WAITED" "$RX" "$RS"
 : > "$S/q-w4/quit"
 tmux -L "$SOCK4" kill-server
 
