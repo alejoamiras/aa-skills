@@ -91,16 +91,25 @@ aw_trunk() {
 # (after the entry's own write, so it never covers the tip it kept). An
 # entry that left HEAD where it was writes nothing. A checkout entry ("moving from A to B") puts HEAD back on A for the
 # older entries. Whole rebase spans are skipped, detached entries included: a finished rebase leaves its result on the
-# branch, an aborted one discards on purpose. An expired reflog yields less.
+# branch, an aborted one discards on purpose. A rebase start, or the `rebase: checkout <b>` of one that found <b> up to
+# date, logs what HEAD held, which was on <b> only if it was <b>'s own tip (the finish line in <b>'s reflog, or the
+# abort's return, names that); otherwise it is a loss candidate and the older entries read as detached. An expired
+# reflog yields less.
 aw_walk() {
-  local log
+  local log common
   [ "$(git -C "$1" config --get extensions.refStorage 2>/dev/null)" != reftable ] || return 1   # no logs/HEAD to read
   log=$(git -C "$1" rev-parse --path-format=absolute --git-path logs/HEAD) || return 1
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) || return 1
   [ -f "$log" ] || return 0
   # A rebase's prefix is GIT_REFLOG_ACTION's (`rebase`, `pull --rebase`, ...): `pull` logs the start and a later
   # `rebase --continue` the finish, so both ends match any prefix. An unclosed span fails rather than hide what is older.
-  awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$log" | awk -v cur="$2" '
+  awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$log" | awk -v cur="$2" -v logs="$common/logs" '
     function hex(s) { return (length(s) == 40 || length(s) == 64) && s ~ /^[0-9a-f]+$/ }
+    function held(b, s, n,   p, l, ok) {
+      p = logs "/refs/heads/" b; ok = 0
+      while ((getline l < p) > 0) if (index(l, s " " n " ") == 1 && index(l, "(finish): refs/heads/" b " onto ")) ok = 1
+      close(p); return ok
+    }
     function orphan(s) { if (s !~ /^0+$/ && !(s in sup) && !(s in seen)) { seen[s] = 1; print "O " s } }
     function wrote(b, s) {
       if (!(b in w)) { w[b] = 1; fresh = 0; print "W " b " " s }
@@ -110,13 +119,20 @@ aw_walk() {
       t = index($0, "\t"); msg = t ? substr($0, t + 1) : ""
       split(t ? substr($0, 1, t - 1) : $0, f, " "); old = f[1]; new = f[2]
       if (msg ~ /^[^:]* \((finish|abort)\): returning to refs\/heads\//) {
-        rbnew = msg ~ /^[^:]* \(finish\)/ ? new : ""; rbto = cur
+        fin = msg ~ /^[^:]* \(finish\)/; rbend = new; rbto = cur
         sub(/^[^:]* \((finish|abort)\): returning to refs\/heads\//, "", msg)
         rb = msg; inrb = 1; cur = ""
       } else if (inrb && msg ~ /^[^:]* \(start\): checkout /) {
-        if (rbnew != "" && rbnew != old) { if (rbto != "") wrote(rbto, rbnew); print "G " rb " " old " " rbnew }
-        inrb = 0; cur = rb; fresh = 1
+        inrb = 0
+        if (fin && rbend != old && rbto != "") wrote(rbto, rbend)
+        if (old == rbend || (fin && held(rb, old, rbend))) {
+          if (fin && rbend != old) print "G " rb " " old " " rbend
+          cur = rb; fresh = 1
+        } else { orphan(old); cur = "" }
       } else if (inrb) {
+      } else if (msg ~ /^rebase[^:(]*: checkout / && old != new) {
+        if (cur == "") orphan(new)
+        orphan(old); cur = ""
       } else if (msg ~ /^checkout: moving from /) {
         rest = substr(msg, 23); from = substr(rest, 1, index(rest, " to ") - 1)
         if (cur == "") orphan(new)
@@ -280,7 +296,7 @@ aw_lost() {
   [ -n "$list" ] || return 0
   local ex=() b stash
   for b in "$@"; do ex+=("--exclude=$b"); done
-  stash=$(git -C "$root" log -g --format=%H refs/stash 2>/dev/null) || stash=""   # every entry, not only the newest
+  stash=$(git -C "$root" log -g --format=%H refs/stash 2>/dev/null) || stash=""
   # shellcheck disable=SC2046,SC2086  # oids: one word each
   git -C "$root" rev-list $list --not "$AW_TRUNK_SHA" $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) $stash \
     ${ex[@]+"${ex[@]}"} --branches --remotes --tags

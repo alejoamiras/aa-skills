@@ -366,10 +366,17 @@ env GIT_REFLOG_ACTION="pull --rebase" GIT_SEQUENCE_EDITOR="$S/seqbreak" "${GC[@]
 "${GC[@]}" -C "$(wt pr2)" rebase --continue >/dev/null 2>&1
 git -C "$(wt pr2)" push -q origin worktree-pr2 && merge_pr 45 worktree-pr2
 refused "left behind: a detached commit older than a pull --rebase" "commit(s) no proof covers" "$AW" 'done' pr2 --merged
+env -C "$MR" "$AW" new dw --no-start >/dev/null 2>&1
+echo dw > "$MR/dwmain.txt" && git -C "$MR" add dwmain.txt && "${GC[@]}" -C "$MR" commit -qm dwmain && git -C "$MR" push -q origin main
+git -C "$(wt dw)" checkout -q --detach main && work dw dwa.txt && "${GC[@]}" -C "$(wt dw)" rebase -q main worktree-dw
+refused "left behind: a detached commit, then a rebase of the branch named" "commit(s) no proof covers" "$AW" 'done' dw --merged
+env -C "$MR" "$AW" new du --no-start >/dev/null 2>&1
+git -C "$(wt du)" checkout -q --detach && work du dub.txt && "${GC[@]}" -C "$(wt du)" rebase -q main worktree-du
+refused "...and when that branch was up to date" "commit(s) no proof covers" "$AW" 'done' du --merged
 merged_wt sk 47
 git -C "$(wt sk)" update-index --skip-worktree README.md && echo edit >> "$(wt sk)/README.md"
 refused "hidden: a skip-worktree edit outside a sparse checkout" "index flags" "$AW" 'done' sk --merged
-t "left-behind and hidden work kept every worktree" test -d "$(wt det)" -a -d "$(wt dr)" -a -d "$(wt pv)" -a -d "$(wt au)" -a -d "$(wt sc)" -a -d "$(wt ri)" -a -d "$(wt rt)" -a -d "$(wt rk)" -a -d "$(wt rn)" -a -d "$(wt pr2)" -a -d "$(wt sk)"
+t "left-behind and hidden work kept every worktree" test -d "$(wt det)" -a -d "$(wt dr)" -a -d "$(wt pv)" -a -d "$(wt au)" -a -d "$(wt sc)" -a -d "$(wt ri)" -a -d "$(wt rt)" -a -d "$(wt rk)" -a -d "$(wt rn)" -a -d "$(wt pr2)" -a -d "$(wt dw)" -a -d "$(wt du)" -a -d "$(wt sk)"
 merged_wt sq 43
 mkdir "$(git -C "$(wt sq)" rev-parse --path-format=absolute --git-path sequencer)"
 refused "a pending cherry-pick sequence refuses" "sequencer in progress" "$AW" 'done' sq --merged
