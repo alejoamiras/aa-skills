@@ -155,7 +155,7 @@ launch_spawn() {
     '{type: "orchy_invocation", key: $k, lane: $l, cmd: $c, at: $t, report_bytes: $b, account: $ac, harness: $hn} + (if $s == "" then {} else {session: $s} end)') \
     && printf '\n%s\n' "$il" >> "$L" || { echo "refused: cannot append to leads/$k.log; nothing started" >&2; exit 1; }
   # PRINT_BG_WAIT_CEILING=0: a headless turn that yields to a background task ends the session; the brief tells leads to poll inside one tool call instead.
-  # ORCHY_LEAD: the Gemini worker refuses to start under it, wherever it sits among a command's ancestors.
+  # ORCHY_LEAD: crew.sh spawn refuses under it, wherever it sits among a command's ancestors: a lead's messaging socket is its orchestrator's.
   # setsid: the lead leads its own process group (a background subshell is not a group leader, so setsid does not fork and $! stays the lead).
   if [ "$harness" = codex ]; then oc_spawn
   else ( cd "$d" && exec 9>&- env CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 ORCHY_LEAD="$k" setsid nohup claude-usage run "=$a" "${extra[@]}" -p "$(cat "$p")" --model "$model" "${perm[@]}" \

@@ -134,7 +134,8 @@ gw_nearest() {
 }
 
 # Prints the director the caller claims, which an owner tag must name: the pid of a Codex session or a Gemini worker's
-# agy when the nearest harness is one, else CLAUDE_PID, which their commands may inherit from a Claude Code session above.
+# agy when the nearest harness is one, else CLAUDE_PID, which their commands may inherit from a Claude Code session
+# above.
 gw_me() {
   if director_find && [[ ${DIRECTOR_KIND} == codex || ${DIRECTOR_KIND} == agy ]]; then
     printf '%s' "${DIRECTOR_PID}"
@@ -336,8 +337,8 @@ gw_refused() {
   exit 2
 }
 
-# The pump in its own session, with grant $5 if any; exit 0 on its ready line, 2 on its refusal, 4 if it or agy dies first
-# or 30 s pass.
+# The pump in its own session, with grant $5 if any; exit 0 on its ready line, 2 on its refusal, 4 if it or agy dies
+# first or 30 s pass.
 gw_launch() {
   local slug="$1" state="${STATE_ROOT}/$1" log="${STATE_ROOT}/$1/log.ndjson" sid deadline=$((SECONDS + 30))
   gw_state_dir "${slug}"
@@ -513,8 +514,9 @@ gw_stop() {
   echo "stopped gemini-${slug}"
 }
 
-# Stop under a worker: the owner, the tmux session and the sweep identity are each read once, the identity from the
-# ready line whose owner is checked, so a worker of the same name started meanwhile by another director is never hit.
+# Stop under a worker: the ready line must name the caller's pid as director; the session of that name is killed only
+# while its owner tag names the caller too, checked and killed in one tmux command; the sweep targets the identity on
+# that ready line.
 gw_stop_own() {
   local line me sid
   [[ -d ${STATE_ROOT}/$1 ]] || gw_die 2 "no Gemini worker named $1"

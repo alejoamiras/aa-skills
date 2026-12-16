@@ -499,7 +499,7 @@ git -C "$W2" checkout -q -- . && git -C "$W2" clean -qfd
 rm -f "$S/mode/codex" "$S/mode/claude"
 ws_as ga "$W" start "$W2" "$S/p1.md" --name ga && ws_as ga "$W" wait ga 0 --timeout 30
 N=$(cat "$S/calls/n")
-ws_t "gemini parent: its agy gets a Codex writer's turn from the real CLI, in the home above the subscription home, with no key or worker id" \
+ws_t "gemini parent: its agy gets a Codex writer's turn from the stub CLI, in the home above the subscription home, with no key or worker id" \
   sh -c '[ "$0" = 0 ] && grep -q "^turn 1: from=director status=ok" "$1" && grep -qx "HOME=$3" "$2/codex-$4.env" && [ -d "$3/.cache/agent-writer/codex-ga" ] &&
     [ ! -e "$5" ] && ! grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID)=|canary-" "$2/codex-$4.env" && ! grep -qxE "GEMINI_API_KEY|GEMINI_WORKER_ID" "$2/codex-$4.penv"' \
   "$RC" "$S/o" "$S/calls" "$HOME" "$N" "$GA"

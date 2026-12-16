@@ -19,11 +19,9 @@
 #       · 2 usage or another director's writer (--force only on the owner's request)
 #
 # Rung: on a host whose ~/.agents/codex-sandbox says approve-for-me (Codex's sandbox cannot start), the writer runs
-# with --approve-for-me, rung 2: Codex's reviewer decides each escalation, and nothing confines an approved command.
-# A director proving rung 2 (auto mode, --approve-for-me) or higher starts it. The live check on such a host saw the
-# reviewer deny no command (issue #240), so the writer may do what an auto-mode director would be asked about; the
-# owner accepts that. Rung 1, Codex's own sandbox, is switched off until a live check passes on a host where that
-# sandbox starts.
+# with --approve-for-me, rung 2: Codex's reviewer decides each escalation, and nothing confines an approved command,
+# so the writer may do what an auto-mode director would be asked about. A director proving rung 2 (auto mode,
+# --approve-for-me) or higher starts it. Rung 1, Codex's own sandbox, is switched off.
 #
 # Env: CODEX_ACCOUNT  a codex-usage roster account, or best (the default when codex-usage is on PATH); recorded, so
 #                     every turn stays on it. Without codex-usage: CODEX_HOME, else ~/.codex.
