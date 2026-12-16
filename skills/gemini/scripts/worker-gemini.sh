@@ -381,7 +381,7 @@ gw_launch() {
   if ! gw_tmux new-session -d -s "gemini-${slug}" -c "${state}" -x 200 -y 50 -- \
     "${ENV_BIN}" -i "${GW_ENV[@]}" "${ENGINE}" "${state}" "${GW_WT}" "$2" "$3" "$4" "${DIRECTOR_PID}" ${5:+"$5"} \; \
     set-option @gemini_owner "${DIRECTOR_PID}" \; set-option @gemini_owner_start "${DIRECTOR_START}" \; \
-    set-option @gemini_dir "${GW_WT}" 2> /dev/null; then
+    set-option @gemini_dir "${GW_WT}" \; set-option -p @gemini_pump 1 2> /dev/null; then
     gw_tmux has-session -t "${s}" 2> /dev/null || [[ -e ${log} ]] || gw_die 4 "tmux could not start gemini-${slug}"
     deadline=0
   fi
@@ -444,15 +444,19 @@ gw_send() {
 }
 
 # --- wait -----------------------------------------------------------------------------------------------------------
-# Binds wait to worker $1: its state dir $2, held open as GW_DIR, and its pump's pane (GW_PANE, the session's first,
-# whichever pane is active; GW_PUMP its pid, GW_PSTART that process's start), taken together under the name lock, so
-# they are one worker's and every poll reads that worker, even after another takes its name.
+# Binds wait to worker $1: its state dir $2, held open as GW_DIR, and its pump's pane (GW_PANE, tagged @gemini_pump by
+# the command that made it, wherever the owner moved it; the first pane for a worker started before that tag; GW_PUMP
+# its pid, GW_PSTART that process's start), taken together under the name lock, so they are one worker's and every
+# poll reads that worker, even after another takes its name.
 gw_bind() {
-  local fd
+  local fd t p q
   gw_lock 8 "$1"
   exec {fd}< "$2" || gw_die 2 "cannot open $2"
   GW_PANE="" GW_PUMP="" GW_PSTART=""
-  read -r GW_PANE GW_PUMP < <(gw_tmux display -p -t "=gemini-$1:0.0" '#{pane_id} #{pane_pid}' 2> /dev/null)
+  while read -r t p q; do
+    [[ ${t} == 1 ]] && { GW_PANE=${p} GW_PUMP=${q}; break; }
+  done < <(gw_tmux list-panes -s -t "=gemini-$1" -F '#{@gemini_pump} #{pane_id} #{pane_pid}' 2> /dev/null)
+  [[ -n ${GW_PANE} ]] || read -r GW_PANE GW_PUMP < <(gw_tmux display -p -t "=gemini-$1:0.0" '#{pane_id} #{pane_pid}' 2> /dev/null)
   [[ -n ${GW_PUMP} ]] && director_stat "${GW_PUMP}" && GW_PSTART=${DS_START}
   exec 8>&-
   GW_DIR="/proc/self/fd/${fd}"

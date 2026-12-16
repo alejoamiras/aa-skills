@@ -139,13 +139,22 @@ fd_as "$S/q-zy" /dev/null "$S/e" "$CLI" send rp "$S/m1"; rc=$?
 fd_as "$S/q-zy" /dev/null "$S/e2" "$CLI" stop rp; rc2=$?
 gws_t "upgrade: a worker tagged with its director's pid alone is still its director's to send to and stop" sh -c '[ "$0$1" = 00 ] &&
   ! tmux -L "$2" has-session -t =gemini-rp' "$rc" "$rc2" "$SOCK"
-# The owner splits the worker's window: the active pane is no longer the pump's, which still runs.
-fd_as "$S/q-zy" /dev/null /dev/null "$CLI" start "$WT5" --name rw && tmux -L "$SOCK" split-window -t =gemini-rw: sleep 600 ||
-  echo "FAIL  fixture: a worker with a second, active pane"
-fd_as "$S/q-zy" "$S/o" "$S/e" "$CLI" wait rw 0 --timeout 3; rc=$?
-gws_t "pane: a wait on a worker whose active pane is another one still finds it running, idle" sh -c '[ "$0" = 3 ] &&
-  grep -qx GEMINI_WORKER_STATE=idle "$1"' "$rc" "$S/o"
-fd_as "$S/q-zy" /dev/null /dev/null "$CLI" stop rw
+# The owner opens a window of their own and swaps it to the front, so the first pane and the active one are no longer the
+# pump's. Once wait has bound to its unanswered turn, the pump ends while that window keeps the session open: wait sees it gone
+# at once.
+echo '{"mode":"mute"}' > "$HOME/stub.json"
+fd_as "$S/q-zy" /dev/null /dev/null "$CLI" start "$WT5" --name rw &&
+  tmux -L "$SOCK" new-window -t =gemini-rw: sleep 600 \; swap-window -s =gemini-rw:0 -t =gemini-rw:1 \; select-window -t =gemini-rw:0 &&
+  fd_as "$S/q-zy" /dev/null /dev/null "$CLI" send rw "$S/m1" || echo "FAIL  fixture: a busy worker whose pump is not in the first or the active pane"
+echo '{}' > "$HOME/stub.json"
+t0=$SECONDS
+fd_as "$S/q-zy" "$S/o" "$S/e" "$CLI" wait rw 0 --timeout 30 & pw=$!
+sleep 2
+kill "$(tmux -L "$SOCK" display -p -t =gemini-rw:1.0 '#{pane_pid}')"
+wait "$pw"; rc=$?
+gws_t "pane: wait follows the pump's own pane wherever the owner moved it, and sees it end at once" sh -c '[ "$0" = 1 ] && [ "$1" -lt 15 ] &&
+  grep -qx GEMINI_WORKER_STATE=gone "$2" && tmux -L "$3" has-session -t =gemini-rw' "$rc" "$((SECONDS - t0))" "$S/o" "$SOCK"
+tmux -L "$SOCK" kill-session -t =gemini-rw
 # A name equal to the worktree lock's file name under the old scheme, wt-<its hash>: one start, both locks.
 H="wt-$(printf '%s' "$WT5" | sha256sum | head -c 32)"
 fd_as "$S/q-zy" /dev/null "$S/e" "$CLI" start "$WT5" --name "$H"; rc=$?
