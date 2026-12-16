@@ -14,7 +14,7 @@ jq -n --raw-output0 '""' > /dev/null 2>&1 || { echo "FAIL  jq 1.7 or later is ne
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 S="$(mktemp -d)" && S="$(cd "$S" && pwd -P)" || { echo "FAIL  fixture setup: a temp dir"; exit 1; }
-SOCK="gws-$$" SOCK2="gws2-$$" SOCK3="gws3-$$" FLAG=--dangerously-skip-permissions
+SOCK="gws-$$" SOCK2="gws2-$$" SOCK3="gws3-$$" SOCK4="gws4-$$" FLAG=--dangerously-skip-permissions
 CLI="$S/tree/skills/gemini/scripts/worker-gemini.sh" SR="$S/home/.cache/gemini-worker" DIRS=() RACE=() FAIL=0
 gws_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 gws_tn() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "FAIL  $label (expected failure)"; FAIL=1; else echo "ok    $label"; fi; }
@@ -34,8 +34,9 @@ gws_cleanup() {
   tmux -L "$SOCK" kill-server 2> /dev/null
   tmux -L "$SOCK2" kill-server 2> /dev/null
   tmux -L "$SOCK3" kill-server 2> /dev/null
+  tmux -L "$SOCK4" kill-server 2> /dev/null
   # kill-server leaves the socket files behind.
-  rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK" "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK2" "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK3"
+  for d in "$SOCK" "$SOCK2" "$SOCK3" "$SOCK4"; do rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$d"; done
   if [ -n "${KEEP:-}" ]; then echo "kept $S"; else rm -rf "$S"; fi
 }
 trap gws_cleanup EXIT
@@ -66,7 +67,7 @@ cat > "$S/tree/skills/gemini/engines/agy.ts" << EOF || { echo "FAIL  fixture set
 // checks it. tui, signin and usage spawn as the engine does: the owner's agy writes to the terminal, and a probe's exits
 // at once.
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, writeSync } from "node:fs";
+import { existsSync, readFileSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { auth, type Deps, LIMITS, pump, usage } from "$ROOT/skills/gemini/engines/agy.ts";
 
@@ -100,7 +101,10 @@ const deps: Deps = {
   env: process.env,
 };
 const rest = process.argv.slice(3);
-process.exit(process.argv[2] === "auth" ? auth(rest, deps) : process.argv[2] === "usage" ? await usage(rest, deps) : await pump(process.argv.slice(2), deps));
+// With director-swap in the home, the pump is given the pid that file holds instead of the director start checked.
+const argv = process.argv.slice(2);
+if (existsSync(\`\${home}/director-swap\`)) argv[5] = readFileSync(\`\${home}/director-swap\`, "utf8").trim();
+process.exit(process.argv[2] === "auth" ? auth(rest, deps) : process.argv[2] === "usage" ? await usage(rest, deps) : await pump(argv, deps));
 EOF
 { git init -q "$REPO" && echo x > "$REPO/README" && git -C "$REPO" add . && git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qm init &&
   (cd "$REPO" && for w in w1 w2 w3 w4 w5; do AGENTS_DIR="$S/agents" "$ROOT/bin/agent-worktree" new "$w" --no-start > /dev/null 2>&1 || exit 1; done) &&

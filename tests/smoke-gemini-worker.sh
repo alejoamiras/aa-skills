@@ -235,6 +235,7 @@ CLAUDE_PID=$D9 "$CLI" wait big 0 --timeout 3 > "$S/bw"; rc=$?
 gws_t "wait: a 100 KB message, logged cut, is a running turn: busy at the timeout, never idle" sh -c '[ "$0" = 3 ] && grep -qx GEMINI_WORKER_STATE=busy "$1" && jq -enR "[inputs | fromjson? | select(.src == \"in\" and .cut == true)] | length == 1" "$2"' "$rc" "$S/bw" "$SR/big/log.ndjson"
 # Once wait sleeps between polls, another director's worker takes the name: its tagged session in one tmux command,
 # then a state dir whose log holds a turn.
+t0=$SECONDS
 CLAUDE_PID=$D9 "$CLI" wait big 0 --timeout 30 > "$S/bw2" 2> "$S/be2" & WP=$!
 for _ in $(seq 100); do pgrep -P "$WP" -x sleep > /dev/null && break; sleep 0.1; done
 tmux -L "$SOCK" kill-session -t =gemini-big \; new-session -d -s gemini-big sleep 600 \; set-option @gemini_owner 1
@@ -242,8 +243,8 @@ tmux -L "$SOCK" kill-session -t =gemini-big \; new-session -d -s gemini-big slee
   printf '%s\n' '{"src":"gw","type":"ready","director":{"pid":1}}' '{"src":"gw","type":"turn","n":1,"answer":"not yours"}' > "$SR/big/log.ndjson"; } ||
   echo "FAIL  fixture: replace big's state dir"
 wait "$WP"; rc=$?
-gws_t "wait: a worker replaced by another director's between two polls: wait reads its own, gone, and shows none of the other's" \
-  sh -c '[ "$0" = 1 ] && grep -qx GEMINI_WORKER_STATE=gone "$1" && ! grep -q "not yours" "$1"' "$rc" "$S/bw2"
+gws_t "wait: a worker replaced by another director's between two polls: wait reads its own, gone at once, and none of the other's" \
+  sh -c '[ "$0" = 1 ] && [ "$2" -lt 15 ] && grep -qx GEMINI_WORKER_STATE=gone "$1" && ! grep -q "not yours" "$1"' "$rc" "$S/bw2" "$((SECONDS - t0))"
 tmux -L "$SOCK" kill-session -t =gemini-big
 { rm -rf -- "$SR/big" && mv -T -- "$SR/big.0" "$SR/big"; } || echo "FAIL  fixture: restore big's state dir"
 gws_as "$S/d9" /dev/null /dev/null "$CLI" stop big || echo "FAIL  stop big"

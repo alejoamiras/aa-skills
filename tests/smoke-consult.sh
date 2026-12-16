@@ -511,7 +511,7 @@ cs_t "defaults: kimi resume exports the table's kimi.consult effort" sh -c '[ "$
 # A copied tree, lib/ beside skills/ as in a clone: what a call that names nothing sends is its table's, and a table that
 # cannot give a value stops the call before any CLI runs, codex --version included.
 { mkdir -p "$S/mt/skills" "$S/mt/lib" && cp -R "$ROOT/skills/codex" "$ROOT/skills/claude" "$S/mt/skills/" &&
-  cp "$ROOT/lib/consult.sh" "$ROOT/lib/models.sh" "$S/mt/lib/" &&
+  cp "$ROOT/lib/consult.sh" "$ROOT/lib/director.sh" "$ROOT/lib/models.sh" "$S/mt/lib/" &&
   jq '.defaults.codex.consult = {model: "gpt-9.9-sentinel", effort: "minimal"}' "$ROOT/lib/models.json" > "$S/mt/lib/models.json"; } ||
   { echo "FAIL  fixture setup: the table's tree"; exit 1; }
 MT="$S/mt/skills"
@@ -542,6 +542,11 @@ if [ -n "${CLD:-}" ]; then
   cs_t "table: with none, an existing empty claude record and a named effort still send an empty --model" cs_claude_empty xhigh
 fi
 mv "$S/mt/models.off" "$S/mt/lib/models.json" || { echo "FAIL  fixture setup: restore the table"; exit 1; }
+mv "$S/mt/lib/director.sh" "$S/mt/director.off" || { echo "FAIL  fixture setup: hide lib/director.sh"; exit 1; }
+cs_tmp; cs_def "$MT/claude/scripts/run-claude.sh" "$P" "$S/plain"
+cs_t "library: without lib/director.sh a review starts nothing, since it could not tell a Gemini worker's" cs_nothing \
+  "ERROR: lib/director.sh is missing, unreadable, a symlink or not yours"
+mv "$S/mt/director.off" "$S/mt/lib/director.sh" || { echo "FAIL  fixture setup: restore lib/director.sh"; exit 1; }
 
 # --- usage -------------------------------------------------------------------------
 # cs_usage <script> [first argument]: exit 2, one stderr line that is the script's usage, no stdout, CLI call or new dir.
@@ -706,14 +711,15 @@ else
   . "$ROOT/tests/fixtures/fake-director.sh"
   GH="$S/home/.gemini-accounts/sub"
   { fd_init && mkdir -p "$GH"; } || { echo "FAIL  fixture setup: the fake agy and the subscription home"; exit 1; }
-  # cs_gw <prefix> <grant> <agy's flag or ""> <name=value or script>...: stdout and stderr in <prefix>.out and .err.
+  # cs_gw <prefix> <grant> <agy's flag or ""> <name=value or script>...: stdout and stderr in <prefix>.out and .err. With
+  # CS_CLEAR set, the script's own environment lacks GEMINI_WORKER, which agy's still holds.
   cs_gw() {
     local p=$1 g=$2 f=$3
     shift 3
     rm -f "$S/calls/"*
     GEMINI_WORKER=1 CREW_WORKER=1 GEMINI_WORKER_ID=gw.canary AGENT_MAY_START=$g fd_run agyfd "$p" ${f:+"$f"} -- \
       "$ENV_BIN" -i HOME="$GH" PATH="$ROOT/skills/gemini/shims:$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" \
-      GIT_CEILING_DIRECTORIES="$S" GIT_CONFIG_NOSYSTEM=1 LC_ALL=C GEMINI_WORKER=1 CREW_WORKER=1 GEMINI_WORKER_ID=gw.canary \
+      GIT_CEILING_DIRECTORIES="$S" GIT_CONFIG_NOSYSTEM=1 LC_ALL=C ${CS_CLEAR:-GEMINI_WORKER=1} CREW_WORKER=1 GEMINI_WORKER_ID=gw.canary \
       AGENT_MAY_START="$g" GEMINI_API_KEY=canary-gemini-key "$@"
   }
   # cs_gw_env <cli>: it ran in the home above the subscription home, without the shims or the key, marked as a consult
@@ -747,6 +753,14 @@ else
     cs_gw_refused "$S/gw5" "$RC" "launch flags prove rung 3; they prove rung 0"
   cs_gw "$S/gw6" consult --dangerously-skip-permissions AGENT_CONSULT=1 "$SK/claude/scripts/run-claude.sh" "$P" "$S/plain"; RC=$?
   cs_t "gemini worker: a review started below a review is refused, granted or not" cs_gw_refused "$S/gw6" "$RC" "a consult or review leg starts nothing"
+  CS_CLEAR=CREW_WORKER=1 cs_gw "$S/gw7" gemini --dangerously-skip-permissions "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"; RC=$?
+  cs_t "gemini worker: a review whose own environment lost GEMINI_WORKER is still refused without consult" \
+    cs_gw_refused "$S/gw7" "$RC" "not consult"
+  CS_CLEAR=CREW_WORKER=1 cs_gw "$S/gw8" consult --dangerously-skip-permissions "$SK/claude/scripts/resume-claude.sh" "" "$P" \
+    "$(cs_key CLAUDE_DIR "$S/gw3.out")"; RC=$?
+  cs_t "gemini worker: granted, the Claude run resumes from an environment that lost GEMINI_WORKER, handled the same way" \
+    sh -c '[ "$0" = 0 ] && grep -qx "claude answer" "$1"' "$RC" "$(cs_key RESPONSE_FILE "$S/gw8.out")"
+  cs_t "gemini worker: that resumed Claude is marked the same way" cs_gw_env claude
 fi
 
 # --- the library -------------------------------------------------------------------

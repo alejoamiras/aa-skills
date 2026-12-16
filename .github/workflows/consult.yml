@@ -27,6 +27,7 @@ jobs:
               - 'skills/codex/scripts/**'
               - 'skills/claude/scripts/**'
               - 'skills/kimi/scripts/**'
+              - 'skills/gemini/shims/**'
               - 'lib/consult.sh'
               - 'lib/models.*'
               - 'lib/writer.sh'
