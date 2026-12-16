@@ -163,8 +163,8 @@ Repeat with `query.cursor` while a `next_cursor` comes back. The files land in `
 **Apply.**
 
 ```sh
-bun $S/apply-decisions.ts --answers <fresh dir>             # dry-run: apply-preview/<issue>.md, never calls gh
-bun $S/apply-decisions.ts --answers <fresh dir> --apply     # gh issue edit, lane label, receipts
+bun --no-env-file $S/apply-decisions.ts --answers <fresh dir>             # dry-run: apply-preview/<issue>.md, never calls gh
+bun --no-env-file $S/apply-decisions.ts --answers <fresh dir> --apply     # gh issue edit, lane label, receipts
 ```
 
 - There is no partial apply: the block below the marker is rewritten whole from every signed page, so apply always takes the full export. `--force` rewrites blocks that have not changed.

@@ -1,6 +1,6 @@
 // Writes the owner's page answers into the issues: one `## Decision` (every record's text, page order)
 // and one `## Pickup` (lane, arc, prerequisites, gates) per issue, plus the lane label.
-// Usage: bun apply-decisions.ts --answers <dir-or-json> [--apply] [--force]
+// Usage: bun --no-env-file apply-decisions.ts --answers <dir-or-json> [--apply] [--force]
 // A signed page writes the choices its signoff doc snapshotted; a later change to a choice holds that record until the page is signed again.
 // Reads $ORCHY_HOME/page/{decisions.json,lanes.json,public-notes.json}; a dry-run (no --apply) never calls gh.
 // --apply also records each signed record against its recommendation in ${ORCHY_PROFILE_DIR:-~/.agents/orchy/profile}/<owner>-<repo>.jsonl.
