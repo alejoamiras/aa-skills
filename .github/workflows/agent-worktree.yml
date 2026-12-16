@@ -25,6 +25,7 @@ jobs:
           filters: |
             relevant:
               - 'bin/agent-worktree'
+              - 'lib/worktree.sh'
               - 'tests/smoke-agent-worktree.sh'
               - 'tests/**'
               - 'checks/**'

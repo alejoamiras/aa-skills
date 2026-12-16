@@ -166,49 +166,77 @@ echo "wip" > "$REPO/.claude/worktrees/dirty-task/wip.txt"
 tn "done: dirty refused without --force" "$AW" 'done' dirty-task
 t "done: --force removes dirty" "$AW" 'done' dirty-task --force
 
-# --- done --merged: squash-aware teardown, proven against origin's trunk ---
+# --- done --merged: proven against origin's trunk; squash merges through GitHub ---
+# origin is git@github.com:o/r.git, served from a local bare repository by a fake ssh, so fetch, ls-remote and push
+# use the real effective URL. The gh stub prints every row of $GH_ROWS for any --head, as a server that ignored the
+# filter would; a row is what gh's --jq prints, fields joined by \037.
 GC=(git -c commit.gpgsign=false -c user.email=t@t -c user.name=t)
+GHB="$S/ghbin" GB="$S/ghroot/o/r.git"
+mkdir -p "$GHB" "$S/ghroot/o" && git init -q --bare -b main "$GB"
+cat > "$GHB/fakessh" <<'STUB'
+#!/bin/sh
+for a; do c=$a; done
+cd "$GHROOT" && PATH="$(git --exec-path):$PATH" exec sh -c "$c"
+STUB
+cat > "$GHB/gh" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$GH_LOG"
+[ -z "$GH_HOOK" ] || sh -c "$GH_HOOK"
+[ ! -f "$GH_ROWS" ] || cat "$GH_ROWS"
+[ -z "$GH_FAIL" ]
+STUB
+chmod +x "$GHB/fakessh" "$GHB/gh"
+export GHROOT="$S/ghroot" GIT_SSH_COMMAND="$GHB/fakessh" GIT_SSH_VARIANT=simple GH_ROWS="$S/gh.rows" GH_LOG="$S/gh.log" PATH="$GHB:$PATH"
 MR="$S/mergerepo"
 mkrepo "$MR"
-git init -q --bare -b main "$S/origin.git"
-git -C "$MR" remote add origin "$S/origin.git" && git -C "$MR" push -q -u origin main
+echo v0 > "$MR/shared.txt" && git -C "$MR" add shared.txt && "${GC[@]}" -C "$MR" commit -qm shared
+git -C "$MR" remote add origin git@github.com:o/r.git && git -C "$MR" push -q -u origin main
 wt() { echo "$MR/.claude/worktrees/$1"; }
 work() { echo "$2" > "$(wt "$1")/$2" && git -C "$(wt "$1")" add "$2" && "${GC[@]}" -C "$(wt "$1")" commit -qm "$2"; }   # work <slug> <file>
-squash() { git -C "$MR" merge -q --squash "$1" >/dev/null 2>&1 && "${GC[@]}" -C "$MR" commit -qm "squash $1" && git -C "$MR" push -q origin main; }
 has_branch() { git -C "$MR" show-ref --verify --quiet "refs/heads/$1"; }
-on_origin() { git -C "$S/origin.git" show-ref --verify --quiet "refs/heads/$1"; }
+on_origin() { git -C "$GB" show-ref --verify --quiet "refs/heads/$1"; }
+pr_row() { local IFS=$'\037'; printf '%s\n' "$*"; }   # <n> <state> <url> <base> <head> <head oid> <cross> <merge commit>
+# merge_pr <n> <branch>: squash-merges the local <branch> into origin's main as PR #n, with origin's refs/pull/<n>/head.
+merge_pr() {
+  local h; h="$(git -C "$MR" rev-parse "refs/heads/$2")"
+  git -C "$MR" merge -q --squash "$2" >/dev/null 2>&1 && "${GC[@]}" -C "$MR" commit -qm "squash $2 (#$1)" && git -C "$MR" push -q origin main
+  git -C "$GB" update-ref "refs/pull/$1/head" "$h"
+  pr_row "$1" MERGED "https://github.com/o/r/pull/$1" main "$2" "$h" false "$(git -C "$MR" rev-parse HEAD)" >> "$GH_ROWS"
+}
+# merged_wt <slug> <n>: a worktree with one commit, pushed and merged as PR #n.
+merged_wt() { env -C "$MR" "$AW" new "$1" --no-start >/dev/null 2>&1 && work "$1" "$1.txt" && git -C "$(wt "$1")" push -q origin "worktree-$1" && merge_pr "$2" "worktree-$1"; }
+# refused <label> <reason text> <cmd...>: the command fails and says why.
+refused() { local l="$1" r="$2" o; shift 2; if o="$("$@" 2>&1)"; then echo "FAIL  $l (succeeded)"; FAIL=1; elif [ "${o#*"$r"}" != "$o" ]; then echo "ok    $l"; else echo "FAIL  $l: ${o##*$'\n'}"; FAIL=1; fi; }
 
 env -C "$MR" "$AW" new solo --no-start >/dev/null 2>&1
 work solo solo.txt && git -C "$(wt solo)" push -q origin worktree-solo
-tn "merged: refused before the PR lands" "$AW" 'done' solo --merged
+refused "merged: refused before the PR lands" "worktree-solo is not proven merged" "$AW" 'done' solo --merged
 t "merged: refusal removed nothing" test -d "$(wt solo)"
-squash worktree-solo
+merge_pr 1 worktree-solo
 echo "transcript" > "$(wt solo)/.env"   # gitignored: disposable by design
 tn "merged: --force is rejected" "$AW" 'done' solo --merged --force
 echo "wip" > "$(wt solo)/wip.txt"
 tn "merged: untracked work refused" "$AW" 'done' solo --merged
 rm "$(wt solo)/wip.txt"
 tn "merged: --trunk must be an exact branch" "$AW" 'done' solo --merged --trunk HEAD
-git -C "$MR" config merge.ours.driver true   # could settle a conflict in trunk's favour
-tn "merged: a custom merge driver voids the squash proof" "$AW" 'done' solo --merged
-git -C "$MR" config --unset merge.ours.driver
 t "merged: squash-merged worktree torn down" env -C "$(wt solo)" "$AW" 'done' solo --merged
 t "merged: worktree gone" test ! -d "$(wt solo)"
 tn "merged: squashed branch deleted" has_branch worktree-solo
 tn "merged: remote branch deleted" on_origin worktree-solo
 t "merged: row removed" bash -c "! grep -q '^| solo |' \"$AGENTS_DIR/workspaces.md\""
+t "merged: gh asked about this repository only" grep -q -- "--repo=github.com/o/r --head=worktree-solo --base=main --state=merged" "$GH_LOG"
 
-# A stack ends on its top branch; a bystander at the fork point must survive,
-# and so must a remote branch someone else pushed to.
+# A stack ends on its top branch; each layer is merged as its own PR. A bystander at the fork point must survive,
+# and so must a remote branch someone else pushed to after its PR merged.
 env -C "$MR" "$AW" new stk --no-start >/dev/null 2>&1
 git -C "$MR" branch -q --no-track bystander origin/main
 work stk arc1.txt
 git -C "$(wt stk)" checkout -q -b stk-arc2 && work stk arc2.txt
 git -C "$(wt stk)" checkout -q -b stk-close-out && work stk close.txt
 git -C "$(wt stk)" push -q origin worktree-stk stk-arc2 stk-close-out
-FOREIGN="$("${GC[@]}" -C "$S/origin.git" commit-tree "$(git -C "$S/origin.git" hash-object -w -t tree /dev/null)" -p refs/heads/stk-arc2 -m foreign)"
-git -C "$S/origin.git" update-ref refs/heads/stk-arc2 "$FOREIGN"
-squash stk-close-out
+FOREIGN="$("${GC[@]}" -C "$GB" commit-tree "$(git -C "$GB" rev-parse "refs/heads/stk-arc2^{tree}")" -p refs/heads/stk-arc2 -m foreign)"
+git -C "$GB" update-ref refs/heads/stk-arc2 "$FOREIGN"
+merge_pr 2 worktree-stk && merge_pr 3 stk-arc2 && merge_pr 4 stk-close-out
 "$AW" 'done' stk --merged > "$S/stk.out" 2>&1
 t "stack: exit 0" test $? -eq 0
 t "stack: worktree gone" test ! -d "$(wt stk)"
@@ -217,9 +245,132 @@ tn "stack: middle arc deleted" has_branch stk-arc2
 tn "stack: top layer deleted" has_branch stk-close-out
 t "stack: bystander at the fork point survives" has_branch bystander
 t "stack: trunk survives" has_branch main
-tn "stack: merged remote branch deleted" on_origin stk-close-out
+tn "stack: merged remote branches deleted" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/stk-close-out || git -C "$1" show-ref --verify --quiet refs/heads/worktree-stk' _ "$GB"
 t "stack: remote branch with a foreign commit kept" on_origin stk-arc2
-t "stack: kept remote is reported" grep -q "remote branch kept.*origin/stk-arc2" "$S/stk.out"
+t "stack: kept remote is reported" grep -q "remote branch kept (its tip is not PR #3's merged head): origin/stk-arc2" "$S/stk.out"
+
+# Today's case: one worktree hosted three PR branches, each squash-merged; main then rewrote a line the first one
+# carried, so no content comparison could prove it. Every branch the worktree wrote to goes, with its remote.
+env -C "$MR" "$AW" new hf --no-start >/dev/null 2>&1
+echo v1 > "$(wt hf)/shared.txt" && "${GC[@]}" -C "$(wt hf)" commit -qam v1
+git -C "$(wt hf)" checkout -q -b hf-two main && work hf two.txt
+git -C "$(wt hf)" checkout -q -b hf-three main && work hf three.txt
+git -C "$(wt hf)" push -q origin worktree-hf hf-two hf-three
+merge_pr 5 hf-two && merge_pr 6 worktree-hf
+echo v2 > "$MR/shared.txt" && "${GC[@]}" -C "$MR" commit -qam v2 && git -C "$MR" push -q origin main
+merge_pr 7 hf-three
+"$AW" 'done' hf --merged > "$S/hf.out" 2>&1
+t "three PRs: exit 0, worktree gone" test $? -eq 0 -a ! -d "$(wt hf)"
+t "three PRs: every branch deleted" bash -c '! git -C "$1" show-ref --verify --quiet refs/heads/worktree-hf && ! git -C "$1" show-ref --verify --quiet refs/heads/hf-two && ! git -C "$1" show-ref --verify --quiet refs/heads/hf-three' _ "$MR"
+t "three PRs: every remote deleted" bash -c '[ -z "$(git -C "$1" for-each-ref refs/heads/worktree-hf refs/heads/hf-two refs/heads/hf-three)" ]' _ "$GB"
+
+# A sibling the worktree wrote to and fast-forwarded into main goes on ancestry alone; a branch it only visited stays.
+env -C "$MR" "$AW" new sib --no-start >/dev/null 2>&1
+git -C "$MR" branch -q --no-track release origin/main
+git -C "$(wt sib)" checkout -q release && git -C "$(wt sib)" checkout -q -b sib-ff && work sib ff.txt
+git -C "$(wt sib)" push -q origin sib-ff && git -C "$MR" merge -q --ff-only sib-ff && git -C "$MR" push -q origin main
+git -C "$(wt sib)" checkout -q worktree-sib && work sib own.txt && git -C "$(wt sib)" push -q origin worktree-sib && merge_pr 8 worktree-sib
+t "sibling: done exit 0" "$AW" 'done' sib --merged
+tn "sibling: fast-forwarded sibling deleted" has_branch sib-ff
+tn "sibling: its remote deleted" on_origin sib-ff
+t "sibling: a branch only visited survives" has_branch release
+
+# A tip behind its PR's head (someone pushed after it), whose head commit only origin's refs/pull holds.
+merged_wt bh 9
+LATE="$("${GC[@]}" -C "$GB" commit-tree "$(git -C "$GB" rev-parse "refs/heads/worktree-bh^{tree}")" -p refs/heads/worktree-bh -m late)"
+git -C "$GB" update-ref refs/pull/9/head "$LATE" && git -C "$GB" update-ref -d refs/heads/worktree-bh
+sed -i.bak "s/$(git -C "$MR" rev-parse worktree-bh)/$LATE/" "$GH_ROWS" && rm -f "$GH_ROWS.bak"
+t "behind its PR head: done exit 0" "$AW" 'done' bh --merged
+tn "behind its PR head: branch deleted" has_branch worktree-bh
+
+# One answer per way a merged-PR row must not prove the branch; HEAD stays unproven and nothing is removed.
+env -C "$MR" "$AW" new rj --no-start >/dev/null 2>&1 && work rj rj.txt && git -C "$(wt rj)" push -q origin worktree-rj
+H="$(git -C "$MR" rev-parse worktree-rj)" M="$(git -C "$MR" rev-parse main)"
+for n in 20 21 22 24 25; do git -C "$GB" update-ref "refs/pull/$n/head" "$H"; done
+git -C "$GB" update-ref refs/pull/23/head "$M" && git -C "$GB" update-ref refs/heads/decoy/refs/pull/26/head "$H"
+U=https://github.com/o/r/pull
+while IFS='|' read -r label why row; do
+  printf '%s\n' "$row" > "$S/gh.case"
+  refused "PR row refused: $label" "$why" env GH_ROWS="$S/gh.case" "$AW" 'done' rj --merged
+done <<ROWS
+fork|PR #20 comes from a fork|$(pr_row 20 MERGED $U/20 main worktree-rj "$H" true "$M")
+other base|PR #21 is MERGED from worktree-rj into release|$(pr_row 21 MERGED $U/21 release worktree-rj "$H" false "$M")
+other repository|PR #22 belongs to another repository|$(pr_row 22 MERGED https://github.com/x/r/pull/22 main worktree-rj "$H" false "$M")
+head without the tip|PR #23's head ${M:0:9} does not hold|$(pr_row 23 MERGED $U/23 main worktree-rj "$M" false "$M")
+non-digit number|PR number '24x' is not a number|$(pr_row 24x MERGED $U/24 main worktree-rj "$H" false "$M")
+merge commit off the trunk|PR #25's merge commit ${H:0:9} is not on origin/main|$(pr_row 25 MERGED $U/25 main worktree-rj "$H" false "$H")
+decoy pull ref|origin's refs/pull/26/head is not|$(pr_row 26 MERGED $U/26 main worktree-rj "$H" false "$M")
+open, not merged|PR #20 is OPEN|$(pr_row 20 OPEN $U/20 main worktree-rj "$H" false "$M")
+ROWS
+printf '%s\n' "$(pr_row 20 MERGED $U/20 main worktree-rj "$H" false "$M")" > "$S/gh.case"
+refused "PR row refused: gh failing after a good row" "GitHub proof unavailable (gh failed)" env GH_ROWS="$S/gh.case" GH_FAIL=1 "$AW" 'done' rj --merged
+"${GC[@]}" -C "$(wt rj)" revert --no-edit HEAD >/dev/null && git -C "$(wt rj)" push -q origin worktree-rj
+refused "a commit and its revert are not merged work" "worktree-rj is not proven merged" "$AW" 'done' rj --merged
+t "refusals removed nothing" test -d "$(wt rj)" -a "$(git -C "$MR" rev-parse worktree-rj)" != "$H"
+
+# Work that removal would erase, though HEAD and every branch are proven.
+merged_wt det 30
+git -C "$(wt det)" checkout -q --detach && work det loose.txt && git -C "$(wt det)" checkout -q worktree-det
+refused "left behind: a detached commit" "commit(s) on no branch" "$AW" 'done' det --merged
+merged_wt dr 31
+git -C "$(wt dr)" checkout -q --detach && work dr loose.txt && git -C "$(wt dr)" reset -q --hard origin/main
+refused "left behind: a detached commit, then reset to a merged one" "commit(s) on no branch" "$AW" 'done' dr --merged
+merged_wt pv 32
+git -C "$(wt pv)" update-ref refs/worktree/keep "$("${GC[@]}" -C "$(wt pv)" commit-tree "HEAD^{tree}" -p HEAD -m private)"
+refused "left behind: a commit under refs/worktree/" "commit(s) on no branch" "$AW" 'done' pv --merged
+merged_wt au 33
+git -C "$(wt au)" update-index --assume-unchanged README.md && echo edit >> "$(wt au)/README.md"
+refused "hidden: an assume-unchanged edit" "index flags" "$AW" 'done' au --merged
+merged_wt sc 39
+git -C "$(wt sc)" checkout -q -b scratch && work sc s.txt && git -C "$(wt sc)" checkout -q worktree-sc && git -C "$(wt sc)" branch -q -D scratch
+refused "left behind: the last commit of a deleted branch" "commit(s) on no branch" "$AW" 'done' sc --merged
+t "left-behind and hidden work kept every worktree" test -d "$(wt det)" -a -d "$(wt dr)" -a -d "$(wt pv)" -a -d "$(wt au)" -a -d "$(wt sc)"
+merged_wt hm 34
+refused "HEAD moved during the GitHub check" "HEAD moved while" env GH_HOOK="git -c user.email=t@t -c user.name=t -c commit.gpgsign=false -C '$(wt hm)' commit -q --allow-empty -m late" "$AW" 'done' hm --merged
+
+# A name this worktree wrote to, recreated elsewhere, is not the worktree's to delete; its pushed commit is not lost.
+env -C "$MR" "$AW" new rc --no-start >/dev/null 2>&1
+git -C "$(wt rc)" checkout -q -b topic && work rc t.txt && git -C "$(wt rc)" push -q origin topic && git -C "$(wt rc)" checkout -q worktree-rc
+git -C "$MR" branch -q -D topic && git -C "$MR" branch -q --no-track topic origin/main
+work rc rc.txt && git -C "$(wt rc)" push -q origin worktree-rc && merge_pr 35 worktree-rc
+"$AW" 'done' rc --merged > "$S/rc.out" 2>&1
+t "recreated name: left alone and reported" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/topic && grep -q "name was reused.*: topic" "$2"' _ "$MR" "$S/rc.out"
+
+# The trunk never goes, even when the worktree committed on it; a lower layer named -x goes inside the top's PR.
+env -C "$MR" "$AW" new tk --no-start >/dev/null 2>&1
+git -C "$(wt tk)" checkout -q --ignore-other-worktrees main && work tk on-main.txt && git -C "$(wt tk)" push -q origin main
+git -C "$(wt tk)" checkout -q worktree-tk && git -C "$(wt tk)" merge -q --ff-only main && git -C "$MR" reset -q --hard
+work tk low.txt && git -C "$MR" update-ref refs/heads/-x "$(git -C "$MR" rev-parse worktree-tk)"
+work tk top.txt && git -C "$(wt tk)" push -q origin worktree-tk && merge_pr 36 worktree-tk
+"$AW" 'done' tk --merged > "$S/tk.out" 2>&1; t "trunk in the reflog: done exit 0" test $? = 0
+t "trunk in the reflog: main survives here and on origin" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/main && git -C "$2" show-ref --verify --quiet refs/heads/main && ! grep -q "branch: main " "$3"' _ "$MR" "$GB" "$S/tk.out"
+tn "a lower layer named -x deleted inside the top's PR" has_branch -x
+
+# A live process inside refuses the run; the caller's own shell inside does not.
+merged_wt lv 37
+(cd "$(wt lv)" && exec sleep 300) & SP=$!
+refused "live: a process inside refuses" "run inside" "$AW" 'done' lv --merged
+kill "$SP"; wait "$SP" 2>/dev/null
+t "live: the caller's own shell inside passes" bash -c 'cd "$1" && "$2" done lv --merged; exit $?' _ "$(wt lv)" "$AW"
+t "live: gone" test ! -d "$(wt lv)"
+# Without /proc, lsof answers, and a failing lsof refuses.
+merged_wt lf 38
+mkdir -p "$S/badlsof" && printf '#!/bin/sh\nexit 1\n' > "$S/badlsof/lsof" && chmod +x "$S/badlsof/lsof"
+refused "live: a failing lsof refuses" "lsof failed" env AW_PROC="$S/noproc" PATH="$S/badlsof:$PATH" "$AW" 'done' lf --merged
+if command -v lsof >/dev/null; then
+  (cd "$(wt lf)" && exec sleep 300) & SP=$!
+  refused "live: lsof finds a process inside" "run inside" env AW_PROC="$S/noproc" "$AW" 'done' lf --merged
+  kill "$SP"; wait "$SP" 2>/dev/null
+fi
+t "live: lsof refusals removed nothing" test -d "$(wt lf)"
+
+# A pushurl to another repository leaves the remote alone; the local branch still goes on ancestry.
+env -C "$MR" "$AW" new pu --no-start >/dev/null 2>&1 && work pu pu.txt && git -C "$(wt pu)" push -q origin worktree-pu
+git -C "$MR" merge -q --ff-only worktree-pu && git -C "$MR" push -q origin main
+git -C "$MR" config remote.origin.pushurl git@github.com:o/other.git
+"$AW" 'done' pu --merged > "$S/pu.out" 2>&1
+git -C "$MR" config --unset remote.origin.pushurl
+t "pushurl elsewhere: local branch deleted, remote kept" bash -c '! git -C "$1" show-ref --verify --quiet refs/heads/worktree-pu && git -C "$2" show-ref --verify --quiet refs/heads/worktree-pu && grep -q "remote branches left alone: origin fetches from" "$3"' _ "$MR" "$GB" "$S/pu.out"
 
 # A worktree's submodule repositories die with it, so one that holds any is
 # left alone even though the superproject is clean and merged.
