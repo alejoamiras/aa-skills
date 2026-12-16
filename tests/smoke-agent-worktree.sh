@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test for bin/agent-worktree — throwaway repos + isolated AGENTS_DIR.
-# Covers every subcommand plus the codex-audit attack cases. Runs anywhere:
+# Covers every subcommand plus hostile inputs (links, forged manifest rows, foreign branches). Runs anywhere:
 # fixture commits skip signing; the real ~/.agents is never touched.
 set -uo pipefail
 
@@ -41,7 +41,7 @@ tn "new: duplicate slug refused" "$AW" new escrow-refund --no-start
 tn "new: bad slug refused" "$AW" new "Bad Slug!" --no-start
 tn "new: from-inside-worktree refused" env -C "$REPO/.claude/worktrees/escrow-refund" "$AW" new other --no-start
 
-# --- new: symlinked .env is skipped (codex B4) ---
+# --- new: symlinked .env is skipped ---
 cd "$REPO" || exit 1
 ln -s /etc/hosts .env.local 2>/dev/null
 echo ".env.local" >> .gitignore && echo ".env.local" >> .worktreeinclude
@@ -55,7 +55,7 @@ t "new --no-carry: exit 0, the worktree made and nothing carried" sh -c '[ "$0" 
   "$?" "$REPO/.claude/worktrees/nocarry-case" "$S/nocarry.out"
 "$AW" 'done' nocarry-case --force >/dev/null 2>&1
 
-# --- unborn repo refused (codex should-fix) ---
+# --- unborn repo refused ---
 mkdir -p "$S/unborn" && git -C "$S/unborn" init -q -b main
 tn "new: unborn repo refused" env -C "$S/unborn" "$AW" new some-task --no-start
 
@@ -67,6 +67,9 @@ t "status: text landed" grep -q "phase 2: wiring refunds" "$AGENTS_DIR/workspace
 tn "status: unknown slug dies" "$AW" status nope "x"
 "$AW" status escrow-refund "pipe | injection attempt" >/dev/null 2>&1
 t "status: pipes sanitized" grep -q "pipe / injection attempt" "$AGENTS_DIR/workspaces.md"
+"$AW" status escrow-refund 'octal \174 x \174 /elsewhere' >/dev/null 2>&1
+# git records the physical path, which differs from $REPO when the temp dir is reached through a symlink (macOS /var).
+t "status: a backslash escape stays text" bash -c 'grep -qF "| octal \174 x \174 /elsewhere |" "$1" && "$2" resume escrow-refund 2>&1 | grep -qF "cd \"$3/.claude/worktrees/escrow-refund\""' _ "$AGENTS_DIR/workspaces.md" "$AW" "$(cd "$REPO" && pwd -P)"
 
 # --- register (upsert from inside worktree, simulating blueprint) ---
 env -C "$REPO/.claude/worktrees/escrow-refund" "$AW" register escrow-refund --status "homed by blueprint" >/dev/null 2>&1
@@ -76,7 +79,7 @@ t "register: default plan filled" grep -q "implementations-plan/escrow-refund" "
 tn "register: refused from canonical clone" env -C "$REPO" "$AW" register escrow-refund
 tn "register: refused on slug/path mismatch" env -C "$REPO/.claude/worktrees/escrow-refund" "$AW" register wrong-name
 
-# --- cross-repo same slug (codex B1) ---
+# --- cross-repo same slug ---
 mkrepo "$REPO2"
 env -C "$REPO" "$AW" new docs --no-start >/dev/null 2>&1
 env -C "$REPO2" "$AW" new docs --no-start >/dev/null 2>&1
@@ -89,7 +92,7 @@ t "collision: otherrepo's worktree survives" test -d "$REPO2/.claude/worktrees/d
 t "collision: otherrepo's row survives" grep -q "^| docs | otherrepo |" "$AGENTS_DIR/workspaces.md"
 "$AW" 'done' otherrepo/docs >/dev/null 2>&1
 
-# --- done verification (codex B3): tampered manifest path refused ---
+# --- done verification: tampered manifest path refused ---
 env -C "$REPO" "$AW" new tamper-me --no-start >/dev/null 2>&1
 # point the row's path at the OTHER repo's canonical root (a real dir, wrong layout)
 awk -F'|' -v OFS='|' -v bad=" $REPO2 " '$2 == " tamper-me " { $8 = bad } { print }' "$AGENTS_DIR/workspaces.md" > "$S/m.tmp" && mv "$S/m.tmp" "$AGENTS_DIR/workspaces.md"
@@ -102,7 +105,7 @@ t "done: poisoned row dropped via --forget" "$AW" 'done' "$REPO2" --forget
 t "done: forget touched no disk" test -d "$REPO2"
 t "done: real one still removable" "$AW" 'done' tamper-me
 
-# --- B1 residual: same-basename repos (path-keyed identity) ---
+# --- same-basename repos (path-keyed identity) ---
 mkrepo "$S/x/twin"
 mkrepo "$S/y/twin"
 env -C "$S/x/twin" "$AW" new docs --no-start >/dev/null 2>&1
@@ -114,7 +117,7 @@ t "twin: path-form done removes only one" "$AW" 'done' "$S/x/twin/.claude/worktr
 t "twin: other twin survives" test -d "$S/y/twin/.claude/worktrees/docs"
 "$AW" 'done' "$S/y/twin/.claude/worktrees/docs" >/dev/null 2>&1
 
-# --- B3 residual: branch ownership enforced ---
+# --- branch ownership enforced ---
 git -C "$REPO" worktree add "$REPO/.claude/worktrees/rogue" -b other-branch >/dev/null 2>&1
 tn "rogue: register refused on wrong branch" env -C "$REPO/.claude/worktrees/rogue" "$AW" register rogue
 git -C "$REPO" worktree remove --force "$REPO/.claude/worktrees/rogue" >/dev/null 2>&1
@@ -128,7 +131,7 @@ git -C "$REPO/.claude/worktrees/hijack-me" checkout -q worktree-hijack-me
 git -C "$REPO" branch -D hijacked >/dev/null 2>&1
 t "hijack: done works back on our branch" "$AW" 'done' hijack-me --force
 
-# --- B4 residual: symlinked dir component in target not traversed ---
+# --- symlinked dir component in target not traversed ---
 mkrepo "$S/symrepo"
 mkdir -p "$S/outside-target"
 cd "$S/symrepo" || exit 1
@@ -239,7 +242,7 @@ rm -rf "$REPO/.claude/worktrees/gone-task"
 "$AW" list >/dev/null 2>&1
 t "prune: stale row dropped on list" bash -c "! grep -q '^| gone-task |' \"$AGENTS_DIR/workspaces.md\""
 
-# --- lock: dead-owner reclaim (codex should-fix) ---
+# --- lock: dead-owner reclaim ---
 mkdir "$AGENTS_DIR/.workspaces.lock"
 echo "4194000 $(hostname)" > "$AGENTS_DIR/.workspaces.lock/owner"   # surely-dead pid
 t "lock: dead local owner reclaimed" "$AW" list
