@@ -49,7 +49,7 @@ Run it in the foreground, never as a background task: the nearest harness above 
     GEMINI_WORKER_ATTACH=tmux -L gemini-worker attach -t =gemini-<slug>
     ```
     Give the owner the attach line. Ready means the checks passed and `agy` started, not that it can answer: an unknown model name fails only on the first turn.
-  - **2**: refused, nothing started. One stderr line says why. "An earlier gemini-<slug> left processes running" means run `stop <slug>` first. A pin, auth, login, settings, home-config or key refusal prints `gone:` and `NEXT:` lines. Follow `NEXT`, which usually means telling the owner.
+  - **2**: refused, nothing started. One stderr line says why. "An earlier gemini-<slug> left processes running" means run `stop <slug>` first. "busy" means another `start`, `send`, `wait` or `stop` held the name or the worktree for 10 s: start, send and stop hold it until they end, so two at once never mix one worker's state. A pin, auth, login, settings, home-config or key refusal prints `gone:` and `NEXT:` lines. Follow `NEXT`, which usually means telling the owner.
   - **4**: the pump or `agy` died first, or neither was ready within 30 s. The worker is removed, and the log's last 20 lines are printed.
 
 ## The first message
@@ -81,7 +81,7 @@ Write each message to a fresh file (`mktemp`), then:
 
 - **0**: queued. Prints `GEMINI_WORKER_SEEN=<finished turns>` and `GEMINI_WORKER_QUEUED=<n>`.
 - **1**: the worker is gone. Nothing was queued, and its `gone:` line is printed.
-- **2**: usage, an unknown name, another director's worker, a director that is not the nearest harness above it (run it in its director's foreground, as `start`), the key file or the login itself, a file over 256 KiB, or 20 messages already queued (wait for a turn to end).
+- **2**: usage, an unknown name, another director's worker, a director that is not the nearest harness above it (run it in its director's foreground, as `start`), the key file or the login itself, a file over 256 KiB, 20 messages already queued (wait for a turn to end), or busy (the name's lock, as `start`).
 - The pump refuses a message whose text holds the API key, a key file's line (`GEMINI_API_KEY=` and a value, alone on a line) with any key, or a piece of the subscription login as the pump last read it (at the start or the last turn line): its `in` log line says `refused`, and nothing reaches the worker. An example line quoted in a message passes when its value is a placeholder outside the key's characters, such as `GEMINI_API_KEY=<key>`; a bare example like `GEMINI_API_KEY=your-key` is refused.
 
 Messages run one at a time, in send order. A message sent mid-turn waits for the turn to end; there is no mid-turn steering or cancel.
@@ -104,7 +104,7 @@ Run `wait` as a **background** Bash task (`run_in_background: true`). Its exit w
   - **3**, `STATE=busy`: no turn ended before the timeout. Wait again with the same `<seen>`, and never resend.
   - **3**, `STATE=idle`: nothing is queued and nothing is running. Send a message first.
   - **1**: the worker is gone. Any unseen turns print above its `gone:` reason and `NEXT:` line; follow `NEXT`. If the output says `gone: the pump died without a record: run stop`, run `stop`. `wait` reports it once the worker's session has closed, after its teardown, or at the timeout.
-  - **2**: usage, an unknown name, or another director's worker.
+  - **2**: usage, an unknown name, another director's worker, or busy. A wait reads the worker it found when it began, even after another takes the name.
 
 ## Reading a turn
 
@@ -164,7 +164,7 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 - It ends the tmux session and every process the worker started, found by the worker's marker. It sends TERM, then KILL after 5 s, and takes up to about 10 s.
 - It works from the log after the pump is gone. Once `agy` itself has died, it finds what is left by the marker alone, so a process in `agy`'s own session that cleared its environment and outlived `agy` is missed.
 - When the worker ends on its own, the pump runs the same teardown. If something outlives it, the log's last line is `left`, after the `gone` line: the pids of the pump's last scan. `stop` then sweeps again, scanning afresh by the marker, so a process that cleared its environment after its marked leader died can outlive both.
-- **0**: stopped, or already gone. **1**: something outlived KILL; its pids are printed, so tell the owner. **2**: usage, another director's worker, or, without `--force`, a director that is not the nearest harness above it.
+- **0**: stopped, or already gone. **1**: something outlived KILL; its pids are printed, so tell the owner. **2**: usage, another director's worker, busy, or, without `--force`, a director that is not the nearest harness above it. A director is its pid and the process's start time, so another process that reuses the pid owns nothing.
 - `--force` stops another director's worker. Use it only when the owner asks.
 - **Stop your workers before this session ends.**
 - The state dir `~/.cache/gemini-worker/<slug>/` (log and inbox) stays after a stop. A later start of the same name moves it aside to `<slug>.<stamp>`.

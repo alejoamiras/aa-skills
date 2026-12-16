@@ -700,6 +700,7 @@ cs_mode codex ""
 if [[ ! -r /proc/$$/stat ]] || ! command -v python3 > /dev/null || ! command -v setsid > /dev/null; then
   echo "skip  gemini worker: Linux with python3 and setsid only"
 else
+  # shellcheck disable=SC2034 # read by the fixture
   FD_DIR="$S/fd"
   # shellcheck source=fixtures/fake-director.sh
   . "$ROOT/tests/fixtures/fake-director.sh"

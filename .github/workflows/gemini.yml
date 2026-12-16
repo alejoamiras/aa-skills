@@ -64,6 +64,7 @@ jobs:
       - run: bun test tests/gemini-agy-auth.test.ts
       - run: bash tests/smoke-gemini-leg.sh
       - run: bash tests/smoke-gemini-worker.sh
+      - run: bash tests/smoke-gemini-worker-race.sh
       - run: bash tests/smoke-gemini-usage.sh
       - run: bash tests/smoke-agy-repo.sh
 
