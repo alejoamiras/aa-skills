@@ -9,8 +9,8 @@
 #                response/log files are written under it with numbered suffixes
 #                so prior turns are preserved, and the run reuses the original
 #                cwd stored at <kimi-dir>/cwd. If both session-id and kimi-dir
-#                are supplied, the script verifies they match and refuses to run
-#                if they do not. If kimi-dir is omitted, a fresh dir is created
+#                are supplied, the script verifies they match when the dir
+#                records an id, and refuses to run if they do not. If kimi-dir is omitted, a fresh dir is created
 #                and the current directory, resolved past links, is used as cwd;
 #                both the id and that cwd are recorded there, so it can be
 #                resumed later with "". A supplied dir is never given either.

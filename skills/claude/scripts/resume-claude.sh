@@ -10,8 +10,8 @@
 #                response/log files are written under it with numbered suffixes
 #                so prior turns are preserved, and the run resumes in the cwd
 #                (and, by default, the model) recorded there. If both session-id
-#                and claude-dir are supplied, the script verifies they match and
-#                refuses to run if they do not. If claude-dir is omitted, a fresh
+#                and claude-dir are supplied, the script verifies they match when
+#                the dir records an id, and refuses to run if they do not. If claude-dir is omitted, a fresh
 #                dir is created with the same metadata, so it too can be resumed
 #                later with "" as the id; the session then resumes in $PWD.
 #   effort       Optional. Defaults to claude.consult.effort in lib/models.json.

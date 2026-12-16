@@ -8,8 +8,8 @@
 #   codex-dir    Optional. The CODEX_DIR returned by run-codex.sh. If supplied,
 #                response/log files are written under it with numbered suffixes
 #                so prior turns are preserved. If both session-id and codex-dir
-#                are supplied, the script verifies they match and refuses to run
-#                if they do not. If codex-dir is omitted, a fresh dir is created.
+#                are supplied, the script verifies they match when the dir
+#                records an id, and refuses to run if they do not. If codex-dir is omitted, a fresh dir is created.
 #   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
 #   model        Optional. Defaults to the model run-codex.sh recorded in
 #                <codex-dir>/model, so a session stays on the model it

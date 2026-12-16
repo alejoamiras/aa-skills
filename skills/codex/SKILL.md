@@ -76,7 +76,7 @@ If codex's response is unclear, seems wrong, or you want to push back, **resume 
 ~/.claude/skills/codex/scripts/resume-codex.sh <session-id> <followup-prompt-file> <codex-dir>
 ```
 
-Pass the same `<codex-dir>` you got back from the first call (a resume takes only a dir shaped and placed as a run's: a real dir of yours, mode 700, directly under `~/.cache/consult`, named `codex-XXXXXXXX` (`codex-img-XXXXXXXX` for an image run), holding no link) so follow-up files (`response-1.md`, `followup-1.md`, `response-2.md`, …) accumulate in one place. The script auto-numbers suffixes so prior turns aren't overwritten. If both `<session-id>` and `<codex-dir>` are passed, the script verifies they match and refuses to run on mismatch, which prevents writing follow-up artifacts into an unrelated prior run's directory.
+Pass the same `<codex-dir>` you got back from the first call (a resume takes only a dir shaped and placed as a run's: a real dir of yours, mode 700, directly under `~/.cache/consult`, named `codex-XXXXXXXX` (`codex-img-XXXXXXXX` for an image run), holding no link) so follow-up files (`response-1.md`, `followup-1.md`, `response-2.md`, …) accumulate in one place. The script auto-numbers suffixes so prior turns aren't overwritten. If both `<session-id>` and `<codex-dir>` are passed, the script verifies they match when the directory records an id and refuses to run on mismatch, which prevents writing follow-up artifacts into an unrelated prior run's directory.
 
 If you only have the dir (the SESSION_ID scrolled out of context), pass an empty string for the session id and the script will read it from `<codex-dir>/session_id`:
 
