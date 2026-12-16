@@ -553,7 +553,7 @@ done_prove_merged() {
   pin_head="$(git -C "$RESOLVED_PATH" rev-parse --verify --quiet HEAD)" \
     || die "refusing: $RESOLVED_PATH's HEAD has no commit (an unborn branch). Nothing was removed"
   pin_branch="$(git -C "$RESOLVED_PATH" branch --show-current)"
-  [ "$pin_branch" != "$AW_TRUNK" ] && [ "$pin_branch" != "$AW_DEFAULT" ] \
+  [ -z "$pin_branch" ] || { [ "$pin_branch" != "$AW_TRUNK" ] && [ "$pin_branch" != "$AW_DEFAULT" ]; } \
     || die "refusing: $RESOLVED_PATH is on the trunk branch itself"
   AW_HEADS=""
   done_candidates
@@ -563,7 +563,7 @@ done_prove_merged() {
     if [ -n "$AW_KIND" ]; then proven="$proven$b $tip $AW_KIND ${AW_H:--} ${AW_PR:--}"$'\n'; [ "$b" != "$pin_branch" ] || head_ok=1
     else kept="${kept}branch kept ($AW_WHY): $b"$'\n'; [ "$b" != "$pin_branch" ] || why=$AW_WHY; fi
   done <<< "$cands"
-  # A branch the worktree wrote to and deleted since: its own merged PR's head covers its commits, and nothing goes.
+  # A deleted branch's merged PRs cover its commits. Only after the candidates: their heads must not prove a candidate.
   while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$gone"
   [ -z "$why" ] || die "refusing: $pin_branch is not proven merged: $why. Nothing was removed"
   if [ -n "$pin_branch" ]; then
@@ -574,16 +574,20 @@ done_prove_merged() {
   fi
 }
 
-# done_walk <worktree>: aw_walk's records, settled: `W <b>` while b's tip is still the worktree's last write there, else
-# `R <b>` (left alone; a branch moved since is someone else's); `V` becomes `O` unless the visited commit was inside
-# the branch it was detached from, which the branch then held (and left, if it moved since, on purpose).
+# done_walk <worktree>: aw_walk's records, settled. `W` stays only while it is the branch's tip, else `R`. A visited
+# commit inside the tip of the branch HEAD left (V) was that branch's to keep or drop, and one inside a rebased
+# branch's old tip (G) was rewritten, not lost; any other `O` stays.
 done_walk() {
-  local walk kind b oid tip
+  local walk kind b oid tip g gs=""
   walk="$(aw_walk "$1" "$pin_branch")" || return 1
   printf '%s\n' "$walk" | while read -r kind b oid; do
     case "$kind" in
-      O | D) echo "$kind $b" ;;
-      V) git -C "$fetched_root" merge-base --is-ancestor "$b" "$oid" 2>/dev/null || echo "O $b" ;;
+      G) gs="$gs $b" ;;
+      D) echo "D $b" ;;
+      O | V)
+        [ "$kind" = O ] || ! git -C "$fetched_root" merge-base --is-ancestor "$b" "$oid" 2>/dev/null || continue
+        for g in $gs; do git -C "$fetched_root" merge-base --is-ancestor "$b" "$g" 2>/dev/null && continue 2; done
+        echo "O $b" ;;
       W | R)
         if tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")"; then
           if [ "$kind" = W ] && [ "$tip" = "$oid" ]; then echo "W $b"; else echo "R $b"; fi

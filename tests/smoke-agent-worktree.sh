@@ -571,7 +571,44 @@ git -C "$(wt sl)" push -q origin worktree-sl && merge_pr 71 worktree-sl
 t "a lower layer squash-merged and deleted, the top rebased: done exit 0" "$AW" 'done' sl --merged
 merged_wt th 72 && git -C "$GB" symbolic-ref HEAD refs/heads/th-missing
 t "origin's HEAD names a missing branch: --trunk still proves" "$AW" 'done' th --merged --trunk main
+env -C "$MR" "$AW" new td --no-start >/dev/null 2>&1 && git -C "$(wt td)" checkout -q --detach main
+t "...and a detached HEAD there proves too" "$AW" 'done' td --merged --trunk main
 git -C "$GB" symbolic-ref HEAD refs/heads/main
+env -C "$MR" "$AW" new dc --no-start >/dev/null 2>&1 && git -C "$(wt dc)" checkout -q --detach && work dc dc1.txt
+DCA=$(git -C "$(wt dc)" rev-parse HEAD) && work dc dc2.txt && DCB=$(git -C "$(wt dc)" rev-parse HEAD)
+git -C "$(wt dc)" checkout -q worktree-dc && git -C "$(wt dc)" reset -q --hard "$DCB" && git -C "$(wt dc)" checkout -q --detach "$DCA"
+git -C "$(wt dc)" checkout -q worktree-dc && git -C "$(wt dc)" reset -q --hard main && git -C "$(wt dc)" checkout -q --detach main
+refused "a detached commit visited later from a branch that held it, then reset away, refuses" "would drop the last ref" "$AW" 'done' dc --merged
+env -C "$MR" "$AW" new cw --no-start >/dev/null 2>&1 && work cw cw.txt && git -C "$(wt cw)" branch -q -c worktree-cw cw-copy
+git -C "$(wt cw)" checkout -q -b cw-done main && work cw cw-done.txt && git -C "$(wt cw)" push -q origin cw-done && merge_pr 73 cw-done
+git -C "$(wt cw)" branch -q -D worktree-cw && git -C "$(wt cw)" branch -q worktree-cw main && git -C "$(wt cw)" push -q origin worktree-cw
+t "a copy of worktree-<slug>, then the branch recreated: done exit 0" "$AW" 'done' cw --merged
+t "...the recreated branch survives here and on origin" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/worktree-cw && git -C "$2" show-ref --verify --quiet refs/heads/worktree-cw' _ "$MR" "$GB"
+env -C "$MR" "$AW" new sf --no-start >/dev/null 2>&1 && git -C "$MR" branch -q sf-rebased main && git -C "$MR" branch -q sf-picked main && bump sf
+git -C "$MR" push -q origin sf-rebased sf-picked && git -C "$(wt sf)" checkout -q sf-rebased && "${GC[@]}" -C "$(wt sf)" rebase -q main
+git -C "$(wt sf)" checkout -q sf-picked && "${GC[@]}" -C "$(wt sf)" cherry-pick --ff main >/dev/null && git -C "$(wt sf)" checkout -q worktree-sf
+t "shared branches a rebase or a cherry-pick only fast-forwarded: done exit 0" "$AW" 'done' sf --merged
+t "...both survive here and on origin" bash -c 'for b in sf-rebased sf-picked; do git -C "$1" show-ref --verify --quiet refs/heads/$b && git -C "$2" show-ref --verify --quiet refs/heads/$b || exit 1; done' _ "$MR" "$GB"
+env -C "$MR" "$AW" new bk --no-start >/dev/null 2>&1 && git -C "$(wt bk)" checkout -q -b bk-sib && work bk bk.txt && git -C "$(wt bk)" checkout -q worktree-bk
+git -C "$MR" push -q origin bk-sib && git -C "$MR" merge -q --ff-only bk-sib && git -C "$MR" push -q origin main
+git -C "$MR" branch -q -f bk-sib main~1 && git -C "$MR" branch -q -f bk-sib main
+t "a written branch moved away and back since: done exit 0" "$AW" 'done' bk --merged
+t "...it survives here and on origin" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/bk-sib && git -C "$2" show-ref --verify --quiet refs/heads/bk-sib' _ "$MR" "$GB"
+env -C "$MR" "$AW" new rl --no-start >/dev/null 2>&1 && git -C "$(wt rl)" checkout -q -b rl-low && work rl rl-low1.txt && work rl rl-low2.txt
+bump rl && "${GC[@]}" -C "$(wt rl)" rebase -q main && git -C "$(wt rl)" checkout -q worktree-rl && git -C "$(wt rl)" merge -q --ff-only rl-low && work rl rl-up.txt
+git -C "$(wt rl)" push -q origin rl-low && merge_pr 74 rl-low && git -C "$(wt rl)" push -q origin :rl-low
+git -C "$(wt rl)" branch -q -D rl-low && "${GC[@]}" -C "$(wt rl)" rebase -q main 2>/dev/null
+git -C "$(wt rl)" push -q origin worktree-rl && merge_pr 75 worktree-rl
+t "a lower layer rebased, squash-merged and deleted, the top rebased: done exit 0" "$AW" 'done' rl --merged
+env -C "$MR" "$AW" new rx --no-start >/dev/null 2>&1 && git -C "$(wt rx)" checkout -q -b rx-low && work rx rx1.txt && bump rx
+"${GC[@]}" -C "$(wt rx)" rebase -q main && git -C "$(wt rx)" checkout -q worktree-rx && git -C "$(wt rx)" branch -q -D rx-low
+refused "a layer rebased, then deleted unmerged, refuses" "would drop the last ref" "$AW" 'done' rx --merged
+env -C "$MR" "$AW" new ru --no-start >/dev/null 2>&1
+for n in 76 77; do
+  git -C "$(wt ru)" checkout -q -b ru-low && work ru "ru-$n.txt" && git -C "$(wt ru)" push -q origin ru-low && merge_pr "$n" ru-low
+  git -C "$(wt ru)" push -q origin :ru-low && git -C "$(wt ru)" checkout -q worktree-ru && git -C "$(wt ru)" branch -q -D ru-low
+done
+t "a branch name reused by two merged PRs, both deleted: done exit 0" "$AW" 'done' ru --merged
 env -C "$MR" "$AW" new ub --no-start >/dev/null 2>&1 && git -C "$(wt ub)" checkout -q --orphan ub-unborn
 refused "an unborn branch refuses" "has no commit" "$AW" 'done' ub --merged
 if git init -q --ref-format=reftable "$S/rft" 2>/dev/null; then

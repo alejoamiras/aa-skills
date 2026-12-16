@@ -85,11 +85,45 @@ aw_trunk() {
     || { AW_WHY="can't fetch origin/$AW_TRUNK (offline, or it no longer fast-forwards from the copy here)"; return 1; }
 }
 
+# aw_walk_fns: the awk functions aw_walk's program calls. load reads a branch reflog into kept (every oid it names),
+# tw (the twin index), lastk (its newest tip-changing row) and ffw (fast-forward finishes).
+aw_walk_fns() {
+  printf '%s\n' '
+    function hex(s) { return (length(s) == 40 || length(s) == 64) && s ~ /^[0-9a-f]+$/ }
+    function orphan(s) { if (s !~ /^0+$/ && !(s in kept) && !(s in sup) && !(s in seen)) { seen[s] = 1; ord[++no] = s } }
+    function wrote(b, s, mk, k) { if (!(b in last)) { last[b] = s; wk[b] = k; wb[++nw] = b }; if (mk) made[b] = 1 }
+    function note(k, b) { if (!(k in tw)) tw[k] = b; else if (tw[k] != b) tw[k] = "" }
+    function prove() { gl[++ng] = cand; if (!(cn in has) && !(cn in dn)) { dn[cn] = 1; print "D " cn }; ck = 0 }
+    function after(l) { return substr(l, index(l, " ") + 1, index(l, "\t") - index(l, " ") - 1) }   # new, ident, time
+    # A write to the checked-out branch is logged as the same row in the HEAD reflog and the branch reflog, so that
+    # twin (tw) names the branch; a row in two reflogs names none. Rows a branch inherited from a copy (branch -c)
+    # show an oid was logged (kept) but prove no ownership, so they never enter tw.
+    function load(b,   p, l, f, m, n, i, k, cp) {
+      p = ENVIRON["AW_LOGS"] "/refs/heads/" b; has[b] = 1; n = cp = 0
+      while ((getline l < p) > 0) { row[++n] = l; if (index(l, "\tBranch: copied ")) cp = n }
+      close(p)   # else each branch holds a descriptor open: thousands of them hit EMFILE
+      if (n) logged[b] = 1
+      for (i = 1; i <= n; i++) {
+        l = row[i]; if (!index(l, "\t")) continue
+        split(l, f, " "); kept[f[1]] = 1; kept[f[2]] = 1; k = l
+        # A finish logs its HEAD row and its branch row with different olds and messages, but one process writes
+        # both with one timestamp: the new oid, ident and time pair them, under the name the branch had then.
+        if (match(l, /\t.*\(finish\): refs\/heads\/[^ ]+ onto /)) {
+          m = substr(l, RSTART, RLENGTH); sub(/^.*\(finish\): refs\/heads\//, "", m); sub(/ onto $/, "", m)
+          k = m "\t" after(l); ffw[k] = substr(l, RSTART + RLENGTH, length(f[2])) == f[2]   # fast-forward: no commit
+        }
+        if (f[1] != f[2]) lastk[b] = k
+        if (i >= cp) { note(l, b); if (k != l) note(k, b) }
+      }
+    }'
+}
+
 # aw_walk <worktree> <checked-out branch, or empty when detached>: reads the worktree's HEAD reflog and prints
 # `W <branch> <oid>` for each branch it made a commit on (oid: its last write there, of any kind), `O <oid>` for a
 # commit HEAD held detached, or on a branch deleted or recreated since, that no branch's reflog names, `V <oid> <tip>`
-# for one of those HEAD only visited, detached from a branch then at <tip>, `R <branch>` for a recreated branch and
-# `D <branch>` for a deleted one it wrote to. Fails on a reftable repository, which keeps no logs/HEAD.
+# for one of those HEAD only visited, detached from a branch then at <tip>, `G <tip>` for the old tip of a rebase run
+# on its own branch, `R <branch>` for a branch to leave alone (recreated, or moved since the worktree's last write)
+# and `D <branch>` for a deleted one it wrote to. Fails on a reftable repository, which keeps no logs/HEAD.
 aw_walk() {
   local log common branches
   [ "$(git -C "$1" config --get extensions.refStorage 2>/dev/null)" != reftable ] || return 1
@@ -100,32 +134,10 @@ aw_walk() {
   # Branch names travel on stdin, then a blank line, then HEAD's rows newest first: a few thousand names overflow an
   # environment variable or argv (ARG_MAX). A path passed with -v would lose its backslashes, hence ENVIRON.
   { [ -z "$branches" ] || printf '%s\n' "$branches"; echo; awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$log"; } \
-    | AW_LOGS="$common/logs" awk -v cur="$2" '
-    # cur: where HEAD was before the row being read ("" detached); sure: a checkout source or a twin named it, not a
-    # rebase, which switches branches without naming where HEAD was. A write to the checked-out branch is logged as the
-    # same row in the HEAD reflog and in the branch reflog, so that twin names the branch; a row in two reflogs, or
-    # copied from another branch (branch -c), names none.
-    function hex(s) { return (length(s) == 40 || length(s) == 64) && s ~ /^[0-9a-f]+$/ }
-    function orphan(s) { if (s !~ /^0+$/ && !(s in kept) && !(s in sup) && !(s in seen)) { seen[s] = 1; ord[++no] = s } }
-    function wrote(b, s, mk) { if (!(b in last)) { last[b] = s; wb[++nw] = b }; if (mk) made[b] = 1 }
-    function note(k, b) { if (!(k in tw)) tw[k] = b; else if (tw[k] != b) tw[k] = "" }
-    function after(l) { return substr(l, index(l, " ") + 1, index(l, "\t") - index(l, " ") - 1) }   # new, ident, time
-    function load(b,   p, l, f, m, n, i, cp) {
-      p = ENVIRON["AW_LOGS"] "/refs/heads/" b; has[b] = 1; n = cp = 0
-      while ((getline l < p) > 0) { row[++n] = l; if (index(l, "\tBranch: copied ")) cp = n }
-      close(p)   # else each branch holds a descriptor open: thousands of them hit EMFILE
-      if (n) logged[b] = 1
-      for (i = 1; i <= n; i++) {
-        l = row[i]; if (!index(l, "\t")) continue
-        note(l, i < cp ? "" : b); split(l, f, " "); kept[f[1]] = 1; kept[f[2]] = 1
-        # A finish logs its HEAD row and its branch row with different olds and messages, but one process writes
-        # both with one timestamp: the new oid, ident and time pair them, under the name the branch had then.
-        if (match(l, /\t.*\(finish\): refs\/heads\/[^ ]+ onto /)) {
-          m = substr(l, RSTART, RLENGTH); sub(/^.*\(finish\): refs\/heads\//, "", m); sub(/ onto $/, "", m)
-          note(m "\t" after(l), i < cp ? "" : b)
-        }
-      }
-    }
+    | AW_LOGS="$common/logs" awk -v cur="$2" "$(aw_walk_fns)"'
+    # Rows are read newest first. cur: the branch HEAD was on just after the row being read ("" detached); sure: a
+    # checkout source or a twin named it, not a rebase, which switches branches without naming where HEAD was.
+    # ck: a rebase start whose branch (cn) and old tip (cand) await proof that HEAD was on that branch.
     BEGIN { sure = cur != "" }
     !body { if ($0 == "") body = 1; else load($0); next }
     $0 == "" { next }
@@ -134,26 +146,32 @@ aw_walk() {
       split(t ? substr($0, 1, t - 1) : $0, f, " "); old = f[1]; new = f[2]
       if (msg ~ / \((finish|abort)\): returning to refs\/heads\//) {
         b = msg; sub(/^.* \((finish|abort)\): returning to refs\/heads\//, "", b)
-        k = b "\t" after($0); if (msg ~ / \(finish\): / && (k in tw) && tw[k] != "") wrote(tw[k], new, 1)
-        inrb = 1; cur = b; sure = 0
+        if (ck && b == cn) prove()
+        k = b "\t" after($0)
+        if (msg !~ / \(finish\): /) {} else if ((k in tw) && tw[k] != "") wrote(tw[k], new, !ffw[k], k); else orphan(new)
+        inrb = 1; fin = msg ~ / \(finish\): /; cur = b; sure = 0; ck = 0
       } else if (inrb && msg ~ / \(start\): checkout /) {
-        inrb = 0
+        inrb = 0; if (fin && old != new) { ck = 1; cand = old; cn = cur }
       } else if (inrb && msg !~ /^checkout: moving from /) {
       } else if (msg ~ /^checkout: moving from /) {
         inrb = 0; rest = substr(msg, 23); from = substr(rest, 1, index(rest, " to ") - 1)
+        if (ck && substr(rest, index(rest, " to ") + 4) == cn) prove(); else ck = 0
         if (cur == "") { orphan(new); if (!hex(from) && !(new in vis)) vis[new] = old }
         if (hex(from)) { orphan(old); cur = "" } else { cur = from; sure = 1 }
       } else if (msg ~ /^rebase[^:(]*: checkout /) {
         if (cur == "") orphan(new)
-        cur = substr(msg, index(msg, ": checkout ") + 11); sure = 0
+        cur = substr(msg, index(msg, ": checkout ") + 11); sure = 0; if (ck && cur == cn) prove(); else ck = 0
       } else if (msg == "" || old == new || old ~ /^0+$/ || new ~ /^0+$/) {
         if (cur == "") orphan(new)
       } else if (($0 in tw) && tw[$0] != "") {
-        cur = tw[$0]; sure = 1
-        wrote(cur, new, msg ~ /^(commit( \([a-z-]+\))?|cherry-pick|revert|am): / || msg ~ /^(merge|pull)[^:]*: Merge made by /)
+        cur = tw[$0]; sure = 1; if (ck) { if (cur == cn) prove(); else ck = 0 }
+        wrote(cur, new, msg !~ /^cherry-pick: fast-forward$/ && (msg ~ /^(commit( \([a-z-]+\))?|cherry-pick|revert|am): / \
+          || msg ~ /^(merge|pull)[^:]*: Merge made by /), $0)
       } else if (($0 in tw) || ((cur in has) && !(cur in logged))) {
-        # HEAD was on some branch: one of two that share the row, or one that keeps no reflog. Nothing to check.
+        # HEAD was on some branch: one of two that logged the same row, or one that keeps no reflog. Nothing to check.
       } else {
+        if (ck && (cn in logged)) ck = 0
+        if (cur == "") dm[new] = 1
         if (sure && (cur in has) && !(cur in r)) { r[cur] = 1; print "R " cur }
         if (sure && cur != "" && !(cur in has) && !(cur in dn)) { dn[cur] = 1; print "D " cur }
         if (msg ~ /^commit \(amend\)/) sup[old] = 1
@@ -162,8 +180,9 @@ aw_walk() {
       }
     }
     END {
-      for (i = 1; i <= nw; i++) if (wb[i] in made) print "W " wb[i] " " last[wb[i]]
-      for (i = 1; i <= no; i++) print (ord[i] in vis ? "V " ord[i] " " vis[ord[i]] : "O " ord[i])
+      for (i = 1; i <= nw; i++) if (wb[i] in made) print (wk[wb[i]] == lastk[wb[i]] ? "W " : "R ") wb[i] " " last[wb[i]]
+      for (i = 1; i <= ng; i++) print "G " gl[i]
+      for (i = 1; i <= no; i++) print (ord[i] in vis && !(ord[i] in dm) ? "V " ord[i] " " vis[ord[i]] : "O " ord[i])
     }'
 }
 
@@ -222,7 +241,7 @@ aw_live() {
 # aw_proof <root> <branch> <tip>: sets AW_KIND to `ancestry` (the tip is on the pinned trunk), `pr` (inside the head
 # of the branch's own merged PR) or `via` (inside a PR head proven earlier in this run: a lower stack layer), with
 # AW_PR and AW_H; else AW_KIND is empty and AW_WHY says why. Each proven head joins AW_HEADS ("<n> <oid>" lines). With
-# no tip (a deleted branch) only the branch's own merged PR is looked for, and its head only covers commits.
+# no tip (a deleted branch) every merged PR of that name joins AW_HEADS, to cover commits only.
 aw_proof() {
   local root="$1" b="$2" tip="$3" out n st url base head oid cross mc why="" h
   AW_KIND="" AW_PR="" AW_H="" AW_WHY=""
@@ -255,7 +274,7 @@ aw_proof() {
         why="PR #$n's head ${oid:0:9} does not hold ${tip:0:9}"
       else
         AW_KIND=pr AW_PR=$n AW_H=$oid AW_HEADS="$AW_HEADS$n $oid"$'\n'
-        return 0
+        [ -z "$tip" ] || return 0
       fi
     done <<< "$out"
     [ -n "$why" ] || why="not on origin/$AW_TRUNK, and no merged PR from $b into $AW_TRUNK"
