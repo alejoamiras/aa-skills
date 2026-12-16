@@ -180,20 +180,34 @@ H="wt-$(printf '%s' "$WT5" | sha256sum | head -c 32)"
 fd_as "$S/q-zy" /dev/null "$S/e" "$CLI" start "$WT5" --name "$H"; rc=$?
 gws_t "locks: a name that looks like a worktree lock still starts: the two kinds of lock never share a file" sh -c '[ "$0" = 0 ]' "$rc"
 fd_as "$S/q-zy" /dev/null /dev/null "$CLI" stop "$H"
+# A start whose stdin is a pane of another session on the same server, as a nested worker's launcher can be: tmux then
+# takes that session as the one a command names when it names none. Every tag still lands on the new worker only.
+tmux -L "$SOCK" new-session -d -s hostx sleep 600 && TTY=$(tmux -L "$SOCK" display -p -t =hostx: '#{pane_tty}') && [ -c "$TTY" ] ||
+  echo "FAIL  fixture: a session whose pane's tty a start reads"
+fd_as "$S/q-zy" /dev/null /dev/null sh -c 'exec "$@" < "$0"' "$TTY" "$CLI" start "$WT5" --name rh || echo "FAIL  fixture: a start on that tty"
+gws_t "start: launched from a pane of another session on its server, its tags land on its own session and pane only" sh -c '
+  [ "$(tmux -L "$0" show-options -qv -t =gemini-rh: @gemini_owner)" = "$1" ] && [ -n "$(tmux -L "$0" show-options -qv -t =gemini-rh: @gemini_launch)" ] &&
+  [ "$(tmux -L "$0" display -p -t =gemini-rh: "#{@gemini_pump}")" = 1 ] &&
+  [ -z "$(tmux -L "$0" show-options -qv -t =hostx: @gemini_owner)$(tmux -L "$0" show-options -qv -t =hostx: @gemini_launch)" ] &&
+  [ -z "$(tmux -L "$0" show-options -pqv -t =hostx: @gemini_pump)" ]' "$SOCK" "$(cat "$S/zy.pid")"
+fd_as "$S/q-zy" /dev/null /dev/null "$CLI" stop rh
 # The pump told another live director than start checked, as when that pid ends and is reused before the pump reads it.
-# Before the removal a second pane joins its session, so only the removal itself, not the sweep, can end the session.
+# Before the removal a second pane joins its session, so only the removal itself, not the sweep, can end the session; the
+# start's stdin is that same pane of another session.
 cat "$S/zy.pid" > "$HOME/director-swap"
 rm -rf "$S/rz" && mkdir -p "$S/rz" && : > "$S/rz/killhold"
-(cd "$S" && fd_run claude "$S/zs" "$FLAG" -- env PATH="$S/rz-bin:$PATH" "$CLI" start "$WT5" --name rs) & px=$!
+(cd "$S" && fd_run claude "$S/zs" "$FLAG" -- sh -c 'exec "$@" < "$0"' "$TTY" env PATH="$S/rz-bin:$PATH" "$CLI" start "$WT5" --name rs) & px=$!
 for _ in $(seq 150); do [ -d "$S/rz/held" ] && break; sleep 0.1; done
 SPLIT=0 && tmux -L "$SOCK" split-window -d -t =gemini-rs: sleep 600 && SPLIT=1
 : > "$S/rz/go"
 wait "$px"; rc=$?
 rm -f "$HOME/director-swap"
 gws_t "start: a pump that recorded another director than start checked is removed, exit 4" sh -c '[ "$0$7" = 41 ] && [ -d "$6" ] &&
+  tmux -L "$2" has-session -t =hostx &&
   grep -q "recorded director $3:[0-9]*, not $4:[0-9]* that start checked" "$1" && ! tmux -L "$2" has-session -t =gemini-rs &&
   jq -eR --argjson p "$3" "fromjson? | select(.type == \"ready\") | .director.pid == \$p" "$5"' "$rc" "$S/zs.err" "$SOCK" "$(cat "$S/zy.pid")" \
   "$(cat "$S/zs.pid")" "$SR/rs/log.ndjson" "$S/rz/held" "$SPLIT"
+tmux -L "$SOCK" kill-session -t =hostx
 # The owner splits the pump's window and the pump then ends: the owner's pane is now the first, and a wait that binds
 # after that finds no pump. A session with neither the start tag nor the pane tag has its pump in its first pane.
 fd_as "$S/q-zy" /dev/null /dev/null "$CLI" start "$WT5" --name rx && tmux -L "$SOCK" split-window -d -t =gemini-rx:0 sleep 600 &&

@@ -11,6 +11,10 @@
 #                are supplied, the script verifies they match when the dir
 #                records an id, and refuses to run if they do not. If codex-dir is omitted, a fresh dir is created.
 #                Under a Gemini worker it is required: a read-only run's dir.
+#
+# Each resume passes the sandbox <codex-dir>/sandbox records (read-only without
+# one), which run-codex.sh wrote: Codex takes a resume's sandbox from the call,
+# not the session.
 #   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
 #   model        Optional. Defaults to the model run-codex.sh recorded in
 #                <codex-dir>/model, so a session stays on the model it
@@ -74,11 +78,22 @@ fi
 SANDBOX_OVERRIDE_FILE="$HOME/.agents/codex-sandbox"
 HOST_OPT_IN=""
 [[ -r "$SANDBOX_OVERRIDE_FILE" ]] && HOST_OPT_IN=$(tr -d '[:space:]' < "$SANDBOX_OVERRIDE_FILE")
+# A resume takes its sandbox from this call's flags and config, never from the session, so each one passes the sandbox
+# its run recorded; a dir with none resumes as a fresh consult runs, read-only. As in run-codex.sh, read-only becomes
+# approve-for-me only where this machine opts in, and approve-for-me is re-armed only there.
+RECORDED_SANDBOX=""
+[[ -n "$CODEX_DIR" && -f "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
+SANDBOX=${RECORDED_SANDBOX:-read-only}
+case $SANDBOX in
+  read-only | workspace-write | approve-for-me) ;;
+  *) echo "ERROR: $CODEX_DIR/sandbox records no sandbox this script runs: $SANDBOX" >&2; exit 2 ;;
+esac
+[[ $SANDBOX == approve-for-me && $HOST_OPT_IN != approve-for-me ]] && SANDBOX=read-only
+[[ $SANDBOX == read-only && $HOST_OPT_IN == approve-for-me ]] && SANDBOX=approve-for-me
 # Under a Gemini worker a resume stays a reviewer: only the dir of a run recorded read-only (or this machine's upgrade of
 # it), holding the id it resumes. A UUID alone could name any session a home holds, a writer's included.
 if ((CONSULT_GEMINI)); then
-  RECORDED_SANDBOX="" RECORDED_SID=""
-  [[ -n "$CODEX_DIR" && -f "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
+  RECORDED_SID=""
   [[ -n "$CODEX_DIR" && -f "$CODEX_DIR/session_id" ]] && RECORDED_SID=$(cat "$CODEX_DIR/session_id")
   if ! [[ "$RECORDED_SANDBOX" == read-only || ("$RECORDED_SANDBOX" == approve-for-me && "$HOST_OPT_IN" == approve-for-me) ]] ||
     [[ ! "$RECORDED_SID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ || -n "$SID" && "$SID" != "$RECORDED_SID" ]]; then
@@ -156,21 +171,16 @@ TREE=$CODEX_TREE
 [[ -f "$CODEX_DIR/session_id" ]] || printf '%s' "$SID" > "$CODEX_DIR/session_id"
 [[ -f "$CODEX_DIR/codex_home" ]] || printf '%s' "${CODEX_HOME:-}" > "$CODEX_DIR/codex_home"
 [[ -f "$CODEX_DIR/cwd" ]] || printf '%s' "$TREE" > "$CODEX_DIR/cwd"
+[[ -f "$CODEX_DIR/sandbox" ]] || printf '%s' "$SANDBOX" > "$CODEX_DIR/sandbox"
 
 MODEL_ARGS=(-m "$MODEL")
 [[ -f "$CODEX_DIR/model" ]] || printf '%s' "$MODEL" > "$CODEX_DIR/model"
 
-# A resume inherits the session's sandbox but not its approvals reviewer, so an
-# approve-for-me session would fall back to prompting nobody and run nothing.
-# Gated on THIS machine's opt-in file, so a dir carried to another host never
-# re-arms it. With no record (UUID-only resume, older dir) the opt-in alone
-# decides: on a session that was really read-only the reviewer is inert.
-RECORDED_SANDBOX="$HOST_OPT_IN"
-[[ -f "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
-REVIEWER_ARGS=()
-if [[ "$HOST_OPT_IN" == approve-for-me && "$RECORDED_SANDBOX" == approve-for-me ]]; then
-  REVIEWER_ARGS=(-c 'approvals_reviewer="auto_review"')
-fi
+# codex exec resume takes no --sandbox or --approve-for-me, so both go through -c; approve-for-me is run-codex.sh's
+# --approve-for-me spelled out.
+SANDBOX_ARGS=(-c "sandbox_mode=\"$SANDBOX\"")
+[[ $SANDBOX == approve-for-me ]] &&
+  SANDBOX_ARGS=(-c 'sandbox_mode="workspace-write"' -c 'approval_policy="on-request"' -c 'approvals_reviewer="auto_review"')
 
 consult_followup "$CODEX_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$CODEX_DIR/response-$N.md"
@@ -191,7 +201,7 @@ codex exec resume "$SID" \
   "${MODEL_ARGS[@]}" \
   -c "model_reasoning_effort=$EFFORT" \
   -c "project_doc_max_bytes=$DOC_MAX" \
-  ${REVIEWER_ARGS[@]+"${REVIEWER_ARGS[@]}"} \
+  "${SANDBOX_ARGS[@]}" \
   -o "$RESPONSE_FILE" \
   - < "$CODEX_DIR/followup-$N.md" \
   >> "$LOG_FILE" 2>&1

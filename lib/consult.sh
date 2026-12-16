@@ -24,11 +24,8 @@ consult_mark() {
   export AGENT_CONSULT=1
 }
 
-# Runs before consult_mark, whose AGENT_CONSULT it would otherwise read as its own. A consult or a writer starts no
-# consult; under a Gemini worker one starts only at rung 3 with a grant naming consult (director_may_start), and then
-# CONSULT_GEMINI is 1, which the Codex scripts hold to read-only. Markers count as director_marked finds them, but only
-# a marker found refuses: a walk that cannot finish does not. The admitted run drops the worker's shims, key and home,
-# and keeps the worker's markers, so stopping the worker still ends it.
+# Runs before consult_mark, whose AGENT_CONSULT it would otherwise read as its own; an admitted run keeps the worker's
+# markers, so stopping the worker still sweeps it.
 consult_admit() {
   local d
   CONSULT_GEMINI=0
@@ -39,7 +36,7 @@ consult_admit() {
   fi
   # shellcheck source=director.sh
   . "$d/director.sh" || return 2
-  director_marked AGENT_CONSULT AGENT_WRITER
+  director_marked AGENT_CONSULT AGENT_WRITER || true
   case $DIRECTOR_MARK in
     AGENT_CONSULT) echo "ERROR: a consult or review leg starts nothing (AGENT_CONSULT)" >&2; return 2 ;;
     AGENT_WRITER) echo "ERROR: a writer starts nothing (AGENT_WRITER)" >&2; return 2 ;;
@@ -50,6 +47,7 @@ consult_admit() {
   director_unshim "$d/../skills/gemini/shims" || { echo "ERROR: PATH holds no absolute dir" >&2; return 2; }
   unset GEMINI_API_KEY
   CONSULT_GEMINI=1
+  return 0
 }
 
 # Prints prompt file $1 as a turn sends it: the memo line, a blank line, then the prompt.

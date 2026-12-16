@@ -67,7 +67,6 @@ else
   cs_t "gemini worker: granted, the Claude run resumes from an environment that lost GEMINI_WORKER, handled the same way" \
     sh -c '[ "$0" = 0 ] && grep -qx "claude answer" "$1"' "$RC" "$(cs_key RESPONSE_FILE "$S/gw8.out")"
   cs_t "gemini worker: that resumed Claude is marked the same way" cs_gw_env claude
-  # A grant naming consult names a reviewer: never a Codex that writes, on a fresh run or a resumed one.
   cs_gw "$S/gw9" consult --dangerously-skip-permissions "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" workspace-write; RC=$?
   cs_t "gemini worker: granted consult, a Codex run that asks for workspace-write is refused" \
     cs_gw_refused "$S/gw9" "$RC" "a consult runs read-only, not workspace-write"
@@ -101,7 +100,6 @@ else
   CS_PRE="$S/catbin" cs_gw "$S/gw16" consult --dangerously-skip-permissions "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-swap0000"
   cs_t "gemini worker: a Codex resume whose record changes after its check never resumes the new id" sh -c '[ -e "$0" ] &&
     ! grep -qxF "$1" "$2" 2> /dev/null' "$S/swapped" "$U2" "$S/calls/codex.argv"
-  # This machine's upgrade of read-only still applies, and its run resumes; asking for approve-for-me outright does not.
   echo approve-for-me > "$S/home/.agents/codex-sandbox" || { echo "FAIL  fixture setup: the host opt-in"; exit 1; }
   cs_gw "$S/gw11" consult --dangerously-skip-permissions "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"; RC=$?
   A=$(cs_key CODEX_DIR "$S/gw11.out")
@@ -117,6 +115,12 @@ else
   cs_t "gemini worker: a grant without consult refuses a Kimi run" cs_gw_refused "$S/gw14" "$RC" "not consult"
   cs_gw "$S/gw15" gemini --dangerously-skip-permissions "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P"; RC=$?
   cs_t "gemini worker: a grant without consult refuses a Kimi resume" cs_gw_refused "$S/gw15" "$RC" "not consult"
+  cs_gw "$S/gw17" consult --dangerously-skip-permissions "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo"; RC=$?
+  cs_t "gemini worker: even granted consult, a Kimi run is refused: Kimi has no read-only sandbox" \
+    cs_gw_refused "$S/gw17" "$RC" "no Kimi consult runs: Kimi has no read-only sandbox"
+  cs_gw "$S/gw18" consult --dangerously-skip-permissions "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P"; RC=$?
+  cs_t "gemini worker: even granted consult, a Kimi resume is refused the same way" \
+    cs_gw_refused "$S/gw18" "$RC" "no Kimi consult runs: Kimi has no read-only sandbox"
 fi
 
 # --- below a consult or a writer -----------------------------------------------------
@@ -148,5 +152,7 @@ if [[ -r /proc/$$/stat ]]; then
 else
   echo "skip  below a consult or a writer: ancestors are read from /proc, on Linux only"
 fi
+cs_call "$S/bin/bash" -c 'set -e; . "$0"; consult_admit; echo admitted' "$ROOT/lib/consult.sh" > "$S/o" 2> "$S/e"
+cs_t "admission: called bare under set -e with no marker anywhere, consult_admit lets its caller go on" grep -qx admitted "$S/o"
 
 exit "$FAIL"

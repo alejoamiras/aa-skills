@@ -260,9 +260,35 @@ cs_imgdir() {
   printf '{"type":"session_meta","payload":{"id":"x","cwd":"%s"}}\n' "$S/out" > "$S/home/.codex/sessions/2026/rollout-2-$(cat "$d/session_id").jsonl"
   cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
   rm -f "$S/home/.codex/sessions/2026/rollout-2-"*
-  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ]
+  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ] && [ "$(cs_sbargs)" = 'sandbox_mode="workspace-write" ' ]
 }
-cs_t "codex image: the run passes --ignore-rules, and its dir resumes it" cs_imgdir
+# The settings the last codex call got through -c that decide its sandbox, space-separated.
+cs_sbargs() { grep -A 1 -xF -- -c "$S/calls/codex.argv" | grep -E '^(sandbox_mode|approval_policy|approvals_reviewer)=' | tr '\n' ' '; }
+cs_t "codex image: the run passes --ignore-rules, and its dir, recording workspace-write, resumes with it" cs_imgdir
+# cs_rsb <n> <recorded sandbox, or none> <opt-in, or ""> <settings>: a resume of a run's dir recording that sandbox, on a
+# machine with or without the opt-in, passes exactly those settings, and leaves the dir recording one.
+cs_rsb() {
+  local d="$CR/codex-rsb0000$1" rc
+  mkdir -m 700 "$d" && printf '%s' "$U" > "$d/session_id" && : > "$d/codex_home" && printf '%s' "$S/plain" > "$d/cwd" || return 1
+  [ "$2" = none ] || printf '%s' "$2" > "$d/sandbox"
+  [ -z "$3" ] || echo approve-for-me > "$S/home/.agents/codex-sandbox"
+  rm -f "$S/calls/"*
+  cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
+  rm -f "$S/home/.agents/codex-sandbox"
+  [ "$rc" -eq 0 ] && [ "$(cs_sbargs)" = "$4 " ] && [ -s "$d/sandbox" ]
+}
+AFM='sandbox_mode="workspace-write" approval_policy="on-request" approvals_reviewer="auto_review"'
+cs_t "codex resume: a read-only run's dir resumes read-only" cs_rsb 1 read-only "" 'sandbox_mode="read-only"'
+cs_t "codex resume: a workspace-write run's dir resumes workspace-write" cs_rsb 2 workspace-write "" 'sandbox_mode="workspace-write"'
+cs_t "codex resume: a dir with no record resumes read-only, and now records it" cs_rsb 3 none "" 'sandbox_mode="read-only"'
+cs_t "codex resume: on an opted-in machine an approve-for-me run's dir resumes with approve-for-me spelled out" cs_rsb 4 approve-for-me 1 "$AFM"
+cs_t "codex resume: on an opted-in machine a read-only run's dir resumes upgraded, as a run would" cs_rsb 5 read-only 1 "$AFM"
+cs_t "codex resume: without the opt-in an approve-for-me run's dir resumes read-only" cs_rsb 6 approve-for-me "" 'sandbox_mode="read-only"'
+mkdir -m 700 "$CR/codex-rsb00007" && printf '%s' "$U" > "$CR/codex-rsb00007/session_id" && printf danger-full-access > "$CR/codex-rsb00007/sandbox" &&
+  rm -f "$S/calls/"* || { echo "FAIL  fixture setup: a dir recording an unknown sandbox"; exit 1; }
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-rsb00007" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a dir recording any other sandbox is refused before the CLI runs" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: .*records no sandbox this script runs: danger-full-access" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv"
 if [ -n "${CXD:-}" ]; then
   cp -R "$CXD" "$CR/codex-nocwd000" && rm -f "$CR/codex-nocwd000/cwd" || { echo "FAIL  fixture setup: a codex dir with no cwd"; exit 1; }
   cs_nocodex "codex resume refuses a dir that records no cwd when its session's rollout has none" "$CR/codex-nocwd000 records no cwd" \

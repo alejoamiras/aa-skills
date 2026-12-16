@@ -17,7 +17,8 @@ wr_die() {
   exit "${rc}"
 }
 
-# Runs before anything else, so the writer's CLI and account tools are the real ones.
+# Runs before any tool is looked up: a relative PATH entry could resolve to a worktree's binaries, and a Gemini
+# worker's shims would intercept the installed CLI.
 wr_init() {
   local c
   # shellcheck source=SCRIPTDIR/director.sh

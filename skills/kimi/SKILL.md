@@ -22,7 +22,7 @@ This skill ships with two helper scripts under `~/.claude/skills/kimi/scripts/`:
 
 ## No sandbox — read before first use
 
-Unlike codex (`--sandbox read-only`), **kimi's non-interactive mode has no read-only sandbox**. `kimi -p` runs under the `auto` permission policy: tool calls, including file writes and shell commands, are auto-approved. Static `deny` rules in `~/.kimi-code/config.toml` (`[[permission.rules]]`) are the only hard enforcement and this skill does not install any by default.
+Unlike codex (`--sandbox read-only`), **kimi's non-interactive mode has no read-only sandbox**. `kimi -p` runs under the `auto` permission policy: tool calls, including file writes and shell commands, are auto-approved. Static `deny` rules in `~/.kimi-code/config.toml` (`[[permission.rules]]`) are the only hard enforcement and this skill does not install any by default. For the same reason both scripts refuse under a Gemini worker, whatever its grant, and below a consult or a writer.
 
 Mitigations, all mandatory:
 

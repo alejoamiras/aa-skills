@@ -47,6 +47,11 @@ fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
 consult_admit || exit 2
+# -p mode approves every tool and has no read-only sandbox, so a grant naming consult never reaches Kimi.
+if ((CONSULT_GEMINI)); then
+  echo "ERROR: under a Gemini worker no Kimi consult runs: Kimi has no read-only sandbox" >&2
+  exit 2
+fi
 consult_mark
 
 PROMPT_FILE="${1:-}"
