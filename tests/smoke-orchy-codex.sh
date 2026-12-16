@@ -52,7 +52,7 @@ LM=$("$HERE/lib/models.sh" codex.lead.model) && LE=$("$HERE/lib/models.sh" codex
 o=$("$ORCHY" launch --harness codex c-a1 cl cx-a 2>&1) && ox_fail "a Codex launch without briefs/_codex.md: $o"
 grep -q 'no briefs/_codex.md' <<<"$o" || ox_fail "the missing addendum was not named: $o"
 "$ORCHY" render --keep KEY,WORKTREE,LANE,BRANCH codex-lead.md CODEX_LEAD_MODEL="$LM" CLAUDE_MODEL=opus > "$ORCHY_HOME/briefs/_codex.md" || ox_fail "render codex-lead.md left a token"
-for want in 'inbox <KEY>' 'CLAUDE: <converged' 'starts no Codex writer' 'driver: codex'; do grep -qF "$want" "$ORCHY_HOME/briefs/_codex.md" || ox_fail "the addendum lacks: $want"; done
+for want in 'inbox <KEY>' 'CLAUDE: <converged' 'starts no Gemini worker' 'driver: codex'; do grep -qF "$want" "$ORCHY_HOME/briefs/_codex.md" || ox_fail "the addendum lacks: $want"; done
 "$ORCHY" check-text "$ORCHY_HOME/briefs/_codex.md" >/dev/null && "$ORCHY" check-public --no-sensitive "$ORCHY_HOME/briefs/_codex.md" >/dev/null || ox_fail "the addendum fails the text checks"
 cb=(REPO=example/app PRODUCT="the app" TRUNK=dev PLANS_DIR=plans ARCHIVE_DIR=plans/archive ORCHY_HOME="$ORCHY_HOME" CODEX_EFFORT=high CODEX_MODEL=gpt-6.2-sol LEAD_MODEL=opus
   LEAD_MODEL_NAME="Claude Opus 5.5" QUALITY_BAR=production GATES="lint, test" PROTECTED=main KNOWN_LIMIT_LABEL=known-limit DELEGATIONS="" NEVER_OPEN="" GEMINI_MODEL=off)

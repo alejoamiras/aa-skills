@@ -16,8 +16,8 @@ Each worker is one pump process (`engines/agy`) in a session on a private tmux s
 
 ## Before starting
 
-1. **The owner asked for a Gemini worker** in this conversation. If they did not, suggest it and stop.
-2. **This session was started without permission checks**: Claude Code with `--dangerously-skip-permissions`, or Codex with `--dangerously-bypass-approvals-and-sandbox` (`codex exec`, or the TUI with `--no-daemon`: a daemon-hosted TUI proves nothing). Every harness above this one must prove the same. The worker runs everything allowed, so `start` refuses any other director.
+1. **The owner asked for a Gemini worker** in this conversation. If they did not, suggest it and stop. Inside a worker (a crew worker, or a Gemini worker started with `--may-start`), the ask is your brief's `You may start:` line naming `gemini`; `start` checks the grant behind it.
+2. **This session was started without permission checks**: Claude Code with `--dangerously-skip-permissions`, or Codex with `--dangerously-bypass-approvals-and-sandbox` (`codex exec`, or the TUI with `--no-daemon`: a daemon-hosted TUI proves nothing). A Gemini worker's own `agy` always runs that way. Every harness above this one must prove the same. The worker runs everything allowed, so `start` refuses any other director.
 3. **No restrictions the worker cannot copy.** If this session runs with `--allowedTools`, `--disallowedTools`, a sandbox, or rules the owner set for this session only, do not start a worker. Do the work yourself or ask the owner.
 4. **The owner has done the setup** in README.md (`agy`, the pin, and the sign-in, or in key mode the key file and `agy`'s settings). If `start` refuses with a pin, auth, login, settings or key reason, tell the owner. Never fix those files, and never sign in, yourself.
 5. **Tools on PATH**: tmux, jq 1.7 or later, git, and a real `bun` binary.
@@ -31,14 +31,15 @@ Each worker is one pump process (`engines/agy`) in a session on a private tmux s
 
 ## Start
 
-Run it in the foreground, never as a background task: the nearest harness above `start` is its director, a Claude Code or Codex process; under Claude Code, `CLAUDE_PID` must name it. It refuses under a worker, a consult or an orchy lead.
+Run it in the foreground, never as a background task: the nearest harness above `start` is its director, a Claude Code or Codex process, or a Gemini worker's `agy`; under Claude Code, `CLAUDE_PID` must name it. It refuses under a consult or a writer, and under a worker whose grant (`--may-start`, crew's or this script's) does not name `gemini`.
 
 ```bash
-~/.claude/skills/gemini/scripts/worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>]
+~/.claude/skills/gemini/scripts/worker-gemini.sh start <worktree> [--name <slug>] [--model <id>] [--effort low|medium|high] [--cap <tokens>] [--may-start <kinds>]
 ```
 
 - Defaults: the name is the worktree's basename, the model and effort `gemini.worker.model` and `gemini.worker.effort` in `lib/models.json` (`lib/models.sh gemini.worker.model` prints one), and no cap. An explicit empty `--model` or `--effort` is refused, never defaulted.
 - A name is lowercase letters, digits, `-` and `_`, with no dot. Pass `--name` when the basename has one.
+- `--may-start` lets the worker start the kinds listed, comma-separated: `gemini`, `writer-codex`, `writer-claude`, or `all` for the three. Never `crew`: a crew worker needs Claude Code's messaging. Pass exactly the kinds its brief names, and put the line `You may start: <kinds>` in that brief. Under a worker the list must lie within your own grant. Without it the worker starts nothing.
 - `--cap` ends the worker after the turn that reaches that many tokens. Pass it when the owner gives a budget. Without it, nothing ends the worker on tokens, and on the subscription no quota gate stands before its turns (README.md, Spend).
 - Exit codes:
   - **0**: ready. Stdout is three lines; read them by key:
@@ -55,7 +56,7 @@ Run it in the foreground, never as a background task: the nearest harness above 
 
 The pump frames every message. It adds `You are a subagent. Don't run memo.`, and to the first message only, rules that tell the worker:
 - never to commit, push, merge, publish or deploy;
-- never to start other agents;
+- never to start other agents, or with a grant, to start only the kinds it names, only through the launcher scripts its brief names, never `claude`, `codex` or `agy` itself, and to carry these rules into every child's brief;
 - never to print its environment or read key or login files, `~/.ssh`, `~/.config` or `~/.gemini-accounts`;
 - to report a refused command and stop that line;
 - to end each answer with the paths it changed, the commands it ran and what is left.
@@ -176,5 +177,6 @@ Paths, answers, and the log lines a timeout or an unread answer prints start wit
 - Never read the key file (`~/.config/gemini/.env`) or the login (under `~/.gemini-accounts/sub`), and never write the pin (`~/.agents/gemini-agy`) or `~/.agents/gemini-auth`. Only the owner writes them, and only the owner signs in.
 - Never start a worker on a branch you do not trust, or put a secret or an account name in a message.
 - Never run `engines/agy` or `engines/agy.ts` directly. Only the skill's scripts and `gemini-usage` start them.
-- Workers never start workers: `start` refuses inside a Gemini or crew worker.
+- A worker starts a Gemini worker only when it runs without permission checks and its grant names `gemini`. A Gemini worker started with `--may-start` starts what its grant names through `worker-gemini.sh` and the writer scripts, which take its `agy` for their director; it never starts a crew worker. Under a worker, `send`, `wait` and `stop` reach only that worker's own children, and `--force` is refused. A child's brief carries every prohibition of its parent's.
+- **A Gemini worker as a parent**: on the subscription its `HOME` is the subscription home. `worker-gemini.sh`, the writer scripts and `agent-worktree` take back the home above it, so their state, the manifest and the children's accounts are the owner's; anything else it runs directly (`gemini-usage`, `claude-usage`, `codex-usage`, `run-agy.sh`) still sees the subscription home. The pump starts `agy` with a cleared environment, so `TMUX_TMPDIR`, `GEMINI_WORKER_TMUX_SOCKET`, `XDG_CACHE_HOME`, `CODEX_HOME` and `CLAUDE_ACCOUNTS_ROOT` never reach its children, which use the defaults. Its `PATH` starts with refusal shims for `claude`, `codex` and `agy`, among others; the launchers drop them for what they start, but only when they come from the same checkout as the worker's engine (the installed skills do), so a writer from another checkout may find the shims and refuse.
 - A Codex director, or any headless lead, waits in the foreground: a loop of `wait <slug> <seen>` calls (each blocks up to its timeout, so pass at most `--timeout 570` from a tool call capped at 10 minutes), never a background task, whose wake-up is unproven there. Each `wait` costs a model call.

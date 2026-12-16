@@ -27,6 +27,7 @@ export CREW_TMUX_SOCKET="crew-smoke-$$" SOCK2="crew-smoke2-$$"
 cleanup() {
   tmux -L "$CREW_TMUX_SOCKET" kill-server 2> /dev/null
   tmux -L "$SOCK2" kill-server 2> /dev/null
+  [ -s "$S/wp.pid" ] && { : > "$S/q-wp/quit"; kill "$(cat "$S/wp.pid")" 2> /dev/null; }
   # kill-server leaves the socket files behind.
   rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$CREW_TMUX_SOCKET" "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK2" /tmp/cs-smoke-$$-*.sock
   if [ -n "${KEEP:-}" ]; then echo "kept $S"; else rm -rf "$S"; fi
@@ -38,7 +39,7 @@ unset CLAUDE_CONFIG_DIR CREW_WORKER CLAUDE_ACCOUNT TMUX
 # The director: the fake (Linux) or this shell, with a messaging token a worker must never see.
 [ -n "${SMC_FAKE:-}" ] || CLAUDE_PID=$$
 export CLAUDE_PID CLAUDE_CODE_MESSAGING_SOCKET="$S/director.sock" CLAUDE_CODE_MESSAGING_TOKEN=director-secret
-mkdir -p "$HOME/.claude" "$S/bin" "$CLAUDE_ACCOUNTS_ROOT"/{wa,wb,wc,wd,we,wf,wg,wh} "$S/work"/{a,b,c,d,e,f,g,h,i} "$S/work/semi;" "$S/untrusted"
+mkdir -p "$HOME/.claude" "$S/bin" "$CLAUDE_ACCOUNTS_ROOT"/{wa,wb,wc,wd,we,wf,wg,wh,wi,wj,wk} "$S/work"/{a,b,c,d,e,f,g,h,i,j,k,l} "$S/work/semi;" "$S/untrusted"
 WORK="$(cd "$S/work" && pwd -P)"
 printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$WORK" > "$HOME/.claude.json"
 FAIL=0
@@ -84,7 +85,7 @@ fi
 exec sleep 600
 STUB
 chmod +x "$S/bin/claude"
-for a in wa wb wc wd we wf wg wh; do echo "$STUBSOCK-$a" > "$CLAUDE_ACCOUNTS_ROOT/$a/sockbase"; done
+for a in wa wb wc wd we wf wg wh wi wj wk; do echo "$STUBSOCK-$a" > "$CLAUDE_ACCOUNTS_ROOT/$a/sockbase"; done
 val() { sed -n "s/^$1=//p" "$2"; }
 T() { tmux -L "$CREW_TMUX_SOCKET" "$@"; }
 
@@ -114,7 +115,9 @@ tn "refuse: a worker that skips permission checks, from a director that does not
 tn "refuse: no permission mode" "$CREW" spawn wb "$S/work/b"
 tn "refuse: a taken name" "$CREW" spawn wb "$S/work/b" --permission-mode auto --name wa-a
 smc_under AGENT_CONSULT "$CREW" spawn wb "$S/work/b" --permission-mode auto --name cons 2> "$S/cons.err"; rc=$?
-t "refuse: under a consult" sh -c '[ "$0" -ne 0 ] && grep -q "workers never start workers" "$1"' "$rc" "$S/cons.err"
+t "refuse: under a consult" sh -c '[ "$0" -ne 0 ] && grep -q "a consult or review leg starts nothing" "$1"' "$rc" "$S/cons.err"
+smc_under ORCHY_LEAD "$CREW" spawn wb "$S/work/b" --permission-mode auto --name lead 2> "$S/lead.err"; rc=$?
+t "refuse: under an orchy lead, whose messaging socket is its orchestrator's" sh -c '[ "$0" -ne 0 ] && grep -q "an orchy lead starts no crew worker" "$1"' "$rc" "$S/lead.err"
 if [ -n "${SMC_FAKE:-}" ]; then
   FD_DIR="$S/fd"
   # shellcheck source=fixtures/fake-director.sh
@@ -142,6 +145,39 @@ fi
 P5=$(val CREW_PID "$S/sp5")
 t "spawn: a director started without permission checks gets a worker started the same way" sh -c '[ "$0" -eq 0 ] && grep -qx -- --dangerously-skip-permissions "$1"' "$rc" "$CLAUDE_ACCOUNTS_ROOT/wh/args.$P5"
 "$CREW" stop wh-i --force > /dev/null 2>&1
+
+# A crew worker as a director: CREW_WORKER and its grant in its own environment, as spawn sets them, and its Claude
+# Code started without permission checks. It serves the commands wp queues, each as its own child.
+if [ -n "${SMC_FAKE:-}" ]; then
+  (CREW_WORKER=1 AGENT_MAY_START=crew,gemini FD_QUEUE="$S/q-wp" fd_run claude "$S/wp" --dangerously-skip-permissions -- true)
+  wp() { fd_as "$S/q-wp" "$S/wp.o" "$S/wp.e" "$@"; }
+  wp "$CREW" spawn wi "$S/work/j" --permission-mode bypassPermissions --may-start crew; rc=$?
+  PI=$(val CREW_PID "$S/wp.o")
+  t "sub-worker: a rung-3 worker granted crew starts one, handing on the narrowed grant" sh -c '[ "$0" -eq 0 ] && grep -qx AGENT_MAY_START=crew "$1"' "$rc" "$CLAUDE_ACCOUNTS_ROOT/wi/env.$PI"
+  wp "$CREW" spawn wj "$S/work/k" --permission-mode bypassPermissions; rc=$?
+  PJ=$(val CREW_PID "$S/wp.o")
+  t "sub-worker: without --may-start the child gets no grant" sh -c '[ "$0" -eq 0 ] && ! grep -q AGENT_MAY_START "$1"' "$rc" "$CLAUDE_ACCOUNTS_ROOT/wj/env.$PJ"
+  t "peers: OWNER names the worker that started a sub-worker" sh -c 'o=$(cat "$1"); shift; "$@" | jq -e --argjson p "$0" --argjson o "$o" "map(select(.pid == \$p and .owner == \$o)) | length == 1"' "$PI" "$S/wp.pid" "$CREW" peers --json
+  for g in writer-codex all "" "crew,"; do
+    wp "$CREW" spawn wk "$S/work/l" --permission-mode bypassPermissions --may-start "$g"; rc=$?
+    t "sub-worker: --may-start '$g' beyond or outside the grant is refused" sh -c '[ "$0" -ne 0 ] && grep -q "may-start" "$1"' "$rc" "$S/wp.e"
+  done
+  wp "$CREW" spawn wk "$S/work/l" --permission-mode auto --may-start crew; rc=$?
+  t "sub-worker: --may-start with a gated mode is refused" sh -c '[ "$0" -ne 0 ] && grep -q "needs --permission-mode bypassPermissions" "$1"' "$rc" "$S/wp.e"
+  (CREW_WORKER=1 AGENT_MAY_START=gemini fd_run claude "$S/wg" --dangerously-skip-permissions -- "$CREW" spawn wk "$S/work/l" --permission-mode auto); rc=$?
+  t "sub-worker: a worker whose grant lacks crew starts none" sh -c '[ "$0" -ne 0 ] && grep -q "starts only what its grant names" "$1"' "$rc" "$S/wg.err"
+  wp "$CREW" stop wa-a; rc=$?
+  t "sub-worker: stop on another session's worker is refused" sh -c '[ "$0" -ne 0 ] && grep -q "belongs to another director" "$1" && kill -0 "$2"' "$rc" "$S/wp.e" "$P1"
+  wp "$CREW" stop wa-a --force; rc=$?
+  t "sub-worker: --force is refused" sh -c '[ "$0" -ne 0 ] && grep -q "owner'"'"'s" "$1" && kill -0 "$2"' "$rc" "$S/wp.e" "$P1"
+  tn "sub-worker: --orphans is refused" wp "$CREW" stop --orphans
+  wp "$CREW" stop --mine; rc=$?
+  t "sub-worker: --mine ends its own workers" sh -c '[ "$0" -eq 0 ] && sleep 1 && ! kill -0 "$1" && ! kill -0 "$2"' "$rc" "$PI" "$PJ"
+else
+  tn "stop: off Linux a worker's stop is refused" smc_under CREW_WORKER "$CREW" stop wa-a
+fi
+tn "stop: refused under a consult" smc_under AGENT_CONSULT "$CREW" stop wa-a
+t "stop: ...and the worker keeps running" kill -0 "$P1"
 
 echo exit > "$CLAUDE_ACCOUNTS_ROOT/wb/mode"
 "$CREW" spawn wb "$S/work/b" --permission-mode auto > /dev/null 2> "$S/sp2.err"; rc=$?
@@ -220,10 +256,16 @@ t "stop: --force on a changed identity refuses before any signal" sh -c '! "$@" 
 T set-option -t =crew-wf-g: @crew_pid "$P3:$(pstart "$P3")"
 t "stop: --orphans reaps a worker whose director is gone" sh -c '"$@" && ! tmux -L "$0" has-session -t =crew-wf-g' "$CREW_TMUX_SOCKET" "$CREW" stop --orphans
 t "stop: ...and its process exited" sh -c 'sleep 1; ! kill -0 "$0"' "$P3"
-tn "stop: refused under a worker" smc_under CREW_WORKER "$CREW" stop wa-a
-t "stop: ...and the worker keeps running" kill -0 "$P1"
 t "stop: the director stops its own worker" "$CREW" stop wa-a
 t "stop: ...whose process exited" sh -c 'sleep 1; ! kill -0 "$0"' "$P1"
+# A crew session tagged with this director as its owner, but by no spawn: no launch id to bind a kill to.
+T new-session -d -s crew-nolaunch sleep 600 && NP=$(T display -p -t =crew-nolaunch: '#{pane_pid}') &&
+  T set-option -t =crew-nolaunch: @crew_owner "$CLAUDE_PID:$(pstart "$CLAUDE_PID")" && T set-option -t =crew-nolaunch: @crew_pid "$NP:$(pstart "$NP")"
+t "stop: a session with no launch id is refused, and lives on" sh -c '! "$@" 2> /dev/null && tmux -L "$0" has-session -t =crew-nolaunch' "$CREW_TMUX_SOCKET" "$CREW" stop nolaunch
+T set-option -t =crew-nolaunch: remain-on-exit on && kill "$NP" && sleep 0.5
+t "stop: ...also once its pane is dead" sh -c '[ "$(tmux -L "$0" display -p -t =crew-nolaunch: "#{pane_dead}")" = 1 ] && ! "$@" 2> /dev/null &&
+  tmux -L "$0" has-session -t =crew-nolaunch' "$CREW_TMUX_SOCKET" "$CREW" stop nolaunch
+T kill-session -t =crew-nolaunch
 echo register-exit > "$CLAUDE_ACCOUNTS_ROOT/wb/mode"
 "$CREW" spawn wb "$S/work/h" --permission-mode auto > "$S/sp4" 2> /dev/null; sleep 2
 t "stop: a crashed worker's dead pane is removed" sh -c '[ "$(tmux -L "$0" display -p -t =crew-wb-h: "#{pane_dead}")" = 1 ] && "$@" && ! tmux -L "$0" has-session -t =crew-wb-h' "$CREW_TMUX_SOCKET" "$CREW" stop wb-h

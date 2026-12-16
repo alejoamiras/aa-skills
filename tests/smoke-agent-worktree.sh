@@ -271,5 +271,15 @@ kill "$LIVE"; wait "$LIVE" 2>/dev/null; : > "$HN/go"; wait "$W"; rc=$?
 t "lock: a live holder's lock read as dead is never taken (no lost update), then taken once dead" \
   test "$held|$rc|$(grep -c '| after |' "$LA/workspaces.md")" = "$LIVE smokehost|0|0|1"
 
+# Under a Gemini worker on the subscription, HOME is the subscription home; the manifest belongs in the home above it.
+GH="$S/gh"
+mkdir -p "$GH/.gemini-accounts/sub"
+(cd "$S" && env -u AGENTS_DIR HOME="$GH/.gemini-accounts/sub/" GEMINI_WORKER=1 "$AW" list) > /dev/null 2>&1
+t "gemini worker: the manifest lands in the home above the subscription home" sh -c '[ -d "$0/.agents" ] && [ ! -e "$0/.gemini-accounts/sub/.agents" ]' "$GH"
+(cd "$S" && env -u AGENTS_DIR -u GEMINI_WORKER HOME="$GH/.gemini-accounts/sub" "$AW" list) > /dev/null 2>&1
+t "...and only under a Gemini worker" test -d "$GH/.gemini-accounts/sub/.agents"
+t "gemini worker: a subscription home with nothing above it is refused" sh -c 'out=$(cd / && env -u AGENTS_DIR HOME=/.gemini-accounts/sub GEMINI_WORKER=1 "$0" list 2>&1)
+  [ $? = 1 ] && [ "$out" = "agent-worktree: HOME is a Gemini subscription home with nothing above it: /.gemini-accounts/sub" ]' "$AW"
+
 echo ""
 if [ "$FAIL" = 0 ]; then echo "ALL SMOKE TESTS PASSED"; else echo "SMOKE FAILURES PRESENT"; exit 1; fi

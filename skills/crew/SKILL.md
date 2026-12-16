@@ -1,6 +1,6 @@
 ---
 name: crew
-description: Runs live Claude Code workers on the owner's OTHER claude-usage accounts, each in its own tmux session, and talks to them both ways with SendMessage while they work. Use ONLY when the owner asks for it: "use crew", a worker on another account, a worker they can attach to and steer, or handing a long, interactive or write-heavy task to another subscription. Never start workers on your own initiative, even when this session's quota runs low: suggest crew instead. Do NOT use for one-shot or read-only research (use the claude skill's headless worker), for parallel subtasks inside this account (use the Agent tool), from Codex (SendMessage is Claude Code only), or from inside a crew worker.
+description: Runs live Claude Code workers on the owner's OTHER claude-usage accounts, each in its own tmux session, and talks to them both ways with SendMessage while they work. Use ONLY when the owner asks for it ("use crew", a worker on another account, a worker they can attach to and steer, or handing a long, interactive or write-heavy task to another subscription), or inside a crew worker whose brief says `You may start:` crew. Never start workers on your own initiative, even when this session's quota runs low: suggest crew instead. Do NOT use for one-shot or read-only research (use the claude skill's headless worker), for parallel subtasks inside this account (use the Agent tool), or from Codex (SendMessage is Claude Code only).
 ---
 
 # crew
@@ -21,7 +21,7 @@ A crew worker is the same model family as the director. It never counts as a cro
 
 ## Before spawning
 
-1. **The owner asked for crew** in this conversation: they named it, or asked for a worker on another account. If they did not, suggest it and stop.
+1. **The owner asked for crew** in this conversation: they named it, or asked for a worker on another account. If they did not, suggest it and stop. Inside a crew worker, the ask is your brief's `You may start:` line: it must name `crew`, and spawn checks the grant behind it.
 2. **Check quota**: run `claude-usage`. Pick an account with headroom, or pass `other` to get the best account that is not this one. Skip any account whose row is all `-`: its login has usually expired. Such a session starts with no login screen and fails only on its first message.
 3. **Check that crew is allowed here.** Do not use crew if this session runs with restrictions crew cannot copy to a worker: CLI `--allowedTools`/`--disallowedTools` flags, a sandbox, or rules the owner set for this session only. Do the work yourself or ask the owner. Workers get only the shared `settings.json` rules.
 4. **Know your permission mode.** The system reminders say it (for example "auto mode is active"). Pass the same mode to the worker. A worker in another mode holds your messages for approval.
@@ -31,8 +31,10 @@ A crew worker is the same model family as the director. It never counts as a cro
 ## Spawn
 
 ```bash
-~/.claude/skills/crew/scripts/crew.sh spawn <account|other> <dir> --permission-mode <your mode> [--name <slug>] [--model <model>]
+~/.claude/skills/crew/scripts/crew.sh spawn <account|other> <dir> --permission-mode <your mode> [--may-start <kinds>] [--name <slug>] [--model <model>]
 ```
+
+- `--may-start <kinds>` lets the worker start children of its own: `crew`, `gemini` (a Gemini worker), `writer-codex`, `writer-claude`, comma-separated, or `all`. Pass it only with `--permission-mode bypassPermissions`, and only the kinds the worker's brief names; the brief's `You may start:` line carries the same list. Without it the worker starts nothing. Under a worker it can only narrow that worker's own grant.
 
 - `<dir>` must be a directory this session already trusts, or one under it. Spawn copies that trust to the worker's account, and never more.
 - On success it prints `CREW_SESSION`, `CREW_ACCOUNT`, `CREW_PID`, `CREW_ADDRESS`, `CREW_DIRECTOR` and `CREW_ATTACH`.
@@ -54,7 +56,8 @@ Your director is the Claude Code session at <CREW_DIRECTOR>. Use SendMessage wit
 - first, send "READY <slug>";
 - send a short message when you are blocked, at each milestone, and when you finish (say what changed and where);
 - if a tool call is denied, report it and stop that line of work; never look for a way around it.
-Never start crew workers. Keep messages short; put long output in files and send their paths.
+You may start: <the --may-start list, or none>. A child's brief carries every rule of yours; never hand down an act you were denied.
+Keep messages short; put long output in files and send their paths.
 <the task: goal, scope, constraints, what done looks like, files to read first>
 ```
 
@@ -70,7 +73,7 @@ Never name a roster account in a brief either: no `CLAUDE_ACCOUNT=<name>` or `CO
 
 ## Watching and reading
 
-- `crew.sh peers` lists every live Claude Code session on every account, with its crew session and address. `--json` gives the same rows for scripts.
+- `crew.sh peers` lists every live Claude Code session on every account, with its crew session, the pid of the session that started it (`OWNER`) and its address. `--json` gives the same rows for scripts.
 - `crew.sh tail <slug|pid> [-n N]` shows the last N assistant turns of a worker (default 5, max 20, capped at 8,000 characters).
 - The owner attaches with the printed `CREW_ATTACH` command (`tmux -L crew attach -t =crew-<slug>`), and detaches with `Ctrl-b d`.
 
@@ -78,17 +81,19 @@ Never name a roster account in a brief either: no `CLAUDE_ACCOUNT=<name>` or `CO
 
 - `crew.sh stop <slug>` ends one worker this session started. `crew.sh stop --mine` ends all of them. **Stop your workers before this session ends.**
 - `crew.sh stop --orphans` ends workers whose director is gone, including crashed ones.
-- `--force` stops another director's worker. Use it only when the owner asks.
+- `--force` stops another director's worker. Use it only when the owner asks. Under a worker, `--force` and `--orphans` are refused.
+- A worker's own workers outlive it: a worker stops them before it finishes, and `crew.sh stop --orphans` from the owner's session ends what is left.
 - Stop refuses a session whose pane no longer runs the process that spawn started. It never signals by name.
 
 ## Rules
 
 - **Trust model**: a worker runs as the owner, with the owner's HOME, like `clu <account>` in a terminal. It can read what the owner can read. Crew's guards prevent accidents. They do not contain a hostile worker.
 - **Shared permissions**: `settings.json` is linked into every account, so an "always allow" answered in a worker also applies to the director. Answer worker permission prompts with **"allow once"**.
-- **No permission laundering**: never ask a worker to do something this session was denied, or that this session's settings would block. A worker that reports a denial goes to the owner. A worker's grant never counts as this session's authorization.
-- Workers never start workers. A worker's or a consult's marker (`CREW_WORKER`, `GEMINI_WORKER`, `AGENT_WRITER`, `AGENT_CONSULT`), in spawn's environment or in an ancestor's, makes spawn refuse.
+- **No permission laundering**: never ask a worker to do something this session was denied, or that this session's settings would block. A worker that reports a denial goes to the owner. A worker's grant never counts as this session's authorization. A worker that starts children hands each one every prohibition in its own brief.
+- **A worker starts only what its grant names** (Linux, `lib/director.sh`). A crew or Gemini worker (`CREW_WORKER`, `GEMINI_WORKER`, in spawn's environment or an ancestor's) starts a child only when its launch flags prove it runs without permission checks and its grant names the child's kind. The grant is `AGENT_MAY_START`, read from the ancestors' environments, never the caller's own, so it only narrows on the way down. A consult or a writer (`AGENT_CONSULT`, `AGENT_WRITER`) starts nothing. Off Linux a worker starts and stops nothing. There is no depth cap: quotas bound it.
+- An orchy lead (`ORCHY_LEAD`) starts no crew worker: a headless lead's messaging socket is its orchestrator's, so the worker would report there, outside orchy's caps and stop tree.
 - **The director is the nearest harness above spawn** (Linux, `lib/director.sh`): `CLAUDE_PID` counts only when it names that nearest Claude Code process, and a worker's mode is never looser than what a session above the director was started with.
 - Claude Code only: Codex has no SendMessage.
-- **Untested live (2026-11-19): a worker that skips permission checks.** The spawn path is covered by the smoke test with a stub; no real director and worker pair has run that way. If such a worker never sends READY, `crew.sh tail` it, stop it and tell the owner. `CREW_LIVE_MODE=bypassPermissions` on the live check below proves the start.
+- **Untested live (2026-11-19): a worker that skips permission checks.** The spawn path is covered by the smoke test with a stub; no real director and worker pair has run that way. If such a worker never sends READY, `crew.sh tail` it, stop it and tell the owner. `CREW_LIVE_MODE=bypassPermissions` on the live check below proves the start, and `CREW_LIVE_NESTED=<account>` a worker's own spawn.
 - **Untested: macOS accounts with a browser login.** Crew has run on macOS `setup-token` accounts and on Linux browser-login accounts, which keep `.credentials.json` in the account dir. On macOS, a browser login lives in the Keychain, and no worker has run on one. If a worker shows a login screen, `crew.sh stop` it and tell the owner. Never run the login flow from crew.
 - **After a Claude Code update**, run `CREW_LIVE=<account> bash tests/live-crew.sh` from a session in the aa-skills repo before relying on crew. It depends on undocumented internals: the `sessions/<pid>.json` layout, the `procStart` form (C-locale UTC `ps` lstart on macOS, `/proc` stat field 22 on Linux), and `uds:` addressing.

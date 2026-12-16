@@ -27,8 +27,25 @@ director_sandboxed && echo "sandboxed=\${DIRECTOR_MARK}"
 exit 0
 EOF
 
+cat > "${S}/rule.sh" << EOF
+. "${ROOT}/lib/director.sh"
+case \$1 in
+  start) director_may_start "\$2" && echo pass || echo "refused: \${DIRECTOR_WHY}" ;;
+  steer) director_may_steer && echo pass || echo "refused: \${DIRECTOR_WHY}" ;;
+  grant) director_may_grant "\$2" \${3:+"\$3"} && echo "grant=\${DIRECTOR_GRANT}" || echo "refused: \${DIRECTOR_WHY}" ;;
+esac
+EOF
+
 # shellcheck source=../lib/director.sh
 . "${ROOT}/lib/director.sh"
+# director_home: $1 the marker, $2 HOME; prints the HOME it leaves, or the refusal.
+drs_home() { (export GEMINI_WORKER=$1 HOME=$2; if director_home; then echo "${HOME}"; else echo "refused: ${DIRECTOR_WHY}"; fi); }
+drs_t "home: under a Gemini worker, a subscription home with trailing slashes gives the home above it" \
+  test "$(drs_home 1 /h/u/.gemini-accounts/sub//)" = /h/u
+drs_t "home: without the marker, or with another HOME, it stays" \
+  test "$(drs_home "" /h/u/.gemini-accounts/sub)|$(drs_home 1 /h/u/.gemini-accounts/subx)" = "/h/u/.gemini-accounts/sub|/h/u/.gemini-accounts/subx"
+drs_t "home: a subscription home with nothing above it is refused" \
+  test "$(drs_home 1 /.gemini-accounts/sub)" = "refused: HOME is a Gemini subscription home with nothing above it: /.gemini-accounts/sub"
 if [[ ! -r /proc/$$/stat ]]; then
   drs_offlinux() { ! director_find && [[ ${DIRECTOR_WHY} == *Linux* ]]; }
   drs_t "off Linux: no director, and the reason names Linux" drs_offlinux
@@ -39,6 +56,9 @@ if [[ ! -r /proc/$$/stat ]]; then
   sleep 1
   drs_t "off Linux: director_skips_checks reads CLAUDE_PID's argv" env CLAUDE_PID="${DRS_PIDS[0]}" bash -c '. "$0"; director_skips_checks' "${ROOT}/lib/director.sh"
   drs_t "off Linux: ...and refuses without the flag" env CLAUDE_PID=$$ bash -c '. "$0"; ! director_skips_checks' "${ROOT}/lib/director.sh"
+  drs_t "off Linux: a worker starts nothing and steers nothing" env CREW_WORKER=1 AGENT_MAY_START=all bash -c \
+    '. "$0"; ! director_may_start crew && ! director_may_steer' "${ROOT}/lib/director.sh"
+  drs_t "off Linux: ...while a non-worker passes" bash -c '. "$0"; director_may_start crew && director_may_steer' "${ROOT}/lib/director.sh"
   exit "${FAIL}"
 fi
 
@@ -62,7 +82,7 @@ drs_case() {
   # Of the fake's own kind exactly when it is the fake itself.
   if [[ ${want} == kind=* ]]; then
     [[ -n ${pid} ]] || ok=0
-    [[ ${pid% *} == "$1" ]] && same=1 || same=0
+    [[ ${pid% *} == "${1%fd}" ]] && same=1 || same=0
     [[ ${pid#* } == "$(cat "${S}/r.pid")" ]] && ((same)) || { ((!same)) && [[ ${pid#* } != "$(cat "${S}/r.pid")" ]]; } || ok=0
   fi
   if ((ok)); then
@@ -91,6 +111,20 @@ drs_case "claude, no flag: rung 0" "kind=claude rank=0 above=3" claude "${S}/r" 
 drs_case "claude acceptEdits: rung 1" "kind=claude rank=1 above=3" claude "${S}/r" --permission-mode acceptEdits -- "${P[@]}"
 drs_case "claude --permission-mode=auto: rung 2" "kind=claude rank=2 above=3" claude "${S}/r" --permission-mode=auto -- "${P[@]}"
 drs_case "claude without permission checks: rung 3" "kind=claude rank=3 above=3" claude "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+# agy as the Gemini engine starts it: exec'd from a descriptor (its comm a number, only its executable says agy), marked.
+AGY=(bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/agy" -c "${FD_CODE}")
+GEMINI_WORKER=1 drs_case "agy from a descriptor, without permission checks: rung 3" "kind=agy rank=3 above=3" agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy without the flag: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy with the flag only as an option's value: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --model --dangerously-skip-permissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy with the flag as --conversation's value: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --conversation --dangerously-skip-permissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy with --permission-mode beside the flag: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --dangerously-skip-permissions --permission-mode acceptEdits -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy with --permission-mode bypassPermissions alone: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --permission-mode bypassPermissions -- "${P[@]}"
+GEMINI_WORKER=1 drs_case "agy without checks below a gated claude proves only rung 0" "kind=agy rank=0 above=0" claude "${S}/r" -- "${AGY[@]}" --dangerously-skip-permissions -- "${P[@]}"
+drs_case "an agy started by name is no harness" "none: no Claude Code or Codex session above this command" agy "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+drs_case "a numeric comm whose executable is not agy is no harness" "none: no Claude Code or Codex session above this command" plainfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+mkdir -p "${S}/lnk" && ln -s "$(command -v python3)" "${S}/lnk/agy"
+drs_case "a symlink named agy to an interpreter, exec'd from a descriptor, is no harness" "none: no Claude Code or Codex session above this command" plain "${S}/r" -- \
+  bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${S}/lnk/agy" -c "${FD_CODE}" --dangerously-skip-permissions -- "${P[@]}"
 drs_case "claude plan beats the skip flag: rung -1" "kind=claude rank=-1 above=3" claude "${S}/r" --permission-mode plan --dangerously-skip-permissions -- "${P[@]}"
 drs_case "claude: a value that looks like the flag is a value" "kind=claude rank=0 above=3" claude "${S}/r" --model --dangerously-skip-permissions -- "${P[@]}"
 drs_case "claude: a value of an option --help omits is a value" "kind=claude rank=0 above=3" claude "${S}/r" \
@@ -148,6 +182,88 @@ drs_case "a marker set after start counts too" "worker=CREW_WORKER" plain "${S}/
   bash -c 'export CREW_WORKER=1; . "$0"; director_is_worker && echo "worker=${DIRECTOR_MARK}"' "${ROOT}/lib/director.sh"
 drs_case "a consult marks everything below it" "worker=AGENT_CONSULT" claude "${S}/r" -- \
   env AGENT_CONSULT=1 bash -c 'env -u AGENT_CONSULT "$@" | sed -n 2p' _ "${P[@]}"
+# Who may start what. Each "; exit $?" keeps bash from exec'ing the probe in place, which would drop the marked
+# process from the ancestry. A worker's grant is read from the environments of the ancestors that carry a worker marker,
+# intersected; the probe itself never carries one. drs_rule <label> <glob> <fd_run args...> matches the probe's line.
+drs_rule() {
+  local label=$1 want=$2 got
+  shift 2
+  fd_run "$@"
+  got=$(sed -n 1p "${S}/r.out" | sed "s/ancestor [0-9]*/ancestor N/")
+  # shellcheck disable=SC2053 # $want is a glob
+  if [[ ${got} == ${want} ]]; then echo "ok    ${label}"; else echo "FAIL  ${label} (got: ${got})"; FAIL=1; fi
+}
+R=(bash "${S}/rule.sh")
+W=("${FD_DIR}/claude" -c "${FD_CODE}" --dangerously-skip-permissions --)
+drs_rule "rule: a consult starts nothing" "refused: a consult or review leg starts nothing*" claude "${S}/r" \
+  --dangerously-skip-permissions -- env AGENT_CONSULT=1 bash -c 'env -u AGENT_CONSULT "$@"; exit $?' _ "${R[@]}" start crew
+drs_rule "rule: a writer starts nothing" "refused: a writer starts nothing*" claude "${S}/r" \
+  --dangerously-skip-permissions -- env AGENT_WRITER=1 bash -c 'env -u AGENT_WRITER "$@"; exit $?' _ "${R[@]}" start crew
+for m in AGENT_CONSULT AGENT_WRITER; do
+  drs_rule "rule: ${m} steers nothing" "refused: * steers nothing (${m})" claude "${S}/r" --dangerously-skip-permissions -- \
+    env "${m}=1" bash -c 'env -u "$0" "$@"; exit $?' "${m}" "${R[@]}" steer
+done
+drs_rule "rule: under a Gemini worker, a harness other than its agy steers nothing" \
+  "refused: under a Gemini worker only its own agy session steers*" claude "${S}/r" --dangerously-skip-permissions -- \
+  env GEMINI_WORKER=1 bash -c 'env -u GEMINI_WORKER "$@"; exit $?' _ "${R[@]}" steer
+GEMINI_WORKER=1 CREW_WORKER=1 drs_rule "rule: under a Gemini worker, its own agy steers" "pass" agyfd "${S}/r" --dangerously-skip-permissions -- \
+  "${R[@]}" steer
+for k in gemini writer-codex; do
+  GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini,writer-codex drs_rule "rule: a granted agy without permission checks starts ${k}" "pass" \
+    agyfd "${S}/r" --dangerously-skip-permissions -- "${R[@]}" start "${k}"
+done
+GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini,writer-codex drs_rule "rule: ...but not crew, which its grant leaves out" \
+  "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: gemini,writer-codex), not crew" \
+  agyfd "${S}/r" --dangerously-skip-permissions -- "${R[@]}" start crew
+GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini drs_rule "rule: a granted agy with --permission-mode beside the flag starts nothing" \
+  "refused: *they prove rung 0" agyfd "${S}/r" --dangerously-skip-permissions --permission-mode acceptEdits -- "${R[@]}" start gemini
+GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini drs_rule "rule: a granted agy started by name is no director" \
+  "refused: under a worker (CREW_WORKER), no director: *" agy "${S}/r" --dangerously-skip-permissions -- "${R[@]}" start gemini
+drs_rule "an agy from a descriptor without GEMINI_WORKER, even without permission checks, fails the walk" \
+  "none: ancestor N runs agy without GEMINI_WORKER: only an agy the Gemini engine started directs" \
+  agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+drs_rule "rule: a numeric comm whose executable cannot be read fails the walk" \
+  "none: ancestor N has a numeric name and an executable that cannot be read" plain "${S}/r" -- \
+  bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/plain" -c \
+  'import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); sys.exit(subprocess.call(sys.argv[1:]))' "${P[@]}"
+drs_rule "rule: an ancestor whose environment cannot be read refuses, naming it" \
+  "refused: the command's ancestry cannot be read (ancestor N, whose environment cannot be read)" claude "${S}/r" -- \
+  python3 -c 'import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); sys.exit(subprocess.call(sys.argv[1:]))' \
+  "${R[@]}" start crew
+drs_rule "rule: a non-worker passes, whatever its rung" "pass" claude "${S}/r" -- "${R[@]}" start crew
+drs_rule "rule: a rung-3 worker starts what both marked ancestors grant" "pass" plain "${S}/r" -- \
+  env CREW_WORKER=1 AGENT_MAY_START=crew,writer-claude "${W[@]}" env AGENT_MAY_START=crew,gemini bash -c \
+  'env -u CREW_WORKER -u AGENT_MAY_START "$@"; exit $?' _ "${R[@]}" start crew
+for k in gemini writer-claude; do
+  drs_rule "rule: ...but not ${k}, which one of them leaves out" "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: crew), not ${k}" \
+    plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew,writer-claude "${W[@]}" env AGENT_MAY_START=crew,gemini bash -c \
+    'env -u CREW_WORKER -u AGENT_MAY_START "$@"; exit $?' _ "${R[@]}" start "${k}"
+done
+drs_rule "rule: a worker below rung 3 starts nothing, even with a grant" "refused: *launch flags prove rung 3; they prove rung 2" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=all "${FD_DIR}/claude" -c "${FD_CODE}" --permission-mode auto -- \
+  bash -c 'env -u CREW_WORKER -u AGENT_MAY_START "$@"' _ "${R[@]}" start crew
+drs_rule "rule: a grant only in the caller's own environment is not one" "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not crew" \
+  plain "${S}/r" -- env CREW_WORKER=1 "${W[@]}" env AGENT_MAY_START=all "${R[@]}" start crew
+drs_rule "rule: a mark and grant in the caller's own environment, below no marked ancestor, are no grant" \
+  "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not crew" \
+  plain "${S}/r" -- "${W[@]}" env CREW_WORKER=1 AGENT_MAY_START=all "${R[@]}" start crew
+drs_rule "rule: a grant with a line break is malformed, whatever follows it" \
+  "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not gemini" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=$'all\n,crew' "${W[@]}" "${R[@]}" start gemini
+for g in $'all\n,crew' $'\n'; do
+  drs_rule "rule: handing on a grant with a line break is refused" "refused: a grant is a comma-separated list of*" claude "${S}/r" -- \
+    "${R[@]}" grant "${g}"
+done
+drs_rule "rule: a malformed grant is none" "refused: a worker (CREW_WORKER) starts only what its grant names (AGENT_MAY_START: none), not crew" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew,bogus "${W[@]}" "${R[@]}" start crew
+drs_rule "rule: a worker cannot widen what it hands on" "refused: a grant only narrows: gemini is not in this worker's grant (crew)" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew "${W[@]}" "${R[@]}" grant all
+drs_rule "rule: a non-worker hands on all of it" "grant=crew,gemini,writer-codex,writer-claude" claude "${S}/r" -- "${R[@]}" grant all
+drs_rule "rule: all means the child's possible kinds" "grant=gemini,writer-codex,writer-claude" claude "${S}/r" -- \
+  "${R[@]}" grant all "gemini writer-codex writer-claude"
+drs_rule "rule: ...and a kind the child cannot use is refused" "refused: a grant is a comma-separated list of*" claude "${S}/r" -- \
+  "${R[@]}" grant crew "gemini writer-codex writer-claude"
+drs_rule "rule: an empty grant is refused" "refused: a grant is a comma-separated list of*" claude "${S}/r" -- "${R[@]}" grant ""
 drs_case "Codex's sandbox marker in an ancestor counts after unset" "sandboxed=CODEX_SANDBOX_NETWORK_DISABLED" codex "${S}/r" -- \
   env CODEX_SANDBOX_NETWORK_DISABLED=1 bash -c 'env -u CODEX_SANDBOX_NETWORK_DISABLED "$@" | sed -n 2p' _ "${P[@]}"
 

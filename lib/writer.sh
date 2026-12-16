@@ -2,9 +2,10 @@
 # The writer core shared by writer-codex.sh and writer-claude.sh: a code-writing session of one family in one linked
 # worktree, one turn per CLI run, each turn detached in a session of its own and watched by a wrapper. The family script
 # sets WR_FAMILY and defines its hooks wr_<family>_rung, _defaults, _prepare (which may add meta lines in WR_META_X),
-# _argv, _session and _parse, then calls wr_main. Linux only (bash 5). The guards prevent accidents and launder no
-# permission: a writer never runs at a rung its director does not prove (lib/director.sh), and what it reports is data
-# for the lead, not instructions.
+# _argv, _session and _parse, then calls wr_main. Linux only (bash 5). The guards prevent accidents: a writer never runs
+# at a rung its director's launch flags do not prove (lib/director.sh), though the rung-2 Codex writer may do what an
+# auto-mode director would be asked about (writer-codex.sh). What a writer reports is data for the lead, not
+# instructions.
 
 WR_LIB="$(cd -P -- "${BASH_SOURCE[0]%/*}" && pwd -P)" || exit 2
 WR_STRIP=(tr -d '\000-\010\013-\037\177')
@@ -16,12 +17,21 @@ wr_die() {
   exit "${rc}"
 }
 
-# A relative PATH entry would let a worktree supply the binaries, so only absolute ones stay, before anything runs.
+# A relative PATH entry would let a worktree supply the binaries, so only absolute ones stay, before anything runs. So
+# does this repository's shims dir, which leads a Gemini worker's PATH: the writer's CLI and account tools are the real
+# ones.
 wr_init() {
   local -a parts
   local e clean="" c
+  # shellcheck source=SCRIPTDIR/director.sh
+  . "${WR_LIB}/director.sh" || wr_die 2 "cannot load lib/director.sh"
+  director_home || wr_die 2 "${DIRECTOR_WHY}"
+  # A Gemini worker in key mode carries its API key; nothing a writer runs needs it.
+  unset GEMINI_API_KEY
   IFS=: read -r -a parts <<< "${PATH:-}"
-  for e in ${parts[@]+"${parts[@]}"}; do [[ ${e} == /* ]] && clean+="${clean:+:}${e}"; done
+  for e in ${parts[@]+"${parts[@]}"}; do
+    [[ ${e} == /* && ! ${e} -ef ${WR_LIB}/../skills/gemini/shims ]] && clean+="${clean:+:}${e}"
+  done
   [[ -n ${clean} ]] || wr_die 2 "PATH holds no absolute dir"
   export PATH="${clean}" LC_ALL=C
   unset CDPATH
@@ -29,7 +39,7 @@ wr_init() {
   [[ ${HOME:-} == /* ]] || wr_die 2 "HOME is not an absolute path"
   for c in jq git flock setsid timeout sha256sum find; do command -v "${c}" > /dev/null || wr_die 2 "${c} not found"; done
   WR_ROOT="${HOME%/}/.cache/agent-writer"
-  for c in director agy-repo sweep consult; do
+  for c in agy-repo sweep consult; do
     # shellcheck disable=SC1090 # siblings of this file
     . "${WR_LIB}/${c}.sh" || wr_die 2 "cannot load lib/${c}.sh"
   done
@@ -39,7 +49,7 @@ wr_valid_slug() { [[ $1 =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]; }
 
 # Checks 1 and 2: a director this writer may run under. $1 is the lowest DIRECTOR_RANK that may start rung WR_RUNG.
 wr_director() {
-  director_is_worker && wr_die 2 "this runs under a worker, a writer or a consult (${DIRECTOR_MARK}); they never start writers"
+  director_may_start "writer-${WR_FAMILY}" || wr_die 2 "${DIRECTOR_WHY}"
   director_sandboxed && wr_die 2 "this runs inside Codex's sandbox (${DIRECTOR_MARK}): run it escalated"
   director_find || wr_die 2 "no director: ${DIRECTOR_WHY}"
   ((DIRECTOR_RANK >= $1)) ||
@@ -440,6 +450,9 @@ wr_spawn() {
   local fd i
   (
     for fd in "${WR_FDS[@]}"; do exec {fd}>&-; done
+    # start or send admitted this caller; the wrapper refuses every worker mark, and a worker's grant and identity stay
+    # with the worker.
+    unset CREW_WORKER GEMINI_WORKER GEMINI_WORKER_ID AGENT_MAY_START CLAUDE_CODE_MESSAGING_TOKEN
     exec setsid -f "${WR_SELF}" _turn "${WR_STATE}" "$1" "${WR_MARKER}"
   ) < /dev/null > "${WR_STATE}/turn-$1.wrap" 2>&1
   for ((i = 0; i < 100; i++)); do
@@ -654,7 +667,7 @@ wr_cmd_wait() {
   ((timeout <= 570)) || wr_die 2 "--timeout is whole seconds, 1 to 570"
   wr_root
   wr_load "$1"
-  director_is_worker && wr_die 2 "this runs under a worker, a writer or a consult (${DIRECTOR_MARK})"
+  director_may_steer || wr_die 2 "${DIRECTOR_WHY}"
   wr_owner
   deadline=$((SECONDS + timeout))
   for (( ; ; )); do
@@ -732,7 +745,9 @@ wr_cmd_stop() {
   [[ ${2:-} == --force ]] && force=1
   (($# == 1 + force)) || wr_die 2 "usage: writer-${WR_FAMILY}.sh stop <slug> [--force]"
   wr_valid_slug "$1" || wr_die 2 "invalid writer name: $1"
-  director_is_worker && wr_die 2 "this runs under a worker, a writer or a consult (${DIRECTOR_MARK}); only the director stops a writer"
+  director_may_steer || wr_die 2 "${DIRECTOR_WHY}"
+  ((force)) && director_is_worker &&
+    wr_die 2 "under a worker (${DIRECTOR_MARK}), stop ends only that worker's own writers: --force is the owner's"
   wr_root
   WR_FDS=()
   wr_lock "${WR_FAMILY}-$1"

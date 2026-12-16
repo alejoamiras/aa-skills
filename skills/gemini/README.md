@@ -54,7 +54,7 @@ Invocation, cost and the hard rules live in [`SKILL.md`](SKILL.md).
 
 ## Live worker (Linux)
 
-`scripts/worker-gemini.sh` runs Gemini as an agent: Google's Antigravity CLI (`agy`) in an `agent-worktree` worktree, running every command it decides on. A director started without permission checks (Claude Code with `--dangerously-skip-permissions`, Codex with `--dangerously-bypass-approvals-and-sandbox`) starts it, messages it, waits on its turns and stops it. You can attach to its tmux session (`tmux -L gemini-worker`) to watch, type a message, or press Ctrl-C to stop it. [`WORKER.md`](WORKER.md) is the director's guide.
+`scripts/worker-gemini.sh` runs Gemini as an agent: Google's Antigravity CLI (`agy`) in an `agent-worktree` worktree, running every command it decides on. A director started without permission checks (Claude Code with `--dangerously-skip-permissions`, Codex with `--dangerously-bypass-approvals-and-sandbox`, or another Gemini worker whose grant names `gemini`) starts it, messages it, waits on its turns and stops it. You can attach to its tmux session (`tmux -L gemini-worker`) to watch, type a message, or press Ctrl-C to stop it. [`WORKER.md`](WORKER.md) is the director's guide.
 
 ### Owner setup
 
