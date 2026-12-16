@@ -36,6 +36,7 @@ consult_admit() {
   fi
   # shellcheck source=director.sh
   . "$d/director.sh" || return 2
+  # Exact names: an ancestry it cannot read leaves a reason in DIRECTOR_MARK, not a marker, and so refuses nothing.
   director_marked AGENT_CONSULT AGENT_WRITER || true
   case $DIRECTOR_MARK in
     AGENT_CONSULT) echo "ERROR: a consult or review leg starts nothing (AGENT_CONSULT)" >&2; return 2 ;;

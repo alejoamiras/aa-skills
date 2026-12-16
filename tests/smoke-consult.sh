@@ -269,17 +269,18 @@ cs_imgdir() {
 # The settings the last codex call got through -c that decide its sandbox, space-separated.
 cs_sbargs() { grep -A 1 -xF -- -c "$S/calls/codex.argv" | grep -E '^(sandbox_mode|approval_policy|approvals_reviewer)=' | tr '\n' ' '; }
 cs_t "codex image: the run passes --ignore-rules, and its dir, recording workspace-write, resumes with it" cs_imgdir
-# cs_rsb <n> <recorded sandbox, or none> <opt-in, or ""> <settings>: a resume of a run's dir recording that sandbox, on a
-# machine with or without the opt-in, passes exactly those settings, and leaves the record as it was (none: read-only).
+# cs_rsb <n> <recorded sandbox, or none> <opt-in, or ""> <settings> [<dir name> <record when none>]: a resume of a run's
+# dir recording that sandbox, on a machine with or without the opt-in, passes exactly those settings, and leaves the
+# record as it was (none: read-only, or the record named).
 cs_rsb() {
-  local d="$CR/codex-rsb0000$1" rc
+  local d="$CR/${5:-codex-rsb0000$1}" rc
   mkdir -m 700 "$d" && printf '%s' "$U" > "$d/session_id" && : > "$d/codex_home" && printf '%s' "$S/plain" > "$d/cwd" || return 1
   [ "$2" = none ] || printf '%s' "$2" > "$d/sandbox"
   [ -z "$3" ] || echo approve-for-me > "$S/home/.agents/codex-sandbox"
   rm -f "$S/calls/"*
   cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
   rm -f "$S/home/.agents/codex-sandbox"
-  [ "$rc" -eq 0 ] && [ "$(cs_sbargs)" = "$4 " ] && [ "$(cat "$d/sandbox")" = "$([ "$2" = none ] && echo read-only || echo "$2")" ]
+  [ "$rc" -eq 0 ] && [ "$(cs_sbargs)" = "$4 " ] && [ "$(cat "$d/sandbox")" = "$([ "$2" = none ] && echo "${6:-read-only}" || echo "$2")" ]
 }
 # cs_rrun <sandbox asked> <opt-in, or ""> <flag> <settings>: a run passes that sandbox flag (--sandbox with the sandbox
 # asked) and exactly those settings.
@@ -300,6 +301,10 @@ cs_t "codex run: on an opted-in machine read-only becomes --approve-for-me, with
 cs_t "codex resume: a read-only run's dir resumes read-only" cs_rsb 1 read-only "" "sandbox_mode=\"read-only\" $NOESC"
 cs_t "codex resume: a workspace-write run's dir resumes workspace-write" cs_rsb 2 workspace-write "" "sandbox_mode=\"workspace-write\" $NOESC"
 cs_t "codex resume: a dir with no record resumes read-only, and now records it" cs_rsb 3 none "" "sandbox_mode=\"read-only\" $NOESC"
+cs_t "codex resume: an image dir with no record resumes workspace-write, and now records it" \
+  cs_rsb 0 none "" "sandbox_mode=\"workspace-write\" $NOESC" codex-img-rsb00001 workspace-write
+cs_t "codex resume: on an opted-in machine too, with no auto-reviewer" \
+  cs_rsb 0 none 1 "sandbox_mode=\"workspace-write\" $NOESC" codex-img-rsb00002 workspace-write
 cs_t "codex resume: on an opted-in machine an approve-for-me run's dir resumes with approve-for-me spelled out" cs_rsb 4 approve-for-me 1 "$AFM"
 cs_t "codex resume: on an opted-in machine a read-only run's dir resumes upgraded, as a run would" cs_rsb 5 read-only 1 "$AFM"
 cs_t "codex resume: without the opt-in an approve-for-me run's dir resumes read-only, and nothing escalates" cs_rsb 6 approve-for-me "" "sandbox_mode=\"read-only\" $NOESC"

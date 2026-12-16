@@ -11,10 +11,6 @@
 #                are supplied, the script verifies they match when the dir
 #                records an id, and refuses to run if they do not. If codex-dir is omitted, a fresh dir is created.
 #                Under a Gemini worker it is required: a read-only run's dir.
-#
-# Each resume passes the sandbox <codex-dir>/sandbox records (read-only without
-# one), which run-codex.sh wrote: Codex takes a resume's sandbox from the call,
-# not the session.
 #   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
 #   model        Optional. Defaults to the model run-codex.sh recorded in
 #                <codex-dir>/model, so a session stays on the model it
@@ -22,6 +18,12 @@
 #                codex.consult.model in lib/models.json. A UUID-only resume
 #                of a session on any other model must therefore name its
 #                model here. The CLI floor is checked for that resolved model.
+#
+# Each resume passes the sandbox <codex-dir>/sandbox records, which run-codex.sh or
+# image-codex.sh wrote, since Codex takes a resume's sandbox from the call, not the
+# session. A dir with no record resumes read-only, an image dir workspace-write. As
+# in run-codex.sh, read-only becomes approve-for-me where this machine opts in, and a
+# recorded approve-for-me resumes read-only where it does not.
 #
 # The session is resumed from the cwd run-codex.sh recorded (<codex-dir>/cwd;
 # without codex-dir, the session's own), which is checked for a .codex entry
@@ -78,12 +80,11 @@ fi
 SANDBOX_OVERRIDE_FILE="$HOME/.agents/codex-sandbox"
 HOST_OPT_IN=""
 [[ -r "$SANDBOX_OVERRIDE_FILE" ]] && HOST_OPT_IN=$(tr -d '[:space:]' < "$SANDBOX_OVERRIDE_FILE")
-# A resume takes its sandbox from this call's flags and config, never from the session, so each one passes the sandbox
-# its run recorded; a dir with none resumes as a fresh consult runs, read-only. As in run-codex.sh, read-only becomes
-# approve-for-me only where this machine opts in, and approve-for-me is re-armed only there.
-# Only an absent record defaults: an empty one, or one that is not a regular file, is refused.
+# A resume does not keep its session's sandbox, so the record decides: only a missing one defaults, and an unreadable,
+# non-regular or unknown one fails closed.
 RECORDED_SANDBOX=""
 SANDBOX=read-only
+[[ ${CODEX_DIR##*/} == codex-img-* ]] && SANDBOX=workspace-write
 if [[ -n "$CODEX_DIR" && (-e "$CODEX_DIR/sandbox" || -L "$CODEX_DIR/sandbox") ]]; then
   [[ -f "$CODEX_DIR/sandbox" && -r "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
   SANDBOX=$RECORDED_SANDBOX
