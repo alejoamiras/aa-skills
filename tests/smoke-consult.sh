@@ -305,12 +305,20 @@ cs_t "codex resume: an image dir with no record resumes workspace-write, and now
   cs_rsb 0 none "" "sandbox_mode=\"workspace-write\" $NOESC" codex-img-rsb00001 workspace-write
 cs_t "codex resume: on an opted-in machine too, with no auto-reviewer" \
   cs_rsb 0 none 1 "sandbox_mode=\"workspace-write\" $NOESC" codex-img-rsb00002 workspace-write
-# An image dir that records no session id, resumed by another session's id, resumes that session read-only.
-mkdir -m 700 "$CR/codex-img-noid0000" && : > "$CR/codex-img-noid0000/session_id" && : > "$CR/codex-img-noid0000/codex_home" &&
-  printf '%s' "$S/plain" > "$CR/codex-img-noid0000/cwd" && rm -f "$S/calls/"* || { echo "FAIL  fixture setup: an image dir with no id"; exit 1; }
-cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" "$CR/codex-img-noid0000" > "$S/o" 2> "$S/e"; rc=$?
-cs_t "codex resume: an image dir with no record and no id of its own resumes another session read-only, never workspace-write" \
+# An image dir that records no session id, resumed by another session's id, resumes it as a dir with no record does.
+for n in 1 2; do
+  mkdir -m 700 "$CR/codex-img-noid000$n" && : > "$CR/codex-img-noid000$n/session_id" && : > "$CR/codex-img-noid000$n/codex_home" &&
+    printf '%s' "$S/plain" > "$CR/codex-img-noid000$n/cwd" || { echo "FAIL  fixture setup: an image dir with no id"; exit 1; }
+done
+rm -f "$S/calls/"*
+cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" "$CR/codex-img-noid0001" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: an image dir with no record and no id of its own resumes another session read-only, not workspace-write" \
   sh -c '[ "$0" -eq 0 ] && [ "$1" = "sandbox_mode=\"read-only\" $2 " ]' "$rc" "$(cs_sbargs)" "$NOESC"
+echo approve-for-me > "$S/home/.agents/codex-sandbox" && rm -f "$S/calls/"*
+cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" "$CR/codex-img-noid0002" > "$S/o" 2> "$S/e"; rc=$?
+rm -f "$S/home/.agents/codex-sandbox"
+cs_t "codex resume: on an opted-in machine it resumes as that machine's read-only does, with approve-for-me" \
+  sh -c '[ "$0" -eq 0 ] && [ "$1" = "$2 " ]' "$rc" "$(cs_sbargs)" "$AFM"
 cs_t "codex resume: on an opted-in machine an approve-for-me run's dir resumes with approve-for-me spelled out" cs_rsb 4 approve-for-me 1 "$AFM"
 cs_t "codex resume: on an opted-in machine a read-only run's dir resumes upgraded, as a run would" cs_rsb 5 read-only 1 "$AFM"
 cs_t "codex resume: without the opt-in an approve-for-me run's dir resumes read-only, and nothing escalates" cs_rsb 6 approve-for-me "" "sandbox_mode=\"read-only\" $NOESC"
