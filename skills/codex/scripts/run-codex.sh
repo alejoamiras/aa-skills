@@ -13,6 +13,7 @@
 #                approve-for-me, which becomes --approve-for-me: workspace-write
 #                plus a model auto-reviewer that may rerun a command outside
 #                the sandbox. Refused unless this machine opted in (see Env).
+#                Under a Gemini worker only read-only is taken.
 #   model        Optional. Defaults to $CODEX_MODEL, else codex.consult.model
 #                in lib/models.json. consult_codex_floor (lib/consult.sh) refuses a model on a
 #                CLI below its floor and names the fallback to pass.
@@ -65,6 +66,11 @@ CWD="${2:-$PWD}"
 EFFORT="${3:-$(consult_model codex.consult.effort)}" || exit 2
 SANDBOX="${4:-read-only}"
 case $SANDBOX in read-only | workspace-write | approve-for-me) ;; *) echo "ERROR: sandbox must be read-only, workspace-write or approve-for-me: $SANDBOX" >&2; exit 2 ;; esac
+# A grant naming consult names a reviewer, never a Codex that writes; this machine's upgrade below still applies.
+if ((CONSULT_GEMINI)) && [[ $SANDBOX != read-only ]]; then
+  echo "ERROR: under a Gemini worker a consult runs read-only, not $SANDBOX" >&2
+  exit 2
+fi
 MODEL="${5:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 # A roster home carries AGENTS.md but no config.toml, so a global
 # project_doc_max_bytes never reaches it and instructions silently truncate at

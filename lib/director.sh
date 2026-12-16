@@ -1,7 +1,6 @@
 # shellcheck shell=bash disable=SC2034 # the DIRECTOR_* results and the marker lists are read by the sourcing scripts
-# Who directs this command and what that director's launch flags prove. Sourced by crew.sh, worker-gemini.sh,
-# gemini-usage, lib/writer.sh and lib/consult.sh's consult_admit; crew.sh also runs on stock macOS, so this file parses
-# on bash 3.2. On Linux the director is read from /proc; elsewhere director_skips_checks reads CLAUDE_PID's ps argv and
+# Who directs this command and what that director's launch flags prove. Parses on bash 3.2: some callers run on stock
+# macOS. On Linux the director is read from /proc; elsewhere director_skips_checks reads CLAUDE_PID's ps argv and
 # director_marked this environment only.
 
 # Set in the environment of a Claude Code or Codex session, or of something an agent started: their presence means no

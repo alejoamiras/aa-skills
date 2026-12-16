@@ -31,7 +31,8 @@
 set -euo pipefail
 
 # Under a Gemini worker on the subscription, HOME is the home the engine gave agy; the manifest, the clones and the
-# accounts belong to the one above it (as lib/director.sh's director_home: a string operation, nothing there is read).
+# accounts belong to the one above it. A string operation, nothing there is read; unlike lib/director.sh's
+# director_home, only this environment's GEMINI_WORKER counts.
 if [ -n "${GEMINI_WORKER:-}" ]; then
   AW_HOME="${HOME:-}"
   while [[ $AW_HOME == */ ]]; do AW_HOME="${AW_HOME%/}"; done

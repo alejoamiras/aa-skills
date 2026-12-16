@@ -10,6 +10,7 @@
 #                so prior turns are preserved. If both session-id and codex-dir
 #                are supplied, the script verifies they match when the dir
 #                records an id, and refuses to run if they do not. If codex-dir is omitted, a fresh dir is created.
+#                Under a Gemini worker it is required: a read-only run's dir.
 #   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
 #   model        Optional. Defaults to the model run-codex.sh recorded in
 #                <codex-dir>/model, so a session stays on the model it
@@ -70,6 +71,20 @@ fi
 
 # Absolute before the cd into the recorded tree below.
 [[ -z "$CODEX_DIR" ]] || { consult_resume_dir "$CODEX_DIR" codex codex-img; CODEX_DIR=$RESUME_DIR; }
+SANDBOX_OVERRIDE_FILE="$HOME/.agents/codex-sandbox"
+HOST_OPT_IN=""
+[[ -r "$SANDBOX_OVERRIDE_FILE" ]] && HOST_OPT_IN=$(tr -d '[:space:]' < "$SANDBOX_OVERRIDE_FILE")
+# Under a Gemini worker a resume stays a reviewer: only the dir of a run recorded read-only (or this machine's upgrade of
+# it), holding the id it resumes. A UUID alone could name any session a home holds, a writer's included.
+if ((CONSULT_GEMINI)); then
+  RECORDED_SANDBOX=""
+  [[ -n "$CODEX_DIR" && -f "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
+  if ! [[ "$RECORDED_SANDBOX" == read-only || ("$RECORDED_SANDBOX" == approve-for-me && "$HOST_OPT_IN" == approve-for-me) ]] ||
+    [[ ! -s "$CODEX_DIR/session_id" ]]; then
+    echo "ERROR: under a Gemini worker a resume needs the CODEX_DIR of a read-only run that recorded its session id" >&2
+    exit 2
+  fi
+fi
 consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 # The session's own model beats the script default: a resume that silently
 # switched a Sol session to Astra would change the reviewer mid-conversation.
@@ -147,9 +162,6 @@ MODEL_ARGS=(-m "$MODEL")
 # Gated on THIS machine's opt-in file, so a dir carried to another host never
 # re-arms it. With no record (UUID-only resume, older dir) the opt-in alone
 # decides: on a session that was really read-only the reviewer is inert.
-SANDBOX_OVERRIDE_FILE="$HOME/.agents/codex-sandbox"
-HOST_OPT_IN=""
-[[ -r "$SANDBOX_OVERRIDE_FILE" ]] && HOST_OPT_IN=$(tr -d '[:space:]' < "$SANDBOX_OVERRIDE_FILE")
 RECORDED_SANDBOX="$HOST_OPT_IN"
 [[ -f "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
 REVIEWER_ARGS=()

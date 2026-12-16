@@ -55,6 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/smoke-consult.sh
+      - run: bash tests/smoke-consult-worker.sh
       - run: bash tests/smoke-models.sh
       - run: bash tests/smoke-writer.sh
 

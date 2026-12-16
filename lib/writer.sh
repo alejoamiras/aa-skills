@@ -17,8 +17,7 @@ wr_die() {
   exit "${rc}"
 }
 
-# Before anything runs, PATH loses its relative entries and this repository's shims dir: the writer's CLI and account
-# tools are the real ones.
+# Runs before anything else, so the writer's CLI and account tools are the real ones.
 wr_init() {
   local c
   # shellcheck source=SCRIPTDIR/director.sh
