@@ -84,7 +84,12 @@ HOST_OPT_IN=""
 # non-regular or unknown one fails closed.
 RECORDED_SANDBOX=""
 SANDBOX=read-only
-[[ ${CODEX_DIR##*/} == codex-img-* ]] && SANDBOX=workspace-write
+# An image dir with no record defaults to its run's workspace-write only while it holds its own session id, so no
+# other session resumes writable through it.
+if [[ ${CODEX_DIR##*/} == codex-img-* && -f "$CODEX_DIR/session_id" ]] &&
+  [[ $(cat "$CODEX_DIR/session_id") =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  SANDBOX=workspace-write
+fi
 if [[ -n "$CODEX_DIR" && (-e "$CODEX_DIR/sandbox" || -L "$CODEX_DIR/sandbox") ]]; then
   [[ -f "$CODEX_DIR/sandbox" && -r "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
   SANDBOX=$RECORDED_SANDBOX

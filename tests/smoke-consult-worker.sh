@@ -70,11 +70,11 @@ else
   cs_gw "$S/gw9" consult --dangerously-skip-permissions "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" workspace-write; RC=$?
   cs_t "gemini worker: granted consult, a Codex run that asks for workspace-write is refused" \
     cs_gw_refused "$S/gw9" "$RC" "a consult runs read-only, not workspace-write"
-  cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" workspace-write > "$S/o" 2> "$S/e"
   # Each made dir also records a home and a cwd, so only the sandbox record or the id stands between it and the CLI.
-  W=$(cs_key CODEX_DIR "$S/o") && for d in norec000 noid0000 hexid000 img-norec000; do
+  W="$CR/codex-wsw00000" && for d in wsw00000 norec000 noid0000 hexid000 img-norec000; do
     mkdir -m 700 "$CR/codex-$d" && : > "$CR/codex-$d/codex_home" && printf '%s' "$S/plain" > "$CR/codex-$d/cwd" || exit 1
-  done && printf '%s' "$U" > "$CR/codex-norec000/session_id" && printf '%s' "$U" > "$CR/codex-img-norec000/session_id" && printf read-only > "$CR/codex-noid0000/sandbox" &&
+  done && printf '%s' "$U" > "$W/session_id" && printf workspace-write > "$W/sandbox" &&
+    printf '%s' "$U" > "$CR/codex-norec000/session_id" && printf '%s' "$U" > "$CR/codex-img-norec000/session_id" && printf read-only > "$CR/codex-noid0000/sandbox" &&
     echo > "$CR/codex-noid0000/session_id" && printf read-only > "$CR/codex-hexid000/sandbox" &&
     printf '%s' "${U//-/}abcd" > "$CR/codex-hexid000/session_id" ||
     { echo "FAIL  fixture setup: a writing run's dir, one with no record, one with no id and one with an id not a UUID"; exit 1; }
