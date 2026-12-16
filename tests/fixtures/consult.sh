@@ -73,17 +73,26 @@ printf '%s %s\n' "$ir" "$sub" >> "$s/calls/codex.calls"
 pwd -P > "$s/calls/codex.cwd"
 export -p > "$s/calls/codex.env"
 cat > "$s/calls/codex.stdin"
-sid=0c0dec00-0000-4000-8000-000000000001 out="" dir="" prev=""
+sid=0c0dec00-0000-4000-8000-000000000001 out="" prev=""
 for a in "$@"; do
-  case $prev in resume) sid=$a ;; -o) out=$a ;; -C) dir=$a ;; esac
+  case $prev in resume) sid=$a ;; -o) out=$a ;; esac
   prev=$a
 done
 m=$(cat "$s/mode/codex" 2> /dev/null)
 [[ $m == silent ]] && exit 0
-printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
+# image: a diagnostic first, as the real CLI's stderr can be; image_gen saves three images outside the out dir, and the
+# reply names them (mode/codex-reply, else the first); mode/codex-noid drops the id event, mode/codex-exit sets the exit.
+[[ $m == image ]] && echo "2026-12-16T00:00:00Z WARN codex_core: a diagnostic before the first event" >&2
+[[ -e $s/mode/codex-noid ]] || printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
 [[ $m == fail ]] && exit 1
 [[ $m == unsupported ]] && { echo '{"type":"error","message":"The model is not supported when using Codex with a ChatGPT account."}'; exit 1; }
-if [[ $m == image ]]; then printf png > "$dir/image-1.png" && echo SAVED_PATH=image-1.png > "$out"; else echo "codex answer" > "$out"; fi
+if [[ $m == image ]]; then
+  g=${CODEX_HOME:-$HOME/.codex}/generated_images/$sid
+  mkdir -p "$g" && for n in 1 2 3; do printf 'png %s' "$n" > "$g/exec-$n.png"; done
+  if [[ -f $s/mode/codex-reply ]]; then cat "$s/mode/codex-reply" > "$out"; else echo IMAGE=exec-1.png AS=image-1.png > "$out"; fi
+  exit "$(cat "$s/mode/codex-exit" 2> /dev/null || echo 0)"
+fi
+echo "codex answer" > "$out"
 STUB
 cat > "$S/bin/claude" << 'STUB' || { echo "FAIL  fixture setup: the claude stub"; exit 1; }
 #!/usr/bin/env bash

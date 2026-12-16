@@ -158,15 +158,78 @@ cs_mode codex-version ""
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex image"
-cs_t "codex image: the run is workspace-write and names its approvals: no escalation, no auto-reviewer" sh -c '[ "$0" -eq 0 ] &&
-  [ "$(grep -A 1 -xF -- --sandbox "$1" | tail -n 1)" = workspace-write ] &&
+cs_t "codex image: the run is read-only and names its approvals: no escalation, no auto-reviewer" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(grep -A 1 -xF -- --sandbox "$1" | tail -n 1)" = read-only ] &&
   [ "$(grep -A 1 -xF -- -c "$1" | grep -E "^approval" | tr "\n" " ")" = "approval_policy=\"never\" approvals_reviewer=\"user\" " ]' "$rc" "$S/calls/codex.argv"
-cs_t "codex image: exit 0, its six-line trailer last, the saved image named" sh -c '[ "$0" -eq 0 ] && [ "$(tail -n 6 "$1" | sed "s/=.*//" | tr "\n" " ")" = "CODEX_DIR SESSION_ID RESPONSE_FILE LOG_FILE OUT_DIR IMAGE_FILES " ] &&
-  [ "$(sed -n "s/^IMAGE_FILES=//p" "$1")" = "$2/image-1.png" ] && [ "$(head -n 1 "$3")" = "You are a subagent. Don'\''t run memo." ]' "$rc" "$S/o" "$S/out" "$S/calls/codex.stdin"
+XS=0c0dec00-0000-4000-8000-000000000001
+cs_t "codex image: exit 0, the six-line trailer last, the id read past a diagnostic, the named image copied from generated_images" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(tail -n 6 "$1" | sed "s/=.*//" | tr "\n" " ")" = "CODEX_DIR SESSION_ID RESPONSE_FILE LOG_FILE OUT_DIR IMAGE_FILES " ] && grep -qx "SESSION_ID=$5" "$1" &&
+  [ "$(sed -n "s/^IMAGE_FILES=//p" "$1")" = "$2/image-1.png" ] && cmp -s "$2/image-1.png" "$4/generated_images/$5/exec-1.png" &&
+  [ "$(head -n 1 "$3")" = "You are a subagent. Don'\''t run memo." ]' "$rc" "$S/o" "$S/out" "$S/calls/codex.stdin" "$S/home/.codex" "$XS"
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" low gpt-5.6-luna "$S/ref.png" > "$S/o" 2> "$S/e"; rc=$?
 cs_mode codex ""
 cs_placed "$S/o" CODEX_DIR "codex image with a reference"
 cs_t "codex image: a reference image reaches the CLI after -i" sh -c '[ "$0" -eq 0 ] && [ "$(grep -A 1 -xF -- -i "$1" | tail -n 1)" = "$2" ]' "$rc" "$S/calls/codex.argv" "$S/ref.png"
+# --- image copies: each case has its own out dir, and one that plants files its own Codex home ---------------------
+# cs_img <out dir> <codex home, "" for ~/.codex> <reply> [name=value...]: an image run whose CLI replies <reply>; exit in IRC.
+cs_img() {
+  local out=$1 home=$2
+  printf '%s\n' "$3" > "$S/mode/codex-reply" && shift 3 && rm -f "$S/calls/"* || return 1
+  cs_call CODEX_HOME="$home" "$@" "$SK/codex/scripts/image-codex.sh" "$P" "$out" > "$S/o" 2> "$S/e"; IRC=$?
+  rm -f "$S/mode/codex-reply"
+}
+TAB=$'\t' IH="$S/ih" GA="$S/ih/a/generated_images/$XS" GB="$S/ih/b/generated_images/$XS" GC="$S/ih/c/generated_images/$XS"
+{ mkdir -p "$IH/a" "$IH/b" "$GC" "$IH/c/generated_images/other" "$IH/h/generated_images" "$S/io-b" "$S/nlh" "$S/nlh"$'\n' "$S/catfail" &&
+  ln -s "$IH/a" "$IH/a-link" && ln -s "$S/nlh"$'\n' "$S/nlh-link" && printf old > "$S/io-b/hero.png" && ln -s "$S/nowhere" "$S/io-b/logo.png" &&
+  printf real > "$S/real.png" && ln -s "$S/real.png" "$GC/exec-link.png" && printf 'png 9' > "$IH/c/generated_images/other/exec-1.png" &&
+  printf 'png 0' > "$IH/h/generated_images/exec-1.png" && echo approve-for-me > "$S/home/.agents/codex-sandbox" &&
+  printf '#!%s\ncase "$*" in *generated_images*) printf partial; exit 1 ;; esac\nexec %s "$@"\n' "$(readlink "$S/bin/bash")" \
+    "$(readlink "$S/bin/cat")" > "$S/catfail/cat" && chmod 755 "$S/catfail/cat"; } || { echo "FAIL  fixture setup: image homes and out dirs"; exit 1; }
+cs_mode codex image
+cs_img "$S/io-a" "$IH/a-link" "IMAGE=exec-2.png AS=second.png
+IMAGE=$IH/a-link/generated_images/$XS/exec-1.png${TAB}AS=first.png"
+rm -f "$S/home/.agents/codex-sandbox"
+cs_t "codex image: on an opted-in host still read-only, never escalating; both named images copied byte for byte, in reply order" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(grep -A 1 -xF -- --sandbox "$1" | tail -n 1)" = read-only ] && ! grep -qx -- --approve-for-me "$1" && grep -qxF "approvals_reviewer=\"user\"" "$1" &&
+  grep -qxF "declare -x CODEX_HOME=\"$2/ih/a\"" "$3" && [ "$(sed -n "s/^IMAGE_FILES=//p" "$4")" = "$2/io-a/second.png;$2/io-a/first.png" ] &&
+  cmp -s "$2/io-a/second.png" "$5/exec-2.png" && cmp -s "$2/io-a/first.png" "$5/exec-1.png"' "$IRC" "$S/calls/codex.argv" "$S" "$S/calls/codex.env" "$S/o" "$GA"
+cs_img "$S/io-b" "$IH/b" "IMAGE=exec-1.png AS=hero.png
+IMAGE=exec-2.png AS=logo.png
+IMAGE=exec-3.png AS=photo.jpg
+IMAGE=exec-1.png AS=again.png"
+cs_t "codex image: a taken name, a dangling link included, gets a -v2 copy; a .jpg name keeps image_gen's png; a source is copied once" sh -c '
+  [ "$0" -eq 0 ] && [ "$(cat "$1/hero.png")" = old ] && [ -L "$1/logo.png" ] && cmp -s "$1/hero-v2.png" "$2/exec-1.png" &&
+  cmp -s "$1/logo-v2.png" "$2/exec-2.png" && cmp -s "$1/photo.png" "$2/exec-3.png" && grep -q "^WARNING: already copied: " "$3" &&
+  [ "$(ls "$1" | tr "\n" " ")" = "hero-v2.png hero.png logo-v2.png logo.png photo.png " ]' "$IRC" "$S/io-b" "$GB" "$S/e"
+cs_img "$S/io-c" "$IH/c" "IMAGE=$GC/../$XS/exec-1.png AS=a.png
+IMAGE=$IH/c/generated_images/other/exec-1.png AS=b.png
+IMAGE=exec-link.png AS=c.png
+IMAGE=exec-1.png AS=.hidden.png
+IMAGE=exec-1.png AS=sub/d.png
+IMAGE=exec-1.png AS=notes.txt
+IMAGE=exec-1.png
+IMAGE=exec-1.pngtAS=e.png"
+cs_t "codex image: lines naming a .. path, another dir, a link, a dotfile, a path, a non-image, no AS or a fake tab copy nothing: exit 4" \
+  sh -c '[ "$0" -eq 4 ] && [ -z "$(ls -A "$1")" ] && [ "$(grep -c "^WARNING: " "$2")" -eq 8 ] && grep -qx "IMAGE_FILES=" "$4" &&
+    grep -qxF "NOTE: 3 image(s) in $3 were not copied" "$2"' "$IRC" "$S/io-c" "$S/e" "$GC" "$S/o"
+printf 1 > "$S/mode/codex-exit" && cs_img "$S/io-d" "" "IMAGE=exec-1.png AS=d.png"; R1=$IRC
+rm -f "$S/mode/codex-exit" && cs_img "$S/io-d" "" "IMAGE=exec-1.png AS=d.png
+IMAGEGEN_UNAVAILABLE=usage limit"
+cs_t "codex image: a failed turn, or one that also says unavailable, copies nothing (exits 1 and 3)" sh -c '[ "$0" -eq 1 ] && [ "$1" -eq 3 ] &&
+  [ -z "$(ls -A "$2")" ] && grep -qx "IMAGE_FILES=" "$3"' "$R1" "$IRC" "$S/io-d" "$S/o"
+cs_img "$S/io-e" "" "IMAGE=exec-1.png AS=e.png" PATH="$S/catfail:$S/bin"
+cs_t "codex image: a copy that fails midway leaves no file: exit 4" sh -c '[ "$0" -eq 4 ] && [ -z "$(ls -A "$1")" ] &&
+  grep -q "^WARNING: copying .* failed: removed it$" "$2"' "$IRC" "$S/io-e" "$S/e"
+: > "$S/mode/codex-noid" && cs_img "$S/io-h" "$IH/h" "IMAGE=exec-1.png AS=h.png"
+rm -f "$S/mode/codex-noid"
+cs_t "codex image: with no session id nothing is looked up, not even a decoy at generated_images' top: exit 4" sh -c '[ "$0" -eq 4 ] &&
+  [ -z "$(ls -A "$1")" ] && grep -q "^WARNING: no session id in " "$2"' "$IRC" "$S/io-h" "$S/e"
+n=$(cs_dirs)
+cs_img "$S/io-f" "$S/nohome" ""; R1=$IRC
+cs_img "$S/io-f" "$S/nlh-link" ""
+cs_t "codex image: a CODEX_HOME that is no dir, or resolves to a name ending in a newline, exits 2 before any dir is made" sh -c '[ "$0" -eq 2 ] &&
+  [ "$1" -eq 2 ] && [ ! -e "$2" ] && [ "$(ls "$3" | wc -l)" -eq "$4" ] && [ ! -e "$5" ]' "$R1" "$IRC" "$S/io-f" "$CR" "$n" "$S/calls/codex.argv"
+cs_mode codex ""
 mkdir -p "$S/home/.codex/sessions/2026" &&
   printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s"}}\n' "$U" "$S/plain" > "$S/home/.codex/sessions/2026/rollout-0-$U.jsonl"
 cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"; rc=$?
@@ -255,20 +318,16 @@ cs_relink() {
   [ "$(cat "$S/rl.n")" = 2 ] && [ "$(cs_arg "$S/calls/codex.argv" -C)" = "$S/al-clean" ]
 }
 cs_imgdir() {
-  local d rc
   cs_mode codex image
   cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e" && grep -qx -- --ignore-rules "$S/calls/codex.argv" || { cs_mode codex ""; return 1; }
   cs_mode codex ""
-  d=$(cs_key CODEX_DIR "$S/o") && [[ ${d##*/} == codex-img-* ]] && [ "$(cat "$d/sandbox")" = workspace-write ] || return 1
-  # An image dir records no cwd: its revision takes the cwd from the session's rollout.
-  printf '{"type":"session_meta","payload":{"id":"x","cwd":"%s"}}\n' "$S/out" > "$S/home/.codex/sessions/2026/rollout-2-$(cat "$d/session_id").jsonl"
-  cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
-  rm -f "$S/home/.codex/sessions/2026/rollout-2-"*
-  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ] && [ "$(cs_sbargs)" = 'sandbox_mode="workspace-write" approval_policy="never" approvals_reviewer="user" ' ]
+  IMGD=$(cs_key CODEX_DIR "$S/o") && [[ ${IMGD##*/} == codex-img-* ]] && [ ! -e "$IMGD/sandbox" ]
 }
 # The settings the last codex call got through -c that decide its sandbox, space-separated.
 cs_sbargs() { grep -A 1 -xF -- -c "$S/calls/codex.argv" | grep -E '^(sandbox_mode|approval_policy|approvals_reviewer)=' | tr '\n' ' '; }
-cs_t "codex image: the run passes --ignore-rules, and its dir, recording workspace-write, resumes with it" cs_imgdir
+cs_t "codex image: the run passes --ignore-rules, and its dir records no sandbox" cs_imgdir
+cs_nocodex "codex resume refuses an image run's dir: a new run with the image attached replaces a revision" "not a codex consult dir" \
+  "$SK/codex/scripts/resume-codex.sh" "" "$P" "${IMGD:-$CR/codex-img-missing0}"
 # cs_rsb <n> <recorded sandbox, or none> <opt-in, or ""> <settings> [<dir name> <record when none>]: a resume of a run's
 # dir recording that sandbox, on a machine with or without the opt-in, passes exactly those settings, and leaves the
 # record as it was (none: read-only, or the record named).
@@ -301,24 +360,8 @@ cs_t "codex run: on an opted-in machine read-only becomes --approve-for-me, with
 cs_t "codex resume: a read-only run's dir resumes read-only" cs_rsb 1 read-only "" "sandbox_mode=\"read-only\" $NOESC"
 cs_t "codex resume: a workspace-write run's dir resumes workspace-write" cs_rsb 2 workspace-write "" "sandbox_mode=\"workspace-write\" $NOESC"
 cs_t "codex resume: a dir with no record resumes read-only, and now records it" cs_rsb 3 none "" "sandbox_mode=\"read-only\" $NOESC"
-cs_t "codex resume: an image dir with no record resumes workspace-write, and now records it" \
-  cs_rsb 0 none "" "sandbox_mode=\"workspace-write\" $NOESC" codex-img-rsb00001 workspace-write
-cs_t "codex resume: on an opted-in machine too, with no auto-reviewer" \
-  cs_rsb 0 none 1 "sandbox_mode=\"workspace-write\" $NOESC" codex-img-rsb00002 workspace-write
-# An image dir that records no session id, resumed by another session's id, resumes it as a dir with no record does.
-for n in 1 2; do
-  mkdir -m 700 "$CR/codex-img-noid000$n" && : > "$CR/codex-img-noid000$n/session_id" && : > "$CR/codex-img-noid000$n/codex_home" &&
-    printf '%s' "$S/plain" > "$CR/codex-img-noid000$n/cwd" || { echo "FAIL  fixture setup: an image dir with no id"; exit 1; }
-done
-rm -f "$S/calls/"*
-cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" "$CR/codex-img-noid0001" > "$S/o" 2> "$S/e"; rc=$?
-cs_t "codex resume: an image dir with no record and no id of its own resumes another session read-only, not workspace-write" \
-  sh -c '[ "$0" -eq 0 ] && [ "$1" = "sandbox_mode=\"read-only\" $2 " ]' "$rc" "$(cs_sbargs)" "$NOESC"
-echo approve-for-me > "$S/home/.agents/codex-sandbox" && rm -f "$S/calls/"*
-cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" "$CR/codex-img-noid0002" > "$S/o" 2> "$S/e"; rc=$?
-rm -f "$S/home/.agents/codex-sandbox"
-cs_t "codex resume: on an opted-in machine it resumes as that machine's read-only does, with approve-for-me" \
-  sh -c '[ "$0" -eq 0 ] && [ "$1" = "$2 " ]' "$rc" "$(cs_sbargs)" "$AFM"
+cs_t "codex resume: on an opted-in machine a dir with no record resumes as that machine's read-only does, and records it" \
+  cs_rsb 0 none 1 "$AFM" codex-rsb0000a approve-for-me
 cs_t "codex resume: on an opted-in machine an approve-for-me run's dir resumes with approve-for-me spelled out" cs_rsb 4 approve-for-me 1 "$AFM"
 cs_t "codex resume: on an opted-in machine a read-only run's dir resumes upgraded, as a run would" cs_rsb 5 read-only 1 "$AFM"
 cs_t "codex resume: without the opt-in an approve-for-me run's dir resumes read-only, and nothing escalates" cs_rsb 6 approve-for-me "" "sandbox_mode=\"read-only\" $NOESC"

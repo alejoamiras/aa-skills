@@ -19,11 +19,12 @@
 #                of a session on any other model must therefore name its
 #                model here. The CLI floor is checked for that resolved model.
 #
-# Each resume passes the sandbox <codex-dir>/sandbox records, which run-codex.sh or
-# image-codex.sh wrote, since Codex takes a resume's sandbox from the call, not the
-# session. A dir with no record resumes read-only, an image dir workspace-write. As
-# in run-codex.sh, read-only becomes approve-for-me where this machine opts in, and a
-# recorded approve-for-me resumes read-only where it does not.
+# Each resume passes the sandbox <codex-dir>/sandbox records, which run-codex.sh
+# wrote, since Codex takes a resume's sandbox from the call, not the session. A dir
+# with no record resumes read-only. As in run-codex.sh, read-only becomes
+# approve-for-me where this machine opts in, and a recorded approve-for-me resumes
+# read-only where it does not. An image run's dir is refused: an off-spec image is
+# fixed by a new image-codex.sh run with it attached.
 #
 # The session is resumed from the cwd run-codex.sh recorded (<codex-dir>/cwd;
 # without codex-dir, the session's own), which is checked for a .codex entry
@@ -76,7 +77,7 @@ if [[ ! -f "$PROMPT_FILE" ]]; then
 fi
 
 # Absolute before the cd into the recorded tree below.
-[[ -z "$CODEX_DIR" ]] || { consult_resume_dir "$CODEX_DIR" codex codex-img; CODEX_DIR=$RESUME_DIR; }
+[[ -z "$CODEX_DIR" ]] || { consult_resume_dir "$CODEX_DIR" codex; CODEX_DIR=$RESUME_DIR; }
 SANDBOX_OVERRIDE_FILE="$HOME/.agents/codex-sandbox"
 HOST_OPT_IN=""
 [[ -r "$SANDBOX_OVERRIDE_FILE" ]] && HOST_OPT_IN=$(tr -d '[:space:]' < "$SANDBOX_OVERRIDE_FILE")
@@ -84,12 +85,6 @@ HOST_OPT_IN=""
 # non-regular or unknown one fails closed.
 RECORDED_SANDBOX=""
 SANDBOX=read-only
-# An image dir with no record defaults to its run's workspace-write only while it holds its own session id, so no
-# other session resumes writable through it.
-if [[ ${CODEX_DIR##*/} == codex-img-* && -f "$CODEX_DIR/session_id" ]] &&
-  [[ $(cat "$CODEX_DIR/session_id") =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
-  SANDBOX=workspace-write
-fi
 if [[ -n "$CODEX_DIR" && (-e "$CODEX_DIR/sandbox" || -L "$CODEX_DIR/sandbox") ]]; then
   [[ -f "$CODEX_DIR/sandbox" && -r "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
   SANDBOX=$RECORDED_SANDBOX
