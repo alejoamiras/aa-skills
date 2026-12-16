@@ -18,12 +18,14 @@
 # done --merged is the close-out after a PR (or a whole stack) has landed. A
 # branch goes only when its tip is on origin's trunk, or inside the head of a
 # PR from origin's own GitHub repository merged into that trunk (lib/worktree.sh).
-# It proves HEAD, then removes the worktree, every branch the worktree wrote to
-# that is proven, their remote counterparts at the proven tips, and the row; each
-# branch it keeps is printed with the reason. It refuses instead of forcing:
-# unproven HEAD, uncommitted work, commits that would lose their last ref, a live process
-# inside, or a worktree holding submodules. Needs git >= 2.31 and, for squash
-# merges, an authenticated gh.
+# It proves HEAD, then removes the worktree, the row, and each proven branch of:
+# HEAD's, worktree-<slug>, those the worktree made commits on and its stack. A
+# remote branch goes when origin's tip is on the trunk (proven there) or equals
+# the merged PR's head (proven by it). Each branch kept is printed with the reason.
+# It refuses instead of forcing: unproven HEAD, uncommitted work, index flags that
+# hide edits, an operation in progress, commits that would lose their last ref, a
+# live process inside, or submodules. Needs git >= 2.31 and, for squash merges,
+# an authenticated gh.
 #
 # <slug> may be qualified as <repo>/<slug> when the same slug exists in two
 # repos, or given as the absolute worktree path when even that is ambiguous;
@@ -48,6 +50,7 @@ fi
 
 # install.sh links this file into ~/.local/bin; the lib sits beside the real one.
 unset CDPATH
+# Inside $( ), case patterns take the (pattern) form: bash 3.2 ends the substitution at a bare pattern's ")".
 AW_LIB=$(f=${BASH_SOURCE[0]}
   while [ -L "$f" ]; do l=$(readlink "$f"); case $l in (/*) ;; (*) l="$(dirname "$f")/$l" ;; esac; f=$l; done
   dirname "$f")/../lib/worktree.sh
@@ -484,7 +487,7 @@ cmd_done() {
   [ "$merged" = 0 ] && [ -n "$trunk_name" ] && die "--trunk only applies to --merged"
 
   # The done_* steps run in cmd_done's scope and set its locals.
-  local fetched_root="" pin_head="" pin_branch="" proven="" kept="" cands=""
+  local fetched_root="" pin_head="" pin_branch="" proven="" kept="" cands="" gone=""
   if [ "$merged" = 1 ]; then
     done_prove_merged
   fi
@@ -541,11 +544,14 @@ done_prove_merged() {
   [ -d "$RESOLVED_PATH" ] || return 0
   verify_layout "$RESOLVED_PATH" "$RESOLVED_SLUG"
   fetched_root="$WT_ROOT"
+  [ "$(git -C "$fetched_root" config --get extensions.refStorage 2>/dev/null)" != reftable ] \
+    || die "refusing: the repository stores refs as reftable, and --merged reads reflogs only from the files backend — tear this worktree down by hand. Nothing was removed"
   git -C "$fetched_root" remote get-url origin >/dev/null 2>&1 \
     || die "--merged needs an 'origin' remote to prove the merge against"
   aw_origin "$fetched_root"
   aw_trunk "$fetched_root" "$trunk_name" || die "$AW_WHY — the merge can't be proven against a stale trunk. Nothing was removed"
-  pin_head="$(git -C "$RESOLVED_PATH" rev-parse HEAD)"
+  pin_head="$(git -C "$RESOLVED_PATH" rev-parse --verify --quiet HEAD)" \
+    || die "refusing: $RESOLVED_PATH's HEAD has no commit (an unborn branch). Nothing was removed"
   pin_branch="$(git -C "$RESOLVED_PATH" branch --show-current)"
   [ "$pin_branch" != "$AW_TRUNK" ] && [ "$pin_branch" != "$AW_DEFAULT" ] \
     || die "refusing: $RESOLVED_PATH is on the trunk branch itself"
@@ -557,6 +563,8 @@ done_prove_merged() {
     if [ -n "$AW_KIND" ]; then proven="$proven$b $tip $AW_KIND ${AW_H:--} ${AW_PR:--}"$'\n'; [ "$b" != "$pin_branch" ] || head_ok=1
     else kept="${kept}branch kept ($AW_WHY): $b"$'\n'; [ "$b" != "$pin_branch" ] || why=$AW_WHY; fi
   done <<< "$cands"
+  # A branch the worktree wrote to and deleted since: its own merged PR's head covers its commits, and nothing goes.
+  while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$gone"
   [ -z "$why" ] || die "refusing: $pin_branch is not proven merged: $why. Nothing was removed"
   if [ -n "$pin_branch" ]; then
     [ -n "$head_ok" ] || die "refusing: $pin_branch could not be read while its merge was being proven — rerun. Nothing was removed"
@@ -566,25 +574,33 @@ done_prove_merged() {
   fi
 }
 
-# done_walk <worktree>: `W <b>` for a branch the worktree wrote whose tip still holds its newest write there, `R <b>`
-# (left alone) for one that moved since or that aw_walk reports recreated, `O <oid>` as aw_walk.
+# done_walk <worktree>: aw_walk's records, settled: `W <b>` while b's tip is still the worktree's last write there, else
+# `R <b>` (left alone; a branch moved since is someone else's); `V` becomes `O` unless the visited commit was inside
+# the branch it was detached from, which the branch then held (and left, if it moved since, on purpose).
 done_walk() {
   local walk kind b oid tip
   walk="$(aw_walk "$1" "$pin_branch")" || return 1
   printf '%s\n' "$walk" | while read -r kind b oid; do
-    if [ "$kind" = O ]; then echo "O $b"
-    elif ! tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")"; then :
-    elif [ "$kind" = W ] && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$tip" 2>/dev/null; then echo "W $b"
-    else echo "R $b"; fi
+    case "$kind" in
+      O | D) echo "$kind $b" ;;
+      V) git -C "$fetched_root" merge-base --is-ancestor "$b" "$oid" 2>/dev/null || echo "O $b" ;;
+      W | R)
+        if tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")"; then
+          if [ "$kind" = W ] && [ "$tip" = "$oid" ]; then echo "W $b"; else echo "R $b"; fi
+        fi ;;
+    esac
   done
 }
 
 # Candidates, the checked-out branch first (a lower stack layer can be proven inside its PR's head): worktree-<slug>,
 # the branches this worktree wrote to, and the stack, local branches between HEAD's fork point and HEAD (at or behind
 # it they sit on the trunk's side, not in the stack). A branch that moved since this worktree wrote it is no candidate.
+# The first line naming a branch decides its fate, so the order below is load-bearing: HEAD's branch is always a
+# candidate, an R line then blocks every later one, and a K line only adds what nothing above named.
 done_candidates() {
   local walk kind b tip mb seen=" "
   walk="$(done_walk "$RESOLVED_PATH")" || die "refusing: can't read $RESOLVED_PATH's reflog"
+  gone="$(printf '%s\n' "$walk" | awk '$1 == "D" { print $2 }')"
   printf '%s\n' "$walk" | awk -v live="$pin_branch" '$1 == "R" && $2 != live {
     print "branch left alone (it moved after this worktree wrote to it): " $2 }' >&2
   mb="$(git -C "$fetched_root" merge-base "$pin_head" "$AW_TRUNK_SHA" 2>/dev/null || true)"
@@ -594,7 +610,7 @@ done_candidates() {
     printf '%s\n' "$walk" | awk '$1 == "W"'
     git -C "$fetched_root" for-each-ref --format='K %(refname:strip=2)' --merged "$pin_head" refs/heads
   } | while read -r kind b; do
-    case "$seen" in (*" $b "*) continue ;; esac
+    case "$seen" in (*" $b "*) continue ;; esac   # (pattern): see AW_LIB
     seen="$seen$b "
     [ "$kind" != R ] && [ "$b" != "$AW_TRUNK" ] && [ "$b" != "$AW_DEFAULT" ] || continue
     tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")" || continue
