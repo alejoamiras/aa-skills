@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034 # CONSULT_GEMINI and the CONSULT_CODEX_* constants are read by the scripts that source this file
 # The consult steps shared by the codex, claude and kimi skills' run-*.sh and resume-*.sh (and image-codex.sh), each of
-# which sources this file through its own physical dir; the gemini skill's run-gemini.sh and claude-usage's prune use its
-# consult dirs. Bash 3.2 syntax: the scripts run on stock macOS too. Every refusal is exit 2 with no trailer, as the
+# which sources this file through its own physical dir; the gemini skill's consult scripts and review leg admit their
+# caller through it (consult-lib.sh's gc_admit), and its run-gemini.sh and claude-usage's prune use its consult dirs. Bash 3.2 syntax: the scripts run on stock macOS too. Every refusal is exit 2 with no trailer, as the
 # scripts document.
 
 # A consult's prompt opens with it: reviewers and workers never touch the shared memory the owner's AGENTS.md tells
@@ -25,11 +25,16 @@ consult_mark() {
 }
 
 # Runs before consult_mark, whose AGENT_CONSULT it would otherwise read as its own; an admitted run keeps the worker's
-# markers, so stopping the worker still sweeps it.
+# markers, so stopping the worker still sweeps it. $1, the kind a worker's grant must name: consult (default) gates a
+# Gemini worker only; gemini, for the Gemini review leg, which runs with this user's power, gates every worker. No
+# command comes from the caller's PATH, which may hold a reviewed repository's dirs: the director's readlink runs on
+# /usr/bin:/bin.
 consult_admit() {
-  local d
+  local d kind=${1:-consult} path rc=0
   CONSULT_GEMINI=0
-  d=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" 2> /dev/null && pwd -P) || d=""
+  case $kind in consult | gemini) ;; *) echo "ERROR: consult_admit: unknown kind: $kind" >&2; return 2 ;; esac
+  case ${BASH_SOURCE[0]} in */*) d=${BASH_SOURCE[0]%/*} ;; *) d=. ;; esac
+  d=$(cd -P -- "$d" 2> /dev/null && pwd -P) || d=""
   if [[ -z $d || ! -O $d || ! -f $d/director.sh || -L $d/director.sh || ! -r $d/director.sh || ! -O $d/director.sh ]]; then
     echo "ERROR: lib/director.sh is missing, unreadable, a symlink or not yours" >&2
     return 2
@@ -42,8 +47,18 @@ consult_admit() {
     AGENT_CONSULT) echo "ERROR: a consult or review leg starts nothing (AGENT_CONSULT)" >&2; return 2 ;;
     AGENT_WRITER) echo "ERROR: a writer starts nothing (AGENT_WRITER)" >&2; return 2 ;;
   esac
+  if [[ $kind == consult ]]; then
+    director_marked GEMINI_WORKER && [[ $DIRECTOR_MARK == GEMINI_WORKER ]] || return 0
+  else
+    director_marked CREW_WORKER GEMINI_WORKER && [[ $DIRECTOR_MARK == CREW_WORKER || $DIRECTOR_MARK == GEMINI_WORKER ]] || return 0
+  fi
+  path=$PATH
+  PATH=/usr/bin:/bin
+  director_may_start "$kind" || rc=$?
+  PATH=$path
+  ((rc == 0)) || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
+  # Looked up on its own: a Gemini worker carries CREW_WORKER too, which the lookup above may have named.
   director_marked GEMINI_WORKER && [[ $DIRECTOR_MARK == GEMINI_WORKER ]] || return 0
-  director_may_start consult || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
   director_home || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
   director_unshim "$d/../skills/gemini/shims" || { echo "ERROR: PATH holds no absolute dir" >&2; return 2; }
   unset GEMINI_API_KEY

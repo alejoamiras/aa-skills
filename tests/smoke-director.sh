@@ -286,6 +286,11 @@ drs_t "director_uid reads a busy live process as live, 6000 times in a row" bash
 drs_case "an ancestor whose environment cannot be read counts as a mark" "worker=ancestor N, whose environment cannot be read" \
   claude "${S}/r" -- python3 -c 'import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); sys.exit(subprocess.call(sys.argv[1:]))' \
   bash -c '"$@" | sed -n 2p | sed "s/ancestor [0-9]*/ancestor N/"' _ "${P[@]}"
+ND='import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); sys.exit(subprocess.call(sys.argv[1:]))'
+drs_case "...yet a mark above it is still found" "worker=AGENT_CONSULT" claude "${S}/r" -- \
+  env AGENT_CONSULT=1 bash -c 'env -u AGENT_CONSULT "$@" | sed -n 2p' _ python3 -c "${ND}" "${P[@]}"
+drs_rule "rule: ...and a grant above it is still none" "refused: a grant only narrows: crew is not in this worker's grant (none)" \
+  plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=all "${W[@]}" python3 -c "${ND}" "${R[@]}" grant crew
 # Claude Code run by node from its npm package counts as Claude; once an upgrade removed the package, the walk stops.
 { mkdir -p "${S}/pkg/@anthropic-ai/claude-code" && printf '%s' "${FD_CODE}" > "${S}/pkg/@anthropic-ai/claude-code/cli.js" &&
   cp -L "$(command -v python3)" "${FD_DIR}/node"; } || echo "FAIL  fixture: an npm-style Claude Code"

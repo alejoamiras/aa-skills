@@ -4,8 +4,8 @@
 #   home  the stub pinned at bin/agy, the auth key, a stub key (AGY_CANARY), agy's settings file and stub.json, which
 #         picks the stub's behaviour (by default one answer); every staged call runs with HOME set to it. With sub: the
 #         auth subscription and a fake login (AGY_LOGIN) of mode 600 in its subscription home, and no key or settings;
-#   tree  the leg's scripts, lib/agy-repo.sh, lib/models.* and the launcher, beside an engines/agy.ts that runs the repo's real run,
-#         consult, auth, usage and signin with that home. The real engine takes its home from the passwd entry, never
+#   tree  the leg's scripts, lib/agy-repo.sh, lib/models.*, lib/consult.sh, lib/director.sh and the launcher, beside
+#         an engines/agy.ts that runs the repo's real run, consult, auth, usage and signin with that home. The real engine takes its home from the passwd entry, never
 #         from HOME, so calling the repo's own scripts with a stub HOME would still start the real agy with the real key.
 #         Its bin/gemini-usage is a stand-in quota gate: home/gate holds its exit status on the first line and its stdout
 #         after it (by default ok), and each call appends "gemini-usage <args> cwd=<dir> env=<names>" to home/gate.log.
@@ -37,7 +37,8 @@ agy_stage() {
   cp -- "${root}/skills/gemini/engines/agy" "${tree}/engines/agy" &&
     cp -- "${root}/skills/gemini/scripts/run-agy.sh" "${root}/skills/gemini/scripts/resume-agy.sh" \
       "${root}/skills/gemini/scripts/leg-lib.sh" "${root}/skills/gemini/scripts/consult-lib.sh" "${tree}/scripts/" &&
-    cp -- "${root}/lib/agy-repo.sh" "${root}/lib/models.sh" "${root}/lib/models.json" "${dir}/tree/lib/" || return 1
+    cp -- "${root}/lib/agy-repo.sh" "${root}/lib/models.sh" "${root}/lib/models.json" "${root}/lib/consult.sh" \
+      "${root}/lib/director.sh" "${dir}/tree/lib/" || return 1
   mkdir -p -- "${dir}/tree/bin" && printf '0\nok: week 90%% left, 5h 90%% left\n' > "${home}/gate" || return 1
   # The names come from the exec-time environment, before bash adds its own.
   { printf '#!/usr/bin/env bash\nh=%q\n' "${home}" && cat << 'EOF'; } > "${dir}/tree/bin/gemini-usage" && chmod 755 "${dir}/tree/bin/gemini-usage" || return 1

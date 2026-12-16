@@ -136,9 +136,9 @@ director_is_worker() {
 
 # True when any name given is set non-empty here or in the environment an ancestor was started with, which a command
 # below it cannot unset; sets DIRECTOR_MARK. Only ancestors are read: a process that leaves the tree, by a
-# double fork, is no longer below a mark. Another user's processes are walked through unread. A walk that cannot
-# finish counts as marked, with DIRECTOR_MARK saying why, so a caller that refuses on a mark refuses then too. Off
-# Linux only this environment is read.
+# double fork, is no longer below a mark. Another user's processes are walked through unread. A mark found anywhere
+# names itself; with none found, a walk that cannot finish or passed an unreadable ancestor counts as marked, with
+# DIRECTOR_MARK saying why, so a caller that refuses on a mark refuses then too. Off Linux only this environment is read.
 director_marked() {
   local v
   DIRECTOR_MARK=""
@@ -174,24 +174,27 @@ director_env() {
 }
 
 # Linux only. Calls $1 with each ancestor's pid, from the parent up to pid 1, with DW_ENV holding that ancestor's
-# initial environment (empty for another user's, walked through unread). The callback must not start another walk.
-# Returns 0 at the top, 1 when the callback returns non-zero, 2 when the walk cannot finish, with DW_WHY saying why.
+# initial environment (empty for another user's, walked through unread). One of this user's whose environment cannot
+# be read (it made itself non-dumpable) is passed over uncalled, so it hides no mark above it. The callback must not
+# start another walk. Returns 1 when the callback returns non-zero; else 0 at the top, or 2 when the walk cannot finish
+# or passed one over, with DW_WHY naming the first gap.
 director_walk_env() {
   local dw_p dw_n dw_u
   DW_WHY=""
   director_stat self || { DW_WHY="this process, which cannot be read"; return 2; }
   dw_p=${DS_PPID}
   for ((dw_n = 0; ; dw_n++)); do
-    ((dw_p > 0)) || return 0
+    ((dw_p > 0)) || { [[ -z ${DW_WHY} ]] && return 0; return 2; }
     ((dw_n < 128)) || { DW_WHY="more than 128 ancestors"; return 2; }
     director_uid "${dw_p}"
     dw_u=$?
     ((dw_u < 2)) || { DW_WHY="ancestor ${dw_p}, which vanished"; return 2; }
     DW_ENV=()
-    if ((dw_u == 0)); then
-      director_env "${dw_p}" || { DW_WHY="ancestor ${dw_p}, whose environment cannot be read"; return 2; }
+    if ((dw_u == 1)) || director_env "${dw_p}"; then
+      "$1" "${dw_p}" || return 1
+    else
+      DW_WHY=${DW_WHY:-"ancestor ${dw_p}, whose environment cannot be read"}
     fi
-    "$1" "${dw_p}" || return 1
     director_stat "${dw_p}" || { DW_WHY="ancestor ${dw_p}, which vanished"; return 2; }
     dw_p=${DS_PPID}
   done
@@ -202,6 +205,7 @@ director_walk_env() {
 # below them can change: a command can narrow it for its children, never widen it. These checks stop accidents and
 # laundering from lower rungs, not a rung-3 session, which can run any command itself.
 # consult: the review and research runs of lib/consult.sh's consult_admit, which only a Gemini worker's grant gates.
+# gemini: a Gemini worker, or the Gemini review leg, which every worker's grant gates.
 DIRECTOR_KINDS="crew gemini writer-codex writer-claude consult"
 
 # Sets DK_OUT to list $1 (comma-separated, "all" for every kind) normalized against the space-separated kinds $2, in
@@ -228,7 +232,8 @@ director_kinds() {
 }
 
 # DIRECTOR_GRANT: the kinds named by the AGENT_MAY_START of every ancestor that carries a worker marker, intersected.
-# Empty when there is no such ancestor, when any lacks a well-formed grant, when the walk cannot finish, or off Linux.
+# Empty when there is no such ancestor, when any lacks a well-formed grant, when the walk cannot finish or passed an
+# unreadable ancestor, or off Linux.
 director_grant() {
   DIRECTOR_GRANT=""
   [[ -r /proc/$$/stat ]] || return 0
