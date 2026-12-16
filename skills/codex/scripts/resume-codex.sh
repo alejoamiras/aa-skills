@@ -81,13 +81,17 @@ HOST_OPT_IN=""
 # A resume takes its sandbox from this call's flags and config, never from the session, so each one passes the sandbox
 # its run recorded; a dir with none resumes as a fresh consult runs, read-only. As in run-codex.sh, read-only becomes
 # approve-for-me only where this machine opts in, and approve-for-me is re-armed only there.
+# Only an absent record defaults: an empty one, or one that is not a regular file, is refused.
 RECORDED_SANDBOX=""
-[[ -n "$CODEX_DIR" && -f "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
-SANDBOX=${RECORDED_SANDBOX:-read-only}
-case $SANDBOX in
-  read-only | workspace-write | approve-for-me) ;;
-  *) echo "ERROR: $CODEX_DIR/sandbox records no sandbox this script runs: $SANDBOX" >&2; exit 2 ;;
-esac
+SANDBOX=read-only
+if [[ -n "$CODEX_DIR" && (-e "$CODEX_DIR/sandbox" || -L "$CODEX_DIR/sandbox") ]]; then
+  [[ -f "$CODEX_DIR/sandbox" && -r "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
+  SANDBOX=$RECORDED_SANDBOX
+  case $SANDBOX in
+    read-only | workspace-write | approve-for-me) ;;
+    *) echo "ERROR: $CODEX_DIR/sandbox records no sandbox this script runs: ${SANDBOX:-nothing readable}" >&2; exit 2 ;;
+  esac
+fi
 [[ $SANDBOX == approve-for-me && $HOST_OPT_IN != approve-for-me ]] && SANDBOX=read-only
 [[ $SANDBOX == read-only && $HOST_OPT_IN == approve-for-me ]] && SANDBOX=approve-for-me
 # Under a Gemini worker a resume stays a reviewer: only the dir of a run recorded read-only (or this machine's upgrade of
@@ -171,14 +175,15 @@ TREE=$CODEX_TREE
 [[ -f "$CODEX_DIR/session_id" ]] || printf '%s' "$SID" > "$CODEX_DIR/session_id"
 [[ -f "$CODEX_DIR/codex_home" ]] || printf '%s' "${CODEX_HOME:-}" > "$CODEX_DIR/codex_home"
 [[ -f "$CODEX_DIR/cwd" ]] || printf '%s' "$TREE" > "$CODEX_DIR/cwd"
-[[ -f "$CODEX_DIR/sandbox" ]] || printf '%s' "$SANDBOX" > "$CODEX_DIR/sandbox"
+[[ -e "$CODEX_DIR/sandbox" || -L "$CODEX_DIR/sandbox" ]] || printf '%s' "$SANDBOX" > "$CODEX_DIR/sandbox"
 
 MODEL_ARGS=(-m "$MODEL")
 [[ -f "$CODEX_DIR/model" ]] || printf '%s' "$MODEL" > "$CODEX_DIR/model"
 
 # codex exec resume takes no --sandbox or --approve-for-me, so both go through -c; approve-for-me is run-codex.sh's
-# --approve-for-me spelled out.
-SANDBOX_ARGS=(-c "sandbox_mode=\"$SANDBOX\"")
+# --approve-for-me spelled out. Every other resume names its approvals too: unnamed, they carry over from the thread,
+# an approve-for-me thread's auto-reviewer included.
+SANDBOX_ARGS=(-c "sandbox_mode=\"$SANDBOX\"" -c 'approval_policy="never"' -c 'approvals_reviewer="user"')
 [[ $SANDBOX == approve-for-me ]] &&
   SANDBOX_ARGS=(-c 'sandbox_mode="workspace-write"' -c 'approval_policy="on-request"' -c 'approvals_reviewer="auto_review"')
 
@@ -194,7 +199,8 @@ echo "Output dir: $CODEX_DIR" >&2
 
 set +e
 cd -- "$TREE" || exit 2
-codex exec resume "$SID" \
+# -C: a resume otherwise runs in the cwd its session saved, whatever the process's.
+codex exec -C "$TREE" resume "$SID" \
   --json \
   --ignore-rules \
   --skip-git-repo-check \

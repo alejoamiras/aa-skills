@@ -67,7 +67,9 @@ v=$(cat "$s/mode/codex-version" 2> /dev/null)
 printf '%s\n' "$@" > "$s/calls/codex.argv"
 ir=no
 for a in "$@"; do [[ $a == --ignore-rules ]] && ir=yes; done
-printf '%s %s\n' "$ir" "$2" >> "$s/calls/codex.calls"
+sub=$2
+[[ $2 == -C ]] && sub=$4
+printf '%s %s\n' "$ir" "$sub" >> "$s/calls/codex.calls"
 pwd -P > "$s/calls/codex.cwd"
 export -p > "$s/calls/codex.env"
 cat > "$s/calls/codex.stdin"

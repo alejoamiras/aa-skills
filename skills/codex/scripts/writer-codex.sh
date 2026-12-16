@@ -68,8 +68,8 @@ wr_codex_prepare() {
   WR_ACCOUNT=$(cd -P -- "${CODEX_HOME:-$HOME/.codex}" 2> /dev/null && pwd -P) || wr_die 2 "the Codex home is not a directory"
 }
 
-# Turn 1 starts the session in the worktree; later turns resume it from there and re-arm its reviewer, which a resume
-# does not keep. Neither reads the account's config.toml or any rules file.
+# Turn 1 starts the session in the worktree; later turns resume it there with --approve-for-me spelled out, since a
+# resume takes its sandbox from the call, not the session. Neither reads the account's config.toml or any rules file.
 wr_codex_argv() {
   local f
   local -a a=(--json --ignore-user-config --ignore-rules)
@@ -79,7 +79,8 @@ wr_codex_argv() {
   if (($1 == 1)); then
     WR_ARGV=(codex exec "${a[@]}" --approve-for-me -C "$WR_WT" -)
   else
-    WR_ARGV=(codex exec resume "$WR_SID" "${a[@]}" -c 'approvals_reviewer="auto_review"' -)
+    WR_ARGV=(codex exec -C "$WR_WT" resume "$WR_SID" "${a[@]}" -c 'sandbox_mode="workspace-write"'
+      -c 'approval_policy="on-request"' -c 'approvals_reviewer="auto_review"' -)
   fi
   WR_ENVX=("CODEX_HOME=$(wr_meta account)")
 }

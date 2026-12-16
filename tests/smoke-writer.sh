@@ -256,10 +256,11 @@ ws_mode codex commit
 ws_as bypass "$W" send one "$S/p2.md"
 ws_t "send: exit 0, turn 2" sh -c '[ "$0" = 0 ] && grep -qx WRITER_TURN=2 "$1"' "$RC" "$S/o"
 ws_as bypass "$W" wait one 1 --timeout 30
-ws_t "send: turn 2 resumes the same session from the worktree, re-arming the reviewer; head=moved when it commits" sh -c '[ "$0" = 0 ] &&
-  grep -q "^turn 2: .* head=moved gitconfig=same$" "$1" && a="$2/codex-2.argv" && [ "$(sed -n 2p "$a")" = resume ] &&
-  [ "$(sed -n 3p "$a")" = 0c0dec00-0000-4000-8000-0000000000aa ] && grep -qxF approvals_reviewer=\"auto_review\" "$a" &&
-  grep -qxF -- --ignore-rules "$a" && ! grep -qxF -- -C "$a" && [ "$(cat "$2/codex-2.cwd")" = "$3" ] &&
+ws_t "send: turn 2 resumes the same session in the worktree with turn 1's sandbox and reviewer; head=moved when it commits" sh -c '[ "$0" = 0 ] &&
+  grep -q "^turn 2: .* head=moved gitconfig=same$" "$1" && a="$2/codex-2.argv" && [ "$(sed -n 2,4p "$a" | tr "\n" " ")" = "-C $3 resume " ] &&
+  [ "$(sed -n 5p "$a")" = 0c0dec00-0000-4000-8000-0000000000aa ] && grep -qxF approvals_reviewer=\"auto_review\" "$a" &&
+  grep -qxF sandbox_mode=\"workspace-write\" "$a" && grep -qxF approval_policy=\"on-request\" "$a" &&
+  grep -qxF -- --ignore-rules "$a" && [ "$(cat "$2/codex-2.cwd")" = "$3" ] &&
   [ "$(head -n 1 "$2/codex-2.stdin")" = "You are a subagent. Don'\''t run memo." ] && ! grep -q "^You are a writer" "$2/codex-2.stdin"' "$RC" "$S/o" "$S/calls" "$W1"
 ws_mode codex hook
 ws_as bypass "$W" send one "$S/p2.md" && ws_as bypass "$W" wait one 2 --timeout 30

@@ -188,8 +188,11 @@ fd_as "$S/q-zy" /dev/null /dev/null sh -c 'exec "$@" < "$0"' "$TTY" "$CLI" start
 gws_t "start: launched from a pane of another session on its server, its tags land on its own session and pane only" sh -c '
   [ "$(tmux -L "$0" show-options -qv -t =gemini-rh: @gemini_owner)" = "$1" ] && [ -n "$(tmux -L "$0" show-options -qv -t =gemini-rh: @gemini_launch)" ] &&
   [ "$(tmux -L "$0" display -p -t =gemini-rh: "#{@gemini_pump}")" = 1 ] &&
+  [ "$(tmux -L "$0" show-options -qv -t =gemini-rh: @gemini_owner_start)" = "$(sed "s/.*) //" "/proc/$1/stat" | cut -d" " -f20)" ] &&
+  [ "$(tmux -L "$0" show-options -qv -t =gemini-rh: @gemini_dir)" = "$(cd -P "$2" && pwd -P)" ] &&
   [ -z "$(tmux -L "$0" show-options -qv -t =hostx: @gemini_owner)$(tmux -L "$0" show-options -qv -t =hostx: @gemini_launch)" ] &&
-  [ -z "$(tmux -L "$0" show-options -pqv -t =hostx: @gemini_pump)" ]' "$SOCK" "$(cat "$S/zy.pid")"
+  [ -z "$(tmux -L "$0" show-options -qv -t =hostx: @gemini_owner_start)$(tmux -L "$0" show-options -qv -t =hostx: @gemini_dir)" ] &&
+  [ -z "$(tmux -L "$0" show-options -pqv -t =hostx: @gemini_pump)" ]' "$SOCK" "$(cat "$S/zy.pid")" "$WT5"
 fd_as "$S/q-zy" /dev/null /dev/null "$CLI" stop rh
 # The pump told another live director than start checked, as when that pid ends and is reused before the pump reads it.
 # Before the removal a second pane joins its session, so only the removal itself, not the sweep, can end the session; the

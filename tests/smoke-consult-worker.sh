@@ -152,7 +152,13 @@ if [[ -r /proc/$$/stat ]]; then
 else
   echo "skip  below a consult or a writer: ancestors are read from /proc, on Linux only"
 fi
-cs_call "$S/bin/bash" -c 'set -e; . "$0"; consult_admit; echo admitted' "$ROOT/lib/consult.sh" > "$S/o" 2> "$S/e"
-cs_t "admission: called bare under set -e with no marker anywhere, consult_admit lets its caller go on" grep -qx admitted "$S/o"
+# Detached where fd_run exists, and without the markers, so no session running this smoke lends the call one.
+if declare -F fd_run > /dev/null; then
+  (unset AGENT_CONSULT AGENT_WRITER && fd_run plain "$S/sete" -- "$ENV_BIN" -i HOME="$S/home" PATH="$S/bin" LC_ALL=C \
+    "$S/bin/bash" -c 'set -e; . "$0"; consult_admit; echo admitted' "$ROOT/lib/consult.sh")
+else
+  cs_call "$S/bin/bash" -c 'set -e; . "$0"; consult_admit; echo admitted' "$ROOT/lib/consult.sh" > "$S/sete.out" 2> "$S/sete.err"
+fi
+cs_t "admission: called bare under set -e with no marker anywhere, consult_admit lets its caller go on" grep -qx admitted "$S/sete.out"
 
 exit "$FAIL"

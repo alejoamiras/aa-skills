@@ -91,9 +91,10 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home cwd log.jsonl mod
   "codex_home cwd followup-1.md followup-2.md log.jsonl model prompt.md response-1.md response-2.md response.md sandbox session_id" \
   codex.stdin resume; then
   cs_t "codex run: the prompt is the memo line, a blank line and the prompt" cmp -s "$S/sent.md" "$D/prompt.md"
-  cs_t "codex: the run and both resumes pass --ignore-rules, and the resume runs from the cwd the run recorded" sh -c '
+  cs_t "codex: the run and both resumes pass --ignore-rules, and the resume runs in the cwd the run recorded" sh -c '
     [ "$(cut -d" " -f1 "$0" | tr "\n" " ")" = "yes yes yes " ] && [ "$(cut -d" " -f2 "$0" | tr "\n" " ")" = "--json resume resume " ] &&
-    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ]' "$S/calls/codex.calls" "$S/calls/codex.cwd" "$S/plain" "$D"
+    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ] && [ "$(sed -n 2,4p "$4" | tr "\n" " ")" = "-C $2 resume " ]' \
+    "$S/calls/codex.calls" "$S/calls/codex.cwd" "$S/plain" "$D" "$S/calls/codex.argv"
   CXD="$D"
   cs_refusals codex "$D" "$U"
 fi
@@ -168,8 +169,8 @@ mkdir -p "$S/home/.codex/sessions/2026" &&
 cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex resume into a fresh dir"
 cs_t "codex resume: a UUID alone resumes in a fresh dir on the home that holds its rollout, from the session's cwd" sh -c '[ "$0" -eq 0 ] &&
-  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = "$2" ] && [ "$(cat "$(sed -n "s/^CODEX_DIR=//p" "$1")/codex_home")" = "$3" ] && [ "$(cat "$4")" = "$5" ]' \
-  "$rc" "$S/o" "$U" "$S/home/.codex" "$S/calls/codex.cwd" "$S/plain"
+  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = "$2" ] && [ "$(cat "$(sed -n "s/^CODEX_DIR=//p" "$1")/codex_home")" = "$3" ] && [ "$(cat "$4")" = "$5" ] &&
+  [ "$(grep -A 1 -xF -- -C "$6" | tail -n 1)" = "$5" ]' "$rc" "$S/o" "$U" "$S/home/.codex" "$S/calls/codex.cwd" "$S/plain" "$S/calls/codex.argv"
 # A .codex entry in the cwd's tree or at its clone's root would configure Codex from the repository: refused before any
 # prompt and before a dir exists.
 # cs_nocodex <label> <ERROR: line's start> <call...>: exit 2, no stdout, that one ERROR: line, no prompt sent, no new dir.
@@ -260,7 +261,7 @@ cs_imgdir() {
   printf '{"type":"session_meta","payload":{"id":"x","cwd":"%s"}}\n' "$S/out" > "$S/home/.codex/sessions/2026/rollout-2-$(cat "$d/session_id").jsonl"
   cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
   rm -f "$S/home/.codex/sessions/2026/rollout-2-"*
-  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ] && [ "$(cs_sbargs)" = 'sandbox_mode="workspace-write" ' ]
+  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ] && [ "$(cs_sbargs)" = 'sandbox_mode="workspace-write" approval_policy="never" approvals_reviewer="user" ' ]
 }
 # The settings the last codex call got through -c that decide its sandbox, space-separated.
 cs_sbargs() { grep -A 1 -xF -- -c "$S/calls/codex.argv" | grep -E '^(sandbox_mode|approval_policy|approvals_reviewer)=' | tr '\n' ' '; }
@@ -278,17 +279,32 @@ cs_rsb() {
   [ "$rc" -eq 0 ] && [ "$(cs_sbargs)" = "$4 " ] && [ -s "$d/sandbox" ]
 }
 AFM='sandbox_mode="workspace-write" approval_policy="on-request" approvals_reviewer="auto_review"'
-cs_t "codex resume: a read-only run's dir resumes read-only" cs_rsb 1 read-only "" 'sandbox_mode="read-only"'
-cs_t "codex resume: a workspace-write run's dir resumes workspace-write" cs_rsb 2 workspace-write "" 'sandbox_mode="workspace-write"'
-cs_t "codex resume: a dir with no record resumes read-only, and now records it" cs_rsb 3 none "" 'sandbox_mode="read-only"'
+NOESC='approval_policy="never" approvals_reviewer="user"'
+cs_t "codex resume: a read-only run's dir resumes read-only" cs_rsb 1 read-only "" "sandbox_mode=\"read-only\" $NOESC"
+cs_t "codex resume: a workspace-write run's dir resumes workspace-write" cs_rsb 2 workspace-write "" "sandbox_mode=\"workspace-write\" $NOESC"
+cs_t "codex resume: a dir with no record resumes read-only, and now records it" cs_rsb 3 none "" "sandbox_mode=\"read-only\" $NOESC"
 cs_t "codex resume: on an opted-in machine an approve-for-me run's dir resumes with approve-for-me spelled out" cs_rsb 4 approve-for-me 1 "$AFM"
 cs_t "codex resume: on an opted-in machine a read-only run's dir resumes upgraded, as a run would" cs_rsb 5 read-only 1 "$AFM"
-cs_t "codex resume: without the opt-in an approve-for-me run's dir resumes read-only" cs_rsb 6 approve-for-me "" 'sandbox_mode="read-only"'
+cs_t "codex resume: without the opt-in an approve-for-me run's dir resumes read-only, and nothing escalates" cs_rsb 6 approve-for-me "" "sandbox_mode=\"read-only\" $NOESC"
 mkdir -m 700 "$CR/codex-rsb00007" && printf '%s' "$U" > "$CR/codex-rsb00007/session_id" && printf danger-full-access > "$CR/codex-rsb00007/sandbox" &&
   rm -f "$S/calls/"* || { echo "FAIL  fixture setup: a dir recording an unknown sandbox"; exit 1; }
 cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-rsb00007" > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex resume: a dir recording any other sandbox is refused before the CLI runs" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
   grep -q "^ERROR: .*records no sandbox this script runs: danger-full-access" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv"
+# An empty record, and one that is no regular file, are refused too. The smoke holds the FIFO open, so a write to it
+# cannot block the run, and nothing outlives the smoke.
+mkdir -m 700 "$CR/codex-rsb00008" "$CR/codex-rsb00009" && printf '%s' "$U" > "$CR/codex-rsb00008/session_id" &&
+  printf '%s' "$U" > "$CR/codex-rsb00009/session_id" && : > "$CR/codex-rsb00008/sandbox" && mkfifo "$CR/codex-rsb00009/sandbox" ||
+  { echo "FAIL  fixture setup: dirs recording an empty or a FIFO sandbox"; exit 1; }
+rm -f "$S/calls/"*
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-rsb00008" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a dir with an empty sandbox record is refused before the CLI runs" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: .*records no sandbox this script runs: nothing readable" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv"
+exec 7<> "$CR/codex-rsb00009/sandbox"
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-rsb00009" > "$S/o" 2> "$S/e"; rc=$?
+exec 7>&-
+cs_t "codex resume: a dir whose sandbox record is a FIFO is refused before the CLI runs" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: .*records no sandbox this script runs: nothing readable" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv"
 if [ -n "${CXD:-}" ]; then
   cp -R "$CXD" "$CR/codex-nocwd000" && rm -f "$CR/codex-nocwd000/cwd" || { echo "FAIL  fixture setup: a codex dir with no cwd"; exit 1; }
   cs_nocodex "codex resume refuses a dir that records no cwd when its session's rollout has none" "$CR/codex-nocwd000 records no cwd" \
