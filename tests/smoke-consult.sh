@@ -158,7 +158,8 @@ cs_mode codex-version ""
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex image"
-cs_t "codex image: the run names its approvals: no escalation, no auto-reviewer" sh -c '[ "$0" -eq 0 ] &&
+cs_t "codex image: the run is workspace-write and names its approvals: no escalation, no auto-reviewer" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(grep -A 1 -xF -- --sandbox "$1" | tail -n 1)" = workspace-write ] &&
   [ "$(grep -A 1 -xF -- -c "$1" | grep -E "^approval" | tr "\n" " ")" = "approval_policy=\"never\" approvals_reviewer=\"user\" " ]' "$rc" "$S/calls/codex.argv"
 cs_t "codex image: exit 0, its six-line trailer last, the saved image named" sh -c '[ "$0" -eq 0 ] && [ "$(tail -n 6 "$1" | sed "s/=.*//" | tr "\n" " ")" = "CODEX_DIR SESSION_ID RESPONSE_FILE LOG_FILE OUT_DIR IMAGE_FILES " ] &&
   [ "$(sed -n "s/^IMAGE_FILES=//p" "$1")" = "$2/image-1.png" ] && [ "$(head -n 1 "$3")" = "You are a subagent. Don'\''t run memo." ]' "$rc" "$S/o" "$S/out" "$S/calls/codex.stdin"
@@ -280,14 +281,16 @@ cs_rsb() {
   rm -f "$S/home/.agents/codex-sandbox"
   [ "$rc" -eq 0 ] && [ "$(cs_sbargs)" = "$4 " ] && [ "$(cat "$d/sandbox")" = "$([ "$2" = none ] && echo read-only || echo "$2")" ]
 }
-# cs_rrun <sandbox asked> <opt-in, or ""> <flag> <settings>: a run passes that sandbox flag and exactly those settings.
+# cs_rrun <sandbox asked> <opt-in, or ""> <flag> <settings>: a run passes that sandbox flag (--sandbox with the sandbox
+# asked) and exactly those settings.
 cs_rrun() {
   local rc
   [ -z "$2" ] || echo approve-for-me > "$S/home/.agents/codex-sandbox"
   rm -f "$S/calls/"*
   cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" "$1" > "$S/o" 2> "$S/e"; rc=$?
   rm -f "$S/home/.agents/codex-sandbox"
-  [ "$rc" -eq 0 ] && grep -qxF -- "$3" "$S/calls/codex.argv" && [ "$(cs_sbargs)" = "$4" ]
+  [ "$rc" -eq 0 ] && grep -qxF -- "$3" "$S/calls/codex.argv" && [ "$(cs_sbargs)" = "$4" ] &&
+    { [ "$3" != --sandbox ] || [ "$(grep -A 1 -xF -- --sandbox "$S/calls/codex.argv" | tail -n 1)" = "$1" ]; }
 }
 AFM='sandbox_mode="workspace-write" approval_policy="on-request" approvals_reviewer="auto_review"'
 NOESC='approval_policy="never" approvals_reviewer="user"'
