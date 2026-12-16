@@ -27,8 +27,6 @@ U=${USER:-$(id -un)}
 ar_t "a repository with no customization passes" ar_passes "${M}"
 ar_t "a linked worktree with no customization passes" ar_passes "${W}"
 
-# Text only, in every folder name, here and above: rules, skills, custom agents, their manifests, a plugins/ holding a
-# regular file, and a malformed .gemini/config.json in a folder that is no root.
 for d in ${AR_DIRS}; do
   ar_setup mkdir -p "${W}/${d}/rules" "${W}/${d}/skills/s" "${W}/${d}/agents" "${W}/${d}/plugins" "${M}/${d}/rules"
   for f in rules/r.md skills/s/SKILL.md agents/a.md skills.json rules.json agents.json plugins/README.md; do ar_setup cp /dev/null "${W}/${d}/${f}"; done
@@ -61,13 +59,14 @@ plugins/ is a symlink|mkdir "$0/$2" && ln -s "$1" "$0/$2/plugins"|/plugins
 hooks.json is a dangling symlink|mkdir "$0/$2" && ln -s "$1/none" "$0/$2/hooks.json"|/hooks.json
 EOF
 
-# The walk: every folder from a linked worktree up to its main worktree's root, and no further.
 ar_setup mkdir -p "${M}/.agents"
 echo '{}' > "${M}/.agents/hooks.json"
 ar_t "refuse: the main worktree's root, from a linked worktree" ar_runs "${W}" "${M}/.agents/hooks.json"
 ar_t "refuse: the same with a GIT_DIR inherited from elsewhere" env GIT_DIR="${S}/plain" bash -c '. "$0"; agy_repo_runs_code "$1" | grep -qF "$2"' \
   "${ROOT}/lib/agy-repo.sh" "${W}" "${M}/.agents/hooks.json"
-ar_t "a dir that is no top level is checked alone" ar_passes "${M}/.claude"
+ar_t "refuse: a dir below a top level, up to that top level" ar_runs "${M}/.claude" "${M}/.agents/hooks.json"
+ar_setup mkdir -p "${W}/sub/deeper"
+ar_t "refuse: a dir below a linked worktree's top, up to its main worktree's root" ar_runs "${W}/sub/deeper" "${M}/.agents/hooks.json"
 rm -rf "${M:?}/.agents"
 ar_setup mkdir -p "${M}/.claude/_agent"
 echo '{}' > "${M}/.claude/_agent/mcp_config.json"
@@ -80,6 +79,8 @@ rm -rf "${S:?}/up/.agents"
 ar_setup mkdir -p "${S}/plain/.agents"
 echo '{}' > "${S}/plain/.agents/hooks.json"
 ar_t "refuse: a plain dir is checked itself" ar_runs "${S}/plain" "${S}/plain/.agents/hooks.json"
+ar_setup mkdir -p "${S}/plain/sub"
+ar_t "a dir in no repository is checked alone" ar_passes "${S}/plain/sub"
 rm -rf "${S:?}/plain/.agents"
 ar_setup git init -q --separate-git-dir="${S}/sep.git" "${S}/sep"
 ar_setup ar_git -C "${S}/sep" commit -q --allow-empty -m init
@@ -99,9 +100,15 @@ for n in $'nl\n' $'m\nbare'; do
 done
 echo 'gitdir: /nonexistent' > "${S}/plain/.git"
 ar_t "refuse: a .git entry git cannot read" ar_runs "${S}/plain" "git cannot read its repository"
+ar_t "refuse: a dir below a .git entry git cannot read" ar_runs "${S}/plain/sub" "${S}/plain has a .git entry, but git cannot read its repository"
 rm -f "${S}/plain/.git"
 
-# A personal folder named by .gemini/config.json at a root: the worktree's or the main worktree's.
+ar_setup mkdir -p "${S}/jjup/jj/.jj" "${S}/jjup/jj/a/b" "${S}/jjup/jj/.agent" "${S}/jjup/.agents"
+echo '{}' > "${S}/jjup/.agents/hooks.json"
+ar_t "a folder above a Jujutsu root is outside the walk" ar_passes "${S}/jjup/jj/a/b"
+echo '{}' > "${S}/jjup/jj/.agent/plugins.json"
+ar_t "refuse: a dir below a Jujutsu root, up to that root" ar_runs "${S}/jjup/jj/a/b" "${S}/jjup/jj/.agent/plugins.json"
+
 P="${M}/people/${U}"
 ar_setup mkdir -p "${M}/.gemini" "${P}/.agents/rules"
 ar_setup cp /dev/null "${P}/.agents/rules/r.md"

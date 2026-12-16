@@ -1,20 +1,22 @@
 # shellcheck shell=bash
-# The check run before agy starts in a repository: agy loads customizations from its working directory and each folder
-# above it up to the repository root, and hooks, MCP servers and plugins among them run code before any message.
+# The check run before agy starts: hooks, MCP servers and plugins in the customizations it loads run code before any
+# message.
 
 # Every folder name agy reads customizations from; the last three are legacy names it still honours.
 AGY_REPO_DIRS=".agents .agent _agents _agent"
 
-# Prints why agy would run code from top level $1 before any message and succeeds; fails, printing nothing, when it
-# would not. A git top level is checked with every folder above it up to its main worktree's root, which holds a linked
-# worktree under .claude/worktrees/; any other dir is checked alone.
+# Prints why agy started in dir $1 would run code before any message and succeeds; fails, printing nothing, when it
+# would not. Checks $1 and each folder above it up to the root agy stops at, and for a linked worktree on to its main
+# checkout's root; a dir in no repository is checked alone.
 agy_repo_runs_code() {
-  local top root gitdir common p
+  local start top root gitdir common p
   agy_repo_line agy_repo_pwd "$1" || {
     printf '%s cannot be read\n' "$1"
     return 0
   }
-  top=${AGY_REPO_LINE}
+  start=${AGY_REPO_LINE}
+  top=$start
+  agy_repo_root "${start}" && top=${AGY_REPO_LINE}
   root=$top
   if [[ -e ${top}/.git || -L ${top}/.git ]]; then
     agy_repo_line agy_repo_git "${top}" rev-parse --show-toplevel && agy_repo_line agy_repo_pwd "${AGY_REPO_LINE}" &&
@@ -39,11 +41,26 @@ agy_repo_runs_code() {
       fi
     fi
   fi
-  p=$top
+  p=$start
   while :; do
     agy_repo_dirs "${p}" && return 0
+    # agy reads .gemini/config.json at the repository root only; both roots the walk may stop at are checked.
     if [[ ${p} == "${top}" || ${p} == "${root}" ]]; then agy_repo_personal "${p}" && return 0; fi
-    [[ ${p} == "${root}" ]] && return 1
+    [[ ${p} == "${root}" || -z ${p} ]] && return 1
+    p=${p%/*}
+  done
+}
+
+# Sets AGY_REPO_LINE to the nearest dir from $1 up holding a .git entry or a .jj folder, the root agy's discovery stops
+# at; fails when there is none.
+agy_repo_root() {
+  local p=$1
+  while :; do
+    if [[ -e ${p}/.git || -L ${p}/.git || -d ${p}/.jj ]]; then
+      AGY_REPO_LINE=${p:-/}
+      return 0
+    fi
+    [[ -n ${p} ]] || return 1
     p=${p%/*}
   done
 }
@@ -63,7 +80,6 @@ agy_repo_git() {
   ) 2> /dev/null
 }
 
-# Prints why a customization folder in dir $1 would run code and succeeds; fails when none would.
 agy_repo_dirs() {
   local d c f e
   for d in ${AGY_REPO_DIRS}; do
@@ -73,7 +89,7 @@ agy_repo_dirs() {
       return 0
     fi
     [[ -d ${c} ]] || continue
-    # plugins.json lists plugins kept anywhere, this repository's outside included.
+    # A manifest can register plugins outside plugins/.
     for f in hooks.json mcp_config.json plugins.json; do
       if [[ -e ${c}/${f} || -L ${c}/${f} ]]; then
         printf '%s/%s would run code before any message\n' "${c}" "${f}"
