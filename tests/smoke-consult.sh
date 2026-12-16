@@ -224,6 +224,19 @@ cs_t "codex image: a copy that fails midway leaves no file: exit 4" sh -c '[ "$0
 rm -f "$S/mode/codex-noid"
 cs_t "codex image: with no session id nothing is looked up, not even a decoy at generated_images' top: exit 4" sh -c '[ "$0" -eq 4 ] &&
   [ -z "$(ls -A "$1")" ] && grep -q "^WARNING: no session id in " "$2"' "$IRC" "$S/io-h" "$S/e"
+# A name taken between the slot check and the claim, by a DEBUG trap from BASH_ENV that also turns POSIX mode on
+# (POSIXLY_CORRECT makes bash skip BASH_ENV); bash before 5.1 has no process substitution in POSIX mode.
+if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then
+  { mkdir -p "$S/io-p" && cat > "$S/race.sh"; } << 'EOF' || { echo "FAIL  fixture setup: the claim race hook"; exit 1; }
+set -o posix; set -T
+trap '[[ $BASH_COMMAND == "rc=0" && -n ${dst:-} ]] && printf taken > "$dst"' DEBUG
+EOF
+  cs_img "$S/io-p" "" "IMAGE=exec-1.png AS=p.png" BASH_ENV="$S/race.sh"
+  cs_t "codex image: in POSIX mode a name taken between the check and the claim is kept, not removed: exit 4" sh -c '[ "$0" -eq 4 ] &&
+    [ "$(cat "$1/p.png")" = taken ] && grep -q "^WARNING: .* appeared meanwhile" "$2"' "$IRC" "$S/io-p" "$S/e"
+else
+  echo "skip  codex image: a claim race in POSIX mode (bash $BASH_VERSION)"
+fi
 n=$(cs_dirs)
 cs_img "$S/io-f" "$S/nohome" ""; R1=$IRC
 cs_img "$S/io-f" "$S/nlh-link" ""

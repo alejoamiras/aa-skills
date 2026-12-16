@@ -119,9 +119,10 @@ image_copy() {
       [[ -e $f || -L $f ]] || { dst=$f; break; }
     done
     [[ -n $dst ]] || { img_msg "WARNING: $as and its -v2 to -v9 siblings all exist: not copied (the image: $gen/$src)"; continue; }
-    # One descriptor claims and fills: the claimed entry is never reopened by name.
+    # One descriptor claims and fills: the claimed entry is never reopened by name. Without `command`, a failed claim
+    # ends the subshell with 1 in POSIX mode, and the cleanup below would remove an entry that is not ours.
     rc=0
-    (set -C; exec 3> "$dst" || exit 9; cat -- "$gen/$src" >&3) 2> /dev/null || rc=$?
+    (set -C; command exec 3> "$dst" || exit 9; cat -- "$gen/$src" >&3) 2> /dev/null || rc=$?
     case $rc in
       0) copied="$copied$src " IMAGE_FILES="${IMAGE_FILES:+$IMAGE_FILES;}$dst" ;;
       9) img_msg "WARNING: $dst appeared meanwhile: not copied (the image: $gen/$src)" ;;
