@@ -343,13 +343,17 @@ mkdir -p "$S/cl" "$S/lk" "$S/nl/out" "$S/nl/out"$'\n' && ln -s "$S/cl" "$S/lk/.C
   { echo "FAIL  fixture setup: aliased out dirs"; exit 1; }
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/lk/.CoDeX/assets" > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex image refuses an out path typed through a .codex alias, whatever it points to" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/cl/assets"
-# A path holding a newline is refused before anything launches: captures and records would cut it.
 cs_nocodex "codex run refuses a cwd holding a newline" "a path holding a newline" "$SK/codex/scripts/run-codex.sh" "$P" "$S/nl/out"$'\n'
 cs_nocodex "codex image refuses an out dir holding a newline as typed" "a path holding a newline" "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl/out"$'\n/assets'
 cs_nocodex "codex image refuses an out dir holding a newline once resolved" "a path holding a newline" "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl/alias/assets"
 cs_t "codex image: those refusals create no out dir" sh -c '[ ! -e "$0/assets" ] && [ ! -e "$1/assets" ]' "$S/nl/out"$'\n' "$S/nl/out"
 cs_nocodex "codex resume refuses a recorded cwd holding a newline" "a path holding a newline" "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-nlcwd000"
 rm -r "${CR:?}/codex-nlcwd000"
+mkdir -m 700 "$CR/kimi-nlsib000" "$CR/kimi-nlsib000"$'\n' || { echo "FAIL  fixture setup: a resume dir and its newline sibling"; exit 1; }
+cs_call "$SK/kimi/scripts/resume-kimi.sh" session_nl "$P" "$CR/kimi-nlsib000"$'\n' > "$S/o" 2> "$S/e"; rc=$?
+cs_t "kimi resume refuses a dir holding a newline, and writes nothing into the dir without it" sh -c '[ "$0" -eq 2 ] &&
+  [ "$(wc -l < "$1")" -eq 1 ] && grep -q "^ERROR: a path holding a newline" "$1" && [ -z "$(ls -A "$2")" ]' "$rc" "$S/e" "$CR/kimi-nlsib000"
+rm -r "${CR:?}/kimi-nlsib000" "${CR:?}/kimi-nlsib000"$'\n'
 # A git that repoints the out dir's link while the tree is checked: the launch stays on the path that was checked.
 cs_relink() {
   local c

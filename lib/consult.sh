@@ -218,12 +218,12 @@ consult_claude_account() {
   fi
 }
 
-# Sets RESUME_DIR to the physical path of dir $1, refusing (exit 2) one not shaped and placed as a run's (a real dir of
-# this user, mode 700, right under the consult root, named <kind>-XXXXXXXX for a kind in $2..., holding no link): a
-# resume trusts its records and writes its turns there. Shape is not provenance: anything running as this user can make one.
+# Sets RESUME_DIR to dir $1 when it is shaped and placed as a run's dir, else exits 2: a resume trusts that dir's records
+# and writes its turns there.
 consult_resume_dir() {
   local d=$1 what=$2 r k ok="" l
   shift
+  consult_no_newline "$d"
   while [[ $d == ?*/ ]]; do d=${d%/}; done
   r=0; consult_root || r=$?
   ((r != 2)) || exit 2
@@ -238,8 +238,8 @@ consult_resume_dir() {
   exit 2
 }
 
-# Refuses (exit 2) a path holding a newline: captures and records cut it there, so the dir checked could differ from
-# the dir launched.
+# Refuses (exit 2) a path holding a newline: a command substitution strips one that ends a path, so a check and the
+# step after it could name different dirs.
 consult_no_newline() {
   [[ $1 != *$'\n'* ]] || { echo "ERROR: a path holding a newline is refused: ${1//$'\n'/\\n}" >&2; exit 2; }
 }

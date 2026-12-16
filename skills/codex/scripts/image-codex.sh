@@ -65,7 +65,8 @@ for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
   fi
 done
 
-# The tree checks and the launch reuse one physical path, settled before mkdir: a refusal before mkdir creates nothing.
+# cd -P resolves only what exists, so the missing rest is appended to the resolved prefix: the tree checks and the launch
+# use that one physical path.
 while [[ $OUT_DIR == ?*/ ]]; do OUT_DIR=${OUT_DIR%/}; done
 case /$OUT_DIR/ in */../*) echo "ERROR: $OUT_DIR holds a .. component: name the output dir without one" >&2; exit 2 ;; esac
 consult_no_newline "$OUT_DIR"
