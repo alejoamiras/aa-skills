@@ -99,7 +99,9 @@ if [[ "$SANDBOX" == approve-for-me && -z "$HOST_OPT_IN" ]]; then
   exit 2
 fi
 [[ "$SANDBOX" == read-only && -n "$HOST_OPT_IN" ]] && SANDBOX="$HOST_OPT_IN"
-SANDBOX_ARGS=(--sandbox "$SANDBOX")
+# Every sandbox but approve-for-me names its approvals: unnamed, they come from the home's config.toml, which could
+# give a read-only reviewer the auto-reviewer and its escalations.
+SANDBOX_ARGS=(--sandbox "$SANDBOX" -c 'approval_policy="never"' -c 'approvals_reviewer="user"')
 [[ "$SANDBOX" == approve-for-me ]] && SANDBOX_ARGS=(--approve-for-me)
 
 if [[ ! -f "$PROMPT_FILE" ]]; then

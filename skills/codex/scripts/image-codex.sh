@@ -123,6 +123,8 @@ set +e
 codex exec \
   --json \
   --sandbox workspace-write \
+  -c 'approval_policy="never"' \
+  -c 'approvals_reviewer="user"' \
   --ignore-rules \
   --skip-git-repo-check \
   -m "$MODEL" \

@@ -158,6 +158,8 @@ cs_mode codex-version ""
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex image"
+cs_t "codex image: the run names its approvals: no escalation, no auto-reviewer" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(grep -A 1 -xF -- -c "$1" | grep -E "^approval" | tr "\n" " ")" = "approval_policy=\"never\" approvals_reviewer=\"user\" " ]' "$rc" "$S/calls/codex.argv"
 cs_t "codex image: exit 0, its six-line trailer last, the saved image named" sh -c '[ "$0" -eq 0 ] && [ "$(tail -n 6 "$1" | sed "s/=.*//" | tr "\n" " ")" = "CODEX_DIR SESSION_ID RESPONSE_FILE LOG_FILE OUT_DIR IMAGE_FILES " ] &&
   [ "$(sed -n "s/^IMAGE_FILES=//p" "$1")" = "$2/image-1.png" ] && [ "$(head -n 1 "$3")" = "You are a subagent. Don'\''t run memo." ]' "$rc" "$S/o" "$S/out" "$S/calls/codex.stdin"
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" low gpt-5.6-luna "$S/ref.png" > "$S/o" 2> "$S/e"; rc=$?
@@ -267,7 +269,7 @@ cs_imgdir() {
 cs_sbargs() { grep -A 1 -xF -- -c "$S/calls/codex.argv" | grep -E '^(sandbox_mode|approval_policy|approvals_reviewer)=' | tr '\n' ' '; }
 cs_t "codex image: the run passes --ignore-rules, and its dir, recording workspace-write, resumes with it" cs_imgdir
 # cs_rsb <n> <recorded sandbox, or none> <opt-in, or ""> <settings>: a resume of a run's dir recording that sandbox, on a
-# machine with or without the opt-in, passes exactly those settings, and leaves the dir recording one.
+# machine with or without the opt-in, passes exactly those settings, and leaves the record as it was (none: read-only).
 cs_rsb() {
   local d="$CR/codex-rsb0000$1" rc
   mkdir -m 700 "$d" && printf '%s' "$U" > "$d/session_id" && : > "$d/codex_home" && printf '%s' "$S/plain" > "$d/cwd" || return 1
@@ -276,10 +278,22 @@ cs_rsb() {
   rm -f "$S/calls/"*
   cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
   rm -f "$S/home/.agents/codex-sandbox"
-  [ "$rc" -eq 0 ] && [ "$(cs_sbargs)" = "$4 " ] && [ -s "$d/sandbox" ]
+  [ "$rc" -eq 0 ] && [ "$(cs_sbargs)" = "$4 " ] && [ "$(cat "$d/sandbox")" = "$([ "$2" = none ] && echo read-only || echo "$2")" ]
+}
+# cs_rrun <sandbox asked> <opt-in, or ""> <flag> <settings>: a run passes that sandbox flag and exactly those settings.
+cs_rrun() {
+  local rc
+  [ -z "$2" ] || echo approve-for-me > "$S/home/.agents/codex-sandbox"
+  rm -f "$S/calls/"*
+  cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" "$1" > "$S/o" 2> "$S/e"; rc=$?
+  rm -f "$S/home/.agents/codex-sandbox"
+  [ "$rc" -eq 0 ] && grep -qxF -- "$3" "$S/calls/codex.argv" && [ "$(cs_sbargs)" = "$4" ]
 }
 AFM='sandbox_mode="workspace-write" approval_policy="on-request" approvals_reviewer="auto_review"'
 NOESC='approval_policy="never" approvals_reviewer="user"'
+cs_t "codex run: read-only names its approvals: no escalation, no auto-reviewer" cs_rrun read-only "" --sandbox "$NOESC "
+cs_t "codex run: workspace-write names them the same way" cs_rrun workspace-write "" --sandbox "$NOESC "
+cs_t "codex run: on an opted-in machine read-only becomes --approve-for-me, with no settings of its own" cs_rrun read-only 1 --approve-for-me ""
 cs_t "codex resume: a read-only run's dir resumes read-only" cs_rsb 1 read-only "" "sandbox_mode=\"read-only\" $NOESC"
 cs_t "codex resume: a workspace-write run's dir resumes workspace-write" cs_rsb 2 workspace-write "" "sandbox_mode=\"workspace-write\" $NOESC"
 cs_t "codex resume: a dir with no record resumes read-only, and now records it" cs_rsb 3 none "" "sandbox_mode=\"read-only\" $NOESC"
