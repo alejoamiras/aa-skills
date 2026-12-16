@@ -566,44 +566,27 @@ done_prove_merged() {
   fi
 }
 
-# done_walk <worktree>: `W <b>` for a branch the worktree wrote to that still holds its newest write there; `R <b>` for
-# one recreated since; `O <oid>` for each commit only the reflog may still reach (held detached, or a written tip its
-# branch no longer holds).
+# done_walk <worktree>: `W <b>` for a branch the worktree wrote whose tip still holds its newest write there, `R <b>`
+# for one that moved since or no longer holds a write a checkout put on it (left alone), `O <oid>` as aw_walk.
 done_walk() {
-  local walk gone="" kind b oid new tip gb g gn
+  local walk kind b oid tip
   walk="$(aw_walk "$1" "$pin_branch")" || return 1
-  # Read newest first: a rewrite gives up only an older tip of its own branch that its old tip held and its
-  # replacement dropped.
-  printf '%s\n' "$walk" | while read -r kind b oid new; do
-    case "$kind" in
-      O) echo "O $b"; continue ;;
-      G) gone="$gone$b $oid $new"$'\n'; continue ;;
-      W | w) ;;
-      *) continue ;;
-    esac
-    if tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")" \
-        && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$tip" 2>/dev/null; then
-      [ "$kind" != W ] || echo "W $b"; continue
-    fi
-    [ -z "$tip" ] || [ "$kind" != W ] || echo "R $b"
-    if [ "$kind" = w ]; then
-      while read -r gb g gn; do
-        [ "$gb" = "$b" ] && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$g" 2>/dev/null \
-          && ! git -C "$fetched_root" merge-base --is-ancestor "$oid" "$gn" 2>/dev/null && continue 2
-      done <<< "$gone"
-    fi
-    echo "O $oid"
+  printf '%s\n' "$walk" | while read -r kind b oid; do
+    if [ "$kind" = O ]; then echo "O $b"
+    elif ! tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")"; then :
+    elif [ "$kind" = W ] && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$tip" 2>/dev/null; then echo "W $b"
+    else echo "R $b"; fi
   done
 }
 
 # Candidates, the checked-out branch first (a lower stack layer can be proven inside its PR's head): worktree-<slug>,
 # the branches this worktree wrote to, and the stack, local branches between HEAD's fork point and HEAD (at or behind
-# it they sit on the trunk's side, not in the stack). A recreated name is no candidate.
+# it they sit on the trunk's side, not in the stack). A branch that moved since this worktree wrote it is no candidate.
 done_candidates() {
   local walk kind b tip mb seen=" "
   walk="$(done_walk "$RESOLVED_PATH")" || die "refusing: can't read $RESOLVED_PATH's reflog"
   printf '%s\n' "$walk" | awk -v live="$pin_branch" '$1 == "R" && $2 != live {
-    print "branch left alone (its name was reused after this worktree wrote to it): " $2 }' >&2
+    print "branch left alone (it moved after this worktree wrote to it): " $2 }' >&2
   mb="$(git -C "$fetched_root" merge-base "$pin_head" "$AW_TRUNK_SHA" 2>/dev/null || true)"
   cands="$({ [ -z "$pin_branch" ] || echo "S $pin_branch"
     printf '%s\n' "$walk" | awk '$1 == "R"'
@@ -620,8 +603,7 @@ done_candidates() {
   done)"
 }
 
-# Under the lock, right before the removal it guards, everything the proofs pinned is read again; any change refuses
-# the whole run. Status flags are explicit because status.showUntrackedFiles / diff.ignoreSubmodules can hide work.
+# Runs under the lock. Status flags are explicit because status.showUntrackedFiles / diff.ignoreSubmodules can hide work.
 done_remove_merged() {
   local b tip kind h n st lost pids busy walk why
   local -a doomed=()

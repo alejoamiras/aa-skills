@@ -205,6 +205,7 @@ merge_pr() {
 }
 # merged_wt <slug> <n>: a worktree with one commit, pushed and merged as PR #n.
 merged_wt() { env -C "$MR" "$AW" new "$1" --no-start >/dev/null 2>&1 && work "$1" "$1.txt" && git -C "$(wt "$1")" push -q origin "worktree-$1" && merge_pr "$2" "worktree-$1"; }
+bump() { echo "$1" >> "$MR/$1.txt" && git -C "$MR" add "$1.txt" && "${GC[@]}" -C "$MR" commit -qm "$1" && git -C "$MR" push -q origin main; }   # trunk moves
 # refused <label> <reason text> <cmd...>: the command fails and says why.
 refused() { local l="$1" r="$2" o; shift 2; if o="$("$@" 2>&1)"; then echo "FAIL  $l (succeeded)"; FAIL=1; elif [ "${o#*"$r"}" != "$o" ]; then echo "ok    $l"; else echo "FAIL  $l: ${o##*$'\n'}"; FAIL=1; fi; }
 
@@ -367,7 +368,7 @@ env GIT_REFLOG_ACTION="pull --rebase" GIT_SEQUENCE_EDITOR="$S/seqbreak" "${GC[@]
 git -C "$(wt pr2)" push -q origin worktree-pr2 && merge_pr 45 worktree-pr2
 refused "left behind: a detached commit older than a pull --rebase" "commit(s) no proof covers" "$AW" 'done' pr2 --merged
 env -C "$MR" "$AW" new dw --no-start >/dev/null 2>&1
-echo dw > "$MR/dwmain.txt" && git -C "$MR" add dwmain.txt && "${GC[@]}" -C "$MR" commit -qm dwmain && git -C "$MR" push -q origin main
+bump dw
 git -C "$(wt dw)" checkout -q --detach main && work dw dwa.txt && "${GC[@]}" -C "$(wt dw)" rebase -q main worktree-dw
 refused "left behind: a detached commit, then a rebase of the branch named" "commit(s) no proof covers" "$AW" 'done' dw --merged
 env -C "$MR" "$AW" new du --no-start >/dev/null 2>&1
@@ -394,7 +395,7 @@ git -C "$(wt rc)" checkout -q -b topic && work rc t.txt && git -C "$(wt rc)" pus
 git -C "$MR" branch -q -D topic && git -C "$MR" branch -q --no-track topic origin/main
 work rc rc.txt && git -C "$(wt rc)" push -q origin worktree-rc && merge_pr 35 worktree-rc
 "$AW" 'done' rc --merged > "$S/rc.out" 2>&1; t "recreated name: done exit 0, worktree gone" test $? = 0 -a ! -d "$(wt rc)"
-t "recreated name: left alone and reported" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/topic && grep -q "name was reused.*: topic" "$2"' _ "$MR" "$S/rc.out"
+t "recreated name: left alone and reported" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/topic && grep -q "moved after this worktree.*: topic" "$2"' _ "$MR" "$S/rc.out"
 
 # The trunk never goes, even when the worktree committed on it; a lower layer named -x goes inside the top's PR.
 env -C "$MR" "$AW" new tk --no-start >/dev/null 2>&1
@@ -485,11 +486,11 @@ env -C "$MR" "$AW" new rw --no-start >/dev/null 2>&1 && work rw w.txt && git -C 
 git -C "$(wt rw)" checkout -q -b rw-top main
 git -C "$MR" branch -q -D worktree-rw && git -C "$MR" branch -q --no-track worktree-rw main
 "$AW" 'done' rw --merged > "$S/rw.out" 2>&1; t "recreated worktree branch: done exit 0" test $? = 0
-t "recreated worktree branch: left alone and reported" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/worktree-rw && grep -q "name was reused.*: worktree-rw" "$2"' _ "$MR" "$S/rw.out"
+t "recreated worktree branch: left alone and reported" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/worktree-rw && grep -q "moved after this worktree.*: worktree-rw" "$2"' _ "$MR" "$S/rw.out"
 env -C "$MR" "$AW" new rb --no-start >/dev/null 2>&1 && work rb rb1.txt
 git -C "$(wt rb)" checkout -q -b rb-side && git -C "$(wt rb)" checkout -q worktree-rb && git -C "$(wt rb)" branch -q -D rb-side
 work rb rb2.txt   # the rebase replaces both stretches' commits
-echo rb > "$MR/rbmain.txt" && git -C "$MR" add rbmain.txt && "${GC[@]}" -C "$MR" commit -qm rbmain && git -C "$MR" push -q origin main
+bump rb
 "${GC[@]}" -C "$(wt rb)" rebase -q main && git -C "$(wt rb)" push -q origin worktree-rb && merge_pr 44 worktree-rb
 t "rebased after switching back: done exit 0" "$AW" 'done' rb --merged
 merged_wt ab 46
@@ -503,6 +504,36 @@ git -C "$MR" branch -q --no-track rel-nr main && git -C "$MR" push -q origin rel
 git -C "$(wt nr)" checkout -q rel-nr && git -C "$(wt nr)" reset -q --hard rel-nr && git -C "$(wt nr)" checkout -q worktree-nr
 t "a no-op reset on a visited branch: done exit 0" "$AW" 'done' nr --merged
 t "...the branch and its remote survive" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/rel-nr && git -C "$2" show-ref --verify --quiet refs/heads/rel-nr' _ "$MR" "$GB"
+env -C "$MR" "$AW" new by --no-start >/dev/null 2>&1 && work by by.txt && git -C "$(wt by)" branch -q by-same
+"${GC[@]}" -C "$(wt by)" rebase -q main by-same && git -C "$(wt by)" checkout -q worktree-by
+git -C "$MR" merge -q --ff-only worktree-by && git -C "$MR" push -q origin main   # landed as is: no stack layer
+t "a same-tip branch rebased while up to date: done exit 0" "$AW" 'done' by --merged
+t "...and that branch, only visited, survives" has_branch by-same
+env -C "$MR" "$AW" new xr --no-start >/dev/null 2>&1 && work xr xr.txt
+git -C "$(wt xr)" checkout -q -b xr-other main && work xr junk.txt && git -C "$(wt xr)" reset -q --hard HEAD~1
+"${GC[@]}" -C "$(wt xr)" rebase -q main worktree-xr && git -C "$(wt xr)" push -q origin worktree-xr && merge_pr 61 worktree-xr
+t "a rebase named from another branch after a reset there: done exit 0" "$AW" 'done' xr --merged
+env -C "$MR" "$AW" new ur --no-start >/dev/null 2>&1 && git -C "$(wt ur)" checkout -q -b ur-side && work ur s1.txt
+git -C "$(wt ur)" checkout -q worktree-ur && git -C "$(wt ur)" merge -q --ff-only ur-side && work ur s2.txt && bump ur
+"${GC[@]}" -C "$(wt ur)" rebase -q --update-refs main && git -C "$(wt ur)" push -q origin worktree-ur && merge_pr 62 worktree-ur
+t "a stack rebased with --update-refs: done exit 0" "$AW" 'done' ur --merged
+env -C "$MR" "$AW" new mv --no-start >/dev/null 2>&1 && git -C "$(wt mv)" checkout -q -b mv-topic && work mv mv1.txt && bump mv
+"${GC[@]}" -C "$(wt mv)" rebase -q main && git -C "$(wt mv)" branch -q -m mv-topic mv/renamed
+git -C "$(wt mv)" checkout -q worktree-mv && git -C "$(wt mv)" merge -q --ff-only mv/renamed
+git -C "$(wt mv)" push -q origin worktree-mv && merge_pr 63 worktree-mv
+t "a rebased branch renamed since: done exit 0" "$AW" 'done' mv --merged
+env -C "$MR" "$AW" new pl --no-start >/dev/null 2>&1 && work pl pl.txt && echo main > "$MR/pl.txt" && bump pl
+"${GC[@]}" -C "$(wt pl)" pull -q --rebase "file://$GB" main >/dev/null 2>&1; echo both > "$(wt pl)/pl.txt"
+git -C "$(wt pl)" add pl.txt && GIT_EDITOR=true "${GC[@]}" -C "$(wt pl)" rebase --continue >/dev/null 2>&1
+git -C "$(wt pl)" push -q origin worktree-pl && merge_pr 64 worktree-pl
+t "a pull --rebase from a URL, its conflict resolved: done exit 0" "$AW" 'done' pl --merged
+env -C "$MR" "$AW" new ff --no-start >/dev/null 2>&1 && bump ff
+git -C "$(wt ff)" checkout -q --detach main && "${GC[@]}" -C "$(wt ff)" rebase -q main worktree-ff
+t "a rebase that only fast-forwarded its branch: done exit 0" "$AW" 'done' ff --merged
+env -C "$MR" "$AW" new dt --no-start >/dev/null 2>&1 && work dt dt1.txt && work dt dt2.txt && bump dt
+git -C "$(wt dt)" checkout -q --detach HEAD~1 && git -C "$(wt dt)" checkout -q worktree-dt
+"${GC[@]}" -C "$(wt dt)" rebase -q main && git -C "$(wt dt)" push -q origin worktree-dt && merge_pr 66 worktree-dt
+t "a detached look at a branch commit, then a rebase: done exit 0" "$AW" 'done' dt --merged
 
 # HEAD's own shapes: on the trunk refuses; detached goes when inside a merged PR, refuses otherwise.
 env -C "$MR" "$AW" new ot --no-start >/dev/null 2>&1 && git -C "$(wt ot)" checkout -q --ignore-other-worktrees main
