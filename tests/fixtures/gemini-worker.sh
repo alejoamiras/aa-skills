@@ -14,12 +14,12 @@ jq -n --raw-output0 '""' > /dev/null 2>&1 || { echo "FAIL  jq 1.7 or later is ne
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 S="$(mktemp -d)" && S="$(cd "$S" && pwd -P)" || { echo "FAIL  fixture setup: a temp dir"; exit 1; }
-SOCK="gws-$$" SOCK2="gws2-$$" SOCK3="gws3-$$" SOCK4="gws4-$$" FLAG=--dangerously-skip-permissions
+SOCK="gws-$$" SOCK2="gws2-$$" SOCK3="gws3-$$" SOCK4="gws4-$$" SOCK5="gws5-$$" FLAG=--dangerously-skip-permissions
 CLI="$S/tree/skills/gemini/scripts/worker-gemini.sh" SR="$S/home/.cache/gemini-worker" DIRS=() RACE=() FAIL=0
 gws_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 gws_tn() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "FAIL  $label (expected failure)"; FAIL=1; else echo "ok    $label"; fi; }
 # Workers first, by the CLI's own stop, then the two racing tui calls (each timeout passes TERM on, then KILLs), the
-# directors and the four tmux servers this run made.
+# directors and the five tmux servers this run made.
 gws_cleanup() {
   local d
   local -a stops=()
@@ -35,8 +35,9 @@ gws_cleanup() {
   tmux -L "$SOCK2" kill-server 2> /dev/null
   tmux -L "$SOCK3" kill-server 2> /dev/null
   tmux -L "$SOCK4" kill-server 2> /dev/null
+  tmux -L "$SOCK5" kill-server 2> /dev/null
   # kill-server leaves the socket files behind.
-  for d in "$SOCK" "$SOCK2" "$SOCK3" "$SOCK4"; do rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$d"; done
+  for d in "$SOCK" "$SOCK2" "$SOCK3" "$SOCK4" "$SOCK5"; do rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$d"; done
   if [ -n "${KEEP:-}" ]; then echo "kept $S"; else rm -rf "$S"; fi
 }
 trap gws_cleanup EXIT

@@ -72,7 +72,7 @@ else
     cs_gw_refused "$S/gw9" "$RC" "a consult runs read-only, not workspace-write"
   cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" workspace-write > "$S/o" 2> "$S/e"
   W=$(cs_key CODEX_DIR "$S/o") && mkdir -m 700 "$CR/codex-norec000" "$CR/codex-noid0000" && printf '%s' "$U" > "$CR/codex-norec000/session_id" &&
-    printf read-only > "$CR/codex-noid0000/sandbox" && : > "$CR/codex-noid0000/session_id" ||
+    printf read-only > "$CR/codex-noid0000/sandbox" && echo > "$CR/codex-noid0000/session_id" ||
     { echo "FAIL  fixture setup: a writing run's dir, one with no record and one with no id"; exit 1; }
   # cs_gw_resumes <id> <dir> <label>: a granted worker's Codex resume of <dir> (none: "") is refused.
   cs_gw_resumes() {
