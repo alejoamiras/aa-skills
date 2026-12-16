@@ -27,7 +27,7 @@ case " \$* " in
     i=0
     while [ ! -e "\$r/squat" ] && [ "\$(ls "\$r" | grep -c '^ls\.')" -lt 2 ] && [ "\$i" -lt 40 ]; do sleep 0.1; i=\$((i + 1)); done ;;
   *"#{pane_id},#{pane_pid}"*) held prehold ;;
-  *"#{session_name},#{@gemini_owner}"*) held stophold ;;
+  *"#{session_name},#{session_id},"*) held stophold ;;
   *kill-session*) held killhold ;;
 esac
 "$(command -v tmux)" "\$@"
@@ -186,14 +186,14 @@ cat "$S/zy.pid" > "$HOME/director-swap"
 rm -rf "$S/rz" && mkdir -p "$S/rz" && : > "$S/rz/killhold"
 (cd "$S" && fd_run claude "$S/zs" "$FLAG" -- env PATH="$S/rz-bin:$PATH" "$CLI" start "$WT5" --name rs) & px=$!
 for _ in $(seq 150); do [ -d "$S/rz/held" ] && break; sleep 0.1; done
-tmux -L "$SOCK" split-window -d -t =gemini-rs: sleep 600 || echo "FAIL  fixture: a second pane in rs"
+SPLIT=0 && tmux -L "$SOCK" split-window -d -t =gemini-rs: sleep 600 && SPLIT=1
 : > "$S/rz/go"
 wait "$px"; rc=$?
 rm -f "$HOME/director-swap"
-gws_t "start: a pump that recorded another director than start checked is removed, exit 4" sh -c '[ "$0" = 4 ] && [ -d "$6" ] &&
+gws_t "start: a pump that recorded another director than start checked is removed, exit 4" sh -c '[ "$0$7" = 41 ] && [ -d "$6" ] &&
   grep -q "recorded director $3:[0-9]*, not $4:[0-9]* that start checked" "$1" && ! tmux -L "$2" has-session -t =gemini-rs &&
   jq -eR --argjson p "$3" "fromjson? | select(.type == \"ready\") | .director.pid == \$p" "$5"' "$rc" "$S/zs.err" "$SOCK" "$(cat "$S/zy.pid")" \
-  "$(cat "$S/zs.pid")" "$SR/rs/log.ndjson" "$S/rz/held"
+  "$(cat "$S/zs.pid")" "$SR/rs/log.ndjson" "$S/rz/held" "$SPLIT"
 # The owner splits the pump's window and the pump then ends: the owner's pane is now the first, and a wait that binds
 # after that finds no pump. A session with neither the start tag nor the pane tag has its pump in its first pane.
 fd_as "$S/q-zy" /dev/null /dev/null "$CLI" start "$WT5" --name rx && tmux -L "$SOCK" split-window -d -t =gemini-rx:0 sleep 600 &&
@@ -249,19 +249,29 @@ gws_stoplock "$S/q-zy" "$SOCK" rl
 gws_t "stop: a start in the stopped worker's worktree waits on its lock through the sweep, then starts" \
   sh -c '[ "$0$1$2" = 100 ]' "$WAITED" "$RX" "$RS"
 # The owner's stop holds the worktree lock when it reads the owner, so no wait for it falls between that check and the
-# kill; and when a client without the lock swaps in a session of that name meanwhile, the kill leaves it.
+# kill; and when a client without the lock swaps in a session of that name meanwhile, even one with the same owner tags,
+# the kill leaves it.
 fd_as "$S/q-zy" /dev/null /dev/null "$CLI" start "$WT5" --name rn || echo "FAIL  fixture: rn"
 rm -rf "$S/rz" && mkdir -p "$S/rz" && : > "$S/rz/hold"
 fd_as "$S/q-zy" /dev/null /dev/null env PATH="$S/rz-bin:$PATH" "$CLI" stop rn & px=$!
 for _ in $(seq 100); do [ -d "$S/rz/held" ] && break; sleep 0.1; done
 L=0 && flock -n "$SR/.locks/wt.$(printf '%s' "$WT5" | sha256sum | head -c 32)" true || L=1
-tmux -L "$SOCK" kill-session -t =gemini-rn && tmux -L "$SOCK" new-session -d -s gemini-rn sleep 600 \; set-option @gemini_owner 1 \; \
-  set-option @gemini_owner_start 1 || echo "FAIL  fixture: a session swapped in under rn's name"
+YS=$(sed 's/.*) //' "/proc/$(cat "$S/zy.pid")/stat" | cut -d' ' -f20)
+tmux -L "$SOCK" kill-session -t =gemini-rn && tmux -L "$SOCK" new-session -d -s gemini-rn sleep 600 \; \
+  set-option @gemini_owner "$(cat "$S/zy.pid")" \; set-option @gemini_owner_start "$YS" \; set-option @swapped 1 ||
+  echo "FAIL  fixture: a session swapped in under rn's name"
 : > "$S/rz/go"
 wait "$px"; rc=$?
 gws_t "stop: the worktree lock is held when the owner is read, and the kill leaves a session swapped in since" sh -c '[ "$0$1" = 01 ] &&
-  [ "$(tmux -L "$2" show-options -qv -t =gemini-rn: @gemini_owner)" = 1 ]' "$rc" "$L" "$SOCK"
+  [ "$(tmux -L "$2" show-options -qv -t =gemini-rn: @swapped)" = 1 ]' "$rc" "$L" "$SOCK"
 tmux -L "$SOCK" kill-session -t =gemini-rn
+# Owner tags that are not digits, which tmux would read as format code, leave a forced stop to the session's id alone.
+{ mkdir -p "$SR/ri" && tmux -L "$SOCK" new-session -d -s gemini-ri sleep 600 \; set-option @gemini_owner "#(touch $S/ran)" \; \
+  set-option @gemini_owner_start 1; } || echo "FAIL  fixture: a session with an owner tag that is format code"
+"$CLI" stop ri --force > /dev/null 2>&1; rc=$?
+gws_t "stop: --force ends a session whose owner tag is not digits, by its id, and runs nothing of it" sh -c '[ "$0" = 0 ] &&
+  ! tmux -L "$1" has-session -t =gemini-ri && sleep 1 && [ ! -e "$2" ]' "$rc" "$SOCK" "$S/ran"
+rm -rf -- "$SR/ri"
 # A start whose pump dies at once, alone on a fresh server: before its removal the server empties and exits, and a
 # launcher without the lock makes the name on a new one, which reuses the id. The removal leaves that session alone.
 echo '{"mode":"exit"}' > "$HOME/stub.json"

@@ -17,13 +17,14 @@ else
   GH="$S/home/.gemini-accounts/sub"
   { fd_init && mkdir -p "$GH"; } || { echo "FAIL  fixture setup: the fake agy and the subscription home"; exit 1; }
   # cs_gw <prefix> <grant> <agy's flag or ""> <name=value or script>...: stdout and stderr in <prefix>.out and .err. With
-  # CS_CLEAR set, the script's own environment lacks GEMINI_WORKER, which agy's still holds.
+  # CS_CLEAR set, the script's own environment lacks GEMINI_WORKER, which agy's still holds; CS_PRE leads PATH after the
+  # shims.
   cs_gw() {
     local p=$1 g=$2 f=$3
     shift 3
     rm -f "$S/calls/"*
     GEMINI_WORKER=1 CREW_WORKER=1 GEMINI_WORKER_ID=gw.canary AGENT_MAY_START=$g fd_run agyfd "$p" ${f:+"$f"} -- \
-      "$ENV_BIN" -i HOME="$GH" PATH="$ROOT/skills/gemini/shims:$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" \
+      "$ENV_BIN" -i HOME="$GH" PATH="$ROOT/skills/gemini/shims:${CS_PRE:+$CS_PRE:}$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" \
       GIT_CEILING_DIRECTORIES="$S" GIT_CONFIG_NOSYSTEM=1 LC_ALL=C ${CS_CLEAR:-GEMINI_WORKER=1} CREW_WORKER=1 GEMINI_WORKER_ID=gw.canary \
       AGENT_MAY_START="$g" GEMINI_API_KEY=canary-gemini-key "$@"
   }
@@ -90,6 +91,16 @@ else
   cs_gw_resumes "$U" "$CR/codex-noid0000" "a read-only dir that records no session id, by another id"
   cs_gw_resumes "" "$CR/codex-hexid000" "a read-only dir whose recorded id is not a UUID"
   cs_gw_resumes "$U" "$D" "a read-only run's dir by another id"
+  # A record that changes after the check: a cat that, once it has read the dir's session_id, writes another id there.
+  U2=0c0dec00-0000-4000-8000-0000000000aa
+  { mkdir -m 700 "$S/catbin" "$CR/codex-swap0000" && printf read-only > "$CR/codex-swap0000/sandbox" &&
+    printf '%s' "$U" > "$CR/codex-swap0000/session_id" && : > "$CR/codex-swap0000/codex_home" && printf '%s' "$S/plain" > "$CR/codex-swap0000/cwd" &&
+    printf '#!%s\n%s "$@"; r=$?\n[ "$1" = %s ] && [ ! -e %s ] && : > %s && printf %%s %s > "$1"\nexit $r\n' "$S/bin/bash" "$S/bin/cat" \
+      "$CR/codex-swap0000/session_id" "$S/swapped" "$S/swapped" "$U2" > "$S/catbin/cat" && chmod 755 "$S/catbin/cat"; } ||
+    { echo "FAIL  fixture setup: a dir whose record changes after its first read"; exit 1; }
+  CS_PRE="$S/catbin" cs_gw "$S/gw16" consult --dangerously-skip-permissions "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-swap0000"
+  cs_t "gemini worker: a Codex resume whose record changes after its check never resumes the new id" sh -c '[ -e "$0" ] &&
+    ! grep -qxF "$1" "$2" 2> /dev/null' "$S/swapped" "$U2" "$S/calls/codex.argv"
   # This machine's upgrade of read-only still applies, and its run resumes; asking for approve-for-me outright does not.
   echo approve-for-me > "$S/home/.agents/codex-sandbox" || { echo "FAIL  fixture setup: the host opt-in"; exit 1; }
   cs_gw "$S/gw11" consult --dangerously-skip-permissions "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain"; RC=$?

@@ -380,9 +380,13 @@ gw_kill_made() {
   gw_tmux if-shell -F -t "=gemini-$1:" "#{&&:#{==:#{session_id},$2},#{==:#{@gemini_launch},$3}}" "kill-session -t '=gemini-$1'" 2> /dev/null
 }
 
-# Kills gemini-$1 only while its owner tags still read $2, checked and killed in one tmux command.
+# Kills gemini-$1 only while it is still session $2 with owner tags $3, checked and killed in one tmux command. Tags
+# other than digits are left out of the check: tmux would read them as format code.
 gw_kill_tagged() {
-  gw_tmux if-shell -F -t "=gemini-$1:" "#{==:#{@gemini_owner}:#{@gemini_owner_start},$2}" "kill-session -t '=gemini-$1'" 2> /dev/null
+  local c="#{==:#{session_id},$2}"
+  [[ $2 =~ ^\$[0-9]+$ ]] || return 0
+  [[ $3 =~ ^[0-9]*:[0-9]*$ ]] && c="#{&&:${c},#{==:#{@gemini_owner}:#{@gemini_owner_start},$3}}"
+  gw_tmux if-shell -F -t "=gemini-$1:" "${c}" "kill-session -t '=gemini-$1'" 2> /dev/null
 }
 
 # The pump in its own session, with grant $5 if any; exit 0 on its ready line, 2 on its refusal, 4 if it or agy dies
@@ -569,7 +573,7 @@ gw_worktree() {
 }
 
 gw_stop() {
-  local slug="" force=0 dir owner me tags
+  local slug="" force=0 dir owner me tags sid
   while (($#)); do
     case "$1" in
       --force) force=1 ;;
@@ -590,7 +594,8 @@ gw_stop() {
   gw_tmux has-session -t "=gemini-${slug}" 2> /dev/null || [[ -d ${dir} ]] || gw_die 2 "no Gemini worker named ${slug}"
   # Before the owner check, so no wait for it falls between that check and the kill.
   gw_lock_wt "$(gw_worktree "${slug}" "$(gw_last "${dir}/log.ndjson" ready)")"
-  tags=$(gw_tmux display -p -t "=gemini-${slug}:" '#{@gemini_owner}:#{@gemini_owner_start}' 2> /dev/null)
+  tags=$(gw_tmux display -p -t "=gemini-${slug}:" '#{session_id},#{@gemini_owner}:#{@gemini_owner_start}' 2> /dev/null)
+  sid=${tags%%,*} tags=${tags#*,}
   owner=$(gw_owner_or "${tags}" "${dir}/log.ndjson")
   me=$(gw_me)
   if ((!force)) && [[ -n ${owner} && ${owner} != "${me}" ]]; then
@@ -599,13 +604,13 @@ gw_stop() {
   ((force)) || [[ -z ${owner} ]] || gw_nearest stop
   # The identity read with the owner check; only a worker with none yet may write its spawned line before the kill.
   if ! gw_ident "${dir}/log.ndjson"; then
-    gw_kill_tagged "${slug}" "${tags}"
+    gw_kill_tagged "${slug}" "${sid}" "${tags}"
     if ! gw_ident "${dir}/log.ndjson"; then
       echo "stopped gemini-${slug} (agy never started)"
       return 0
     fi
   else
-    gw_kill_tagged "${slug}" "${tags}"
+    gw_kill_tagged "${slug}" "${sid}" "${tags}"
   fi
   sweep_run GEMINI_WORKER_ID worker-gemini "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}" || return 1
   echo "stopped gemini-${slug}"
@@ -615,7 +620,7 @@ gw_stop() {
 # its owner tags name the caller too, checked and killed in one tmux command, by name, which the lock keeps; the sweep
 # targets the identity on that ready line.
 gw_stop_own() {
-  local line me tags
+  local line me tags sid
   [[ -d ${STATE_ROOT}/$1 ]] || gw_die 2 "no Gemini worker named $1"
   gw_nearest stop
   me=$(gw_me)
@@ -625,12 +630,13 @@ gw_stop_own() {
   gw_ident_of "${line}" || gw_die 2 "gemini-$1's ready line names no process to stop"
   gw_lock_wt "$(gw_worktree "$1" "${line}")"
   # tmux prints a gone target's format with empty fields, so the name it prints says whether the session still lives.
-  if tags=$(gw_tmux display -p -t "=gemini-$1:" '#{session_name},#{@gemini_owner}:#{@gemini_owner_start}' 2> /dev/null) &&
-    [[ ${tags%%,*} == "gemini-$1" ]]; then
+  if tags=$(gw_tmux display -p -t "=gemini-$1:" '#{session_name},#{session_id},#{@gemini_owner}:#{@gemini_owner_start}' \
+    2> /dev/null) && [[ ${tags%%,*} == "gemini-$1" ]]; then
     tags=${tags#*,}
+    sid=${tags%%,*} tags=${tags#*,}
     # The caller's pid and start, or its pid alone where the session has no start tag, which the ready line backs.
     [[ ${tags} == "${me}" || ${tags} == "${me%%:*}:" ]] || gw_die 2 "gemini-$1 belongs to another director"
-    gw_kill_tagged "$1" "${tags}"
+    gw_kill_tagged "$1" "${sid}" "${tags}"
   fi
   sweep_run GEMINI_WORKER_ID worker-gemini "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}" || return 1
   echo "stopped gemini-$1"
