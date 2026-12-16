@@ -64,7 +64,8 @@ aw_origin_same() {
 
 # aw_trunk <root> [<name>]: AW_DEFAULT is origin's default branch, read now (a cached origin/HEAD can be stale);
 # AW_TRUNK the branch proven against (<name>, else the default); AW_TRUNK_SHA its tip, fetched now and pinned. Only
-# that tracking ref is written: `--refmap=` switches off the configured refspecs, which could move local branches.
+# that tracking ref is written, and only forward: `--refmap=` switches off the configured refspecs, which could move
+# local branches, and a rewritten trunk refuses rather than drop the old tip's last ref here.
 aw_trunk() {
   local root="$1" g out
   AW_WHY="can't read the clone's git dir"
@@ -78,18 +79,18 @@ aw_trunk() {
   { [ "$AW_TRUNK" != HEAD ] && git check-ref-format --branch "$AW_TRUNK" >/dev/null 2>&1; } \
     || { AW_WHY="--trunk needs an exact branch name: $AW_TRUNK"; return 1; }
   GIT_TERMINAL_PROMPT=0 git -C "$root" fetch --quiet --refmap= --no-prune --no-prune-tags --no-tags --no-recurse-submodules \
-    --no-write-fetch-head origin "+refs/heads/$AW_TRUNK:refs/remotes/origin/$AW_TRUNK" 2>/dev/null \
+    --no-write-fetch-head origin "refs/heads/$AW_TRUNK:refs/remotes/origin/$AW_TRUNK" 2>/dev/null \
     && AW_TRUNK_SHA=$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$AW_TRUNK^{commit}") \
-    || { AW_WHY="can't fetch origin/$AW_TRUNK"; return 1; }
+    || { AW_WHY="can't fetch origin/$AW_TRUNK (offline, or it no longer fast-forwards from the copy here)"; return 1; }
 }
 
 # aw_walk <worktree> <checked-out branch, or empty when detached>: reads the worktree's HEAD reflog newest first and
 # prints `W <branch> <oid>` once per branch this worktree changed (oid: the newest commit it left there), `w <branch>
 # <oid>` for the last commit of each older stretch on that branch, `O <oid>` for each commit HEAD held while
-# detached, and `G <oid>` for each tip given up on purpose: replaced by an amend, a reset that moved, or a finished
-# rebase that moved. A checkout entry ("moving from A to B") puts HEAD back on A for the older entries. Whole rebase
-# spans are skipped, detached entries included: a finished rebase leaves its result on the branch, an aborted one
-# discards on purpose. An expired reflog yields less.
+# detached, and `G <branch> <old> <new>` where an amend, a reset or a finished rebase replaced that branch's tip. An
+# entry that left HEAD where it was writes nothing. A checkout entry ("moving from A to B") puts HEAD back on A for the
+# older entries. Whole rebase spans are skipped, detached entries included: a finished rebase leaves its result on the
+# branch, an aborted one discards on purpose. An expired reflog yields less.
 aw_walk() {
   local log
   [ "$(git -C "$1" config --get extensions.refStorage 2>/dev/null)" != reftable ] || return 1   # no logs/HEAD to read
@@ -100,22 +101,20 @@ aw_walk() {
   awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$log" | awk -v cur="$2" '
     function hex(s) { return (length(s) == 40 || length(s) == 64) && s ~ /^[0-9a-f]+$/ }
     function orphan(s) { if (s !~ /^0+$/ && !(s in sup) && !(s in seen)) { seen[s] = 1; print "O " s } }
-    function gaveup(s) { if (!(s in sup)) { sup[s] = 1; print "G " s } }
     function wrote(b, s) {
       if (!(b in w)) { w[b] = 1; fresh = 0; print "W " b " " s }
-      else if (fresh) { fresh = 0; if (!(s in sup)) print "w " b " " s }
+      else if (fresh) { fresh = 0; print "w " b " " s }
     }
     {
       t = index($0, "\t"); msg = t ? substr($0, t + 1) : ""
       split(t ? substr($0, 1, t - 1) : $0, f, " "); old = f[1]; new = f[2]
       if (msg ~ /^[^:]* \((finish|abort)\): returning to refs\/heads\//) {
-        rbnew = msg ~ /^[^:]* \(finish\)/ ? new : ""
-        if (cur != "" && rbnew != "") wrote(cur, new)
+        rbnew = msg ~ /^[^:]* \(finish\)/ ? new : ""; rbto = cur
         sub(/^[^:]* \((finish|abort)\): returning to refs\/heads\//, "", msg)
         rb = msg; inrb = 1; cur = ""
       } else if (inrb && msg ~ /^[^:]* \(start\): checkout /) {
+        if (rbnew != "" && rbnew != old) { print "G " rb " " old " " rbnew; if (rbto != "") wrote(rbto, rbnew) }
         inrb = 0; cur = rb; fresh = 1
-        if (rbnew != "" && rbnew != old) gaveup(old)
       } else if (inrb) {
       } else if (msg ~ /^checkout: moving from /) {
         rest = substr(msg, 23); from = substr(rest, 1, index(rest, " to ") - 1)
@@ -125,11 +124,11 @@ aw_walk() {
       } else if (msg == "" || msg == "reset: moving to HEAD") {
         if (cur == "") orphan(new)
       } else if (cur == "") {
-        if (msg ~ /^commit \(amend\)/) gaveup(old)
+        if (msg ~ /^commit \(amend\)/ && old != new) sup[old] = 1
         else if (msg ~ /^reset:/) orphan(old)
         orphan(new)
-      } else {
-        if ((msg ~ /^commit \(amend\)/ || msg ~ /^reset:/) && old != new) gaveup(old)
+      } else if (old != new) {
+        if (msg ~ /^commit \(amend\)/ || msg ~ /^reset:/) print "G " cur " " old " " new
         wrote(cur, new)
       }
     }
@@ -268,7 +267,8 @@ aw_covered() {
 # its reflog alone may reach (AW_ORPHANS: held detached, or written to a branch that no longer holds them; and
 # AW_DETACHED, a detached HEAD itself) and the tips of its private refs
 # (refs/worktree, refs/bisect and refs/rewritten die with it), minus what the trunk, a proven PR head, a surviving
-# branch, a remote-tracking ref or a tag reaches. Fails when it cannot tell.
+# branch, a remote-tracking ref (a remote delete drops one only when the proofs cover it), the stash or a tag reaches.
+# Fails when it cannot tell.
 aw_lost() {
   local root="$1" wt="$2" o list="" priv
   shift 2
@@ -277,9 +277,10 @@ aw_lost() {
     git -C "$root" cat-file -e "$o^{commit}" 2>/dev/null && list="$list $o"
   done
   [ -n "$list" ] || return 0
-  local ex=() exr=() b
-  for b in "$@"; do ex+=("--exclude=$b"); exr+=("--exclude=origin/$b"); done
+  local ex=() b stash
+  for b in "$@"; do ex+=("--exclude=$b"); done
+  stash=$(git -C "$root" rev-parse --verify --quiet refs/stash) || stash=""
   # shellcheck disable=SC2046,SC2086  # oids: one word each
-  git -C "$root" rev-list $list --not "$AW_TRUNK_SHA" $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) \
-    ${ex[@]+"${ex[@]}"} --branches ${exr[@]+"${exr[@]}"} --remotes --tags
+  git -C "$root" rev-list $list --not "$AW_TRUNK_SHA" $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) $stash \
+    ${ex[@]+"${ex[@]}"} --branches --remotes --tags
 }

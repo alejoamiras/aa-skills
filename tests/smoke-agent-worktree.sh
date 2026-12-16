@@ -314,24 +314,29 @@ GD="$(git -C "$MR" rev-parse --path-format=absolute --git-common-dir)"
 mkdir -p "$GD/info" && : > "$GD/info/grafts"
 refused "a clone with info/grafts refuses" "info/grafts" "$AW" 'done' rj --merged
 rm "$GD/info/grafts"
+M0="$(git -C "$GB" rev-parse refs/heads/main)" T0="$(git -C "$MR" rev-parse refs/remotes/origin/main)"
+git -C "$GB" update-ref refs/heads/main "$("${GC[@]}" -C "$GB" commit-tree "$(git -C "$GB" rev-parse "$M0^{tree}")" -p "$M0^" -m rewritten)"
+refused "a rewritten trunk refuses" "no longer fast-forwards" "$AW" 'done' rj --merged
+t "...and leaves origin/main here where it was" test "$(git -C "$MR" rev-parse refs/remotes/origin/main)" = "$T0"
+git -C "$GB" update-ref refs/heads/main "$M0"
 
 # Work that removal would erase, though HEAD and every branch are proven.
 merged_wt det 30
 git -C "$(wt det)" checkout -q --detach && work det loose.txt && git -C "$(wt det)" checkout -q worktree-det
-refused "left behind: a detached commit" "commit(s) on no branch" "$AW" 'done' det --merged
+refused "left behind: a detached commit" "commit(s) no proof covers" "$AW" 'done' det --merged
 merged_wt dr 31
 git -C "$(wt dr)" checkout -q --detach && work dr loose.txt && git -C "$(wt dr)" reset -q --hard origin/main
 git -C "$(wt dr)" reflog delete 'HEAD@{1}'   # the commit's own entry: only the reset's old oid names it now
-refused "left behind: a detached commit, then reset to a merged one" "commit(s) on no branch" "$AW" 'done' dr --merged
+refused "left behind: a detached commit, then reset to a merged one" "commit(s) no proof covers" "$AW" 'done' dr --merged
 merged_wt pv 32
 git -C "$(wt pv)" update-ref refs/worktree/keep "$("${GC[@]}" -C "$(wt pv)" commit-tree "HEAD^{tree}" -p HEAD -m private)"
-refused "left behind: a commit under refs/worktree/" "commit(s) on no branch" "$AW" 'done' pv --merged
+refused "left behind: a commit under refs/worktree/" "commit(s) no proof covers" "$AW" 'done' pv --merged
 merged_wt au 33
 git -C "$(wt au)" update-index --assume-unchanged README.md && echo edit >> "$(wt au)/README.md"
 refused "hidden: an assume-unchanged edit" "index flags" "$AW" 'done' au --merged
 env -C "$MR" "$AW" new sc --no-start >/dev/null 2>&1 && work sc s.txt
 git -C "$(wt sc)" checkout -q -b sc-top main && git -C "$(wt sc)" branch -q -D worktree-sc
-refused "left behind: the last commit of a deleted worktree branch" "commit(s) on no branch" "$AW" 'done' sc --merged
+refused "left behind: the last commit of a deleted worktree branch" "commit(s) no proof covers" "$AW" 'done' sc --merged
 printf '#!/bin/sh\n{ echo break; cat "$1"; } > "$1.new" && mv "$1.new" "$1"\n' > "$S/seqbreak" && chmod +x "$S/seqbreak"
 env -C "$MR" "$AW" new ri --no-start >/dev/null 2>&1
 git -C "$(wt ri)" checkout -q -b scr && work ri u.txt && git -C "$(wt ri)" checkout -q worktree-ri && git -C "$(wt ri)" checkout -q scr
@@ -339,21 +344,27 @@ GIT_SEQUENCE_EDITOR="$S/seqbreak" "${GC[@]}" -C "$(wt ri)" rebase -q -i main >/d
 "${GC[@]}" -C "$(wt ri)" rebase --abort && git -C "$(wt ri)" reset -q --hard scr   # neither gives up u.txt
 git -C "$(wt ri)" checkout -q worktree-ri && git -C "$(wt ri)" branch -q -D scr
 git -C "$(wt ri)" checkout -q -b scr main && work ri v.txt && git -C "$(wt ri)" checkout -q worktree-ri
-refused "left behind: a commit from a name's earlier life" "commit(s) on no branch" "$AW" 'done' ri --merged
+refused "left behind: a commit from a name's earlier life" "commit(s) no proof covers" "$AW" 'done' ri --merged
+env -C "$MR" "$AW" new rt --no-start >/dev/null 2>&1
+git -C "$(wt rt)" checkout -q -b scr2 && work rt a2.txt && A2="$(git -C "$(wt rt)" rev-parse HEAD)" && git -C "$(wt rt)" reset -q --hard main
+git -C "$(wt rt)" checkout -q worktree-rt && git -C "$(wt rt)" checkout -q scr2 && git -C "$(wt rt)" reset -q --hard "$A2"
+git -C "$(wt rt)" checkout -q worktree-rt && git -C "$(wt rt)" branch -q -D scr2
+git -C "$(wt rt)" checkout -q -b scr2 main && work rt v2.txt && git -C "$(wt rt)" checkout -q worktree-rt
+refused "left behind: a commit restored after an earlier reset" "commit(s) no proof covers" "$AW" 'done' rt --merged
 env -C "$MR" "$AW" new rn --no-start >/dev/null 2>&1
 git -C "$(wt rn)" checkout -q -b topic2 && work rn t2.txt && git -C "$(wt rn)" checkout -q worktree-rn
 git -C "$MR" branch -q -D topic2 && git -C "$MR" branch -q --no-track topic2 origin/main
-refused "left behind: the last commit of a name recreated since" "commit(s) on no branch" "$AW" 'done' rn --merged
+refused "left behind: the last commit of a name recreated since" "commit(s) no proof covers" "$AW" 'done' rn --merged
 env -C "$MR" "$AW" new pr2 --no-start >/dev/null 2>&1
 git -C "$(wt pr2)" checkout -q --detach && work pr2 loose2.txt && git -C "$(wt pr2)" checkout -q worktree-pr2 && work pr2 p2.txt
 env GIT_REFLOG_ACTION="pull --rebase" GIT_SEQUENCE_EDITOR="$S/seqbreak" "${GC[@]}" -C "$(wt pr2)" rebase -q -i main >/dev/null 2>&1 || true
 "${GC[@]}" -C "$(wt pr2)" rebase --continue >/dev/null 2>&1
 git -C "$(wt pr2)" push -q origin worktree-pr2 && merge_pr 45 worktree-pr2
-refused "left behind: a detached commit older than a pull --rebase" "commit(s) on no branch" "$AW" 'done' pr2 --merged
+refused "left behind: a detached commit older than a pull --rebase" "commit(s) no proof covers" "$AW" 'done' pr2 --merged
 merged_wt sk 47
 git -C "$(wt sk)" update-index --skip-worktree README.md && echo edit >> "$(wt sk)/README.md"
 refused "hidden: a skip-worktree edit outside a sparse checkout" "index flags" "$AW" 'done' sk --merged
-t "left-behind and hidden work kept every worktree" test -d "$(wt det)" -a -d "$(wt dr)" -a -d "$(wt pv)" -a -d "$(wt au)" -a -d "$(wt sc)" -a -d "$(wt ri)" -a -d "$(wt rn)" -a -d "$(wt pr2)" -a -d "$(wt sk)"
+t "left-behind and hidden work kept every worktree" test -d "$(wt det)" -a -d "$(wt dr)" -a -d "$(wt pv)" -a -d "$(wt au)" -a -d "$(wt sc)" -a -d "$(wt ri)" -a -d "$(wt rt)" -a -d "$(wt rn)" -a -d "$(wt pr2)" -a -d "$(wt sk)"
 merged_wt sq 43
 mkdir "$(git -C "$(wt sq)" rev-parse --path-format=absolute --git-path sequencer)"
 refused "a pending cherry-pick sequence refuses" "sequencer in progress" "$AW" 'done' sq --merged
@@ -362,7 +373,7 @@ G="git -c user.email=t@t -c user.name=t -c commit.gpgsign=false -C '$(wt hm)'"
 refused "HEAD moved during the GitHub check" "HEAD moved while" env GH_HOOK="$G commit -q --allow-empty -m late" "$AW" 'done' hm --merged
 merged_wt hd 41
 G="git -c user.email=t@t -c user.name=t -c commit.gpgsign=false -C '$(wt hd)'"
-refused "a detached commit made during the GitHub check" "commit(s) on no branch" \
+refused "a detached commit made during the GitHub check" "commit(s) no proof covers" \
   env GH_HOOK="$G checkout -q --detach && $G commit -q --allow-empty -m loose && $G checkout -q worktree-hd" "$AW" 'done' hd --merged
 
 # A name this worktree wrote to, recreated elsewhere, is not the worktree's to delete; its pushed commit is not lost.
@@ -441,6 +452,19 @@ git -C "$MR" update-ref refs/remotes/origin/worktree-tr "$TU"
 "$AW" 'done' tr --merged > "$S/tr.out" 2>&1
 t "a tracking ref holding unproven work: it and the remote kept" bash -c '[ "$(git -C "$1" rev-parse refs/remotes/origin/worktree-tr)" = "$3" ] && git -C "$2" show-ref --verify --quiet refs/heads/worktree-tr && grep -q "holds commits no proof covers" "$4"' _ "$MR" "$GB" "$TU" "$S/tr.out"
 
+# A detached commit that a surviving ref still holds is not lost: the stash, or a tracking ref the remote delete keeps.
+merged_wt st 52
+git -C "$(wt st)" checkout -q --detach && work st loose-st.txt && echo wip >> "$(wt st)/st.txt"
+"${GC[@]}" -C "$(wt st)" stash -q && git -C "$(wt st)" checkout -q worktree-st
+t "a detached commit the stash holds: done exit 0" "$AW" 'done' st --merged
+git -C "$MR" stash drop -q
+env -C "$MR" "$AW" new tq --no-start >/dev/null 2>&1 && work tq tq.txt && git -C "$(wt tq)" push -q origin worktree-tq
+git -C "$MR" merge -q --ff-only worktree-tq && git -C "$MR" push -q origin main
+git -C "$(wt tq)" checkout -q --detach && work tq loose-tq.txt && TQ="$(git -C "$(wt tq)" rev-parse HEAD)" && git -C "$(wt tq)" checkout -q worktree-tq
+git -C "$MR" update-ref refs/remotes/origin/worktree-tq "$TQ"
+"$AW" 'done' tq --merged > "$S/tq.out" 2>&1; t "a detached commit a tracking ref holds: done exit 0" test $? = 0
+t "...that ref and its remote kept" bash -c '[ "$(git -C "$1" rev-parse refs/remotes/origin/worktree-tq)" = "$3" ] && git -C "$2" show-ref --verify --quiet refs/heads/worktree-tq' _ "$MR" "$GB" "$TQ"
+
 # Reflog shapes that must not refuse or delete: a recreated worktree-<slug> (pushed first) is left alone; a rebase
 # after switching away and back gives up the old tip on purpose; a branch only visited, even with an aborted rebase,
 # stays.
@@ -461,6 +485,11 @@ GIT_SEQUENCE_EDITOR="$S/seqbreak" "${GC[@]}" -C "$(wt ab)" rebase -q -i HEAD~1 >
 "${GC[@]}" -C "$(wt ab)" rebase --abort && git -C "$(wt ab)" checkout -q worktree-ab
 t "aborted rebase on a visited branch: done exit 0" "$AW" 'done' ab --merged
 t "aborted rebase on a visited branch: it survives" has_branch rel-ab
+merged_wt nr 51
+git -C "$MR" branch -q --no-track rel-nr main && git -C "$MR" push -q origin rel-nr
+git -C "$(wt nr)" checkout -q rel-nr && git -C "$(wt nr)" reset -q --hard rel-nr && git -C "$(wt nr)" checkout -q worktree-nr
+t "a no-op reset on a visited branch: done exit 0" "$AW" 'done' nr --merged
+t "...the branch and its remote survive" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/rel-nr && git -C "$2" show-ref --verify --quiet refs/heads/rel-nr' _ "$MR" "$GB"
 
 # HEAD's own shapes: on the trunk refuses; detached goes when inside a merged PR, refuses otherwise.
 env -C "$MR" "$AW" new ot --no-start >/dev/null 2>&1 && git -C "$(wt ot)" checkout -q --ignore-other-worktrees main

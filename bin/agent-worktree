@@ -21,7 +21,7 @@
 # It proves HEAD, then removes the worktree, every branch the worktree wrote to
 # that is proven, their remote counterparts at the proven tips, and the row; each
 # branch it keeps is printed with the reason. It refuses instead of forcing:
-# unproven HEAD, uncommitted work, commits left on no branch, a live process
+# unproven HEAD, uncommitted work, commits that would lose their last ref, a live process
 # inside, or a worktree holding submodules. Needs git >= 2.31 and, for squash
 # merges, an authenticated gh.
 #
@@ -566,23 +566,30 @@ done_prove_merged() {
   fi
 }
 
-# done_walk <worktree>: the HEAD reflog read against the branches now. `W <b>` for a branch it wrote to that still holds
-# the newest commit written there; `R <b>` for one recreated since; `O <oid>` for each commit only that reflog may
-# still reach: those HEAD held detached, and each written tip the branch no longer holds (deleted, or recreated),
-# unless a tip given up on purpose holds it.
+# done_walk <worktree>: `W <b>` for a branch the worktree wrote to that still holds its newest write there; `R <b>` for
+# one recreated since; `O <oid>` for each commit only the reflog may still reach (held detached, or a written tip its
+# branch no longer holds).
 done_walk() {
-  local walk gone kind b oid tip g
+  local walk gone="" kind b oid new tip gb g
   walk="$(aw_walk "$1" "$pin_branch")" || return 1
-  gone="$(printf '%s\n' "$walk" | awk '$1 == "G" { print $2 }')"
-  printf '%s\n' "$walk" | while read -r kind b oid; do
-    case "$kind" in O) echo "O $b"; continue ;; W | w) ;; *) continue ;; esac
+  # Newest first, so a rewrite gives up only what its own branch held before it, and only when the replacement no
+  # longer holds that tip.
+  printf '%s\n' "$walk" | while read -r kind b oid new; do
+    case "$kind" in
+      O) echo "O $b"; continue ;;
+      G) git -C "$fetched_root" merge-base --is-ancestor "$oid" "$new" 2>/dev/null || gone="$gone$b $oid"$'\n'; continue ;;
+      W | w) ;;
+      *) continue ;;
+    esac
     if tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")" \
         && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$tip" 2>/dev/null; then
       [ "$kind" != W ] || echo "W $b"; continue
     fi
     [ -z "$tip" ] || [ "$kind" != W ] || echo "R $b"
     if [ "$kind" = w ]; then
-      for g in $gone; do git -C "$fetched_root" merge-base --is-ancestor "$oid" "$g" 2>/dev/null && continue 2; done
+      while read -r gb g; do
+        [ "$gb" = "$b" ] && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$g" 2>/dev/null && continue 2
+      done <<< "$gone"
     fi
     echo "O $oid"
   done
@@ -635,11 +642,11 @@ done_remove_merged() {
   AW_ORPHANS="$(printf '%s\n' "$walk" | awk '$1 == "O" { print $2 }')"
   AW_DETACHED=""; [ -n "$pin_branch" ] || AW_DETACHED="$pin_head"
   lost="$(aw_lost "$root" "$path" ${doomed[@]+"${doomed[@]}"})" || die "refusing: can't tell whether removing $path loses commits"
-  [ -z "$lost" ] || die "refusing: removing $path would leave $(printf '%s\n' "$lost" | grep -c .) commit(s) on no branch, e.g. ${lost:0:9} — put them on a branch or push them, then rerun"
+  [ -z "$lost" ] || die "refusing: removing $path would drop the last ref to $(printf '%s\n' "$lost" | grep -c .) commit(s) no proof covers, e.g. ${lost:0:9} — put them on a branch or push them, then rerun"
   pids="$(aw_live "$path" 1)" || die "refusing: can't check for processes inside $path (no /proc, and lsof failed)"
   [ -z "$pids" ] || die "refusing: process(es) $(echo $pids) run inside $path — stop them and rerun"
-  # Never forced. That also leaves a worktree holding submodules in place: git refuses it, and removing it would
-  # delete those repositories along with any commit, stash or reflog entry that exists nowhere else.
+  # Unforced, so git refuses a worktree holding initialized submodules: their repositories, with any commit, stash or
+  # reflog entry that exists nowhere else, would go with it.
   git -C "$root" worktree remove "$path" \
     || die "git would not remove $path (reason above: changed since the check, locked, or it holds submodules, whose repositories would be deleted with it). Nothing else was touched"
   echo "removed worktree: $path"
