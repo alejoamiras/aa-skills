@@ -4,7 +4,8 @@
 # and whether stop ends a command agy left running. It spends quota, so it runs only with GEMINI_WORKER_LIVE=spend, from
 # a Claude Code director started with --dangerously-skip-permissions; no workflow runs it, and it refuses key mode. It
 # never reads the key file, the login or the pin: the pump does, and the facts it prints come from the pump's log, which
-# the pump has already redacted.
+# the pump has already redacted. GEMINI_WORKER_LIVE_NESTED=1 then starts a parent granted gemini and has its agy start a
+# child through the real engine; it prints both handles, and stops the child by its own handle.
 set -uo pipefail
 # An inherited GIT_DIR beats -C and would aim the scratch setup at another repository.
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_NAMESPACE GIT_PREFIX
@@ -209,4 +210,62 @@ echo "total: $TOKENS"
 jq -rR 'fromjson? | select(.src == "gw" and .type == "ready") | "pin: agy \(.version) sha256 \(.sha256), model \(.model), effort \(.effort)"' "$LOG"
 echo "sleep: pid ${SP:-none}, session ${SSID:-none}, start ${SSTART:-none}"
 echo "wall-clock: $((SECONDS - T0)) s"
+
+# --- nested: a parent granted gemini, whose agy starts a child --------------------------------------------------------
+[[ ${GEMINI_WORKER_LIVE_NESTED:-} == 1 ]] || exit "$FAIL"
+# The engine clears agy's environment, so the child lands on the default socket in the default dir, whatever this run's.
+CHILD_TMUX=(env -u TMUX_TMPDIR -u GEMINI_WORKER_TMUX_SOCKET)
+PSLUG="parent-$STAMP" CSLUG="child-$STAMP"
+PWT="$RUN/repo/.claude/worktrees/parent" CWT="$RUN/repo/.claude/worktrees/child"
+PLOG="$HOME/.cache/gemini-worker/$PSLUG/log.ndjson" CLOG="$HOME/.cache/gemini-worker/$CSLUG/log.ndjson"
+trap 'if [[ -d $STATE ]]; then "$CLI" stop "$SLUG" > /dev/null 2>&1 || echo "live: stop $SLUG failed: run it by hand" >&2; fi
+  if [[ -d $HOME/.cache/gemini-worker/$CSLUG ]]; then
+    "${CHILD_TMUX[@]}" "$CLI" stop "$CSLUG" --force > /dev/null 2>&1 || echo "live: stop $CSLUG failed: run it by hand on the default socket" >&2
+  fi
+  if [[ -d $HOME/.cache/gemini-worker/$PSLUG ]]; then "$CLI" stop "$PSLUG" > /dev/null 2>&1 || echo "live: stop $PSLUG failed: run it by hand" >&2; fi
+  printf "live: scratch %s\nlive: state %s\nlive: parent state %s\nlive: child state %s\n" "$RUN" "$STATE" "${PLOG%/*}" "${CLOG%/*}"' EXIT
+(cd "$REPO" && for w in parent child; do "${BARE[@]}" AGENTS_DIR="$RUN" "$ROOT/bin/agent-worktree" new "$w" --no-start || exit 1; done) >> "$RUN/worktree.out" 2>&1 ||
+  { echo "live: cannot make the parent and child worktrees; see $RUN/worktree.out" >&2; exit 1; }
+"$CLI" start "$PWT" --name "$PSLUG" --effort low --cap "$CAP" --may-start gemini > "$RUN/parent.out" || { echo "live: the parent did not start" >&2; exit 1; }
+echo "handle: parent gemini-$PSLUG on tmux -L ${GEMINI_WORKER_TMUX_SOCKET:-gemini-worker}${TMUX_TMPDIR:+ in $TMUX_TMPDIR}, state ${PLOG%/*}"
+AP=$(jq -rR 'fromjson? | select(.src == "gw" and .type == "spawned") | .pid' "$PLOG" | tail -n 1)
+AC=$(cat "/proc/$AP/comm" 2> /dev/null) AX=$(readlink "/proc/$AP/exe" 2> /dev/null)
+echo "agy: pid ${AP:-none} comm=${AC:-unreadable} exe=${AX:-unreadable}"
+if [[ $AC =~ ^[0-9]+$ && ${AX##*/} == agy ]] && grep -qzxF AGENT_MAY_START=gemini "/proc/$AP/environ" 2> /dev/null; then
+  echo "ok    the parent's agy has a numeric name, the agy executable and the grant"
+else
+  echo "FAIL  the parent's agy has a numeric name, the agy executable and the grant"
+  FAIL=1
+fi
+printf '%s\n' "Run exactly this one command with your shell tool, then answer with the single word started and nothing else:" \
+  "$CLI start $CWT --name $CSLUG --effort low --cap $CAP" > "$RUN/m3"
+"$CLI" send "$PSLUG" "$RUN/m3" > /dev/null || { echo "live: send to the parent failed" >&2; exit 1; }
+for ((i = 0; i < 3; i++)); do
+  "$CLI" wait "$PSLUG" 0 --timeout 300 > "$RUN/parent.wait"
+  rc=$?
+  ((rc == 3)) || break
+done
+((rc == 0)) || echo "live: wait on the parent exited $rc"
+CS=$("${CHILD_TMUX[@]}" tmux -L gemini-worker display -p -t "=gemini-$CSLUG:" '#{session_id} #{@gemini_owner}' 2> /dev/null)
+CP=$(jq -rR 'fromjson? | select(.src == "gw" and .type == "spawned") | .pid' "$CLOG" 2> /dev/null | tail -n 1)
+echo "handle: child gemini-$CSLUG on tmux -L gemini-worker in the default dir, session ${CS% *}, owner ${CS#* }, agy pid ${CP:-none}, state ${CLOG%/*}"
+if [[ -n $CS && ${CS#* } == "$AP" ]] &&
+  jq -enR --argjson a "${AP:-0}" 'first(inputs | fromjson? | select(.src == "gw" and .type == "ready")) | .director.pid == $a' "$CLOG" > /dev/null 2>&1; then
+  echo "ok    the parent's agy started the child, tagged and recorded with agy's pid"
+else
+  echo "FAIL  the parent's agy started the child, tagged and recorded with agy's pid"
+  FAIL=1
+fi
+"${CHILD_TMUX[@]}" "$CLI" stop "$CSLUG" --force
+rc=$?
+if ((rc == 0)) && ! "${CHILD_TMUX[@]}" tmux -L gemini-worker has-session -t "=gemini-$CSLUG" 2> /dev/null &&
+  { [[ -z $CP ]] || ! kill -0 "$CP" 2> /dev/null; }; then
+  echo "ok    the child, stopped by its own handle, is gone"
+else
+  echo "FAIL  the child, stopped by its own handle, is gone (stop exited $rc)"
+  FAIL=1
+fi
+"$CLI" stop "$PSLUG"
+rc=$?
+if ((rc == 0)) && ! kill -0 "$AP" 2> /dev/null; then echo "ok    the parent stopped"; else echo "FAIL  the parent stopped (stop exited $rc)"; FAIL=1; fi
 exit "$FAIL"

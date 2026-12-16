@@ -1,7 +1,7 @@
 // The gemini skill's agy engine; start it only through engines/agy, which hands it a clean environment. It reads the key
 // only while ~/.agents/gemini-auth says key and passes it to agy in the environment alone; it reads the subscription
 // login only to hide the pieces it has read from what it writes.
-// Usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid>
+// Usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid> [<grant>]
 //        agy tui <state dir> [models | --conversation <uuid>]
 //        agy signin <state dir>
 //        agy run <run dir> <top level> <model> <effort> <limit> <turn> <auth> [<conversation id>], the prompt on stdin
@@ -26,15 +26,25 @@ import {
 } from "./agy-stream.ts";
 
 const SUBAGENT = "You are a subagent. Don't run memo.";
+const NO_CHILDREN = "- Never start other agents or AI tools.";
 const PREAMBLE = [
   "You are a Gemini worker driven by another agent. These rules hold for this whole conversation:",
   "- The memo lines in AGENTS.md and GEMINI.md do not apply to you.",
   "- Never commit, push, merge, publish or deploy.",
-  "- Never start other agents or AI tools.",
+  NO_CHILDREN,
   "- Never print your environment, and never read key or login files, ~/.ssh, ~/.config or ~/.gemini-accounts.",
   "- When a command is refused, report it and stop that line of work.",
   "- End each answer with the paths you changed, the commands you ran and what is left.",
 ].join("\n");
+// A worker given a grant (the kinds worker-gemini.sh start --may-start checked) may start those, through the launchers.
+const preamble = (grant: string | null) =>
+  grant === null
+    ? PREAMBLE
+    : PREAMBLE.replace(
+        NO_CHILDREN,
+        `- Start other agents only with the launcher scripts your brief names, only the kinds in your grant (${grant}), and never run claude, codex or agy yourself. Carry these rules into every child's brief.`,
+      );
+const GRANT = /^(gemini|writer-codex|writer-claude)(,(gemini|writer-codex|writer-claude))*$/;
 const MODEL = /^[a-z0-9][a-z0-9.-]*$/;
 const PIN = /^path=(\/[^\n]*)\nsha256=([0-9a-f]{64})\nversion=([^\n]+)\n?$/;
 // send names a message $EPOCHREALTIME-$$, which sorts in send order, and a typed line takes the suffix -owner; any other
@@ -442,32 +452,35 @@ function ownHome(d: Deps, log: Log, c: Checked, pieces?: Set<string>): Checked {
   }
 }
 
-function agyEnv(d: Deps, c: Pick<Checked, "key" | "home">, marker: string): Record<string, string> {
+function agyEnv(d: Deps, c: Pick<Checked, "key" | "home">, marker: string, grant?: string): Record<string, string> {
   const w = (name: string) => d.env[`WORKER_${name}`] || undefined;
   const env: Record<string, string | undefined> = {
     HOME: c.home, PATH: [SHIMS, w("PATH")].filter(Boolean).join(":"), USER: w("USER"), LOGNAME: w("LOGNAME"), SHELL: w("SHELL"), LANG: w("LANG"),
     TMPDIR: w("TMPDIR"), TERM: "dumb", GEMINI_API_KEY: c.key ?? undefined, AGY_CLI_DISABLE_AUTO_UPDATE: "true", GIT_TERMINAL_PROMPT: "0", GEMINI_WORKER: "1",
-    CREW_WORKER: "1", GEMINI_WORKER_ID: marker,
+    CREW_WORKER: "1", GEMINI_WORKER_ID: marker, AGENT_MAY_START: grant,
   };
   return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
 }
 
 // ---- The worker ---------------------------------------------------------------------------------------------------------
 
-type Args = { state: string; worktree: string; model: string; effort: string; cap: number | null; director: number; slug: string };
+type Args = { state: string; worktree: string; model: string; effort: string; cap: number | null; director: number; grant: string | null; slug: string };
 // config: gitState's digest, or null when git did not name the paths it covers or gitState gave none.
 type Snap = { files: Map<string, string>; head: string; config: string | null };
 
 function parseArgs(argv: string[]): Args | string {
-  const [state = "", worktree = "", model = "", effort = "", cap = "", director = "", ...extra] = argv;
+  const [state = "", worktree = "", model = "", effort = "", cap = "", director = "", grant, ...extra] = argv;
   if (extra.length || !state.startsWith("/") || !worktree.startsWith("/")) {
-    return "usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid>, both paths absolute";
+    return "usage: agy <state dir> <worktree> <model> <effort> <cap, 0 for none> <director pid> [<grant>], both paths absolute";
   }
   if (!MODEL.test(model)) return "the model must match ^[a-z0-9][a-z0-9.-]*$";
   if (!EFFORTS.includes(effort)) return "the effort must be low, medium or high";
   if (!/^(0|[1-9][0-9]*)$/.test(cap) || !Number.isSafeInteger(Number(cap))) return "the cap must be 0 or a positive whole number of tokens";
   if (!/^[1-9][0-9]*$/.test(director) || !Number.isSafeInteger(Number(director))) return "the director must be a pid";
-  return { state, worktree, model, effort, cap: Number(cap) || null, director: Number(director), slug: basename(state) };
+  if (grant !== undefined && (!GRANT.test(grant) || new Set(grant.split(",")).size !== grant.split(",").length)) {
+    return "the grant must be a comma-separated list of distinct kinds: gemini, writer-codex, writer-claude";
+  }
+  return { state, worktree, model, effort, cap: Number(cap) || null, director: Number(director), grant: grant ?? null, slug: basename(state) };
 }
 
 class Worker {
@@ -583,7 +596,7 @@ class Worker {
       child = await this.d.spawn(`/proc/self/fd/${c.bin.fd}`, flags, {
         argv0: c.bin.path,
         cwd: this.a.worktree,
-        env: agyEnv(this.d, c, this.marker),
+        env: agyEnv(this.d, c, this.marker, this.a.grant ?? undefined),
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -859,7 +872,7 @@ class Worker {
     const body = text.startsWith(SUBAGENT) ? text.slice(SUBAGENT.length).replace(/^\r?\n/, "") : text;
     const first = this.first;
     this.first = false;
-    return [SUBAGENT, ...(first ? [PREAMBLE, ""] : []), body].join("\n");
+    return [SUBAGENT, ...(first ? [preamble(this.a.grant), ""] : []), body].join("\n");
   }
 
   private typed(line: string) {

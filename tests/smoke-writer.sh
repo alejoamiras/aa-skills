@@ -41,6 +41,7 @@ export PATH="$S/bin:/usr/bin:/bin"
 unset CODEX_ACCOUNT CODEX_HOME CLAUDE_ACCOUNT CLAUDE_ACCOUNTS_ROOT CLAUDE_PID CODEX_THREAD_ID AGENT_WRITER AGENT_CONSULT \
   GEMINI_WORKER CREW_WORKER CODEX_SANDBOX CODEX_SANDBOX_NETWORK_DISABLED
 W="$ROOT/skills/codex/scripts/writer-codex.sh"
+C="$ROOT/skills/claude/scripts/writer-claude.sh"
 
 # The codex stub: logs its argv, cwd, environment and stdin per call, prints a thread.started and a turn.completed, and
 # writes its -o answer; $S/mode/codex names what else it does in the worktree (its cwd).
@@ -53,6 +54,12 @@ echo "$n" > "$s/calls/n"
 printf '%s\n' "$@" > "$s/calls/codex-$n.argv"
 pwd -P > "$s/calls/codex-$n.cwd"
 env > "$s/calls/codex-$n.env"
+# The parent is the turn's wrapper: the names in its environment show what the scrub before the CLI's env -i left.
+# Valid names only, and CLAUDE_PID's numeric value, so no inherited secret, multiline ones included, lands on disk.
+while IFS= read -r -d '' kv; do
+  [[ ${kv%%=*} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && echo "${kv%%=*}"
+  [[ ${kv} =~ ^CLAUDE_PID=[0-9]+$ ]] && echo "${kv}"
+done < "/proc/$PPID/environ" > "$s/calls/codex-$n.penv"
 cat > "$s/calls/codex-$n.stdin"
 sid=0c0dec00-0000-4000-8000-0000000000aa out="" prev=""
 for a in "$@"; do
@@ -159,6 +166,7 @@ ws_director bypass codex --dangerously-bypass-approvals-and-sandbox
 ws_director afm codex --approve-for-me
 ws_director plain codex
 ws_director ro codex -s read-only
+ws_director edit codex -s workspace-write -a never
 
 # --- refusals at start, before anything exists ------------------------------------------------------------------------
 # Detached, under a fake that is no harness: a session running this smoke must not count as the director.
@@ -209,9 +217,11 @@ rm "$HOME/.agents/codex-sandbox"
 ws_as bypass "$W" start "$W1" "$S/p1.md"
 ws_t "refuse: rung 1 (Codex's own sandbox) is switched off" sh -c '[ "$0" = 2 ] && grep -q "switched off" "$1"' "$RC" "$S/e"
 printf 'approve-for-me\n' > "$HOME/.agents/codex-sandbox"
-ws_as afm "$W" start "$W1" "$S/p1.md"
-ws_t "refuse: a rung-2 director (--approve-for-me) on a host without Codex's sandbox: the writer needs rung 3" sh -c '[ "$0" = 2 ] &&
-  grep -q "prove rung 2; a rung-2 codex writer needs rung 3 or higher" "$1"' "$RC" "$S/e"
+ws_as edit "$W" start "$W1" "$S/p1.md"
+ws_t "refuse: a rung-1 director on a host without Codex's sandbox: the writer needs rung 2" sh -c '[ "$0" = 2 ] &&
+  grep -q "prove rung 1; a rung-2 codex writer needs rung 2 or higher" "$1"' "$RC" "$S/e"
+ws_as afm env CODEX_SANDBOX=seatbelt "$W" start "$W1" "$S/p1.md"
+ws_t "refuse: a rung-2 director's command inside Codex's sandbox" sh -c '[ "$0" = 2 ] && grep -q "run it escalated" "$1"' "$RC" "$S/e"
 ws_t "refusals left no state dir and called no CLI" ws_none
 
 # --- a writer's life --------------------------------------------------------------------------------------------------
@@ -264,6 +274,12 @@ ws_t "send: a .codex made since start is refused" sh -c '[ "$0" = 2 ] && grep -q
 rmdir "$W1/.codex"
 ws_as plain "$W" wait one 3 --timeout 5
 ws_t "wait: another director is refused" sh -c '[ "$0" = 2 ] && grep -q "another director" "$1"' "$RC" "$S/e"
+for m in AGENT_CONSULT AGENT_WRITER; do
+  ws_as bypass env "$m=1" "$W" wait one 3 --timeout 5
+  ws_t "wait: refused under $m, even from the owner" sh -c '[ "$0" = 2 ] && grep -q "steers nothing ($1)" "$2"' "$RC" "$m" "$S/e"
+  ws_as bypass env "$m=1" "$W" stop one
+  ws_t "stop: refused under $m, even from the owner" sh -c '[ "$0" = 2 ] && grep -q "steers nothing ($1)" "$2"' "$RC" "$m" "$S/e"
+done
 ws_as bypass "$W" wait one 3 --timeout 5
 ws_t "wait: idle with nothing new exits 3" sh -c '[ "$0" = 3 ] && grep -qx WRITER_STATE=idle "$1"' "$RC" "$S/o"
 # The state dir is read as data: what a turn's process writes there never runs, reaches an argv or names a target.
@@ -389,13 +405,52 @@ ws_t "a child that leads its own session is ended with the turn (marker sweep)" 
 ws_as bypass "$W" stop seven
 ws_director gone codex --dangerously-bypass-approvals-and-sandbox
 ws_mode codex sleep
-ws_as gone "$W" start "$W3" "$S/p1.md" --name eight
+ws_as gone env GEMINI_API_KEY=canary-gemini-key GEMINI_WORKER_ID=canary-worker-id CLAUDE_CODE_MESSAGING_TOKEN=canary-token \
+  "$W" start "$W3" "$S/p1.md" --name eight
 ws_t "a writer under a director that will end starts" sh -c '[ "$0" = 0 ]' "$RC"
+ws_t "the turn's wrapper holds no Gemini key, worker id or messaging token" sh -c 'p=$(cut -d" " -f1 "$0/run") && [ -r "/proc/$p/environ" ] &&
+  ! tr "\0" "\n" < "/proc/$p/environ" | grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID|CLAUDE_CODE_MESSAGING_TOKEN)="' "$HOME/.cache/agent-writer/codex-eight"
 : > "$S/q-gone/quit"
 for _ in $(seq 100); do kill -0 "$(cat "$S/d-gone.pid")" 2> /dev/null || break; sleep 0.1; done
 for _ in $(seq 100); do [ -e "$HOME/.cache/agent-writer/codex-eight/turn-1.rec" ] && break; sleep 0.1; done
 ws_t "the director's end ends the turn: interrupted, gone, no process left" sh -c 'grep -q "status=interrupted" "$0/turn-1.rec" &&
   grep -q "director is gone" "$0/gone" && ! pgrep -f "ws-stub-sleep-$1" > /dev/null' "$HOME/.cache/agent-writer/codex-eight" "$$"
+
+# --- a rung-2 director, and workers as directors ----------------------------------------------------------------------
+rm -f "$S/mode/codex"
+git -C "$W2" checkout -q -- . && git -C "$W2" clean -qfd
+ws_as afm "$W" start "$W2" "$S/p1.md" --name afm && ws_as afm "$W" wait afm 0 --timeout 30 && ws_as afm "$W" send afm "$S/p2.md" &&
+  ws_as afm "$W" wait afm 1 --timeout 30
+ws_t "a rung-2 director (--approve-for-me) on a host without Codex's sandbox starts a Codex writer and sends it a turn" sh -c '[ "$0" = 0 ] &&
+  grep -q "^turn 2: from=director status=ok" "$1"' "$RC" "$S/o"
+ws_as afm "$W" stop afm
+# A crew worker started without permission checks: CREW_WORKER and its grant in its own environment, as crew sets them.
+CREW_WORKER=1 AGENT_MAY_START=gemini,writer-codex ws_director cw claude --dangerously-skip-permissions
+CREW_WORKER=1 AGENT_MAY_START=writer-claude ws_director cwc claude --dangerously-skip-permissions
+CREW_WORKER=1 AGENT_MAY_START=writer-codex ws_director cwa codex --approve-for-me
+ws_as cw "$W" start "$W2" "$S/p1.md" --name sub && ws_as cw "$W" wait sub 0 --timeout 30
+N=$(cat "$S/calls/n")
+ws_t "sub-writer: a worker granted writer-codex gets a turn through the wrapper, and no worker variable reaches the wrapper or the CLI" sh -c '[ "$0" = 0 ] &&
+  grep -q "^turn 1: from=director status=ok" "$1" && grep -qx "CLAUDE_PID=$4" "$3" &&
+  ! grep -qE "^(CREW_WORKER|GEMINI_WORKER|AGENT_MAY_START|CLAUDE_CODE_MESSAGING_TOKEN)=" "$2" &&
+  ! grep -qxE "CREW_WORKER|GEMINI_WORKER|AGENT_MAY_START|CLAUDE_CODE_MESSAGING_TOKEN" "$3"' "$RC" "$S/o" "$S/calls/codex-$N.env" "$S/calls/codex-$N.penv" "$(cat "$S/d-cw.pid")"
+SD="$HOME/.cache/agent-writer/codex-sub"
+cp "$S/p2.md" "$SD/turn-2.prompt"
+ws_as cw env CREW_WORKER=1 "$W" _turn "$SD" 2 "$(sed -n 's/^marker=//p' "$SD/meta" | head -n 1)"
+ws_t "sub-writer: _turn called under a worker with the writer's own state is refused, and no CLI starts" sh -c '[ "$0" = 2 ] &&
+  grep -q "_turn runs only from start or send (CREW_WORKER is set)" "$1" && [ "$(cat "$2")" = "$3" ]' "$RC" "$S/e" "$S/calls/n" "$N"
+rm -f "$SD/turn-2.prompt"
+ws_as cw "$W" stop sub --force
+ws_t "sub-writer: stop --force under a worker is refused" sh -c '[ "$0" = 2 ] && grep -q "force is the owner" "$1"' "$RC" "$S/e"
+ws_as cw "$W" stop sub
+ws_t "sub-writer: the worker stops its own writer" sh -c '[ "$0" = 0 ] && grep -qx "stopped codex-sub" "$1"' "$RC" "$S/o"
+ws_as cw "$C" start "$W2" "$S/p1.md" --name subc
+ws_t "sub-writer: a Claude writer is refused to a worker granted only writer-codex" sh -c '[ "$0" = 2 ] &&
+  grep -q "starts only what its grant names (AGENT_MAY_START: gemini,writer-codex), not writer-claude" "$1"' "$RC" "$S/e"
+ws_as cwc "$W" start "$W2" "$S/p1.md" --name subx
+ws_t "sub-writer: a Codex writer is refused to a worker granted only writer-claude" sh -c '[ "$0" = 2 ] && grep -q "not writer-codex" "$1"' "$RC" "$S/e"
+ws_as cwa "$W" start "$W2" "$S/p1.md" --name suba
+ws_t "sub-writer: a worker at rung 2 is refused, grant or not" sh -c '[ "$0" = 2 ] && grep -q "they prove rung 2" "$1"' "$RC" "$S/e"
 
 # --- start's exit 4 ---------------------------------------------------------------------------------------------------
 ws_mode codex nothread
@@ -404,7 +459,6 @@ ws_t "a first turn that records no session: exit 4, its state moved aside" sh -c
   ls -d "$1"/codex-nine.* > /dev/null' "$RC" "$HOME/.cache/agent-writer"
 
 # --- the Claude writer ------------------------------------------------------------------------------------------------
-C="$ROOT/skills/claude/scripts/writer-claude.sh"
 ws_director cplain claude
 ws_director cedit claude --permission-mode acceptEdits
 git -C "$W3" checkout -q -- . && git -C "$W3" clean -qfd
@@ -433,6 +487,39 @@ ws_as cedit "$C" stop c1
 ws_t "claude: stop" sh -c '[ "$0" = 0 ]' "$RC"
 ws_as cplain "$W" start "$W3" "$S/p1.md" --name c2
 ws_t "codex from a plain Claude director: refused, rung 0" sh -c '[ "$0" = 2 ] && grep -q "prove rung 0" "$1"' "$RC" "$S/e"
+
+# --- a Gemini worker's agy as the director ---------------------------------------------------------------------------
+# As the engine starts agy: exec'd from a descriptor without permission checks, granted both writers, with the
+# subscription home as HOME, the key and the marker set, and this repository's shims leading PATH. The writer takes back
+# the home above it, where the sandbox file sits, and drops the shims, so the stub CLIs answer.
+GA="$HOME/.gemini-accounts/sub"
+GEMINI_WORKER=1 CREW_WORKER=1 GEMINI_WORKER_ID=ga.canary-worker-id AGENT_MAY_START=writer-codex,writer-claude HOME="$GA" \
+  GEMINI_API_KEY=canary-gemini-key PATH="$ROOT/skills/gemini/shims:$PATH" ws_director ga agyfd --dangerously-skip-permissions
+git -C "$W2" checkout -q -- . && git -C "$W2" clean -qfd
+rm -f "$S/mode/codex" "$S/mode/claude"
+ws_as ga "$W" start "$W2" "$S/p1.md" --name ga && ws_as ga "$W" wait ga 0 --timeout 30
+N=$(cat "$S/calls/n")
+ws_t "gemini parent: its agy gets a Codex writer's turn from the stub CLI, in the home above the subscription home, with no key or worker id" \
+  sh -c '[ "$0" = 0 ] && grep -q "^turn 1: from=director status=ok" "$1" && grep -qx "HOME=$3" "$2/codex-$4.env" && [ -d "$3/.cache/agent-writer/codex-ga" ] &&
+    [ ! -e "$5" ] && ! grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID)=|canary-" "$2/codex-$4.env" && ! grep -qxE "GEMINI_API_KEY|GEMINI_WORKER_ID" "$2/codex-$4.penv"' \
+  "$RC" "$S/o" "$S/calls" "$HOME" "$N" "$GA"
+ws_as ga "$W" stop ga
+ws_t "gemini parent: its agy stops its own Codex writer" sh -c '[ "$0" = 0 ] && grep -qx "stopped codex-ga" "$1"' "$RC" "$S/o"
+M=$(($(cat "$S/calls/cn") + 1))
+ws_as ga "$C" start "$W2" "$S/p1.md" --name gc && ws_as ga "$C" wait gc 0 --timeout 30
+ws_t "gemini parent: its agy gets a Claude writer's turn through claude-usage, in the home above, with no key or worker id" \
+  sh -c '[ "$0" = 0 ] && grep -q "^turn 1: from=director status=ok" "$1" && grep -qx "HOME=$3" "$2/claude-$4.env" &&
+    ! grep -qE "^(GEMINI_API_KEY|GEMINI_WORKER_ID)=|canary-" "$2/claude-$4.env"' "$RC" "$S/o" "$S/calls" "$HOME" "$M"
+ws_as ga "$C" stop gc
+ws_mode codex sleep
+ws_as ga "$W" start "$W2" "$S/p1.md" --name gz
+ws_t "gemini parent: a writer under an agy that will end starts" sh -c '[ "$0" = 0 ]' "$RC"
+: > "$S/q-ga/quit"
+for _ in $(seq 100); do kill -0 "$(cat "$S/d-ga.pid")" 2> /dev/null || break; sleep 0.1; done
+for _ in $(seq 100); do [ -e "$HOME/.cache/agent-writer/codex-gz/turn-1.rec" ] && break; sleep 0.1; done
+ws_t "gemini parent: its agy's end ends the turn, and no process is left" sh -c 'grep -q "status=interrupted" "$0/turn-1.rec" &&
+  grep -q "director is gone" "$0/gone" && ! pgrep -f "ws-stub-sleep-$1" > /dev/null' "$HOME/.cache/agent-writer/codex-gz" "$$"
+rm -f "$S/mode/codex"
 
 ((FAIL)) && exit 1
 echo "ALL WRITER SMOKE TESTS PASSED"

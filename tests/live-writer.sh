@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Live check for the writers: real Codex and Claude sessions, on the accounts the environment sets, edit a scratch clone
 # under ~/.cache. Spends real tokens, so it runs only with WRITER_LIVE=spend. Run it from a real director session
-# (Claude Code or `codex exec`) whose launch flags prove the writers' rungs: rung 3 (no permission checks) for the Codex
-# writer on a host without Codex's sandbox, rung 1 for the Claude writer.
+# (Claude Code or `codex exec`) whose launch flags prove the writers' rungs: rung 2 (auto mode or --approve-for-me) or
+# higher for the Codex writer on a host without Codex's sandbox, rung 1 for the Claude writer.
 #   WRITER_LIVE_FAMILIES  the writers to check (default: codex claude)
 #   WRITER_LIVE_STRESS    reads of each /proc path against a busy process (default 1000): every one must succeed
 #   WRITER_LIVE_GEMINI=1  also start, message and stop a Gemini worker (needs a director proving rung 3)

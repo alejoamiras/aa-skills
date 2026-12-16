@@ -3,24 +3,32 @@
 # own session on a private tmux server, reachable with SendMessage at
 # uds:<socket>.
 #
-#   crew.sh spawn <account> <dir> --permission-mode <mode> [--name <slug>]
-#                 [--model <model>] [--ssh-agent]
+#   crew.sh spawn <account> <dir> --permission-mode <mode> [--may-start <kinds>]
+#                 [--name <slug>] [--model <model>] [--ssh-agent]
 #       start a worker; prints CREW_* lines (session, account, pid, address,
 #       director address, attach command). The brief is sent afterwards with
 #       SendMessage, never as an argument. bypassPermissions is accepted
 #       only when the director itself was started without permission checks.
+#       --may-start (bypassPermissions only) lets the worker start the kinds
+#       its brief names: crew, gemini, writer-codex, writer-claude, comma-
+#       separated, or all; without it the worker starts nothing.
 #       exit 1 refused · 2 account busy or locked · 3 started but not
 #       registered (kept) · 4 died or could not be tagged (removed)
-#   crew.sh peers [--json]      live Claude Code sessions on every account
+#   crew.sh peers [--json]      live Claude Code sessions on every account,
+#                               with the pid of the session that started each
+#                               crew worker (OWNER)
 #   crew.sh tail <slug|pid> [-n N]
 #                               a worker's last N assistant turns (max 20)
 #   crew.sh stop <slug> | --mine | --orphans  [--force]
 #       end workers this director started (--force: any crew worker, only on
-#       the owner's request; --orphans: workers whose director is gone)
+#       the owner's request; --orphans: workers whose director is gone; under a
+#       worker, neither)
 #
 # Spawn runs only inside a Claude Code director: its pid and start time are
-# the owner tag. The guards here prevent accidents; a worker is a same-user
-# process and could bypass every one of them.
+# the owner tag. A worker is a director only for the kinds its --may-start
+# grant names, and only when it was started without permission checks. The
+# guards here prevent accidents; a worker is a same-user process and could
+# bypass every one of them.
 #
 # CREW_TMUX_SOCKET names the tmux server (default crew); CREW_REGISTER_TIMEOUT
 # bounds the wait for a worker to register (default 45 s).
@@ -108,6 +116,27 @@ check_mode() {
   return 0
 }
 
+# Admits a spawn of a worker in mode $1, handed the grant $3 when $2 is 1; sets CREW_OWNER and CREW_GRANT.
+crew_admit() {
+  director_may_start crew || die "${DIRECTOR_WHY}"
+  # A headless lead's messaging socket is its orchestrator's: its worker would report there, outside orchy's caps and
+  # stop tree.
+  if director_marked ORCHY_LEAD; then
+    director_mark_why ORCHY_LEAD "an orchy lead starts no crew worker (ORCHY_LEAD)"
+    die "${DIRECTOR_WHY}"
+  fi
+  if [[ -z ${CLAUDE_CODE_MESSAGING_SOCKET:-} ]] || ! CREW_OWNER=$(my_owner); then
+    die "spawn runs only from a Claude Code session, the nearest one above it (CLAUDE_PID and CLAUDE_CODE_MESSAGING_SOCKET)"
+  fi
+  check_mode "$1"
+  CREW_GRANT=""
+  (($2)) || return 0
+  [[ $1 == bypassPermissions ]] ||
+    die "--may-start needs --permission-mode bypassPermissions: only a worker started without permission checks starts children"
+  director_may_grant "$3" || die "--may-start: ${DIRECTOR_WHY}"
+  CREW_GRANT=${DIRECTOR_GRANT}
+}
+
 # A worker mode's rung on lib/director.sh's ladder.
 crew_mode_rung() {
   case $1 in
@@ -129,9 +158,6 @@ homes() {
   done
 }
 
-# By session id ($N): a name can be freed and taken again between two calls.
-opt() { T show-options -v -t "$1" "$2" 2> /dev/null; }
-
 # Waits for a HUP'd worker to exit, escalating to TERM, then KILL. Every signal
 # is preceded by an identity check, so a recycled pid is never hit. Fails only
 # if the same process is still alive at the end.
@@ -151,14 +177,15 @@ pane_tail() { T capture-pane -p -t "$1" 2> /dev/null | grep -v '^[[:space:]]*$' 
 
 # --- spawn --------------------------------------------------------------------
 cmd_spawn() {
-  local account="" dir="" mode="" slug="" model="" ssh=0 owner key home phys launch out sid ppid wstart v
+  local account="" dir="" mode="" slug="" model="" ssh=0 grant="" granted=0 key home phys launch out sid ppid wstart v
   local deadline f rc
   while (($#)); do
     case "$1" in
-      --permission-mode | --name | --model) (($# >= 2)) || die "$1 needs a value" ;;
+      --permission-mode | --name | --model | --may-start) (($# >= 2)) || die "$1 needs a value" ;;
     esac
     case "$1" in
       --permission-mode) mode="$2"; shift 2 ;;
+      --may-start) grant="$2"; granted=1; shift 2 ;;
       --name) slug="$2"; shift 2 ;;
       --model) model="$2"; shift 2 ;;
       --ssh-agent) ssh=1; shift ;;
@@ -166,12 +193,9 @@ cmd_spawn() {
       *) if [[ -z ${account} ]]; then account="$1"; elif [[ -z ${dir} ]]; then dir="$1"; else die "unexpected argument: $1"; fi; shift ;;
     esac
   done
-  director_is_worker && die "this runs under a worker or a consult (${DIRECTOR_MARK}); workers never start workers"
-  [[ -n ${account} && -n ${dir} ]] || die "usage: crew.sh spawn <account> <dir> --permission-mode <mode> [--name <slug>] [--model <m>] [--ssh-agent]"
-  if [[ -z ${CLAUDE_CODE_MESSAGING_SOCKET:-} ]] || ! owner=$(my_owner); then
-    die "spawn runs only from a Claude Code session, the nearest one above it (CLAUDE_PID and CLAUDE_CODE_MESSAGING_SOCKET)"
-  fi
-  check_mode "${mode}"
+  [[ -n ${account} && -n ${dir} ]] ||
+    die "usage: crew.sh spawn <account> <dir> --permission-mode <mode> [--may-start <kinds>] [--name <slug>] [--model <m>] [--ssh-agent]"
+  crew_admit "${mode}" "${granted}" "${grant}"
   [[ -d ${dir} ]] || die "not a directory: ${dir}"
   phys=$(cd "${dir}" && pwd -P) || die "cannot enter ${dir}"
   key=$("${CU_BIN}" resolve "${account}") || die "cannot resolve account ${account}"
@@ -182,6 +206,7 @@ cmd_spawn() {
   local -a wenv=(HOME="${HOME}" PATH="${CLEAN_PATH}" USER="${USER:-}" LOGNAME="${LOGNAME:-${USER:-}}"
     SHELL="${SHELL:-/bin/bash}" TERM=xterm-256color LANG="${LANG:-en_US.UTF-8}" TMPDIR="${TMPDIR:-/tmp}"
     CLAUDE_ACCOUNTS_ROOT="${ROOT}" CREW_WORKER=1)
+  [[ -n ${CREW_GRANT} ]] && wenv+=(AGENT_MAY_START="${CREW_GRANT}")
   ((ssh)) && [[ -n ${SSH_AUTH_SOCK:-} ]] && wenv+=(SSH_AUTH_SOCK="${SSH_AUTH_SOCK}")
   # tmux splits command lists on an argument's trailing ';', even in argv.
   for v in "${phys}" "${wenv[@]}" "${model}"; do
@@ -211,7 +236,7 @@ cmd_spawn() {
   # worker lives.
   if ! { [[ -n ${wstart} ]] &&
     "${CU_BIN}" hold "=${key}" "${launch}" "$$" "${ppid}" &&
-    T set-option -t "${sid}" @crew_owner "${owner}" &&
+    T set-option -t "${sid}" @crew_owner "${CREW_OWNER}" &&
     T set-option -t "${sid}" @crew_pid "${ppid}:${wstart}" &&
     T set-option -t "${sid}" @crew_launch "${launch}" &&
     T set-option -t "${sid}" @crew_account "${key}" &&
@@ -252,23 +277,23 @@ cmd_spawn() {
 
 # --- peers --------------------------------------------------------------------
 cmd_peers() {
-  local json=0 crew acct home f pid start name status cwd sockp slug rows=""
+  local json=0 crew acct home f pid start name status cwd sockp slug by rows=""
   [[ ${1:-} == --json ]] && json=1
-  crew=$(T list-panes -a -F '#{pane_pid} #{session_name}' 2> /dev/null)
+  crew=$(T list-panes -a -F '#{pane_pid} #{session_name} #{@crew_owner}' 2> /dev/null)
   while IFS=$'\t' read -r acct home; do
     for f in "${home}"/sessions/*.json; do
       [[ -f ${f} ]] || continue
       IFS=$'\t' read -r pid start name status cwd sockp < <(jq -r '[.pid, .procStart, .name // "-", .status // "-", .cwd // "-", .messagingSocketPath // ""] | @tsv' "${f}" 2> /dev/null) || continue
       alive_as "${pid}" "${start}" || continue
       [[ ${pid} == "${CLAUDE_PID:-}" ]] && continue
-      slug=$(awk -v p="${pid}" '$1 == p { print $2; exit }' <<< "${crew}")
-      rows+="${acct}"$'\t'"${name}"$'\t'"${status}"$'\t'"${pid}"$'\t'"${slug:--}"$'\t'"${cwd}"$'\t'"uds:${sockp}"$'\n'
+      read -r slug by < <(awk -v p="${pid}" '$1 == p { sub(/:.*/, "", $3); print $2, $3; exit }' <<< "${crew}")
+      rows+="${acct}"$'\t'"${name}"$'\t'"${status}"$'\t'"${pid}"$'\t'"${slug:--}"$'\t'"${by:--}"$'\t'"${cwd}"$'\t'"uds:${sockp}"$'\n'
     done
   done < <(homes)
   if ((json)); then
-    jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {account: .[0], name: .[1], status: .[2], pid: (.[3] | tonumber), crew: .[4], cwd: .[5], address: .[6]})' <<< "${rows}"
+    jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {account: .[0], name: .[1], status: .[2], pid: (.[3] | tonumber), crew: .[4], owner: (.[5] | tonumber? // null), cwd: .[6], address: .[7]})' <<< "${rows}"
   else
-    { printf 'ACCOUNT\tNAME\tSTATUS\tPID\tCREW\tCWD\tADDRESS\n'; printf '%s' "${rows}"; } | column -t -s $'\t'
+    { printf 'ACCOUNT\tNAME\tSTATUS\tPID\tCREW\tOWNER\tCWD\tADDRESS\n'; printf '%s' "${rows}"; } | column -t -s $'\t'
   fi
 }
 
@@ -304,19 +329,24 @@ cmd_tail() {
 }
 
 # --- stop ---------------------------------------------------------------------
+# Stops session $1 ($2 by name) from the snapshot cmd_stop read: launch $3, @crew_pid $4, pane pid $5, pane dead $6.
+# Each kill is one tmux command that checks the launch id, unique per spawn, so a server that emptied and restarted
+# since, reusing the session id, never has another director's worker killed.
 stop_one() {
-  local id="$1" s="$2" rec rpid rstart live
-  if [[ $(T display -p -t "${id}" '#{pane_dead}' 2> /dev/null) == 1 ]]; then
-    T kill-session -t "${id}" && printf 'stopped %s (already exited)\n' "${s}"
+  local id="$1" s="$2" launch="$3" rpid="${4%%:*}" rstart="${4#*:}" live="$5"
+  # Two empty launch ids compare equal, so a session spawn never tagged is never stopped.
+  [[ -n ${launch} ]] || { printf 'crew: refusing %s: spawn never tagged it with a launch id\n' "${s}" >&2; return 1; }
+  if [[ $6 == 1 ]]; then
+    T if-shell -F -t "${id}" "#{&&:#{==:#{@crew_launch},${launch}},#{pane_dead}}" "kill-session -t '${id}'" &&
+      printf 'stopped %s (already exited)\n' "${s}"
     return
   fi
-  rec=$(opt "${id}" @crew_pid); rpid="${rec%%:*}"; rstart="${rec#*:}"
-  live=$(T display -p -t "${id}" '#{pane_pid}' 2> /dev/null)
   if [[ ${live} != "${rpid}" ]] || ! alive_as "${rpid}" "${rstart}"; then
     printf 'crew: refusing %s: its pane no longer runs the worker spawn started\n' "${s}" >&2
     return 1
   fi
-  T kill-session -t "${id}" || return 1
+  T if-shell -F -t "${id}" "#{&&:#{==:#{@crew_launch},${launch}},#{==:#{pane_pid},${rpid}}}" "kill-session -t '${id}'" ||
+    return 1
   if ! reap "${rpid}" "${rstart}"; then
     printf 'crew: %s: pid %s did not exit even after KILL\n' "${s}" "${rpid}" >&2
     return 1
@@ -325,7 +355,7 @@ stop_one() {
 }
 
 cmd_stop() {
-  local what="" force=0 me s owner rc=0 any=0
+  local what="" force=0 me id s launch rec live dead owner rc=0 any=0
   while (($#)); do
     case "$1" in
       --force) force=1 ;;
@@ -336,12 +366,13 @@ cmd_stop() {
     shift
   done
   [[ -n ${what} ]] || die "usage: crew.sh stop <slug> | --mine | --orphans [--force]"
-  director_is_worker && die "this runs under a worker or a consult (${DIRECTOR_MARK}); only a director stops workers"
+  director_may_steer || die "${DIRECTOR_WHY}"
+  if { ((force)) || [[ ${what} == --orphans ]]; } && director_is_worker; then
+    die "under a worker (${DIRECTOR_MARK}), stop ends only that worker's own: --force and --orphans are the owner's"
+  fi
   me=$(my_owner)
-  while read -r id s; do
-    [[ ${s} == crew-* ]] || continue
-    owner=$(opt "${id}" @crew_owner)
-    [[ -n ${owner} ]] || continue
+  while IFS='|' read -r id s launch rec live dead owner; do
+    [[ ${s} == crew-* && -n ${owner} ]] || continue
     case "${what}" in
       --mine) [[ -n ${me} && ${owner} == "${me}" ]] || continue ;;
       --orphans) ! alive_as "${owner%%:*}" "${owner#*:}" || continue ;;
@@ -354,8 +385,10 @@ cmd_stop() {
         ;;
     esac
     any=1
-    stop_one "${id}" "${s}" || rc=1
-  done < <(T list-sessions -F '#{session_id} #{session_name}' 2> /dev/null)
+    stop_one "${id}" "${s}" "${launch}" "${rec}" "${live}" "${dead}" || rc=1
+  # One snapshot per session: the owner is checked and the kill bound to the same launch. '|' is in no field, and a
+  # tab would print as '_' under the bare client's C locale.
+  done < <(T list-sessions -F '#{session_id}|#{session_name}|#{@crew_launch}|#{@crew_pid}|#{pane_pid}|#{pane_dead}|#{@crew_owner}' 2> /dev/null)
   if ((!any)) && [[ ${what} != --* ]]; then
     die "no crew session crew-${what#crew-}"
   fi

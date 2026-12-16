@@ -19,10 +19,9 @@
 #       · 2 usage or another director's writer (--force only on the owner's request)
 #
 # Rung: on a host whose ~/.agents/codex-sandbox says approve-for-me (Codex's sandbox cannot start), the writer runs
-# with --approve-for-me, rung 2: Codex's reviewer decides each escalation, and nothing confines an approved command.
-# No live check on such a host has seen the reviewer deny a command, so it needs a director with no permission checks
-# (rung 3), which no writer can run looser than (issue #240). Rung 1, Codex's own sandbox, is switched off until a live
-# check passes on a host where that sandbox starts.
+# with --approve-for-me, rung 2: Codex's reviewer decides each escalation, and nothing confines an approved command,
+# so the writer may do what an auto-mode director would be asked about. A director proving rung 2 (auto mode,
+# --approve-for-me) or higher starts it. Rung 1, Codex's own sandbox, is switched off.
 #
 # Env: CODEX_ACCOUNT  a codex-usage roster account, or best (the default when codex-usage is on PATH); recorded, so
 #                     every turn stays on it. Without codex-usage: CODEX_HOME, else ~/.codex.
@@ -52,7 +51,7 @@ wr_codex_rung() {
   [[ -z $v || $v == approve-for-me ]] || wr_die 2 "$f must contain exactly: approve-for-me"
   [[ $v == approve-for-me ]] ||
     wr_die 2 "the rung-1 Codex writer (Codex's own sandbox) is switched off until a live check passes on a host where that sandbox starts (issue #238)"
-  WR_RUNG=2 WR_NEED=3 WR_NOTE=$CONSULT_CODEX_NOTE
+  WR_RUNG=2 WR_NEED=2 WR_NOTE=$CONSULT_CODEX_NOTE
 }
 
 wr_codex_defaults() {

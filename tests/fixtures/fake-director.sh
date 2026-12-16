@@ -62,17 +62,28 @@ sys.exit(rc)
 fd_init() {
   local py
   py=$(command -v python3) || return 1
-  mkdir -p "${FD_DIR:?}" && cp -L "${py}" "${FD_DIR}/claude" && cp -L "${py}" "${FD_DIR}/codex" && cp -L "${py}" "${FD_DIR}/plain"
+  mkdir -p "${FD_DIR:?}" && cp -L "${py}" "${FD_DIR}/claude" && cp -L "${py}" "${FD_DIR}/codex" && cp -L "${py}" "${FD_DIR}/plain" &&
+    cp -L "${py}" "${FD_DIR}/agy"
 }
 
-# fd_run <claude|codex|plain> <prefix> [<its options>...] -- <command>...: runs the command under a detached fake. Its stdout
+# The argv that starts fake $1: agyfd and plainfd exec the copy named agy or plain from /proc/self/fd/9, as the Gemini
+# engine execs agy, so its comm is "9" and only its executable names it.
+fd_cmd() {
+  case $1 in
+    agyfd | plainfd) FD_CMD=(bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/${1%fd}") ;;
+    *) FD_CMD=("${FD_DIR}/$1") ;;
+  esac
+}
+
+# fd_run <claude|codex|plain|agy|agyfd|plainfd> <prefix> [<its options>...] -- <command>...: runs the command under a detached fake. Its stdout
 # and stderr land in <prefix>.out and <prefix>.err and the fake's pid in <prefix>.pid; returns the command's exit code,
 # or 124 when it has not finished within FD_WAIT seconds (default 60).
 fd_run() {
   local k=$1 p=$2 n
   shift 2
   rm -f "${p}.rc" "${p}.pid"
-  (FD_DETACH=$$ FD_RC="${p}.rc" FD_PID="${p}.pid" setsid "${FD_DIR}/${k}" -c "${FD_CODE}" "$@" < /dev/null > "${p}.out" 2> "${p}.err" &)
+  fd_cmd "${k}"
+  (FD_DETACH=$$ FD_RC="${p}.rc" FD_PID="${p}.pid" setsid "${FD_CMD[@]}" -c "${FD_CODE}" "$@" < /dev/null > "${p}.out" 2> "${p}.err" &)
   for ((n = 0; n < ${FD_WAIT:-60} * 10; n++)); do
     [[ -s ${p}.rc ]] && return "$(cat "${p}.rc")"
     sleep 0.1
@@ -80,12 +91,12 @@ fd_run() {
   return 124
 }
 
-# fd_nest <claude|codex> [<its options>...] -- <command>...: the same fake, run in the foreground as this shell's
-# child, for a harness inside another.
+# fd_nest <kind> [<its options>...] -- <command>...: the same fake, run in the foreground as this shell's child, for a
+# harness inside another.
 fd_nest() {
-  local k=$1
+  fd_cmd "$1"
   shift
-  "${FD_DIR}/${k}" -c "${FD_CODE}" "$@"
+  "${FD_CMD[@]}" -c "${FD_CODE}" "$@"
 }
 
 # fd_as <queue> <stdout> <stderr> <command>...: runs the command as a child of the fake serving that queue (FD_QUEUE),

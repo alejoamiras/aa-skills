@@ -6,7 +6,8 @@
 # Set in the environment of a Claude Code or Codex session, or of something an agent started: their presence means no
 # owner's own terminal.
 AGENT_MARKERS="CLAUDECODE CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID AGENT_WRITER AGENT_CONSULT"
-# Set by a worker or a consult for everything it runs: nothing below one starts or steers a worker.
+# Set by a worker or a consult for everything it runs. A consult or a writer below one starts and steers nothing; a
+# worker only as director_may_start and director_may_steer allow.
 WORKER_MARKERS="GEMINI_WORKER CREW_WORKER AGENT_WRITER AGENT_CONSULT"
 
 # Rungs, lowest to highest: -1 explicitly read-only, 0 unproven, 1 edits without a person, 2 a classifier or reviewer
@@ -34,18 +35,21 @@ director_skips_checks() {
 }
 
 # Linux only. Walks from this process's parent up to and including pid 1, and sets:
-#   DIRECTOR_KIND  claude or codex: the nearest harness ancestor
+#   DIRECTOR_KIND  claude, codex or agy: the nearest harness ancestor
 #   DIRECTOR_PID, DIRECTOR_START  its pid and /proc start time
 #   DIRECTOR_THREAD  for codex, $CODEX_THREAD_ID as this environment gives it: unverified
 #   DIRECTOR_RANK  the lowest rung any harness ancestor's argv proves, so a looser one started below a tighter one
 #                  proves only the tighter rung
 #   DIRECTOR_ABOVE  the lowest rung of the harness ancestors above the nearest (3 when there are none)
 # A harness is a process whose comm says claude or codex, or a node or bun running Claude Code, and whose executable is
-# that CLI's (director_exe). Another user's processes are walked through but never read past their stat. Returns 1,
+# that CLI's (director_exe); or this user's agy as the Gemini engine starts it: exec'd from /proc/self/fd/<n>, so its
+# comm is all digits and only its executable says agy, with GEMINI_WORKER in its environment. Such an agy without the
+# marker, or whose executable or environment cannot be read, fails the walk; an agy run by its name is no harness.
+# Another user's processes are walked through but never read past their stat. Returns 1,
 # with DIRECTOR_WHY, when there is none, or when the walk cannot finish: an ancestor that vanishes or cannot be read,
 # one that calls itself a harness without being one (another user's included), or more than 128 of them.
 director_find() {
-  local p n kind r u
+  local p n kind r u x e
   DIRECTOR_KIND="" DIRECTOR_PID="" DIRECTOR_START="" DIRECTOR_THREAD="" DIRECTOR_RANK=0 DIRECTOR_ABOVE=3 DIRECTOR_WHY=""
   [[ -r /proc/$$/stat ]] || { DIRECTOR_WHY="the director is read from /proc, so this runs on Linux only"; return 1; }
   director_stat self || { DIRECTOR_WHY="this process cannot be read"; return 1; }
@@ -67,6 +71,20 @@ director_find() {
             0) kind=claude ;;
             2) DIRECTOR_WHY="ancestor ${p} runs ${DS_COMM}, and whether that is Claude Code cannot be read"; return 1 ;;
           esac
+        fi
+        ;;
+      *[!0-9]* | '') ;;
+      *)
+        if ((u == 0)); then
+          x=$(readlink "/proc/${p}/exe" 2> /dev/null) ||
+            { DIRECTOR_WHY="ancestor ${p} has a numeric name and an executable that cannot be read"; return 1; }
+          x=${x% (deleted)}
+          if [[ ${x##*/} == agy ]]; then
+            director_env "${p}" || { DIRECTOR_WHY="ancestor ${p} runs agy, and its environment cannot be read"; return 1; }
+            for e in ${DW_ENV[@]+"${DW_ENV[@]}"}; do [[ ${e} == GEMINI_WORKER=?* ]] && kind=agy; done
+            [[ -n ${kind} ]] ||
+              { DIRECTOR_WHY="ancestor ${p} runs agy without GEMINI_WORKER: only an agy the Gemini engine started directs"; return 1; }
+          fi
         fi
         ;;
     esac
@@ -122,31 +140,195 @@ director_is_worker() {
 # finish counts as marked, with DIRECTOR_MARK saying why, so a caller that refuses on a mark refuses then too. Off
 # Linux only this environment is read.
 director_marked() {
-  local v p n e u opened
+  local v
   DIRECTOR_MARK=""
   for v in "$@"; do [[ -n ${!v:-} ]] && { DIRECTOR_MARK=${v}; return 0; }; done
   [[ -r /proc/$$/stat ]] || return 1
-  director_stat self || { DIRECTOR_MARK="this process, which cannot be read"; return 0; }
-  p=${DS_PPID}
-  for ((n = 0; ; n++)); do
-    ((p > 0)) || return 1
-    ((n < 128)) || { DIRECTOR_MARK="more than 128 ancestors"; return 0; }
-    director_uid "${p}"
-    u=$?
-    ((u < 2)) || { DIRECTOR_MARK="ancestor ${p}, which vanished"; return 0; }
-    if ((u == 0)); then
-      opened=0
-      {
-        opened=1
-        while IFS= read -r -d '' e; do
-          for v in "$@"; do [[ ${e} == "${v}="?* ]] && { DIRECTOR_MARK=${v}; return 0; }; done
-        done
-      } 2> /dev/null < "/proc/${p}/environ"
-      ((opened)) || { DIRECTOR_MARK="ancestor ${p}, whose environment cannot be read"; return 0; }
-    fi
-    director_stat "${p}" || { DIRECTOR_MARK="ancestor ${p}, which vanished"; return 0; }
-    p=${DS_PPID}
+  DM_NAMES=("$@")
+  director_walk_env director_mark_one
+  case $? in
+    0) return 1 ;;
+    1) return 0 ;;
+  esac
+  DIRECTOR_MARK=${DW_WHY}
+  return 0
+}
+
+director_mark_one() {
+  local e v
+  for e in ${DW_ENV[@]+"${DW_ENV[@]}"}; do
+    for v in "${DM_NAMES[@]}"; do [[ ${e} == "${v}="?* ]] && { DIRECTOR_MARK=${v}; return 1; }; done
   done
+  return 0
+}
+
+# DW_ENV: pid $1's initial environment, one entry per element; false when it cannot be opened.
+director_env() {
+  local e opened=0
+  DW_ENV=()
+  {
+    opened=1
+    while IFS= read -r -d '' e; do DW_ENV+=("${e}"); done
+  } 2> /dev/null < "/proc/$1/environ"
+  ((opened))
+}
+
+# Linux only. Calls $1 with each ancestor's pid, from the parent up to pid 1, with DW_ENV holding that ancestor's
+# initial environment (empty for another user's, walked through unread). The callback must not start another walk.
+# Returns 0 at the top, 1 when the callback returns non-zero, 2 when the walk cannot finish, with DW_WHY saying why.
+director_walk_env() {
+  local dw_p dw_n dw_u
+  DW_WHY=""
+  director_stat self || { DW_WHY="this process, which cannot be read"; return 2; }
+  dw_p=${DS_PPID}
+  for ((dw_n = 0; ; dw_n++)); do
+    ((dw_p > 0)) || return 0
+    ((dw_n < 128)) || { DW_WHY="more than 128 ancestors"; return 2; }
+    director_uid "${dw_p}"
+    dw_u=$?
+    ((dw_u < 2)) || { DW_WHY="ancestor ${dw_p}, which vanished"; return 2; }
+    DW_ENV=()
+    if ((dw_u == 0)); then
+      director_env "${dw_p}" || { DW_WHY="ancestor ${dw_p}, whose environment cannot be read"; return 2; }
+    fi
+    "$1" "${dw_p}" || return 1
+    director_stat "${dw_p}" || { DW_WHY="ancestor ${dw_p}, which vanished"; return 2; }
+    dw_p=${DS_PPID}
+  done
+}
+
+# --- who may start what ---------------------------------------------------------------------------------------------
+# A worker's grant (AGENT_MAY_START) counts only as read from marked ancestors' initial environments, which no command
+# below them can change: a command can narrow it for its children, never widen it. These checks stop accidents and
+# laundering from lower rungs, not a rung-3 session, which can run any command itself.
+DIRECTOR_KINDS="crew gemini writer-codex writer-claude"
+
+# Sets DK_OUT to list $1 (comma-separated, "all" for every kind) normalized against the space-separated kinds $2, in
+# $2's order without repeats; fails on an empty list, an empty item, an unknown kind or a line break (read stops at
+# the first, so the rest would go unchecked).
+director_kinds() {
+  local list=$1 k item out="" ok
+  local -a items=()
+  DK_OUT=""
+  [[ -n ${list} && ${list} != *$'\n'* && ${list} != ,* && ${list} != *, && ${list} != *,,* ]] || return 1
+  IFS=, read -r -a items <<< "${list}"
+  for item in ${items[@]+"${items[@]}"}; do
+    [[ ${item} == all ]] && continue
+    ok=0
+    for k in $2; do [[ ${item} == "${k}" ]] && ok=1; done
+    ((ok)) || return 1
+  done
+  for k in $2; do
+    for item in ${items[@]+"${items[@]}"}; do
+      [[ ${item} == "${k}" || ${item} == all ]] && { out+="${out:+,}${k}"; break; }
+    done
+  done
+  DK_OUT=${out}
+}
+
+# DIRECTOR_GRANT: the kinds named by the AGENT_MAY_START of every ancestor that carries a worker marker, intersected.
+# Empty when there is no such ancestor, when any lacks a well-formed grant, when the walk cannot finish, or off Linux.
+director_grant() {
+  DIRECTOR_GRANT=""
+  [[ -r /proc/$$/stat ]] || return 0
+  DG_HAVE=",${DIRECTOR_KINDS// /,},"
+  DG_SEEN=0
+  director_walk_env director_grant_one
+  (($? == 0 && DG_SEEN)) || return 0
+  DG_HAVE=${DG_HAVE#,}
+  DIRECTOR_GRANT=${DG_HAVE%,}
+}
+
+director_grant_one() {
+  local e marked=0 grant="" g k
+  for e in ${DW_ENV[@]+"${DW_ENV[@]}"}; do
+    case ${e} in
+      CREW_WORKER=?* | GEMINI_WORKER=?*) marked=1 ;;
+      AGENT_MAY_START=*) grant=${e#AGENT_MAY_START=} ;;
+    esac
+  done
+  ((marked)) || return 0
+  DG_SEEN=1
+  director_kinds "${grant}" "${DIRECTOR_KINDS}" || return 1
+  g=",${DK_OUT},"
+  for k in ${DIRECTOR_KINDS}; do [[ ${g} == *",${k},"* ]] || DG_HAVE=${DG_HAVE/,${k},/,}; done
+  return 0
+}
+
+# A refusal's cause when director_marked matched $1 or, for a walk that could not finish, something else.
+director_mark_why() {
+  [[ ${DIRECTOR_MARK} == "$1" ]] && DIRECTOR_WHY=$2 || DIRECTOR_WHY="the command's ancestry cannot be read (${DIRECTOR_MARK})"
+}
+
+# True when this caller may start a child of kind $1; sets DIRECTOR_WHY otherwise.
+director_may_start() {
+  local m
+  DIRECTOR_WHY=""
+  director_marked AGENT_CONSULT && { director_mark_why AGENT_CONSULT "a consult or review leg starts nothing (AGENT_CONSULT)"; return 1; }
+  director_marked AGENT_WRITER && { director_mark_why AGENT_WRITER "a writer starts nothing (AGENT_WRITER)"; return 1; }
+  director_marked CREW_WORKER GEMINI_WORKER || return 0
+  m=${DIRECTOR_MARK}
+  [[ ${m} == CREW_WORKER || ${m} == GEMINI_WORKER ]] || { DIRECTOR_WHY="the command's ancestry cannot be read (${m})"; return 1; }
+  director_find || { DIRECTOR_WHY="under a worker (${m}), no director: ${DIRECTOR_WHY}"; return 1; }
+  ((DIRECTOR_RANK == 3)) ||
+    { DIRECTOR_WHY="a worker (${m}) starts a child only when its launch flags prove rung 3; they prove rung ${DIRECTOR_RANK}"; return 1; }
+  director_grant
+  [[ ,${DIRECTOR_GRANT}, == *",$1,"* ]] ||
+    { DIRECTOR_WHY="a worker (${m}) starts only what its grant names (AGENT_MAY_START: ${DIRECTOR_GRANT:-none}), not $1"; return 1; }
+}
+
+# Under a Gemini worker on the subscription, HOME is the home the engine gave agy; a launcher's state and its children's
+# accounts belong in the one above it. A string operation: nothing under that home is read.
+director_home() {
+  local h=${HOME:-}
+  DIRECTOR_WHY=""
+  [[ -n ${GEMINI_WORKER:-} ]] || return 0
+  while [[ ${h} == */ ]]; do h=${h%/}; done
+  [[ ${h} == */.gemini-accounts/sub ]] || return 0
+  h=${h%/.gemini-accounts/sub}
+  [[ -n ${h} ]] || { DIRECTOR_WHY="HOME is a Gemini subscription home with nothing above it: ${HOME}"; return 1; }
+  export HOME="${h}"
+}
+
+# True when this caller may hand a child the grant $1, over the child's possible kinds $2 (default: every kind); sets
+# DIRECTOR_GRANT to it normalized, or DIRECTOR_WHY. Under a worker it must lie within the caller's own grant.
+director_may_grant() {
+  local kinds=${2:-${DIRECTOR_KINDS}} want k
+  DIRECTOR_WHY=""
+  director_kinds "$1" "${kinds}" ||
+    { DIRECTOR_WHY="a grant is a comma-separated list of: ${kinds// /, }; or all"; return 1; }
+  want=${DK_OUT}
+  if director_marked CREW_WORKER GEMINI_WORKER; then
+    director_grant
+    for k in ${want//,/ }; do
+      [[ ,${DIRECTOR_GRANT}, == *",${k},"* ]] ||
+        { DIRECTOR_WHY="a grant only narrows: ${k} is not in this worker's grant (${DIRECTOR_GRANT:-none})"; return 1; }
+    done
+  fi
+  DIRECTOR_GRANT=${want}
+}
+
+# True when this caller may send to, wait on or stop a child; the launcher's owner check decides the rest. Under a
+# Gemini worker only its own agy, the nearest harness, steers. Off Linux a worker's owner cannot be proven, so a worker
+# steers nothing there.
+director_may_steer() {
+  DIRECTOR_WHY=""
+  if director_marked AGENT_CONSULT AGENT_WRITER; then
+    case ${DIRECTOR_MARK} in
+      AGENT_CONSULT) DIRECTOR_WHY="a consult or review leg steers nothing (AGENT_CONSULT)" ;;
+      AGENT_WRITER) DIRECTOR_WHY="a writer steers nothing (AGENT_WRITER)" ;;
+      *) DIRECTOR_WHY="the command's ancestry cannot be read (${DIRECTOR_MARK})" ;;
+    esac
+    return 1
+  fi
+  if director_marked GEMINI_WORKER; then
+    [[ ${DIRECTOR_MARK} == GEMINI_WORKER ]] ||
+      { DIRECTOR_WHY="the command's ancestry cannot be read (${DIRECTOR_MARK})"; return 1; }
+    director_find && [[ ${DIRECTOR_KIND} == agy ]] ||
+      { DIRECTOR_WHY="under a Gemini worker only its own agy session steers, and it is not the nearest harness here"; return 1; }
+  fi
+  [[ -r /proc/$$/stat ]] || ! director_marked CREW_WORKER ||
+    { DIRECTOR_WHY="off Linux a worker steers nothing (${DIRECTOR_MARK}): its owner cannot be proven there"; return 1; }
 }
 
 # 0 when pid $1 is this user's, 1 when another user's, 2 when it is gone. Read from status, which names the real owner
@@ -243,7 +425,7 @@ director_exe() {
   # An executable replaced on disk while it runs (an upgrade) reads with this suffix.
   x=${x% (deleted)}
   case $1:${x##*/} in
-    codex:codex | claude:claude) return 0 ;;
+    codex:codex | claude:claude | agy:agy) return 0 ;;
     claude:node | claude:bun) director_node_claude "$2" "${x##*/}" ;;
     claude:*) [[ ${x} == */claude/versions/* ]] ;;
     *) return 1 ;;
@@ -256,6 +438,7 @@ director_exe() {
 director_argv_rank() {
   local -a argv=()
   local a i v l=0
+  [[ $1 == agy ]] && { director_agy_rank "$2"; return; }
   while IFS= read -r -d '' a; do argv+=("${a}"); done 2> /dev/null < "/proc/$2/cmdline"
   ((${#argv[@]})) || return 1
   # Index 0 holds what the root options set, 1 what the options of Codex's exec or review set.
@@ -299,6 +482,29 @@ director_argv_rank() {
   done
   [[ $1 == claude ]] && { director_claude_rank; return; }
   director_codex_rank
+}
+
+# agy's rung from pid $1's argv: 3 only for --dangerously-skip-permissions given as an option, else 0. Options read as
+# Claude Code's, with --conversation taking a value. What --permission-mode does to agy is unknown, so it proves
+# nothing and voids the flag beside it.
+director_agy_rank() {
+  local -a argv=()
+  local a i skip=0
+  while IFS= read -r -d '' a; do argv+=("${a}"); done 2> /dev/null < "/proc/$1/cmdline"
+  ((${#argv[@]})) || return 1
+  for ((i = 1; i < ${#argv[@]}; i++)); do
+    a=${argv[i]}
+    case ${a} in
+      --) break ;;
+      --dangerously-skip-permissions) skip=1 ;;
+      --permission-mode | --permission-mode=*) echo 0; return 0 ;;
+      --conversation) ((i++)) ;;
+      -*=*) ;;
+      -[!-]?*) director_claude_cluster "${a}" && ((i++)) ;;
+      -*) director_takes_value claude "${a}" && ((i++)) ;;
+    esac
+  done
+  ((skip)) && echo 3 || echo 0
 }
 
 # Claude Code reads "-xyz" a letter at a time, and the first letter whose option takes a value takes the rest of the

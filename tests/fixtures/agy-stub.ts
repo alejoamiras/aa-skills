@@ -3,7 +3,7 @@
 // pinned binary sits in (<home>/bin/agy) picks its behaviour; it records its argv, environment names, session, what its
 // HOME holds at the login's path (link, file or none), its custom agents' files (null for no agents dir) and every
 // message under $HOME/stub/, never the key's value.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -45,7 +45,8 @@ const result = (turns: number, response: string, usage: unknown) => ({
   event: "result", result: { conversation_id: CONVERSATION, status: "SUCCESS", response, duration_seconds: 1.5, num_turns: turns, ...(usage === undefined ? {} : { usage }) },
 });
 
-type Turn = { answer?: string; tools?: number; toolErrors?: number; stderr?: number; write?: string[]; editConfig?: string; usage?: unknown };
+// sh: a /bin/sh -c command the turn runs to its end before it answers, as agy runs one, with agy's environment.
+type Turn = { answer?: string; tools?: number; toolErrors?: number; stderr?: number; write?: string[]; editConfig?: string; usage?: unknown; sh?: string };
 // One line of a one-shot script. answer: a finished model step, with usage [input, output, cached] (default
 // [1000, 10, 500]; null for none); delta: a text delta of the next model step; tool: a tool step, which first appends a
 // line to write in the cwd; result: the result, its usage by default this run's steps' sum, naming conversation (none
@@ -244,6 +245,7 @@ function stub() {
     }
     for (const name of t.write ?? []) writeFileSync(join(process.cwd(), name), `turn ${n}\n`);
     if (t.editConfig) appendFileSync(t.editConfig, "[gemini-stub]\n\tedited = true\n");
+    if (t.sh !== undefined) spawnSync("/bin/sh", ["-c", t.sh], { stdio: "ignore" });
     for (let i = 0; i < (t.tools ?? 0); i++, s++) {
       put(toolStep(s, "ACTIVE"));
       put(toolStep(s, "DONE", i < (t.toolErrors ?? 0) ? "exit status 1" : undefined));
