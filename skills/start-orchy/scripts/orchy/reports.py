@@ -15,7 +15,7 @@ def text(b, n): return b.decode("utf-8", "replace")[:n]
 def regular(p): return os.path.isfile(p) and not os.path.islink(p)
 # A lead's file, read through one descriptor opened nonblocking, so a swapped-in FIFO is not waited on: OSError for a
 # link, (None, None) for a FIFO or dir, (st, None) past cap; reading cap+1 bytes tells a file at the cap from one that
-# grew past it. tail reads the last bytes.
+# grew past it.
 def bounded(p, cap=4 << 20, tail=0):
     fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:

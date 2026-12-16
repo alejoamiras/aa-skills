@@ -249,7 +249,7 @@ rm -f "$ORCHY_HOME/reports/b-a3.md" "$ORCHY_HOME/leads/b-a3.log"; printf 'phase 
 timeout 30 python3 -I -c 'import contextlib, io, json, os, sys, runpy
 p, d = sys.argv[1:3]; t = os.path.join(d, "b-a4.progress"); done = []; buf = io.StringIO()
 def hook(ev, a):
-    if ev == "open" and not done and a[0] == t: done.append(1); os.unlink(t); os.mkfifo(t)
+    if ev == "open" and not done and a[0] == t: os.unlink(t); os.mkfifo(t); done.append(1)
 sys.addaudithook(hook); sys.argv = [p, d]
 with contextlib.redirect_stdout(buf): runpy.run_path(p, run_name="__main__")
 g = json.loads(buf.getvalue())["progress"]; sys.exit(0 if done and "b-a4" not in g and "b-a5" in g else 1)' "$K/scripts/orchy/reports.py" "$ORCHY_HOME/reports" \
