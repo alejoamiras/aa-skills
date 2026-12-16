@@ -87,62 +87,68 @@ aw_trunk() {
 # aw_walk <worktree> <checked-out branch, or empty when detached>: reads the worktree's HEAD reflog newest first and
 # prints `W <branch> <oid>` once per branch this worktree wrote (oid: its newest write there), `O <oid>` for a commit
 # HEAD held detached, or on a branch deleted or recreated since, that no existing branch's reflog names (a branch that
-# held it left it on purpose), and `R <branch>` for such a recreated branch. A write to the checked-out branch is
-# logged twice, the same line in HEAD's reflog and the branch's, and that twin names the branch: checkout messages
-# name only where HEAD came from, and a rebase or `rebase: checkout <b>` moves HEAD between branches without saying.
+# held it left it on purpose), and `R <branch>` for such a recreated branch. Git logs a write to the checked-out branch
+# twice, the same row in HEAD's reflog and the branch's, so that twin names the branch; a row in two branches' reflogs
+# (a copied branch) names neither. A checkout's destination may be a commit it detached at, and a rebase or
+# `rebase: checkout <b>` moves HEAD without naming where it was, so only a twin or a checkout's source places HEAD.
 # Rebase spans are skipped: a finished one leaves its result on the branch, an aborted one discards on purpose. A span
 # ends at its start, at an older checkout (a fast-forward or an expiry can drop the start) or at the log's beginning.
 aw_walk() {
-  local log common
+  local log common branches
   [ "$(git -C "$1" config --get extensions.refStorage 2>/dev/null)" != reftable ] || return 1   # no logs/HEAD to read
   log=$(git -C "$1" rev-parse --path-format=absolute --git-path logs/HEAD) || return 1
   common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) || return 1
   [ -f "$log" ] || return 0
-  # Prefixes are GIT_REFLOG_ACTION's (`rebase`, `pull -q --rebase <url> <ref>`, ...), so span ends match any prefix.
-  awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$log" \
-    | AW_BRANCHES=$(git -C "$1" for-each-ref --format='%(refname:lstrip=2)' refs/heads/) awk -v cur="$2" -v logs="$common/logs" '
+  branches=$(git -C "$1" for-each-ref --format='%(refname:lstrip=2)' refs/heads/) || return 1
+  # Branch names, a blank line, then HEAD's reflog newest first. Prefixes are GIT_REFLOG_ACTION's (`rebase`,
+  # `pull -q --rebase <url> <ref>`, ...), so span ends match any prefix.
+  { [ -z "$branches" ] || printf '%s\n' "$branches"; echo; awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$log"; } \
+    | awk -v cur="$2" -v logs="$common/logs" '
     function hex(s) { return (length(s) == 40 || length(s) == 64) && s ~ /^[0-9a-f]+$/ }
-    function key(l,   t, f) { t = index(l, "\t"); split(substr(l, 1, t - 1), f, " "); return f[1] " " f[2] " " substr(l, t + 1) }
     function orphan(s) { if (s !~ /^0+$/ && !(s in kept) && !(s in sup) && !(s in seen)) { seen[s] = 1; print "O " s } }
     function wrote(b, s) { if (!(b in w)) { w[b] = 1; print "W " b " " s } }
-    BEGIN {
-      n = split(ENVIRON["AW_BRANCHES"], bs, "\n")
-      for (i = 1; i <= n; i++) {
-        p = logs "/refs/heads/" bs[i]
-        while ((getline l < p) > 0) {
-          if (!index(l, "\t")) continue
-          tw[key(l)] = bs[i]; split(l, f, " "); kept[f[2]] = 1
-          if (match(l, /\t.*\(finish\): refs\/heads\/[^ ]+ onto /)) {   # names the branch as it was then
-            m = substr(l, RSTART, RLENGTH); sub(/^.*\(finish\): refs\/heads\//, "", m); sub(/ onto $/, "", m)
-            fin[m " " f[2]] = bs[i]
-          }
+    function note(k, b) { if (!(k in tw)) tw[k] = b; else if (tw[k] != b) tw[k] = "" }
+    function after(l) { return substr(l, index(l, " ") + 1, index(l, "\t") - index(l, " ") - 1) }   # new, ident, time
+    function load(b,   p, l, f, m) {
+      p = logs "/refs/heads/" b; has[b] = 1
+      while ((getline l < p) > 0) {
+        logged[b] = 1
+        if (!index(l, "\t")) continue
+        note(l, b); split(l, f, " "); kept[f[1]] = 1; kept[f[2]] = 1
+        if (match(l, /\t.*\(finish\): refs\/heads\/[^ ]+ onto /)) {   # names the branch as it was then
+          m = substr(l, RSTART, RLENGTH); sub(/^.*\(finish\): refs\/heads\//, "", m); sub(/ onto $/, "", m)
+          note(m "\t" after(l), b)
         }
-        close(p)
       }
+      close(p)
     }
+    BEGIN { sure = cur != "" }
+    !body { if ($0 == "") body = 1; else load($0); next }
+    $0 == "" { next }
     {
       t = index($0, "\t"); msg = t ? substr($0, t + 1) : ""
       split(t ? substr($0, 1, t - 1) : $0, f, " "); old = f[1]; new = f[2]
       if (msg ~ / \((finish|abort)\): returning to refs\/heads\//) {
         b = msg; sub(/^.* \((finish|abort)\): returning to refs\/heads\//, "", b)
-        if (msg ~ / \(finish\): / && ((b " " new) in fin)) wrote(fin[b " " new], new)
-        inrb = 1; cur = "?"
+        k = b "\t" after($0); if (msg ~ / \(finish\): / && (k in tw) && tw[k] != "") wrote(tw[k], new)
+        inrb = 1; cur = b; sure = 0
       } else if (inrb && msg ~ / \(start\): checkout /) {
         inrb = 0
       } else if (inrb && msg !~ /^checkout: moving from /) {
       } else if (msg ~ /^checkout: moving from /) {
         inrb = 0; rest = substr(msg, 23); from = substr(rest, 1, index(rest, " to ") - 1)
         if (cur == "") orphan(new)
-        if (hex(from)) { orphan(old); cur = "" } else cur = from
+        if (hex(from)) { orphan(old); cur = "" } else { cur = from; sure = 1 }
       } else if (msg ~ /^rebase[^:(]*: checkout /) {
         if (cur == "") orphan(new)
-        cur = "?"
-      } else if (msg == "" || old == new) {
+        cur = substr(msg, index(msg, ": checkout ") + 11); sure = 0
+      } else if (msg == "" || old == new || old ~ /^0+$/ || new ~ /^0+$/) {
         if (cur == "") orphan(new)
-      } else if (key($0) in tw) {
-        cur = tw[key($0)]; wrote(cur, new)
+      } else if (($0 in tw) && tw[$0] != "") {
+        cur = tw[$0]; sure = 1; wrote(cur, new)
+      } else if (($0 in tw) || ((cur in has) && !(cur in logged))) {
       } else {
-        if (cur != "" && cur != "?" && !(cur in r)) { r[cur] = 1; print "R " cur }
+        if (sure && (cur in has) && !(cur in r)) { r[cur] = 1; print "R " cur }
         if (msg ~ /^commit \(amend\)/) sup[old] = 1
         else if (msg ~ /^reset:/) orphan(old)
         orphan(new)

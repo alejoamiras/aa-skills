@@ -567,7 +567,7 @@ done_prove_merged() {
 }
 
 # done_walk <worktree>: `W <b>` for a branch the worktree wrote whose tip still holds its newest write there, `R <b>`
-# for one that moved since or no longer holds a write a checkout put on it (left alone), `O <oid>` as aw_walk.
+# (left alone) for one that moved since or that aw_walk reports recreated, `O <oid>` as aw_walk.
 done_walk() {
   local walk kind b oid tip
   walk="$(aw_walk "$1" "$pin_branch")" || return 1

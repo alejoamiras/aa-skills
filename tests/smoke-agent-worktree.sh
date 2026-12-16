@@ -205,7 +205,7 @@ merge_pr() {
 }
 # merged_wt <slug> <n>: a worktree with one commit, pushed and merged as PR #n.
 merged_wt() { env -C "$MR" "$AW" new "$1" --no-start >/dev/null 2>&1 && work "$1" "$1.txt" && git -C "$(wt "$1")" push -q origin "worktree-$1" && merge_pr "$2" "worktree-$1"; }
-bump() { echo "$1" >> "$MR/$1.txt" && git -C "$MR" add "$1.txt" && "${GC[@]}" -C "$MR" commit -qm "$1" && git -C "$MR" push -q origin main; }   # trunk moves
+bump() { echo "$1" >> "$MR/$1.txt" && git -C "$MR" add "$1.txt" && "${GC[@]}" -C "$MR" commit -qm "$1" && git -C "$MR" push -q origin main; }
 # refused <label> <reason text> <cmd...>: the command fails and says why.
 refused() { local l="$1" r="$2" o; shift 2; if o="$("$@" 2>&1)"; then echo "FAIL  $l (succeeded)"; FAIL=1; elif [ "${o#*"$r"}" != "$o" ]; then echo "ok    $l"; else echo "FAIL  $l: ${o##*$'\n'}"; FAIL=1; fi; }
 
@@ -534,6 +534,24 @@ env -C "$MR" "$AW" new dt --no-start >/dev/null 2>&1 && work dt dt1.txt && work 
 git -C "$(wt dt)" checkout -q --detach HEAD~1 && git -C "$(wt dt)" checkout -q worktree-dt
 "${GC[@]}" -C "$(wt dt)" rebase -q main && git -C "$(wt dt)" push -q origin worktree-dt && merge_pr 66 worktree-dt
 t "a detached look at a branch commit, then a rebase: done exit 0" "$AW" 'done' dt --merged
+env -C "$MR" "$AW" new cp --no-start >/dev/null 2>&1 && work cp cp.txt && git -C "$(wt cp)" branch -q -c worktree-cp zz-cp-copy
+git -C "$MR" merge -q --ff-only worktree-cp && git -C "$MR" push -q origin main
+t "a copied branch: done exit 0" "$AW" 'done' cp --merged
+t "...and the copy, never checked out, survives" has_branch zz-cp-copy
+env -C "$MR" "$AW" new nl --no-start >/dev/null 2>&1 && NL=(-c core.logAllRefUpdates=false)
+git "${NL[@]}" -C "$(wt nl)" checkout -q -b nl-topic && "${GC[@]}" "${NL[@]}" -C "$(wt nl)" commit -q --allow-empty -m junk
+git "${NL[@]}" -C "$(wt nl)" reset -q --hard HEAD~1 && git -C "$(wt nl)" checkout -q worktree-nl
+t "a reset on a branch with no reflog: done exit 0" "$AW" 'done' nl --merged
+env -C "$MR" "$AW" new ko --no-start >/dev/null 2>&1
+git -C "$MR" branch -q --no-track ko-other "$("${GC[@]}" -C "$MR" commit-tree "main^{tree}" -p main -m ko)"
+git -C "$(wt ko)" checkout -q --detach ko-other && git -C "$(wt ko)" checkout -q worktree-ko
+git -C "$MR" branch -q -f ko-other main && git -C "$MR" reflog delete 'ko-other@{1}'   # only the reset's old oid names it
+t "a visited tip a branch's reflog names as its old value: done exit 0" "$AW" 'done' ko --merged
+env -C "$MR" "$AW" new mb --no-start >/dev/null 2>&1
+MB="mb/$(printf 'x%.0s' $(seq 100))" && MBC=$("${GC[@]}" -C "$MR" commit-tree "main^{tree}" -m bulk)
+seq 1500 | sed "s#.*#create refs/heads/$MB-& $MBC#" | git -C "$MR" update-ref --stdin
+t "1500 long branch names: done exit 0" "$AW" 'done' mb --merged
+seq 1500 | sed "s#.*#delete refs/heads/$MB-&#" | git -C "$MR" update-ref --stdin
 
 # HEAD's own shapes: on the trunk refuses; detached goes when inside a merged PR, refuses otherwise.
 env -C "$MR" "$AW" new ot --no-start >/dev/null 2>&1 && git -C "$(wt ot)" checkout -q --ignore-other-worktrees main
