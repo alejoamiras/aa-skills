@@ -18,7 +18,7 @@
 #   worker-gemini.sh wait <slug> <seen> [--timeout <s>]
 #       every turn after <seen>; exit 0 new turns · 1 gone, once its session has closed or the timeout passes · 3
 #       nothing new: busy at the timeout (wait again, never resend) or idle with an empty queue · 2 usage, another
-#       director's worker, or its name locked
+#       director's worker, or busy
 #   worker-gemini.sh stop <slug> [--force]
 #       exit 0 stopped or already gone · 1 something agy started outlived KILL · 2 usage, refused or busy. It scans afresh by
 #       the marker, not from the pids of a log's left line (the pump's last scan), so a process that cleared its
@@ -30,10 +30,11 @@
 #       the owner's own terminal only: the pinned agy in the subscription home, made if absent, to sign in there
 #
 # List workers with: tmux -L gemini-worker ls (GEMINI_WORKER_TMUX_SOCKET names another server). Linux only. The
-# guards here prevent accidents; a worker is a same-user process and could bypass every one of them. start, send and
-# stop hold a lock on the worker's name (start also one on its worktree) until they exit, and wait while it binds to
-# the worker, so each acts on the worker its checks read, never on one that took the name in between; a lock held 10 s
-# is busy, exit 2. A director is its pid and its start time, so a pid reused by another process is someone else.
+# guards here prevent accidents; a worker is a same-user process and could bypass every one of them. start and stop
+# hold locks on the worker's name and its worktree until they exit, send the name's, and wait the name's while it binds
+# to the worker, so each acts on the worker its checks read, never on one that took the name in between, and no start
+# in a worktree overlaps a stop's sweep there; a lock held 10 s is busy, exit 2. A director is its pid and its start
+# time, so a pid reused by another process is someone else.
 
 set -uo pipefail
 unset CDPATH
@@ -113,8 +114,7 @@ gw_tmux() {
   "${ENV_BIN}" -i PATH="${CLEAN_PATH}" ${TMUX_TMPDIR:+TMUX_TMPDIR="${TMUX_TMPDIR}"} "${TMUX_BIN}" -L "${SOCK}" -f /dev/null "$@" 8>&- 9>&-
 }
 
-# Takes lock $2 under the state root's .locks on descriptor $1, 8 for a name and 9 for a worktree, waiting 10 s; busy
-# exits 2. Held until the descriptor closes, at the latest when this command exits.
+# Lock $2 on descriptor $1: 8 a name, 9 a worktree, always the name first, so two commands never wait on each other.
 gw_lock() {
   local d="${STATE_ROOT}/.locks"
   gw_root
@@ -124,6 +124,11 @@ gw_lock() {
     9) exec 9>> "${d}/$2" ;;
   esac || gw_die 2 "cannot open the lock $2"
   flock -w 10 "$1" || gw_die 2 "busy: another start, send, wait or stop holds the lock $2"
+}
+
+# The lock on worktree $1, if named. A dot, which no name holds, keeps the two kinds of lock apart.
+gw_lock_wt() {
+  [[ -z $1 ]] || gw_lock 9 "wt.$(printf '%s' "$1" | sha256sum | head -c 32)"
 }
 
 # No dot: tmux turns one in a session name into "_", and a moved-aside state dir is "<slug>.<stamp>".
@@ -213,15 +218,15 @@ gw_gone() {
 }
 
 # The director that started <slug>, as <pid>:<start>: its session's tags while it lives, else the log's ready line;
-# empty if neither. A worker tagged before the start tag existed is read from its ready line, which records both.
+# empty if neither.
 gw_owner() {
   local o
   o=$(gw_tmux display -p -t "=gemini-$1:" '#{@gemini_owner}:#{@gemini_owner_start}' 2> /dev/null)
   gw_owner_or "${o}" "${STATE_ROOT}/$1/log.ndjson"
 }
 
-# Prints tags $1 when they name both, else the ready line's director in log $2; a pid tag alone, from a launcher before
-# the start tag, stands for that line only when the line names the same pid.
+# Prints tags $1 when they name both, else the ready line's director in log $2; a pid tag alone stands for that line
+# only when the line names the same pid.
 gw_owner_or() {
   local r
   if [[ $1 =~ ^[0-9]+:[0-9]+$ ]]; then
@@ -352,41 +357,43 @@ gw_start() {
   done
   # Until this command exits: a start of the same name or worktree waits here, then finds this worker.
   gw_lock 8 "${slug}"
-  # A dot, which no name holds, keeps the two kinds of lock apart.
-  gw_lock 9 "wt.$(printf '%s' "${GW_WT}" | sha256sum | head -c 32)"
+  gw_lock_wt "${GW_WT}"
   gw_tmux has-session -t "=gemini-${slug}" 2> /dev/null && gw_die 2 "gemini-${slug} already exists (stop it, or pass --name)"
   gw_tmux list-sessions -F '#{@gemini_dir}' 2> /dev/null | grep -qxF -- "${GW_WT}" &&
     gw_die 2 "a live worker already runs in ${GW_WT}"
   gw_launch "${slug}" "${model}" "${effort}" "${cap:-0}" ${grant:+"${grant}"}
 }
 
-# Exit 2 with the pump's refusal if log $1 ends with one.
+# Exit 2 with the pump's refusal if log $1 ends with one, killing session $2 of worker $3 (gw_kill_made).
 gw_refused() {
   local line
   line=$(gw_last "$1" gone)
   [[ -n ${line} && $(jq -r .code <<< "${line}") == 2 ]] || return 0
-  gw_tmux kill-session -t "$2" 2> /dev/null
+  gw_kill_made "$3" "$2"
   gw_print_gone "${line}" >&2
   exit 2
+}
+
+# Kills gemini-$1 only while it is session $2, the one this call made: a launcher without the lock may take the name.
+gw_kill_made() {
+  gw_tmux if-shell -F -t "=gemini-$1:" "#{==:#{session_id},$2}" "kill-session -t '=gemini-$1'" 2> /dev/null
 }
 
 # The pump in its own session, with grant $5 if any; exit 0 on its ready line, 2 on its refusal, 4 if it or agy dies
 # first, 30 s pass, or the pump recorded another director than start checked (that pid reused in between).
 gw_launch() {
-  local slug="$1" state="${STATE_ROOT}/$1" log="${STATE_ROOT}/$1/log.ndjson" s="=gemini-$1" deadline=$((SECONDS + 30)) got
+  local slug="$1" state="${STATE_ROOT}/$1" log="${STATE_ROOT}/$1/log.ndjson" s="=gemini-$1" deadline=$((SECONDS + 30)) got id
   local why="died at startup, could not be tagged, or was not ready within 30 s"
   gw_state_dir "${slug}"
-  # Tagged by the command that makes it: an untagged worker must not survive, as stop could not tell whose it is. The
-  # name lock keeps every other session off the name, so the rest goes by name, never by an id a restarted server reuses.
-  if ! gw_tmux new-session -d -s "gemini-${slug}" -c "${state}" -x 200 -y 50 -- \
+  # Tagged by the command that makes it: an untagged worker must not survive, as stop could not tell whose it is. Its
+  # removal goes by the name and the id this prints, both, so it never reaches a session this call did not make.
+  id=$(gw_tmux new-session -d -P -F '#{session_id}' -s "gemini-${slug}" -c "${state}" -x 200 -y 50 -- \
     "${ENV_BIN}" -i "${GW_ENV[@]}" "${ENGINE}" "${state}" "${GW_WT}" "$2" "$3" "$4" "${DIRECTOR_PID}" ${5:+"$5"} \; \
     set-option @gemini_owner "${DIRECTOR_PID}" \; set-option @gemini_owner_start "${DIRECTOR_START}" \; \
-    set-option @gemini_dir "${GW_WT}" \; set-option -p @gemini_pump 1 2> /dev/null; then
-    gw_tmux has-session -t "${s}" 2> /dev/null || [[ -e ${log} ]] || gw_die 4 "tmux could not start gemini-${slug}"
-    deadline=0
-  fi
+    set-option @gemini_dir "${GW_WT}" \; set-option -p @gemini_pump 1 2> /dev/null) || deadline=0
+  [[ ${id} =~ ^\$[0-9]+$ ]] || gw_die 4 "tmux could not start gemini-${slug}, and nothing was removed"
   while ((SECONDS < deadline)); do
-    gw_refused "${log}" "${s}"
+    gw_refused "${log}" "${id}" "${slug}"
     [[ -n $(gw_last "${log}" gone) ]] && break
     if [[ -n $(gw_last "${log}" ready) ]]; then
       got=$(gw_owner_or "" "${log}")
@@ -398,9 +405,9 @@ gw_launch() {
     gw_tmux has-session -t "${s}" 2> /dev/null || break
     sleep 0.1
   done
-  # Once the session is gone: a refusal written just before the pump exited.
-  gw_refused "${log}" "${s}"
-  gw_tmux kill-session -t "${s}" 2> /dev/null
+  # A pump that exited may have written its refusal last.
+  gw_refused "${log}" "${id}" "${slug}"
+  gw_kill_made "${slug}" "${id}"
   gw_ident "${log}" && sweep_run GEMINI_WORKER_ID worker-gemini "${GW_PID}" "${GW_SID}" "${GW_START}" "${GW_MARKER}"
   printf 'worker-gemini: gemini-%s %s; removed. The last lines of %s:\n' "${slug}" "${why}" "${log}" >&2
   tail -n 20 "${log}" 2> /dev/null | "${STRIP[@]}" >&2
@@ -444,21 +451,26 @@ gw_send() {
 }
 
 # --- wait -----------------------------------------------------------------------------------------------------------
-# Binds wait to worker $1: its state dir $2, held open as GW_DIR, and its pump's pane (GW_PANE, tagged @gemini_pump by
-# the command that made it, wherever the owner moved it; the first pane for a worker started before that tag; GW_PUMP
-# its pid, GW_PSTART that process's start), taken together under the name lock, so they are one worker's and every
-# poll reads that worker, even after another takes its name.
+# Binds wait to worker $1: its state dir $2, held open as GW_DIR, and its pump's pane (GW_PANE, GW_PUMP its pid,
+# GW_PSTART that process's start), else its session's owner tags (GW_BOUND_TAGS), captured under one name lock, so
+# every poll reads that one worker.
 gw_bind() {
   local fd t p q
   gw_lock 8 "$1"
   exec {fd}< "$2" || gw_die 2 "cannot open $2"
-  GW_PANE="" GW_PUMP="" GW_PSTART=""
-  while read -r t p q; do
+  GW_PANE="" GW_PUMP="" GW_PSTART="" GW_BOUND_TAGS=""
+  while IFS=, read -r t p q; do
     [[ ${t} == 1 ]] && { GW_PANE=${p} GW_PUMP=${q}; break; }
-  done < <(gw_tmux list-panes -s -t "=gemini-$1" -F '#{@gemini_pump} #{pane_id} #{pane_pid}' 2> /dev/null)
-  [[ -n ${GW_PANE} ]] || read -r GW_PANE GW_PUMP < <(gw_tmux display -p -t "=gemini-$1:0.0" '#{pane_id} #{pane_pid}' 2> /dev/null)
+  done < <(gw_tmux list-panes -s -t "=gemini-$1" -F '#{@gemini_pump},#{pane_id},#{pane_pid}' 2> /dev/null)
+  # A session with no start tag has its pump in its first pane; one with the start tag and no pane tagged has none.
+  if [[ -z ${GW_PANE} ]]; then
+    IFS=, read -r t p q < <(gw_tmux display -p -t "=gemini-$1:0.0" '#{@gemini_owner}:#{@gemini_owner_start},#{pane_id},#{pane_pid}' 2> /dev/null)
+    GW_BOUND_TAGS=${t}
+    [[ ${t} != *: ]] || GW_PANE=${p} GW_PUMP=${q}
+  fi
   [[ -n ${GW_PUMP} ]] && director_stat "${GW_PUMP}" && GW_PSTART=${DS_START}
   exec 8>&-
+  # bash's {fd} descriptors are not close-on-exec, so this path names the dir in the commands wait runs too.
   GW_DIR="/proc/self/fd/${fd}"
 }
 
@@ -466,7 +478,7 @@ gw_bind() {
 # a server that emptied and restarted reuses pane ids, and tmux prints a format with empty fields for one that is gone.
 gw_poll_session() {
   local o=""
-  GW_ALIVE=0 GW_TAGS=""
+  GW_ALIVE=0 GW_TAGS=${GW_BOUND_TAGS}
   [[ -n ${GW_PSTART} ]] && o=$(gw_tmux display -p -t "${GW_PANE}" '#{pane_pid} #{@gemini_owner}:#{@gemini_owner_start}' 2> /dev/null) &&
     [[ ${o%% *} == "${GW_PUMP}" ]] && director_stat "${GW_PUMP}" && [[ ${DS_START} == "${GW_PSTART}" ]] || return 0
   GW_ALIVE=1 GW_TAGS=${o#* }
@@ -543,6 +555,14 @@ gw_wait() {
 }
 
 # --- stop -----------------------------------------------------------------------------------------------------------
+# The worktree of worker $1: ready line $2's, else its session's tag; empty if neither names one.
+gw_worktree() {
+  local w
+  w=$(jq -r '.worktree | strings' <<< "$2" 2> /dev/null)
+  [[ -n ${w} ]] || w=$(gw_tmux display -p -t "=gemini-$1:" '#{@gemini_dir}' 2> /dev/null)
+  printf '%s' "${w}"
+}
+
 gw_stop() {
   local slug="" force=0 dir owner me
   while (($#)); do
@@ -569,6 +589,7 @@ gw_stop() {
     gw_die 2 "gemini-${slug} belongs to another director (pid ${owner%%:*}); --force only on the owner's request"
   fi
   ((force)) || [[ -z ${owner} ]] || gw_nearest stop
+  gw_lock_wt "$(gw_worktree "${slug}" "$(gw_last "${dir}/log.ndjson" ready)")"
   # The identity read with the owner check; only a worker with none yet may write its spawned line before the kill.
   if ! gw_ident "${dir}/log.ndjson"; then
     gw_tmux kill-session -t "=gemini-${slug}" 2> /dev/null
@@ -595,9 +616,12 @@ gw_stop_own() {
   [[ -n ${line} ]] || gw_die 2 "gemini-$1 records no director, and under a worker (${DIRECTOR_MARK}) only that worker's own are stopped"
   [[ $(jq -r '"\(.director.pid):\(.director.start)"' <<< "${line}") == "${me}" ]] || gw_die 2 "gemini-$1 belongs to another director"
   gw_ident_of "${line}" || gw_die 2 "gemini-$1's ready line names no process to stop"
-  if gw_tmux has-session -t "=gemini-$1" 2> /dev/null; then
-    tags=$(gw_tmux display -p -t "=gemini-$1:" '#{@gemini_owner}:#{@gemini_owner_start}' 2> /dev/null)
-    # The caller's pid and start, or, from a launcher before the start tag, its pid alone, which the ready line backs.
+  gw_lock_wt "$(gw_worktree "$1" "${line}")"
+  # tmux prints a gone target's format with empty fields, so the name it prints says whether the session still lives.
+  if tags=$(gw_tmux display -p -t "=gemini-$1:" '#{session_name},#{@gemini_owner}:#{@gemini_owner_start}' 2> /dev/null) &&
+    [[ ${tags%%,*} == "gemini-$1" ]]; then
+    tags=${tags#*,}
+    # The caller's pid and start, or its pid alone where the session has no start tag, which the ready line backs.
     [[ ${tags} == "${me}" || ${tags} == "${me%%:*}:" ]] || gw_die 2 "gemini-$1 belongs to another director"
     gw_tmux if-shell -F -t "=gemini-$1:" "#{==:#{@gemini_owner}:#{@gemini_owner_start},${tags}}" "kill-session -t '=gemini-$1'" 2> /dev/null
   fi

@@ -19,7 +19,7 @@ CLI="$S/tree/skills/gemini/scripts/worker-gemini.sh" SR="$S/home/.cache/gemini-w
 gws_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
 gws_tn() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "FAIL  $label (expected failure)"; FAIL=1; else echo "ok    $label"; fi; }
 # Workers first, by the CLI's own stop, then the two racing tui calls (each timeout passes TERM on, then KILLs), the
-# directors and the two tmux servers this run made.
+# directors and the four tmux servers this run made.
 gws_cleanup() {
   local d
   local -a stops=()
