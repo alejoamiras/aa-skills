@@ -617,6 +617,27 @@ if mkdir "$S/acl-probe" && cs_acl_add "$S/acl-probe"; then
 else
   echo "skip  lib: a consult root carrying an ACL (neither setfacl nor chmod +a sets one here)"
 fi
+# The Gemini consult scripts and their admission, on the bash this job runs: stock 3.2 on macOS.
+for f in run-gemini.sh resume-gemini.sh fetch-gemini.sh consult-lib.sh; do
+  cs_t "gemini: $f parses" bash -n "$ROOT/skills/gemini/scripts/$f"
+done
+# cs_admit <kind> [name=value...]: consult-lib.sh's gc_admit under set -euo pipefail, as the scripts run it, unmarked
+# unless given. A refusal's cause depends on the ancestry the job runs in, so only its shape is pinned.
+cs_admit() {
+  local k=$1
+  shift
+  env -u AGENT_CONSULT -u AGENT_WRITER -u GEMINI_WORKER -u CREW_WORKER -u AGENT_MAY_START "$@" bash -c \
+    'set -euo pipefail; . "$0"; gc_admit "$1"; echo admitted' "$ROOT/skills/gemini/scripts/consult-lib.sh" "$k" > "$S/o" 2> "$S/e"
+}
+cs_refused() { [ "$1" -eq 2 ] && [ ! -s "$S/o" ] && [ "$(grep -c '' "$S/e")" -eq 1 ] && grep -q '^ERROR: ' "$S/e"; }
+cs_admit consult; rc=$?
+cs_t "gemini: gc_admit consult admits an unmarked caller" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1")" = admitted ] && [ ! -s "$2" ]' "$rc" "$S/o" "$S/e"
+cs_admit consult AGENT_CONSULT=1; rc=$?
+cs_t "gemini: gc_admit consult refuses a consult" cs_refused "$rc"
+cs_admit gemini CREW_WORKER=1; rc=$?
+cs_t "gemini: gc_admit gemini refuses a crew worker with no director and no grant" cs_refused "$rc"
+cs_admit bogus; rc=$?
+cs_t "gemini: gc_admit refuses an unknown kind" eval 'cs_refused "$rc" && grep -q "unknown kind: bogus" "$S/e"'
 n=$(cs_dirs)
 mkdir "$S/gone" && (cd "$S/gone" && rmdir "$S/gone" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_gone "$P") > "$S/o" 2> "$S/e"; rc=$?
 cs_t "kimi resume: from a removed cwd, exit 2 saying so and no new consult dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
