@@ -351,6 +351,11 @@ git -C "$(wt rt)" checkout -q worktree-rt && git -C "$(wt rt)" checkout -q scr2 
 git -C "$(wt rt)" checkout -q worktree-rt && git -C "$(wt rt)" branch -q -D scr2
 git -C "$(wt rt)" checkout -q -b scr2 main && work rt v2.txt && git -C "$(wt rt)" checkout -q worktree-rt
 refused "left behind: a commit restored after an earlier reset" "commit(s) no proof covers" "$AW" 'done' rt --merged
+env -C "$MR" "$AW" new rk --no-start >/dev/null 2>&1
+git -C "$(wt rk)" checkout -q -b scr3 && work rk k1.txt && work rk k2.txt && git -C "$(wt rk)" reset -q --hard HEAD~1   # keeps k1
+git -C "$(wt rk)" checkout -q worktree-rk && git -C "$(wt rk)" branch -q -D scr3
+git -C "$(wt rk)" checkout -q -b scr3 main && work rk k3.txt && git -C "$(wt rk)" checkout -q worktree-rk
+refused "left behind: a commit a backward reset kept" "commit(s) no proof covers" "$AW" 'done' rk --merged
 env -C "$MR" "$AW" new rn --no-start >/dev/null 2>&1
 git -C "$(wt rn)" checkout -q -b topic2 && work rn t2.txt && git -C "$(wt rn)" checkout -q worktree-rn
 git -C "$MR" branch -q -D topic2 && git -C "$MR" branch -q --no-track topic2 origin/main
@@ -364,7 +369,7 @@ refused "left behind: a detached commit older than a pull --rebase" "commit(s) n
 merged_wt sk 47
 git -C "$(wt sk)" update-index --skip-worktree README.md && echo edit >> "$(wt sk)/README.md"
 refused "hidden: a skip-worktree edit outside a sparse checkout" "index flags" "$AW" 'done' sk --merged
-t "left-behind and hidden work kept every worktree" test -d "$(wt det)" -a -d "$(wt dr)" -a -d "$(wt pv)" -a -d "$(wt au)" -a -d "$(wt sc)" -a -d "$(wt ri)" -a -d "$(wt rt)" -a -d "$(wt rn)" -a -d "$(wt pr2)" -a -d "$(wt sk)"
+t "left-behind and hidden work kept every worktree" test -d "$(wt det)" -a -d "$(wt dr)" -a -d "$(wt pv)" -a -d "$(wt au)" -a -d "$(wt sc)" -a -d "$(wt ri)" -a -d "$(wt rt)" -a -d "$(wt rk)" -a -d "$(wt rn)" -a -d "$(wt pr2)" -a -d "$(wt sk)"
 merged_wt sq 43
 mkdir "$(git -C "$(wt sq)" rev-parse --path-format=absolute --git-path sequencer)"
 refused "a pending cherry-pick sequence refuses" "sequencer in progress" "$AW" 'done' sq --merged
@@ -456,8 +461,9 @@ t "a tracking ref holding unproven work: it and the remote kept" bash -c '[ "$(g
 merged_wt st 52
 git -C "$(wt st)" checkout -q --detach && work st loose-st.txt && echo wip >> "$(wt st)/st.txt"
 "${GC[@]}" -C "$(wt st)" stash -q && git -C "$(wt st)" checkout -q worktree-st
-t "a detached commit the stash holds: done exit 0" "$AW" 'done' st --merged
-git -C "$MR" stash drop -q
+echo wip2 >> "$(wt st)/st.txt" && "${GC[@]}" -C "$(wt st)" stash -q   # the first entry is now stash@{1}
+t "a detached commit an older stash entry holds: done exit 0" "$AW" 'done' st --merged
+git -C "$MR" stash clear
 env -C "$MR" "$AW" new tq --no-start >/dev/null 2>&1 && work tq tq.txt && git -C "$(wt tq)" push -q origin worktree-tq
 git -C "$MR" merge -q --ff-only worktree-tq && git -C "$MR" push -q origin main
 git -C "$(wt tq)" checkout -q --detach && work tq loose-tq.txt && TQ="$(git -C "$(wt tq)" rev-parse HEAD)" && git -C "$(wt tq)" checkout -q worktree-tq

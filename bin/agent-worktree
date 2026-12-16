@@ -570,14 +570,14 @@ done_prove_merged() {
 # one recreated since; `O <oid>` for each commit only the reflog may still reach (held detached, or a written tip its
 # branch no longer holds).
 done_walk() {
-  local walk gone="" kind b oid new tip gb g
+  local walk gone="" kind b oid new tip gb g gn
   walk="$(aw_walk "$1" "$pin_branch")" || return 1
-  # Newest first, so a rewrite gives up only what its own branch held before it, and only when the replacement no
-  # longer holds that tip.
+  # Read newest first: a rewrite gives up only an older tip of its own branch that its old tip held and its
+  # replacement dropped.
   printf '%s\n' "$walk" | while read -r kind b oid new; do
     case "$kind" in
       O) echo "O $b"; continue ;;
-      G) git -C "$fetched_root" merge-base --is-ancestor "$oid" "$new" 2>/dev/null || gone="$gone$b $oid"$'\n'; continue ;;
+      G) gone="$gone$b $oid $new"$'\n'; continue ;;
       W | w) ;;
       *) continue ;;
     esac
@@ -587,8 +587,9 @@ done_walk() {
     fi
     [ -z "$tip" ] || [ "$kind" != W ] || echo "R $b"
     if [ "$kind" = w ]; then
-      while read -r gb g; do
-        [ "$gb" = "$b" ] && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$g" 2>/dev/null && continue 2
+      while read -r gb g gn; do
+        [ "$gb" = "$b" ] && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$g" 2>/dev/null \
+          && ! git -C "$fetched_root" merge-base --is-ancestor "$oid" "$gn" 2>/dev/null && continue 2
       done <<< "$gone"
     fi
     echo "O $oid"
@@ -596,8 +597,8 @@ done_walk() {
 }
 
 # Candidates, the checked-out branch first (a lower stack layer can be proven inside its PR's head): worktree-<slug>,
-# the branches this worktree wrote to, and the stack, local branches between HEAD's fork point and HEAD. Branches at
-# or behind the fork point sit on the trunk's side and belong to someone else; a recreated name is not ours either.
+# the branches this worktree wrote to, and the stack, local branches between HEAD's fork point and HEAD (at or behind
+# it they sit on the trunk's side, not in the stack). A recreated name is no candidate.
 done_candidates() {
   local walk kind b tip mb seen=" "
   walk="$(done_walk "$RESOLVED_PATH")" || die "refusing: can't read $RESOLVED_PATH's reflog"

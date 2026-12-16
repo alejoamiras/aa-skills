@@ -87,7 +87,8 @@ aw_trunk() {
 # aw_walk <worktree> <checked-out branch, or empty when detached>: reads the worktree's HEAD reflog newest first and
 # prints `W <branch> <oid>` once per branch this worktree changed (oid: the newest commit it left there), `w <branch>
 # <oid>` for the last commit of each older stretch on that branch, `O <oid>` for each commit HEAD held while
-# detached, and `G <branch> <old> <new>` where an amend, a reset or a finished rebase replaced that branch's tip. An
+# detached, and `G <branch> <old> <new>` where an amend, a reset or a finished rebase replaced that branch's tip
+# (after the entry's own write, so it never covers the tip it kept). An
 # entry that left HEAD where it was writes nothing. A checkout entry ("moving from A to B") puts HEAD back on A for the
 # older entries. Whole rebase spans are skipped, detached entries included: a finished rebase leaves its result on the
 # branch, an aborted one discards on purpose. An expired reflog yields less.
@@ -113,7 +114,7 @@ aw_walk() {
         sub(/^[^:]* \((finish|abort)\): returning to refs\/heads\//, "", msg)
         rb = msg; inrb = 1; cur = ""
       } else if (inrb && msg ~ /^[^:]* \(start\): checkout /) {
-        if (rbnew != "" && rbnew != old) { print "G " rb " " old " " rbnew; if (rbto != "") wrote(rbto, rbnew) }
+        if (rbnew != "" && rbnew != old) { if (rbto != "") wrote(rbto, rbnew); print "G " rb " " old " " rbnew }
         inrb = 0; cur = rb; fresh = 1
       } else if (inrb) {
       } else if (msg ~ /^checkout: moving from /) {
@@ -128,8 +129,8 @@ aw_walk() {
         else if (msg ~ /^reset:/) orphan(old)
         orphan(new)
       } else if (old != new) {
-        if (msg ~ /^commit \(amend\)/ || msg ~ /^reset:/) print "G " cur " " old " " new
         wrote(cur, new)
+        if (msg ~ /^commit \(amend\)/ || msg ~ /^reset:/) print "G " cur " " old " " new
       }
     }
     END { if (inrb) exit 1 }'
@@ -267,7 +268,7 @@ aw_covered() {
 # its reflog alone may reach (AW_ORPHANS: held detached, or written to a branch that no longer holds them; and
 # AW_DETACHED, a detached HEAD itself) and the tips of its private refs
 # (refs/worktree, refs/bisect and refs/rewritten die with it), minus what the trunk, a proven PR head, a surviving
-# branch, a remote-tracking ref (a remote delete drops one only when the proofs cover it), the stash or a tag reaches.
+# branch, a remote-tracking ref (a remote delete drops one only when the proofs cover it), a stash entry or a tag reaches.
 # Fails when it cannot tell.
 aw_lost() {
   local root="$1" wt="$2" o list="" priv
@@ -279,7 +280,7 @@ aw_lost() {
   [ -n "$list" ] || return 0
   local ex=() b stash
   for b in "$@"; do ex+=("--exclude=$b"); done
-  stash=$(git -C "$root" rev-parse --verify --quiet refs/stash) || stash=""
+  stash=$(git -C "$root" log -g --format=%H refs/stash 2>/dev/null) || stash=""   # every entry, not only the newest
   # shellcheck disable=SC2046,SC2086  # oids: one word each
   git -C "$root" rev-list $list --not "$AW_TRUNK_SHA" $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) $stash \
     ${ex[@]+"${ex[@]}"} --branches --remotes --tags
