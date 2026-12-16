@@ -568,15 +568,23 @@ done_prove_merged() {
 
 # done_walk <worktree>: the HEAD reflog read against the branches now. `W <b>` for a branch it wrote to that still holds
 # the newest commit written there; `R <b>` for one recreated since; `O <oid>` for each commit only that reflog may
-# still reach: those HEAD held detached, and each written tip the branch no longer holds (deleted, or recreated).
+# still reach: those HEAD held detached, and each written tip the branch no longer holds (deleted, or recreated),
+# unless a tip given up on purpose holds it.
 done_walk() {
-  local walk kind b oid tip
+  local walk gone kind b oid tip g
   walk="$(aw_walk "$1" "$pin_branch")" || return 1
+  gone="$(printf '%s\n' "$walk" | awk '$1 == "G" { print $2 }')"
   printf '%s\n' "$walk" | while read -r kind b oid; do
-    if [ "$kind" = O ]; then echo "O $b"; continue; fi
-    tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")" || { echo "O $oid"; continue; }
-    if git -C "$fetched_root" merge-base --is-ancestor "$oid" "$tip" 2>/dev/null; then [ "$kind" != W ] || echo "W $b"
-    else echo "O $oid"; [ "$kind" != W ] || echo "R $b"; fi
+    case "$kind" in O) echo "O $b"; continue ;; W | w) ;; *) continue ;; esac
+    if tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")" \
+        && git -C "$fetched_root" merge-base --is-ancestor "$oid" "$tip" 2>/dev/null; then
+      [ "$kind" != W ] || echo "W $b"; continue
+    fi
+    [ -z "$tip" ] || [ "$kind" != W ] || echo "R $b"
+    if [ "$kind" = w ]; then
+      for g in $gone; do git -C "$fetched_root" merge-base --is-ancestor "$oid" "$g" 2>/dev/null && continue 2; done
+    fi
+    echo "O $oid"
   done
 }
 

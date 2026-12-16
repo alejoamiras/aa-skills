@@ -85,10 +85,11 @@ aw_trunk() {
 
 # aw_walk <worktree> <checked-out branch, or empty when detached>: reads the worktree's HEAD reflog newest first and
 # prints `W <branch> <oid>` once per branch this worktree changed (oid: the newest commit it left there), `w <branch>
-# <oid>` for the last commit of each older stretch on that branch, and `O <oid>` for each commit HEAD held while
-# detached. A checkout entry ("moving from A to B") puts HEAD back on A for the older entries. Whole rebase spans are
-# skipped, detached entries included: a finished rebase leaves its result on the branch, an aborted one discards on
-# purpose; an amend, a reset or a rebase also marks the tip it replaced as given up. An expired reflog yields less.
+# <oid>` for the last commit of each older stretch on that branch, `O <oid>` for each commit HEAD held while
+# detached, and `G <oid>` for each tip given up on purpose: replaced by an amend, a reset that moved, or a finished
+# rebase that moved. A checkout entry ("moving from A to B") puts HEAD back on A for the older entries. Whole rebase
+# spans are skipped, detached entries included: a finished rebase leaves its result on the branch, an aborted one
+# discards on purpose. An expired reflog yields less.
 aw_walk() {
   local log
   [ "$(git -C "$1" config --get extensions.refStorage 2>/dev/null)" != reftable ] || return 1   # no logs/HEAD to read
@@ -99,6 +100,7 @@ aw_walk() {
   awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$log" | awk -v cur="$2" '
     function hex(s) { return (length(s) == 40 || length(s) == 64) && s ~ /^[0-9a-f]+$/ }
     function orphan(s) { if (s !~ /^0+$/ && !(s in sup) && !(s in seen)) { seen[s] = 1; print "O " s } }
+    function gaveup(s) { if (!(s in sup)) { sup[s] = 1; print "G " s } }
     function wrote(b, s) {
       if (!(b in w)) { w[b] = 1; fresh = 0; print "W " b " " s }
       else if (fresh) { fresh = 0; if (!(s in sup)) print "w " b " " s }
@@ -107,11 +109,13 @@ aw_walk() {
       t = index($0, "\t"); msg = t ? substr($0, t + 1) : ""
       split(t ? substr($0, 1, t - 1) : $0, f, " "); old = f[1]; new = f[2]
       if (msg ~ /^[^:]* \((finish|abort)\): returning to refs\/heads\//) {
-        if (cur != "" && msg ~ /^[^:]* \(finish\)/) wrote(cur, new)
+        rbnew = msg ~ /^[^:]* \(finish\)/ ? new : ""
+        if (cur != "" && rbnew != "") wrote(cur, new)
         sub(/^[^:]* \((finish|abort)\): returning to refs\/heads\//, "", msg)
         rb = msg; inrb = 1; cur = ""
       } else if (inrb && msg ~ /^[^:]* \(start\): checkout /) {
-        inrb = 0; cur = rb; sup[old] = 1; fresh = 1
+        inrb = 0; cur = rb; fresh = 1
+        if (rbnew != "" && rbnew != old) gaveup(old)
       } else if (inrb) {
       } else if (msg ~ /^checkout: moving from /) {
         rest = substr(msg, 23); from = substr(rest, 1, index(rest, " to ") - 1)
@@ -121,11 +125,11 @@ aw_walk() {
       } else if (msg == "" || msg == "reset: moving to HEAD") {
         if (cur == "") orphan(new)
       } else if (cur == "") {
-        if (msg ~ /^commit \(amend\)/) sup[old] = 1
+        if (msg ~ /^commit \(amend\)/) gaveup(old)
         else if (msg ~ /^reset:/) orphan(old)
         orphan(new)
       } else {
-        if (msg ~ /^commit \(amend\)/ || msg ~ /^reset:/) sup[old] = 1
+        if ((msg ~ /^commit \(amend\)/ || msg ~ /^reset:/) && old != new) gaveup(old)
         wrote(cur, new)
       }
     }
@@ -261,7 +265,8 @@ aw_covered() {
 }
 
 # aw_lost <root> <worktree> <doomed branch>...: prints the commits removing the worktree would leave on no ref: those
-# HEAD held while detached (AW_ORPHANS, and AW_DETACHED, a detached HEAD itself) and the tips of its private refs
+# its reflog alone may reach (AW_ORPHANS: held detached, or written to a branch that no longer holds them; and
+# AW_DETACHED, a detached HEAD itself) and the tips of its private refs
 # (refs/worktree, refs/bisect and refs/rewritten die with it), minus what the trunk, a proven PR head, a surviving
 # branch, a remote-tracking ref or a tag reaches. Fails when it cannot tell.
 aw_lost() {

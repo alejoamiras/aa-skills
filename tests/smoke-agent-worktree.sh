@@ -332,15 +332,18 @@ refused "hidden: an assume-unchanged edit" "index flags" "$AW" 'done' au --merge
 env -C "$MR" "$AW" new sc --no-start >/dev/null 2>&1 && work sc s.txt
 git -C "$(wt sc)" checkout -q -b sc-top main && git -C "$(wt sc)" branch -q -D worktree-sc
 refused "left behind: the last commit of a deleted worktree branch" "commit(s) on no branch" "$AW" 'done' sc --merged
+printf '#!/bin/sh\n{ echo break; cat "$1"; } > "$1.new" && mv "$1.new" "$1"\n' > "$S/seqbreak" && chmod +x "$S/seqbreak"
 env -C "$MR" "$AW" new ri --no-start >/dev/null 2>&1
-git -C "$(wt ri)" checkout -q -b scr && work ri u.txt && git -C "$(wt ri)" checkout -q worktree-ri && git -C "$(wt ri)" branch -q -D scr
+git -C "$(wt ri)" checkout -q -b scr && work ri u.txt && git -C "$(wt ri)" checkout -q worktree-ri && git -C "$(wt ri)" checkout -q scr
+GIT_SEQUENCE_EDITOR="$S/seqbreak" "${GC[@]}" -C "$(wt ri)" rebase -q -i main >/dev/null 2>&1 || true
+"${GC[@]}" -C "$(wt ri)" rebase --abort && git -C "$(wt ri)" reset -q --hard scr   # neither gives up u.txt
+git -C "$(wt ri)" checkout -q worktree-ri && git -C "$(wt ri)" branch -q -D scr
 git -C "$(wt ri)" checkout -q -b scr main && work ri v.txt && git -C "$(wt ri)" checkout -q worktree-ri
 refused "left behind: a commit from a name's earlier life" "commit(s) on no branch" "$AW" 'done' ri --merged
 env -C "$MR" "$AW" new rn --no-start >/dev/null 2>&1
 git -C "$(wt rn)" checkout -q -b topic2 && work rn t2.txt && git -C "$(wt rn)" checkout -q worktree-rn
 git -C "$MR" branch -q -D topic2 && git -C "$MR" branch -q --no-track topic2 origin/main
 refused "left behind: the last commit of a name recreated since" "commit(s) on no branch" "$AW" 'done' rn --merged
-printf '#!/bin/sh\n{ echo break; cat "$1"; } > "$1.new" && mv "$1.new" "$1"\n' > "$S/seqbreak" && chmod +x "$S/seqbreak"
 env -C "$MR" "$AW" new pr2 --no-start >/dev/null 2>&1
 git -C "$(wt pr2)" checkout -q --detach && work pr2 loose2.txt && git -C "$(wt pr2)" checkout -q worktree-pr2 && work pr2 p2.txt
 env GIT_REFLOG_ACTION="pull --rebase" GIT_SEQUENCE_EDITOR="$S/seqbreak" "${GC[@]}" -C "$(wt pr2)" rebase -q -i main >/dev/null 2>&1 || true
@@ -448,6 +451,7 @@ git -C "$MR" branch -q -D worktree-rw && git -C "$MR" branch -q --no-track workt
 t "recreated worktree branch: left alone and reported" bash -c 'git -C "$1" show-ref --verify --quiet refs/heads/worktree-rw && grep -q "name was reused.*: worktree-rw" "$2"' _ "$MR" "$S/rw.out"
 env -C "$MR" "$AW" new rb --no-start >/dev/null 2>&1 && work rb rb1.txt
 git -C "$(wt rb)" checkout -q -b rb-side && git -C "$(wt rb)" checkout -q worktree-rb && git -C "$(wt rb)" branch -q -D rb-side
+work rb rb2.txt   # the rebase replaces both stretches' commits
 echo rb > "$MR/rbmain.txt" && git -C "$MR" add rbmain.txt && "${GC[@]}" -C "$MR" commit -qm rbmain && git -C "$MR" push -q origin main
 "${GC[@]}" -C "$(wt rb)" rebase -q main && git -C "$(wt rb)" push -q origin worktree-rb && merge_pr 44 worktree-rb
 t "rebased after switching back: done exit 0" "$AW" 'done' rb --merged
