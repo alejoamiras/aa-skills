@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-usage mock: `run` is a lead (argv logged to $MOCK_DIR/cu.log, banner on stderr like the real one, init event,
+# claude-usage mock: `run` is a lead (argv logged to $MOCK_DIR/cu.log, stdin to cu.stdin, banner on stderr like the real one, init event,
 # a session-leader grandchild like a Bash-tool shell, alive for $MOCK_LEAD_SECS, then a result event, or $MOCK_RESULT); `list`, `current` and
 # `--json --cached` read fixtures in ${MOCK_CU:-$MOCK_DIR/cu} (list.txt, current.txt, rows.json; no rows.json is no snapshot);
 # `refresh` is logged to $MOCK_DIR/refresh.log; anything else prints a headroom table
@@ -13,7 +13,7 @@ refresh) echo refresh >> "$MOCK_DIR/refresh.log"; exit 0;;
 run) ;;
 *) echo "account  5h  week"; exit 0;;
 esac
-printf '%q ' "$@" >> "$MOCK_DIR/cu.log"; echo >> "$MOCK_DIR/cu.log"
+printf '%q ' "$@" >> "$MOCK_DIR/cu.log"; echo >> "$MOCK_DIR/cu.log"; [ -t 0 ] || cat > "$MOCK_DIR/cu.stdin"
 echo "claude-usage: $2 — 80% left" >&2
 echo '{"type":"system","subtype":"init","session_id":"'"${MOCK_SESSION:-00000000-0000-4000-8000-000000000001}"'"}'
 setsid sleep "${MOCK_LEAD_SECS:-20}" & echo $! > "$MOCK_DIR/gc.$$"

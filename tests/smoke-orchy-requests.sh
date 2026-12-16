@@ -2,7 +2,7 @@
 # Smoke for start-orchy's requests: request add|note|stale|done|withdraw|list|show against a throwaway home and ask folder,
 # the waiting projection, the refusals, and the viewers' bare PATH. claude-usage and gitleaks are mocks.
 set -eEuo pipefail
-trap 'echo "FAIL: line $LINENO: $BASH_COMMAND" >&2' ERR
+set -E; trap 'E=$?; [ "$BASHPID" != "$$" ] || echo "FAIL: line $LINENO exited $E: $BASH_COMMAND" >&2' ERR   # set -e alone exits silently
 HERE=$(cd "$(dirname "$0")/.." && pwd); K="$HERE/skills/start-orchy"; ORCHY="$K/scripts/orchy.sh"; G="$HERE/tests/mocks/orchy"
 T=$(mktemp -d -t orchy-requests-XXXX); ps=(); trap '[ ${#ps[@]} = 0 ] || kill "${ps[@]}" 2>/dev/null || true; rm -rf "$T"' EXIT
 flunk() { echo "FAIL: $*" >&2; exit 1; }

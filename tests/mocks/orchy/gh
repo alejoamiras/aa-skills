@@ -5,9 +5,11 @@ for f in /proc/$$/fd/*; do case $(readlink "$f") in *holds.lock) echo "$*" >> "$
 jqexpr=""; args=("$@"); for ((i=0;i<${#args[@]};i++)); do [ "${args[i]}" = --jq ] && jqexpr=${args[i+1]}; done
 case "$1 $2" in
 "auth status") exit 0;;
-"pr view") f="$MOCK_DIR/pr-$3.json"; [ -f "$f" ] || { echo "no such pr" >&2; exit 1; }; q="$MOCK_DIR/heads-$3.txt"   # successive headRefOid reads, the last repeating
-  if [ -s "$q" ] && [[ "$jqexpr" == *headRefOid* ]]; then h=$(head -n 1 "$q"); [ "$(wc -l < "$q")" -gt 1 ] && sed -i 1d "$q"; jq -r --arg h "$h" ".headRefOid = \$h | $jqexpr" "$f"
-  else jq -r "${jqexpr:-.}" "$f"; fi;;
+"pr view") f="$MOCK_DIR/pr-$3.json"; [ -f "$f" ] || { echo "no such pr" >&2; exit 1; }   # heads-N.txt, bases-N.txt, baseoids-N.txt: successive reads, the last repeating
+  nx() { local q=$MOCK_DIR/$1-$3.txt; [ -s "$q" ] && [[ "$jqexpr" == *$2* ]] || return 0; head -n 1 "$q"; [ "$(wc -l < "$q")" -gt 1 ] && sed -i 1d "$q"; return 0; }
+  h=$(nx heads headRefOid "$3"); b=$(nx bases baseRefName "$3"); o=$(nx baseoids baseRefOid "$3")   # a base oid not given is ba5e0…0
+  jq -r --arg h "$h" --arg b "$b" --arg o "$o" '(if $h == "" then . else .headRefOid = $h end) | (if $b == "" then . else .baseRefName = $b end) |
+    (if $o == "" then . else .baseRefOid = $o end) | .baseRefOid //= "ba5e000000000000000000000000000000000000" | '"${jqexpr:-.}" "$f";;
 "pr merge") n=$3; f="$MOCK_DIR/pr-$n.json"; want=""; for ((i=0;i<${#args[@]};i++)); do [ "${args[i]}" = --match-head-commit ] && want=${args[i+1]}; done
   [ -n "$want" ] || { echo "MOCK: merge without --match-head-commit" >&2; exit 1; }
   [ "$want" = "$(jq -r .headRefOid "$f")" ] || { echo "head commit mismatch" >&2; exit 1; }
@@ -42,7 +44,7 @@ case "$1 $2" in
   *check-suites) { cat "$MOCK_DIR/suites.json" 2>/dev/null || echo '{"check_suites":[]}'; } | jq -r "${jqexpr:-.}";;
   *status) f="$MOCK_DIR/status-$s.json"; [ -f "$f" ] || f="$MOCK_DIR/status.json"; jq -r "${jqexpr:-.}" "$f";;
   */compare/*) b=${2##*/compare/}; l=${b%%...*}; r=${b##*...}
-    if [[ ! "$l" =~ ^[0-9a-f]{40}$ ]]; then
+    if [[ ! "$l" =~ ^[0-9a-f]{40}$ || "$l" == ba5e* ]]; then   # a scan's: from a base name, or a PR's base oid
       if printf '%s\n' "$@" | grep -qx 'Accept: application/vnd.github.diff'; then [ "${MOCK_GH_FAIL:-}" = diff ] && { echo "HTTP 500" >&2; exit 1; }; cat "$MOCK_DIR/diff-$r.txt"; exit; fi
       f="$MOCK_DIR/cmp-$r.json"
     else f="$MOCK_DIR/compare.json"; [[ "$r" =~ ^[0-9a-f]{40}$ ]] || { f="$MOCK_DIR/compare-$r.json"; sleep "${MOCK_GH_COMPARE_SLEEP:-0}"; }; fi

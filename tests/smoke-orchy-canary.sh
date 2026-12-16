@@ -2,6 +2,7 @@
 # No project names, home paths or roster names anywhere in the orchy skills, their release tests and mocks. Roster names
 # are private: they are read from the machine's account roots (a runner has none) and never written here.
 set -euo pipefail
+set -E; trap 'E=$?; [ "$BASHPID" != "$$" ] || echo "FAIL: line $LINENO exited $E: $BASH_COMMAND" >&2' ERR   # set -e alone exits silently
 HERE=$(cd "$(dirname "$0")/.." && pwd); K="$HERE/skills/start-orchy"
 T=$(mktemp -d -t orchy-canary-XXXX); trap 'rm -rf "$T"' EXIT
 NAME='^[A-Za-z0-9_-][A-Za-z0-9._-]*$'

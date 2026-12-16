@@ -83,7 +83,7 @@ usage() { sed -n '/^# Subcommands/,/^# End/p' "$0" | sed 's/^# \{0,1\}//'; exit 
 #                                its own worktree, harden-<focus>-<YYYYMMDD> by the slot's UTC date, or records its skip
 #   wait [seconds]               block until a report, lead or watcher changes, an answer arrives, a schedule's slot comes, or
 #                                (every wait.poll_sec, default 120) open PRs, open issues or the trunk head (default 1500)
-#   scan <pr> [<full-sha>] [--quick] [--full]   gate-weakening and leak scan of a PR's diff, title, body and commit messages
+#   scan <pr> [<full-sha>] [--base <branch>] [--quick] [--full]   gate-weakening and leak scan of a PR's diff, title, body and commit messages
 #                                (plus the local ban), the content read at that sha (default: the head now); SCAN FAILED unless
 #                                it is the head before and after; --quick exits 3 past a quick lane's bounds; --full also
 #                                prints the whole diff it read

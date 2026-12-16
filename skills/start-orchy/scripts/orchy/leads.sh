@@ -37,12 +37,12 @@ orchy_launch() { # orchy_launch launch|resume <arg>...
   [ -n "$a" ] || { echo "usage: $cmd [--light] [--harness claude|codex] <key> <slug> <account|auto> ..." >&2; exit 1; }
   # a resume keeps the harness that made its session (a record without one is Claude's), read before either's tools
   [ "$cmd" = resume ] && [ -z "$sid" ] && { echo "usage: resume <key> <slug> <account> <session-id>" >&2; exit 1; }
-  # the session's record is the lead whose session it is: an arc resumes its planner's under a key of its own, and a
-  # key's earlier record may be another session's; a thread a Codex run here printed or asked for stays Codex's, and
-  # only a key whose last run was Claude's stands for a session no lead here printed
+  # the session's record is the lead whose session it is (an arc resumes its planner's under a key of its own); else the
+  # logs say which harness printed it; only a session no run here printed follows the key's own last run
   if [ "$cmd" = resume ]; then rh=; ra=; rw=; src=$(session_key "$sid")
     if [ -n "$src" ]; then read -r _ _ ra _ _ _ _ rw rh _ < "$H/leads/$src.started"; rh=${rh:-claude}
-    elif codex_known "$sid"; then rh=codex; else rh=$(run_harness "$k"); rh=${rh:-${harness:-claude}}; fi
+    elif codex_known "$sid"; then rh=codex; elif claude_known "$sid"; then rh=claude
+    else rh=$(run_harness "$k"); rh=${rh:-${harness:-claude}}; fi
     [ -z "$harness" ] || [ "$harness" = "$rh" ] || { echo "refused: $k's session is $rh's; a resume never changes harness" >&2; exit 1; }; harness=$rh
     if [ "$harness" = codex ]; then [[ $sid =~ $OC_UUID ]] || { echo "refused: a Codex session id is a thread's UUID (session-id $k)" >&2; exit 1; }
       [ -n "$src" ] && [ "$(session_of "$src" "$ra" "$rw" "$rh")" = "$sid" ] || { echo "refused: no Codex lead of this home has session $sid; launch a fresh lead" >&2; exit 1; }
@@ -158,8 +158,9 @@ launch_spawn() {
   # ORCHY_LEAD: crew.sh spawn refuses under it, wherever it sits among a command's ancestors: a lead's messaging socket is its orchestrator's.
   # setsid: the lead leads its own process group (a background subshell is not a group leader, so setsid does not fork and $! stays the lead).
   if [ "$harness" = codex ]; then oc_spawn
-  else ( cd "$d" && exec 9>&- env CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 ORCHY_LEAD="$k" setsid nohup claude-usage run "=$a" "${extra[@]}" -p "$(cat "$p")" --model "$model" "${perm[@]}" \
-      --settings "$S" "${dirs[@]}" --verbose --output-format stream-json >> "$L" 2>> "$H/leads/$k.err" ) & fi
+  # the prompt on stdin, as argv is world-readable; the orchestrator's session identity and messaging channel are not the lead's
+  else ( cd "$d" && unset CLAUDE_PID "${!CLAUDE_CODE_MESSAGING_@}" && exec 9>&- env CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 ORCHY_LEAD="$k" setsid nohup \
+      claude-usage run "=$a" "${extra[@]}" -p --model "$model" "${perm[@]}" --settings "$S" "${dirs[@]}" --verbose --output-format stream-json < "$p" >> "$L" 2>> "$H/leads/$k.err" ) & fi
   pid=$!
   # a lead already gone has no start time: "-" keeps every later field in place for the whitespace-split readers
   record() { local s; s=$(pid_start "$pid"); printf '%s %s %s %s %s %s %s %s %s\n' "$pid" "${s:--}" "$a" "$(utc_now)" "$weight" "prompts/$k.md" "$1" "$w" "$harness" > "$H/leads/$k.started.tmp" && mv "$H/leads/$k.started.tmp" "$H/leads/$k.started"; }
@@ -211,8 +212,15 @@ codex_known() { # a Codex run of this home printed thread $1, or a Codex resume 
   grep -hF -- "$1" "$H"/leads/*.log 2>/dev/null | jq -enR --arg s "$1" 'any(inputs | fromjson? // empty | objects;
     (.type == "thread.started" and .thread_id == $s) or (.type == "orchy_invocation" and .harness == "codex" and .cmd == "resume" and .session == $s))' >/dev/null 2>&1
 }
+claude_known() { # a Claude run of this home printed session $1: a top-level field of its own event, never one nested in another's
+  [ -n "$1" ] || return 1
+  grep -hF -- "$1" "$H"/leads/*.log 2>/dev/null | jq -enR --arg s "$1" 'any(inputs | fromjson? // empty | objects; .session_id == $s)' >/dev/null 2>&1
+}
+last_inv() { # key $1's last whole invocation line: a write cut short (a full disk) leaves one that parses as nothing
+  grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | jq -cR 'fromjson? // empty | objects | select(.type == "orchy_invocation")' 2>/dev/null | tail -n 1
+}
 run_harness() { # the harness of key $1's last run: its log's last invocation, else its record; nothing for a key never run
-  local h=; h=$(grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | tail -n 1 | jq -r '.harness // "claude"' 2>/dev/null)
+  local h=; h=$(last_inv "$1" | jq -r '.harness // "claude"' 2>/dev/null)
   [ -n "$h" ] || [ ! -f "$H/leads/$1.started" ] || { read -r _ _ _ _ _ _ _ _ h _ < "$H/leads/$1.started" || :; h=${h:-claude}; }
   printf '%s\n' "$h"
 }
@@ -222,17 +230,18 @@ session_of() {
   local s inv ra='' rw='' rh=''
   if [ $# -ge 4 ]; then ra=$2 rw=$3 rh=$4; elif [ -f "$H/leads/$1.started" ]; then read -r _ _ ra _ _ _ _ rw rh _ < "$H/leads/$1.started" || :; fi
   [ "$rh" = codex ] || { session_in "$1" "$rh"; return 0; }
-  inv=$(grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | tail -n 1 |
-    jq -c --arg a "$ra" --arg l "$rw" 'select(.harness == "codex" and .account == $a and .lane == $l)' 2>/dev/null)
+  inv=$(last_inv "$1" | jq -c --arg a "$ra" --arg l "$rw" 'select(.harness == "codex" and .account == $a and .lane == $l)' 2>/dev/null)
   [ -n "$inv" ] || return 0
   s=$(session_in "$1" codex); [ -n "$s" ] && { printf '%s\n' "$s"; return 0; }
   jq -r 'select(.cmd == "resume") | .session // empty' <<<"$inv"
 }
-last_asked() { grep '^{"type":"orchy_invocation"' "$H/leads/$1.log" 2>/dev/null | tail -n 1 | jq -r 'select(.cmd == "resume") | .session // empty' 2>/dev/null; }
+last_asked() { last_inv "$1" | jq -r 'select(.cmd == "resume") | .session // empty' 2>/dev/null; }
 orchy_session_id() { session_in "$1" "$(run_harness "$1")"; }
-session_in() { # session_in <key> <harness>: a Codex lead's thread: the first thread.started after the log's last
-  # invocation, so a run that died before its own prints nothing rather than the previous run's
-  [ "$2" = codex ] || { grep -oE '"session_id":"[0-9a-f-]{36}"' "$H/leads/$1.log" 2>/dev/null | tail -1 | cut -d'"' -f4; return; }
+session_in() { # session_in <key> <harness>: what the run after the log's last whole invocation printed (a Codex lead's
+  # first thread.started), so a run that died before its own prints nothing rather than the previous run's; a log
+  # written before invocation lines is one run
+  [ "$2" = codex ] || { grep -oE '^\{"type":"orchy_invocation".*\}$|"session_id":"[0-9a-f-]{36}"' "$H/leads/$1.log" 2>/dev/null |
+    awk '/^\{/ {s = ""; next} {s = $0} END {if (s != "") print s}' | cut -d'"' -f4; return; }
   local t; t=$(jq -rR --arg u "$OC_UUID" 'fromjson? // empty | objects | ((.thread_id | strings) // "") as $t
     | select(.type == "orchy_invocation" or (.type == "thread.started" and ($t | test($u)))) | .type + " " + $t' "$H/leads/$1.log" 2>/dev/null |
     awk '$1 == "orchy_invocation" {t = ""; n = 1} $1 == "thread.started" && n && t == "" {t = $2} END {if (t != "") print t}')

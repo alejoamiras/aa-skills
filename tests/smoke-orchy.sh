@@ -3,7 +3,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd); K="$HERE/skills/start-orchy"; ORCHY="$K/scripts/orchy.sh"
 T=$(mktemp -d -t orchy-smoke-XXXX); pgp=; sess=; trap '[ -z "$pgp" ] || kill "$pgp" 2>/dev/null || true; [ -z "$sess" ] || kill $sess 2>/dev/null || true; rm -rf "$T"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() { echo "FAIL: $*" >&2; exit 1; }; set -E; trap 'e=$?; [ "$BASHPID" != "$$" ] || echo "FAIL: line $LINENO exited $e: $BASH_COMMAND" >&2' ERR   # set -e alone exits silently
 # first, before any cd: a relative accounts root is the caller's
 bash "$HERE/tests/smoke-orchy-canary.sh" || fail "leak canary"
 export PATH="$HERE/tests/mocks/orchy:$PATH" MOCK_DIR="$T/mock" ORCHY_CAPACITY_ROOT="$T/cap" ORCHY_HOME="$T/cap/home" ORCHY_REPO=example/app ORCHY_WATCH_SLEEP=1 ORCHY_PROFILE_DIR="$T/profile" ORCHY_ASKS_DIR="$T/asks" ORCHY_GITLEAKS=fake-gitleaks ORCHY_ACCOUNTS="$T/accounts.json"; mkdir -p "$MOCK_DIR"
@@ -59,7 +59,7 @@ if "$ORCHY" check-text "$T/brief.md" >/dev/null 2>&1; then fail "check-text acce
 mkdir -p "$ORCHY_HOME/prompts" ".claude/worktrees/x"; printf 'You are a subagent.\n' > "$ORCHY_HOME/prompts/x-plan.md"; for k in x-m1 x-m2 x-a1 x-ARC2 X-a1; do cp "$ORCHY_HOME/prompts/x-plan.md" "$ORCHY_HOME/prompts/$k.md"; done
 o=$("$ORCHY" launch x-plan x acct-main 2>&1 || true); grep -q 'acct-main: on a never-list' <<<"$o" || fail "launch did not refuse the policy's never-list: $o"
 o=$("$ORCHY" launch x-plan x acct-z 2>&1 || true); grep -q 'not on the claude-usage roster' <<<"$o" || fail "launch did not refuse an account off the roster: $o"
-"$ORCHY" launch x-plan x acct-a >/dev/null || fail "launch"
+CLAUDE_CODE_MESSAGING_SOCKET="$T/no.sock" CLAUDE_CODE_MESSAGING_TOKEN=t "$ORCHY" launch x-plan x acct-a >/dev/null || fail "launch"
 o=$("$ORCHY" launch x-plan x acct-a 2>&1 || true); grep -q 'is alive' <<<"$o" || fail "launch did not refuse a duplicate key: $o"
 # an arc never starts beside its lane's live planner, however its key spells the lane or the arc
 for c in "launch x-a1 x acct-b" "launch X-a1 x acct-b" "resume x-ARC2 x acct-b 00000000-0000-4000-8000-000000000001"; do
@@ -71,7 +71,7 @@ o=$("$ORCHY" launch x-m2 x acct-a 2>&1 || true); grep -q 'cap 2' <<<"$o" || fail
 [ "$("$ORCHY" session-id x-plan)" = 00000000-0000-4000-8000-000000000001 ] || fail "session-id"
 # launch: its own process group, auto mode by default, the hook settings and the two writable dirs, banner kept out of the JSON log
 read -r lp _ _ _ _ _ lg _ < "$ORCHY_HOME/leads/x-plan.started"; [ "$lp" = "$lg" ] || fail "lead pid $lp is not its own group leader ($lg)"
-tr '\0' '\n' < "/proc/$lp/environ" | grep -qx 'ORCHY_LEAD=x-plan' || fail "lead $lp was not started with ORCHY_LEAD"
+grep -qzx 'ORCHY_LEAD=x-plan' "/proc/$lp/environ" && ! grep -qzE '^(CLAUDE_CODE_MESSAGING_|CLAUDE_PID=)' "/proc/$lp/environ" || fail "lead $lp lacks ORCHY_LEAD or kept the orchestrator's CLAUDE_PID or messaging channel"; grep -qx 'You are a subagent.' "$MOCK_DIR/cu.stdin" && ! head -1 "$MOCK_DIR/cu.log" | grep -q 'subagent' || fail "the lead's prompt is not on stdin alone: $(head -1 "$MOCK_DIR/cu.log")"
 [ "$(stat -c %a "$ORCHY_HOME")" = 700 ] || fail "home is not mode 700"
 grep -q -- '--permission-mode auto --permission-prompts none' "$MOCK_DIR/cu.log" || fail "auto mode flags missing: $(head -1 "$MOCK_DIR/cu.log")"
 grep -q -- "--settings $ORCHY_HOME/leads/x-plan.settings.json --add-dir $ORCHY_HOME/reports --add-dir $ORCHY_HOME/scratch/x" "$MOCK_DIR/cu.log" || fail "settings or add-dir flags missing"
@@ -118,7 +118,7 @@ MOCK_LEAD_SECS=120 MOCK_SESSION=00000000-0000-4000-8000-000000000002 "$ORCHY" la
 # say + inbox-hook: one delivery per note, to the lead's thread only, whole lines, cursor moved only after the write
 IB="$ORCHY_HOME/inbox/x-b1.jsonl"; hook() { bash "$K/scripts/inbox-hook.sh" "$IB"; }; ctx() { jq -r '.hookSpecificOutput.additionalContext'; }
 printf '{"a":1}\n{"at":"x","text":"eighth byte"}\n' > "$T/ib.jsonl"; printf '08\n' > "$T/ib.cursor"
-[ "$(bash "$K/scripts/inbox-hook.sh" "$T/ib.jsonl" <<<'{}' 2>&1 | ctx)" = "ORCHY-STEER: eighth byte" ] || fail "a zero-padded cursor was not read as decimal"
+mkdir "$T/jqa"; printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/jq.argv"; exec %s "$@"\n' "$T" "$(command -v jq)" > "$T/jqa/jq"; chmod +x "$T/jqa/jq"; [ "$(PATH="$T/jqa:$PATH" bash "$K/scripts/inbox-hook.sh" "$T/ib.jsonl" <<<'{}' 2>&1 | ctx)" = "ORCHY-STEER: eighth byte" ] && [ -s "$T/jq.argv" ] && ! grep -q 'eighth byte' "$T/jq.argv" || fail "a zero-padded cursor was not read as decimal, or a note's text went on argv"
 mkdir "$T/ibro"; printf '{"at":"x","text":"ro"}\n' > "$T/ibro/ib.jsonl"; chmod 500 "$T/ibro"
 [ "$(id -u)" = 0 ] || ! bash "$K/scripts/inbox-hook.sh" "$T/ibro/ib.jsonl" <<<'{}' >/dev/null 2>&1 || fail "a hook that could not advance its cursor exited 0"; chmod 700 "$T/ibro"
 "$ORCHY" say x-b1 "$(printf 'café\nsecond line')" | grep -q 'queued' || fail "say"
@@ -253,7 +253,7 @@ for x in "9x lane-9 r9.md" "9 ../x r9.md" "9 lane-9 ../r.md"; do read -r p l r <
 o=$("$ORCHY" arm-merge 9 "$SHA" lane-9 r9.md "" "1;touch $T/pwn" 2>&1 || true); grep -qx 'refused: the delay is whole seconds' <<<"$o" || fail "a delay that is not seconds: $o"
 [ ! -e "$T/pwn" ] || fail "a delay ran as shell"
 # a pinned scan reads the content at that sha, and fails when the head is elsewhere before or after the reads
-cmpfix "$SHA" "feat: y" x; mkpr "$SHA"; dr() { grep -c "^api repos/example/app/compare/dev...$SHA -H" "$MOCK_DIR/gh.log"; }
+cmpfix "$SHA" "feat: y" x; mkpr "$SHA"; dr() { grep -c "^api repos/example/app/compare/ba5e0\{36\}...$SHA -H" "$MOCK_DIR/gh.log"; }
 o=$("$ORCHY" scan 9 "$SHA"); grep -q '^#9 files=1 ' <<<"$o" && [ "$(dr)" = 1 ] || fail "a pinned scan at its head: $o"
 ! grep -q '^pr diff' "$MOCK_DIR/gh.log" || fail "a scan read the diff through the PR"
 pr9 '.headRefOid="3333333333333333333333333333333333333333"'; o=$("$ORCHY" scan 9 "$SHA" || true); grep -qx 'SCAN FAILED: head moved' <<<"$o" || fail "a scan whose head moved: $o"

@@ -7,7 +7,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd); K="$HERE/skills/start-orchy"; ORCHY="$K/
 T=$(mktemp -d -t orchy-codex-XXXX); sess=
 ox_stop_all() { local f; for f in "$ORCHY_HOME"/leads/*.started; do [ -f "$f" ] && "$ORCHY" stop "$(basename "$f" .started)" >/dev/null 2>&1; done; return 0; }
 trap 'ox_stop_all || true; [ -z "$sess" ] || kill "$sess" 2>/dev/null || true; rm -rf "$T"' EXIT
-ox_fail() { echo "FAIL: $*" >&2; exit 1; }
+ox_fail() { echo "FAIL: $*" >&2; exit 1; }; set -E; trap 'e=$?; [ "$BASHPID" != "$$" ] || echo "FAIL: line $LINENO exited $e: $BASH_COMMAND" >&2' ERR   # set -e alone exits silently
 ox_wait() { for _ in $(seq 1 50); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1; }   # ox_wait <file>
 ox_env() { local p; read -r p _ < "$ORCHY_HOME/leads/$1.started"; ox_wait "$MOCK_DIR/cx.env.$p" || ox_fail "$1's mock never started"; echo "$MOCK_DIR/cx.env.$p"; }
 export PATH="$HERE/tests/mocks/orchy:$PATH" MOCK_DIR="$T/mock" ORCHY_CAPACITY_ROOT="$T/cap" ORCHY_HOME="$T/cap/home" ORCHY_REPO=example/app \
@@ -143,18 +143,34 @@ o=$("$ORCHY" resume c-z4 cl cx-a "$S9" 2>&1) && ox_fail "a Codex thread with a s
 S8=88888888-8888-4888-8888-888888888888; printf '%s\n' '{"type":"orchy_invocation","key":"c-z3","lane":"cl","cmd":"resume","account":"acct-a","harness":"claude","session":"'"$S8"'"}' > "$ORCHY_HOME/leads/c-z3.log"; o=$("$ORCHY" resume c-z4 cl cx-a "$S8" 2>&1) && ox_fail "a Claude session resumed on a Codex account"; grep -q 'not on the claude-usage roster' <<<"$o" || ox_fail "a Claude session beside a stale Codex record was taken for Codex's: $o"
 sed -i 's/ codex$/ claude/' "$ORCHY_HOME/leads/c-z3.started"; printf '%s\n' '{"type":"orchy_invocation","key":"c-z3","lane":"cl","cmd":"launch","account":"cx-a","harness":"codex"}' '{"type":"thread.started","thread_id":"'"$S9"'"}' > "$ORCHY_HOME/leads/c-z3.log"; o=$("$ORCHY" resume c-z4 cl cx-a "$S9" 2>&1) && ox_fail "a Codex thread beside a stale Claude record resumed"; grep -q 'no Codex lead of this home' <<<"$o" || ox_fail "a Codex thread beside a stale Claude record went to Claude: $o"
 rm -f "$ORCHY_HOME/leads/c-z3.started" "$ORCHY_HOME/leads/c-z3.log"
+# a key's log says which run printed what: a Claude key's later run that printed nothing has no session, its earlier
+# session stays Claude's after the key runs Codex, and a half-written invocation line (a full disk) is no invocation
+Z=$ORCHY_HOME/leads/c-z4; S7=77777777-aaaa-4aaa-8aaa-777777777777; S6=66666666-bbbb-4bbb-8bbb-666666666666
+ci='{"type":"orchy_invocation","key":"c-z4","lane":"cl","cmd":"launch","account":"acct-a","harness":"claude"}'; xi='{"type":"orchy_invocation","key":"c-z4","lane":"cl","cmd":"launch","account":"cx-a","harness":"codex"}'
+printf '999999 - acct-a 2026-01-01T00:00:00Z heavy prompts/c-z4.md - cl claude\n' > "$Z.started"; printf '%s\n' "$ci" '{"type":"system","session_id":"'"$S7"'"}' "$ci" > "$Z.log"
+[ -z "$("$ORCHY" session-id c-z4)" ] || ox_fail "session-id named the session of a run before the last"; printf '{"type":"system","session_id":"%s"}\n' "$S7" > "$Z.log"; [ "$("$ORCHY" session-id c-z4)" = "$S7" ] || ox_fail "session-id lost a log without invocation lines"
+printf '999999 - cx-a 2026-01-01T00:00:00Z heavy prompts/c-z4.md - cl codex\n' > "$Z.started"; printf '%s\n' "$ci" '{"type":"system","session_id":"'"$S7"'"}' "$xi" '{"type":"thread.started","thread_id":"'"$S6"'"}' > "$Z.log"
+o=$("$ORCHY" resume c-z4 cl cx-a "$S7" 2>&1) && ox_fail "a Claude session resumed on a Codex account"; grep -q 'not on the claude-usage roster' <<<"$o" || ox_fail "a key's earlier Claude session was taken for its Codex run's: $o"
+Y=$ORCHY_HOME/leads/c-z5; S9=99999999-cccc-4ccc-8ccc-999999999999; printf '999999 - cx-a 2026-01-01T00:00:00Z heavy prompts/c-z5.md - cl codex\n' > "$Y.started"
+printf '%s\n' "${xi//c-z4/c-z5}" '{"type":"thread.started","thread_id":"'"$S6"'"}' '{"type":"item.completed","item":{"type":"mcp_tool_call","result":{"session_id":"'"$S9"'"}}}' > "$Y.log"
+o=$("$ORCHY" resume c-z5 cl acct-a "$S9" 2>&1) && ox_fail "a session id nested in a Codex event resumed as a Claude session"; "$ORCHY" stop c-z5 >/dev/null 2>&1 || :; rm -f "$Y".*
+grep -q 'no Codex lead of this home has session' <<<"$o" || ox_fail "a session id nested in a Codex event was read as a Claude session: $o"
+printf '{"type":"orchy_invocation","key":"c-z4","la' >> "$Z.log"; o=$("$ORCHY" resume c-z4 cl cx-a "$S6" 2>&1) || :; "$ORCHY" stop c-z4 >/dev/null 2>&1 || :
+grep -q '"cmd":"resume".*"harness":"codex","session":"'"$S6"'"' "$Z.log" || ox_fail "a half-written invocation line stranded a resumable thread: $o"; rm -f "$Z.started" "$Z.log" "$Z.err"
 # An arc resumes another key's session: the lead found by the session id gives the harness and the account.
-S3=33333333-3333-4333-8333-333333333333; echo "$S3" > "$MOCK_DIR/cx.thread"; echo 2 > "$MOCK_DIR/cx.secs"
-"$ORCHY" launch --harness codex c-q1 cl cx-e >/dev/null || ox_fail "launch c-q1"; ox_env c-q1 >/dev/null; sleep 3
+# each lead lives until the smoke stops it: a lifetime in seconds races a loaded machine
+S3=33333333-3333-4333-8333-333333333333; echo "$S3" > "$MOCK_DIR/cx.thread"
+"$ORCHY" launch --harness codex c-q1 cl cx-e >/dev/null || ox_fail "launch c-q1"; ox_env c-q1 >/dev/null
+for _ in $(seq 1 50); do grep -qF "\"thread_id\":\"$S3\"" "$ORCHY_HOME/leads/c-q1.log" && break; sleep 0.1; done; "$ORCHY" stop c-q1 >/dev/null
 o=$("$ORCHY" resume c-q3 cl cx-a "$S3" 2>&1) && ox_fail "an arc resume on another account"; grep -q "lives under cx-e's home" <<<"$o" || ox_fail "arc account: $o"
 "$ORCHY" resume c-q2 cl cx-e "$S3" >/dev/null || ox_fail "an arc resume of a Codex session"; ox_env c-q2 >/dev/null
 read -r _ _ _ _ _ _ _ _ qh _ < "$ORCHY_HOME/leads/c-q2.started"; [ "$qh" = codex ] && tail -1 "$MOCK_DIR/cx.log" | grep -qF "resume $S3" || ox_fail "the arc resume ran as $qh"
 # one session, one live lead; a key's own older record (c-a3 ran on acct-a) never stands for another lead's session
 o=$("$ORCHY" resume c-a3 cl cx-e "$S3" 2>&1) && ox_fail "a second live lead on one session"; grep -q "c-q2 is alive on session" <<<"$o" || ox_fail "live session: $o"
 o=$("$ORCHY" resume c-a3 c2 cx-e "$S3" 2>&1) && ox_fail "a session resumed in another lane"; grep -q "is lane cl's" <<<"$o" || ox_fail "lane: $o"
-sleep 3; echo 2 > "$MOCK_DIR/cx.delay"; "$ORCHY" resume c-a3 cl cx-e "$S3" >/dev/null || ox_fail "a key's older record overrode the session's lead"
+"$ORCHY" stop c-q2 >/dev/null; echo 60 > "$MOCK_DIR/cx.delay"; "$ORCHY" resume c-a3 cl cx-e "$S3" >/dev/null || ox_fail "a key's older record overrode the session's lead"
 o=$("$ORCHY" resume c-q2 cl cx-e "$S3" 2>&1) && ox_fail "a resume before the first one's thread started"; grep -q "c-a3 is alive on session" <<<"$o" || ox_fail "early session: $o"
-rm "$MOCK_DIR/cx.delay"; ox_env c-a3 >/dev/null; sleep 5
+rm "$MOCK_DIR/cx.delay"; ox_env c-a3 >/dev/null; "$ORCHY" stop c-a3 >/dev/null
 chmod 000 "$ORCHY_HOME/leads/c-q1.log"; o=$("$ORCHY" launch --harness codex c-q3 c2 cx-e 2>&1) && ox_fail "a launch beside a log that cannot be read"
 chmod 644 "$ORCHY_HOME/leads/c-q1.log"; grep -q 'holds cx-e (c-q1)' <<<"$o" || ox_fail "unreadable log: $o"
 o=$("$ORCHY" resume --harness codex c-q3 cl cx-e 44444444-4444-4444-8444-444444444444 2>&1) && ox_fail "a Codex resume of an unknown session"
@@ -221,6 +237,28 @@ printf 'LEAD_DONE\nPR #7 x ready checks: green\nCODEX: converged in 5 rounds\nCL
 printf 'LEAD_DONE\nPR #8 x ready checks: green\nCODEX: converged in 3 rounds\nCLAUDE: converged in 9 rounds\n' > "$ORCHY_HOME/reports/x-1.md"
 st=$("$ORCHY" state) || ox_fail "state"
 [ "$(jq -c '[.reports[] | select(.key == "c-a1" or .key == "x-1") | .codex_rounds]' <<<"$st")" = '[2,3]' ] || ox_fail "state's rounds: $(jq -c .reports <<<"$st")"
+# a report is a lead's own file: a FIFO, or a last PR number too long to convert, leaves both readers answering, and the
+# number names no PR rather than the line before it
+mkfifo "$ORCHY_HOME/reports/b-a1.md"; printf 'PR #5 \nPR #%s \n' "$(printf '9%.0s' $(seq 5000))" > "$ORCHY_HOME/reports/b-a2.md"; echo '{"type":"orchy_invocation","key":"b-a1","lane":"b","cmd":"launch"}' > "$ORCHY_HOME/leads/b-a1.log"
+timeout 60 "$ORCHY" receipt --offline b >/dev/null && "$ORCHY" state | jq -e '[.reports[] | select(.key | startswith("b-")) | {key, pr}] == [{key: "b-a1", pr: null}, {key: "b-a2", pr: null}]' >/dev/null \
+  || ox_fail "a FIFO report or an overlong PR number stalled or emptied the readers"; rm -f "$ORCHY_HOME/reports/b-a1.md" "$ORCHY_HOME/reports/b-a2.md" "$ORCHY_HOME/leads/b-a1.log"
+# a CR-only report reads as lines, as a text-mode read did; a .progress swapped for a FIFO as it is opened stalls nothing
+printf 'PR #5 x\rPR #6 y\r' > "$ORCHY_HOME/reports/b-a3.md"; echo '{"type":"orchy_invocation","key":"b-a3","lane":"b","cmd":"launch"}' > "$ORCHY_HOME/leads/b-a3.log"
+"$ORCHY" receipt --json --offline b | jq -e '[.lanes[] | select(.lane == "b") | .prs] == [[5,6]]' >/dev/null || ox_fail "a CR-only report lost its later PR lines"
+rm -f "$ORCHY_HOME/reports/b-a3.md" "$ORCHY_HOME/leads/b-a3.log"; printf 'phase 2\n' | tee "$ORCHY_HOME/reports/b-a4.progress" > "$ORCHY_HOME/reports/b-a5.progress"
+timeout 30 python3 -I -c 'import contextlib, io, json, os, sys, runpy
+p, d = sys.argv[1:3]; t = os.path.join(d, "b-a4.progress"); done = []; buf = io.StringIO()
+def hook(ev, a):
+    if ev == "open" and not done and a[0] == t: os.unlink(t); os.mkfifo(t); done.append(1)
+sys.addaudithook(hook); sys.argv = [p, d]
+with contextlib.redirect_stdout(buf): runpy.run_path(p, run_name="__main__")
+g = json.loads(buf.getvalue())["progress"]; sys.exit(0 if done and "b-a4" not in g and "b-a5" in g else 1)' "$K/scripts/orchy/reports.py" "$ORCHY_HOME/reports" \
+  || ox_fail "a .progress swapped for a FIFO between its check and its open stalled the reader, or was read"; rm -f "$ORCHY_HOME/reports/b-a"[45].progress
+# a report name that is a directory holds no descriptor open: the real report after eighty of them still reads under a low limit
+for i in $(seq 10 89); do mkdir "$ORCHY_HOME/reports/b-a$i.md"; done; printf 'PR #7 \n' > "$ORCHY_HOME/reports/b-a9.md"
+printf '%s\n' '{"type":"orchy_invocation","key":"b-a9","lane":"b","cmd":"launch","at":"2026-01-01T00:00:00Z"}' '{"type":"system","subtype":"init","session_id":"11111111-2222-4333-8444-555555555555"}' > "$ORCHY_HOME/leads/b-a9.log"
+( ulimit -n 40; "$ORCHY" receipt --json --offline b ) | jq -e '[.lanes[] | select(.lane == "b") | .prs] == [[7]]' >/dev/null || ox_fail "report names that are directories ran the receipt out of descriptors"
+rm -rf "$ORCHY_HOME/reports/b-a"[1-8][0-9].md "$ORCHY_HOME/reports/b-a9.md" "$ORCHY_HOME/leads/b-a9.log"
 awk '1; !d && /"type":"orchy_invocation"/ {print "{\"type\":\"thread.started\",\"thread_id\":{\"x\":1}}"; d=1}' "$ORCHY_HOME/leads/c-a1.log" > "$T/l" && cp "$T/l" "$ORCHY_HOME/leads/c-a1.log"; o=$("$ORCHY" receipt --offline cl) || ox_fail "receipt cl"; grep -qF 'Codex, whose tokens are not counted' <<<"$o" && grep -qF 'foreign review rounds 2' <<<"$o" || ox_fail "receipt: $o"
 
 # The public-text ban: both rosters' names, read even with no codex CLI on PATH; a roster that cannot be read refuses.
@@ -230,6 +268,10 @@ mkdir -p "$T/nocx" "$T/codex-accounts/zz-real"; for m in "$HERE"/tests/mocks/orc
 ln -s "$HERE/bin/codex-usage" "$T/nocx/codex-usage"; np="$T/nocx:$(dirname "$(command -v jq)"):$(dirname "$(command -v git)"):/usr/bin:/bin"
 PATH="$np" bash -c '! command -v codex' >/dev/null || ox_fail "a codex CLI is on the no-codex PATH"
 printf 'run it on zz-real\n' > "$T/bad2.md"; rc=0; o=$(PATH="$np" "$ORCHY" check-text "$T/bad2.md" 2>&1) || rc=$?; [ $rc = 1 ] || ox_fail "check-text without codex on PATH: $o"
+# a NUL byte hides nothing from the text gates, and gitleaks takes no rules from the caller's working directory
+mkdir -p "$ORCHY_HOME/page"; printf 'x\0y\nrun it on cx-e\n' > "$T/nul.md"; for c in check-text check-public; do rc=0; "$ORCHY" $c "$T/nul.md" >/dev/null 2>&1 || rc=$?; [ $rc = 1 ] || ox_fail "$c passed a roster name behind a NUL byte (exit $rc)"; done
+printf 'key = %s\n' "AKIA""QYLPMN5HHHFPZAM2" > "$T/sec.md"; for v in GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML; do rc=0; o=$(env "$v=x" "$ORCHY" check-public "$T/sec.md" 2>&1) || rc=$?
+  [ $rc = 1 ] && grep -q '^SECRET' <<<"$o" || ox_fail "$v waived check-public's secret check: $o"; done; : > .gitleaks.toml; rc=0; o=$("$ORCHY" check-public "$T/sec.md" 2>&1) || rc=$?; rm -f .gitleaks.toml; [ $rc = 1 ] && grep -q '^SECRET' <<<"$o" || ox_fail "a .gitleaks.toml in the working directory waived the secret check: $o"
 
 # The whole diff at the pinned head, for the read before a merge while a Codex lead is live.
 S5=5555555555555555555555555555555555555555; jq -n --arg s "$S5" '{title: "t", body: "b", headRefOid: $s, baseRefName: "dev"}' > "$MOCK_DIR/pr-5.json"
@@ -237,6 +279,25 @@ printf 'diff --git a/x.sh b/x.sh\n+++ b/x.sh\n+echo every-line-shown\n' > "$MOCK
 jq -n '{files: [{filename: "x.sh"}], commits: [{commit: {message: "fix: x"}}], total_commits: 1}' > "$MOCK_DIR/cmp-$S5.json"
 o=$("$ORCHY" scan 5 "$S5" --full) || ox_fail "scan --full: $o"; grep -qx -- "-- diff dev...$S5" <<<"$o" && grep -qx '+echo every-line-shown' <<<"$o" || ox_fail "scan --full printed no diff: $o"
 o=$("$ORCHY" scan 5 "$S5"); ! grep -q 'every-line-shown' <<<"$o" || ox_fail "a plain scan printed the diff"
+printf 'diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1 +1,2 @@\n+++i; it.skip(x)\n' > "$MOCK_DIR/diff-$S5.txt"; o=$("$ORCHY" scan 5 "$S5")
+grep -qx '  ADDED: +++i; it.skip(x)' <<<"$o" || ox_fail "an added line that starts with ++ was not read as added: $o"
+printf 'diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1 +1,2 @@\n+\377 it.skip(y)\n' > "$MOCK_DIR/diff-$S5.txt"; o=$(LC_ALL=C.UTF-8 "$ORCHY" scan 5 "$S5")
+LC_ALL=C grep -aqF 'ADDED: +' <<<"$o" || ox_fail "an invalid byte hid an added line from the scan: $o"
+B0=ba5e000000000000000000000000000000000000; n0=$(wc -l < "$MOCK_DIR/gh.log"); "$ORCHY" scan 5 "$S5" >/dev/null
+[ "$(tail -n +$((n0 + 1)) "$MOCK_DIR/gh.log" | grep -cF "compare/$B0...$S5")" = 2 ] || ox_fail "the scan's two compare reads did not name one base commit"
+printf '%s\n' "$B0" ba5e000000000000000000000000000000000001 > "$MOCK_DIR/baseoids-5.txt"; o=$("$ORCHY" scan 5 "$S5" 2>&1) && ox_fail "a scan passed while its base moved"
+rm -f "$MOCK_DIR/baseoids-5.txt"; grep -qx "SCAN FAILED: #5's base moved during the scan" <<<"$o" || ox_fail "a base that moved during the scan: $o"
+printf 'diff --git a/x.sh b/x.sh\n+++ b/x.sh\n@@ -0,0 +1 @@\n+run it on cx-e\0x\n' > "$MOCK_DIR/diff-$S5.txt"; o=$("$ORCHY" scan 5 "$S5")
+grep -q ' leaks=1$' <<<"$o" || ox_fail "a NUL byte joined a roster name to the next word in the scan: $o"
+printf 'diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1 +1,2 @@\n+x /*\0*/ it.skip(z)\n' > "$MOCK_DIR/diff-$S5.txt"; o=$("$ORCHY" scan 5 "$S5")
+grep -q ' added=1 ' <<<"$o" || ox_fail "a weakening match after a NUL on an added line was missed: $o"
+cp "$ORCHY_HOME/orchy.json" "$T/o.bak"; jq '.scan.gate_files = "("' "$T/o.bak" > "$ORCHY_HOME/orchy.json"; rc=0; o=$("$ORCHY" scan 5 "$S5" --quick 2>&1) || rc=$?
+cp "$T/o.bak" "$ORCHY_HOME/orchy.json"; [ $rc = 2 ] && grep -q '^SCAN FAILED: grep could not run a pattern' <<<"$o" || ox_fail "a scan pattern grep cannot run passed the scan: $o"
+rc=0; "$ORCHY" scan 5 "$S5" --base --quick --base dev >/dev/null 2>&1 || rc=$?; [ $rc = 2 ] || ox_fail "scan took --quick for a base name"
+jq '.baseRefName = "rel"' "$MOCK_DIR/pr-5.json" > "$T/p5" && cp "$T/p5" "$MOCK_DIR/pr-5.json"; o=$("$ORCHY" scan 5 "$S5" 2>&1) && ox_fail "a scan against rel passed"
+grep -qx 'SCAN FAILED: #5 targets rel, not dev' <<<"$o" && "$ORCHY" scan 5 "$S5" --base rel | grep -q '^#5 files=' || ox_fail "a scan read a PR against a base it does not land on: $o"
+printf 'rel\ndev\n' > "$MOCK_DIR/bases-5.txt"; o=$("$ORCHY" scan 5 "$S5" --base rel 2>&1) && ox_fail "a retargeted scan passed"; rm -f "$MOCK_DIR/bases-5.txt"
+grep -qx 'SCAN FAILED: #5 was retargeted to dev during the scan' <<<"$o" || ox_fail "a PR retargeted during the scan: $o"
 
 # Bypass: no sandbox, so no host note, and the flag that says so.
 jq '.leads.codex.permission_mode = "bypass"' "$ORCHY_HOME/orchy.json" > "$T/o.json" && cp "$T/o.json" "$ORCHY_HOME/orchy.json"
