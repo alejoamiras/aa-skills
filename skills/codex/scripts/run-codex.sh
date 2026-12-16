@@ -106,7 +106,7 @@ fi
 
 # A repository's own .codex/ would configure the CLI; a recorded cwd lets a resume run from the same tree.
 consult_codex_tree "$CWD"
-CWD=$(cd -P -- "$CWD" && pwd -P)
+CWD=$CODEX_TREE
 consult_codex_home "${CODEX_ACCOUNT:-}"
 
 CODEX_DIR=$(consult_dir codex)

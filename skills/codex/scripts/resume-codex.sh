@@ -78,7 +78,8 @@ MODEL="${MODEL:-${CODEX_MODEL:-$(consult_model codex.consult.model)}}" || exit 2
 consult_codex_floor "$MODEL"
 # The tree the consult ran in: the dir's record, else the session's own (rollout_cwd). Never wherever the caller stands.
 TREE=""
-[[ -n "$CODEX_DIR" && -s "$CODEX_DIR/cwd" ]] && TREE=$(cat "$CODEX_DIR/cwd")
+# Read whole, so the .codex check sees a newline that ends the recorded path.
+[[ -n "$CODEX_DIR" && -s "$CODEX_DIR/cwd" ]] && TREE=$(cat "$CODEX_DIR/cwd" && echo .) && TREE=${TREE%.}
 # The cwd of session SID, from the first line (session_meta) of its rollout under home $1; empty without one. An
 # escaped path is not parsed.
 rollout_cwd() {
@@ -127,7 +128,7 @@ fi
 [[ -n "$TREE" ]] || TREE=$(rollout_cwd "${CODEX_HOME:-$HOME/.codex}")
 [[ -n "$TREE" ]] || { echo "ERROR: $CODEX_DIR records no cwd, and its session's rollout has none: start a fresh consult with run-codex.sh" >&2; exit 2; }
 consult_codex_tree "$TREE"
-TREE=$(cd -P -- "$TREE" && pwd -P)
+TREE=$CODEX_TREE
 [[ -n "$CODEX_DIR" ]] || CODEX_DIR=$(consult_dir codex)
 [[ -n "${CODEX_ACCOUNT:-}" ]] && echo "NOTE: CODEX_ACCOUNT is ignored on resume; staying on ${CODEX_HOME:-~/.codex}" >&2
 

@@ -238,19 +238,28 @@ consult_resume_dir() {
   exit 2
 }
 
-# Sets PHYS to dir $1's physical path, keeping a newline that ends its name, which a bare $(pwd -P) strips.
-consult_phys() { PHYS=$(cd -P -- "$1" 2> /dev/null && pwd -P && echo .) || return 1; PHYS=${PHYS%.}; PHYS=${PHYS%$'\n'}; }
+# Refuses (exit 2) a path holding a newline: captures and records cut it there, so the dir checked could differ from
+# the dir launched.
+consult_no_newline() {
+  [[ $1 != *$'\n'* ]] || { echo "ERROR: a path holding a newline is refused: ${1//$'\n'/\\n}" >&2; exit 2; }
+}
 
 # Refuses (exit 2) a Codex run in dir $1 when a .codex entry sits in it, in a dir above it up to its work tree's top, or
 # at the root of the clone the tree belongs to: Codex layers a project's .codex/config.toml from those places, and
-# repository content must not configure the CLI. The owner's own ~/.codex is not project content.
+# repository content must not configure the CLI. The owner's own ~/.codex is not project content. Sets CODEX_TREE to
+# the physical dir it checked, the one the caller launches in.
 consult_codex_tree() {
   local d top common p
-  consult_phys "$1" || { echo "ERROR: not a directory: $1" >&2; exit 2; }
-  d=$PHYS
+  consult_no_newline "$1"
+  # the trailing "." keeps a newline that ends the name, which the capture would strip, for the refusal to see
+  d=$(cd -P -- "$1" 2> /dev/null && pwd -P && echo .) || { echo "ERROR: not a directory: $1" >&2; exit 2; }
+  d=${d%.} && d=${d%$'\n'}
+  consult_no_newline "$d"
   top=$(git -C "$d" rev-parse --show-toplevel 2> /dev/null) || top=$d
   [[ $d == "$top" || $d == "$top"/* ]] || top=$d
   common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2> /dev/null) || common=""
+  consult_no_newline "$top$common"
+  CODEX_TREE=$d
   p=$d
   while :; do
     if [[ -e $p/.codex || -L $p/.codex ]] && ! [[ $p/.codex -ef ${HOME%/}/.codex ]]; then

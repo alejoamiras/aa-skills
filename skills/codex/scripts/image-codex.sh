@@ -65,23 +65,23 @@ for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
   fi
 done
 
-# Every check, and the launch, uses one physical path, settled before mkdir: a refusal before mkdir creates nothing.
+# The tree checks and the launch reuse one physical path, settled before mkdir: a refusal before mkdir creates nothing.
 while [[ $OUT_DIR == ?*/ ]]; do OUT_DIR=${OUT_DIR%/}; done
 case /$OUT_DIR/ in */../*) echo "ERROR: $OUT_DIR holds a .. component: name the output dir without one" >&2; exit 2 ;; esac
+consult_no_newline "$OUT_DIR"
 TYPED=$OUT_DIR EXISTING=$OUT_DIR REST=""
 while [[ ! -d $EXISTING ]]; do
   case ${EXISTING##*/} in . | "") ;; *) REST=${EXISTING##*/}${REST:+/$REST} ;; esac
-  case $EXISTING in */*) EXISTING=${EXISTING%/*}; EXISTING=${EXISTING:-/} ;; *) EXISTING=. ;; esac
+  EXISTING=$(dirname -- "$EXISTING")
 done
-consult_phys "$EXISTING" || exit 2
-EXISTING=$PHYS OUT_DIR=${PHYS%/}${REST:+/$REST}
+consult_codex_tree "$EXISTING"
+OUT_DIR=${CODEX_TREE%/}${REST:+/$REST}
 OUT_DIR=${OUT_DIR:-/}
 # As typed and as resolved, in any letter case, since a filesystem may fold it.
 case /$TYPED/$OUT_DIR/ in */.[cC][oO][dD][eE][xX]/*) echo "ERROR: $OUT_DIR runs through a .codex entry, which would configure Codex from the repository: refusing" >&2; exit 2 ;; esac
-consult_codex_tree "$EXISTING"
 mkdir -p -- "$OUT_DIR"
-consult_phys "$OUT_DIR" && [[ $PHYS == "$OUT_DIR" ]] || { echo "ERROR: $OUT_DIR changed while it was made: refusing" >&2; exit 2; }
 consult_codex_tree "$OUT_DIR"
+[[ $CODEX_TREE == "$OUT_DIR" ]] || { echo "ERROR: $OUT_DIR changed while it was made: refusing" >&2; exit 2; }
 
 CODEX_DIR=$(consult_dir codex-img)
 RESPONSE_FILE="$CODEX_DIR/response.md"

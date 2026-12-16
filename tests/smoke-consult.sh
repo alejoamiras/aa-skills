@@ -337,16 +337,19 @@ rm -f "$S/calls/"*
 (cd "$S/u/.codex" && cs_call "$SK/codex/scripts/image-codex.sh" "$P" assets) > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex image refuses a relative out dir inside a repository named .codex" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ] && [ ! -e "$2" ]' "$rc" \
   "$S/u/.codex/assets" "$S/calls/codex.argv"
-mkdir -p "$S/cl" "$S/lk" "$S/nl/out" "$S/nl/out"$'\n' && ln -s "$S/cl" "$S/lk/.CoDeX" && ln -s "$S/nl/out"$'\n' "$S/nl/alias" ||
+mkdir -p "$S/cl" "$S/lk" "$S/nl/out" "$S/nl/out"$'\n' && ln -s "$S/cl" "$S/lk/.CoDeX" && ln -s "$S/nl/out"$'\n' "$S/nl/alias" &&
+  mkdir -m 700 "$CR/codex-nlcwd000" && printf '%s' "$U" > "$CR/codex-nlcwd000/session_id" && : > "$CR/codex-nlcwd000/codex_home" &&
+  printf '%s' "$S/nl/out"$'\n' > "$CR/codex-nlcwd000/cwd" ||
   { echo "FAIL  fixture setup: aliased out dirs"; exit 1; }
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/lk/.CoDeX/assets" > "$S/o" 2> "$S/e"; rc=$?
 cs_t "codex image refuses an out path typed through a .codex alias, whatever it points to" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/cl/assets"
-cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl/alias/assets" > /dev/null 2>&1
-cs_t "codex image: a parent whose name ends in a newline is the one the run uses, not its sibling" sh -c '[ -d "$0"/assets ] && [ ! -e "$1/assets" ]' \
-  "$S/nl/out"$'\n' "$S/nl/out"
-mkdir -p "$S/nl2/x" "$S/nl2/x"$'\n'/.codex || { echo "FAIL  fixture setup: a dir whose name ends in a newline"; exit 1; }
-rm -f "$S/calls/"*; cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl2/x"$'\n' > "$S/o" 2> "$S/e"; rc=$?
-cs_t "codex image checks the tree of an out dir whose name ends in a newline, not its sibling's" sh -c '[ "$0" -eq 2 ] && [ ! -e "$1" ]' "$rc" "$S/calls/codex.argv"
+# A path holding a newline is refused before anything launches: captures and records would cut it.
+cs_nocodex "codex run refuses a cwd holding a newline" "a path holding a newline" "$SK/codex/scripts/run-codex.sh" "$P" "$S/nl/out"$'\n'
+cs_nocodex "codex image refuses an out dir holding a newline as typed" "a path holding a newline" "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl/out"$'\n/assets'
+cs_nocodex "codex image refuses an out dir holding a newline once resolved" "a path holding a newline" "$SK/codex/scripts/image-codex.sh" "$P" "$S/nl/alias/assets"
+cs_t "codex image: those refusals create no out dir" sh -c '[ ! -e "$0/assets" ] && [ ! -e "$1/assets" ]' "$S/nl/out"$'\n' "$S/nl/out"
+cs_nocodex "codex resume refuses a recorded cwd holding a newline" "a path holding a newline" "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-nlcwd000"
+rm -r "${CR:?}/codex-nlcwd000"
 # A git that repoints the out dir's link while the tree is checked: the launch stays on the path that was checked.
 cs_relink() {
   local c
