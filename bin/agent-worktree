@@ -49,7 +49,7 @@ fi
 # install.sh links this file into ~/.local/bin; the lib sits beside the real one.
 unset CDPATH
 AW_LIB=$(f=${BASH_SOURCE[0]}
-  while [ -L "$f" ]; do l=$(readlink "$f"); case $l in /*) ;; *) l="$(dirname "$f")/$l" ;; esac; f=$l; done
+  while [ -L "$f" ]; do l=$(readlink "$f"); case $l in (/*) ;; (*) l="$(dirname "$f")/$l" ;; esac; f=$l; done
   dirname "$f")/../lib/worktree.sh
 # shellcheck source=SCRIPTDIR/../lib/worktree.sh
 . "$AW_LIB" || exit 1
@@ -594,7 +594,7 @@ done_candidates() {
     printf '%s\n' "$walk" | awk '$1 == "W"'
     git -C "$fetched_root" for-each-ref --format='K %(refname:strip=2)' --merged "$pin_head" refs/heads
   } | while read -r kind b; do
-    case "$seen" in *" $b "*) continue ;; esac
+    case "$seen" in (*" $b "*) continue ;; esac
     seen="$seen$b "
     [ "$kind" != R ] && [ "$b" != "$AW_TRUNK" ] && [ "$b" != "$AW_DEFAULT" ] || continue
     tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")" || continue

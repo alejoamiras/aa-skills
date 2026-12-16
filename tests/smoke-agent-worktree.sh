@@ -437,8 +437,11 @@ git -C "$MR" config remote.origin.pushurl git@github.com:o/other.git
 git -C "$MR" config --unset remote.origin.pushurl
 t "pushurl elsewhere: local branch deleted, remote kept" bash -c '! git -C "$1" show-ref --verify --quiet refs/heads/worktree-pu && git -C "$2" show-ref --verify --quiet refs/heads/worktree-pu && grep -q "remote branches left alone: origin fetches from" "$3"' _ "$MR" "$GB" "$S/pu.out"
 git init -q "$S/eu" && git -C "$S/eu" remote add origin git@github.com:o/r.git && git -C "$S/eu" config --add remote.origin.url ""
+git init -q "$S/e2" && git -C "$S/e2" remote add origin git@github.com:o/r.git && git -C "$S/e2" config --add remote.origin.url git@github.com:o/r2.git
+# git >= 2.46 reads an empty url as a reset, then answers the remote's name; older git prints an empty line.
 t "origin URLs: one owner/repo on github.com, exactly one URL each way" bash -c '. "$1" && [ "$(aw_github https://github.com/o/r.git)" = o/r ] \
-  && ! aw_github https://github.com/sample && ! aw_github https://github.com/o/r/x && ! aw_url "$2"' _ "$(dirname "$AW")/../lib/worktree.sh" "$S/eu"
+  && ! aw_github https://github.com/sample && ! aw_github https://github.com/o/r/x && ! aw_url "$3" \
+  && ! { u=$(aw_url "$2") && aw_github "$u"; }' _ "$(dirname "$AW")/../lib/worktree.sh" "$S/eu" "$S/e2"
 
 # A branch on the trunk whose remote gained a commit since keeps that remote.
 env -C "$MR" "$AW" new af --no-start >/dev/null 2>&1 && work af af.txt && git -C "$(wt af)" push -q origin worktree-af
