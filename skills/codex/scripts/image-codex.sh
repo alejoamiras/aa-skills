@@ -89,6 +89,8 @@ RESPONSE_FILE="$CODEX_DIR/response.md"
 LOG_FILE="$CODEX_DIR/log.jsonl"
 SESSION_ID_FILE="$CODEX_DIR/session_id"
 FULL_PROMPT="$CODEX_DIR/prompt.md"
+# resume-codex.sh passes the sandbox a dir records, and an image turn writes its files into the output dir.
+printf workspace-write > "$CODEX_DIR/sandbox"
 
 # The preamble pins codex to the built-in tool and to the sandboxed cwd, and
 # fixes the reply format the trailer is parsed from.
@@ -121,6 +123,8 @@ set +e
 codex exec \
   --json \
   --sandbox workspace-write \
+  -c 'approval_policy="never"' \
+  -c 'approvals_reviewer="user"' \
   --ignore-rules \
   --skip-git-repo-check \
   -m "$MODEL" \

@@ -27,6 +27,7 @@ jobs:
               - 'skills/codex/scripts/**'
               - 'skills/claude/scripts/**'
               - 'skills/kimi/scripts/**'
+              - 'skills/gemini/shims/**'
               - 'lib/consult.sh'
               - 'lib/models.*'
               - 'lib/writer.sh'
@@ -54,6 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/smoke-consult.sh
+      - run: bash tests/smoke-consult-worker.sh
       - run: bash tests/smoke-models.sh
       - run: bash tests/smoke-writer.sh
 

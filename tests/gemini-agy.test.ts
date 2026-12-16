@@ -269,28 +269,28 @@ describe("worker", () => {
   }, 30_000);
 
   test("a granted worker carries its grant in agy's environment and its first message, and only there", async () => {
-    const w = await start({ grant: "gemini,writer-codex" });
+    const w = await start({ grant: "gemini,consult" });
     await ready(w);
     send(w, "first task");
     await turns(w, 1);
     const rec = await until(() => records(w.home)[0]);
-    expect([rec.envNames, rec.env.AGENT_MAY_START]).toEqual([[...ENV_NAMES, "AGENT_MAY_START"].sort(), "gemini,writer-codex"]);
+    expect([rec.envNames, rec.env.AGENT_MAY_START]).toEqual([[...ENV_NAMES, "AGENT_MAY_START"].sort(), "gemini,consult"]);
     const one = JSON.parse(stubFile(w.home, ".in.ndjson").trim().split("\n")[0]).message.content as string;
     expect(one.includes("Never start other agents")).toBe(false);
-    expect(one.includes("\n- Start other agents only with the launcher scripts your brief names, only the kinds in your grant (gemini,writer-codex), and never run claude, codex or agy yourself. Carry these rules into every child's brief.\n")).toBe(true);
+    expect(one.includes("\n- Start other agents only with the launcher scripts your brief names, only the kinds in your grant (gemini,consult), and never run claude, codex or agy yourself. Carry these rules into every child's brief.\n")).toBe(true);
     w.stop();
     await finished(w);
   }, 30_000);
 
   test("a malformed grant is refused before anything starts", async () => {
-    for (const bad of ["", "crew", "all", "gemini,crew", "gemini,gemini", "gemini,", "gemini\n"]) {
+    for (const bad of ["", "crew", "all", "gemini,crew", "gemini,gemini", "consult,consult", "gemini,", "gemini\n"]) {
       const home = makeHome();
       const repo = makeRepo();
       const state = join(root, `state${++seq}`, "w");
       mkdirSync(state, { recursive: true, mode: 0o700 });
       const pane: string[] = [];
       const code = await pump([state, repo.wt, "gemini-4-carbon", "low", "0", String(process.pid), bad], makeDeps(home, pane, {}));
-      expect([bad, code, pane[0], records(home).length]).toEqual([bad, 2, "ERROR: the grant must be a comma-separated list of distinct kinds: gemini, writer-codex, writer-claude", 0]);
+      expect([bad, code, pane[0], records(home).length]).toEqual([bad, 2, "ERROR: the grant must be a comma-separated list of distinct kinds: gemini, writer-codex, writer-claude, consult", 0]);
     }
   });
 

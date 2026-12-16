@@ -1,125 +1,9 @@
 #!/usr/bin/env bash
-# Smoke test for the codex, claude and kimi skills' consult scripts (run-*.sh, resume-*.sh, image-codex.sh), each run
-# through a skills dir linked the way install.sh links it, under env -i with a temp HOME, TMPDIR and XDG_STATE_HOME. Consult
-# dirs land under the fixture HOME's .cache/consult, never in TMPDIR.
-# PATH holds stub codex, claude and kimi beside the named system tools alone: no caller variable, real CLI,
-# codex-usage or claude-usage is reachable, so no login or account is.
+# Smoke test for the codex, claude and kimi skills' consult scripts (run-*.sh, resume-*.sh, image-codex.sh) on the
+# fixture in tests/fixtures/consult.sh; smoke-consult-worker.sh runs them under a Gemini worker, a consult and a writer.
 # shellcheck disable=SC2016 # literal $… in sh -c bodies
-set -uo pipefail
-unset CDPATH
-export LC_ALL=C
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-S="$(mktemp -d)" && S="$(cd "$S" && pwd -P)" || { echo "FAIL  fixture setup: a temp dir"; exit 1; }
-trap '[ -n "${KEEP:-}" ] && echo "kept $S" || rm -rf "$S"' EXIT
-SK="$S/home/.claude/skills"
-P="$S/prompt.md"
-U=0c0dec00-0000-4000-8000-0000000000ff
-FAIL=0
-ENV_BIN=$(command -v env) || { echo "FAIL  fixture setup: env is not on PATH"; exit 1; }
-
-cs_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
-cs_key() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
-# git stops at the fixture and reads no system config, so a fixture made inside some checkout never reaches it.
-cs_call() {
-  "$ENV_BIN" -i HOME="$S/home" PATH="$S/bin" TMPDIR="$S/tmp" XDG_STATE_HOME="$S/state" GIT_CEILING_DIRECTORIES="$S" GIT_CONFIG_NOSYSTEM=1 \
-    LC_ALL=C "$@"
-}
-cs_mode() { printf '%s' "$2" > "$S/mode/$1"; }
-cs_files() { [ "$(ls "$1" | tr '\n' ' ')" = "$2 " ]; }
-CR="$S/home/.cache/consult"
-cs_dirs() { ls "$CR" 2> /dev/null | wc -l; }
-# cs_placed <stdout> <key> <call>: silent when the dir the trailer's <key> names is a real dir directly under the fixture's
-# consult root, where every script must put it on every platform; otherwise a FAIL line naming <call>.
-cs_placed() {
-  local d
-  d=$(cs_key "$2" "$1")
-  [[ $d == "$CR/"?* && ${d%/*} == "$CR" && $(cd "$d" 2> /dev/null && pwd -P) == "$d" ]] && return 0
-  echo "FAIL  $3: its trailer's dir '$d' is not one under the fixture's consult root"; FAIL=1; return 1
-}
-# cs_turn <stdout> <exit> <keys> <dir> <id> <response> <log> <answer>: exit 0, stdout ending in exactly those keys in that
-# order, the dir a directory, and the id, response and log as given, the response holding the answer.
-cs_turn() {
-  local keys
-  read -r -a keys <<< "$3"
-  [ "$2" -eq 0 ] && [ "$(tail -n "${#keys[@]}" "$1" | sed 's/=.*//' | tr '\n' ' ')" = "$3 " ] && [ -d "$4" ] &&
-    [ "$(cs_key "${3%% *}" "$1")" = "$4" ] && [ "$(cs_key SESSION_ID "$1")" = "$5" ] &&
-    [ "$(cs_key RESPONSE_FILE "$1")" = "$4/$6" ] && [ "$(cs_key LOG_FILE "$1")" = "$4/$7" ] && grep -qx "$8" "$4/$6"
-}
-
-# claude is reached through a link to a link, as a roster account's skill link is.
-{ mkdir -p "$S/bin" "$S/calls" "$S/mode" "$SK" "$S/home/.agents/skills" "$S/tmp" "$S/state" "$S/plain" "$S/repo" "$S/out" &&
-  ln -s "$ROOT/skills/codex" "$SK/codex" && ln -s "$ROOT/skills/kimi" "$SK/kimi" &&
-  ln -s "$ROOT/skills/claude" "$S/home/.agents/skills/claude" && ln -s "$S/home/.agents/skills/claude" "$SK/claude" &&
-  printf png > "$S/ref.png" && printf 'Review this.\nSecond line.\n' > "$P" && { printf "You are a subagent. Don't run memo.\n\n"; cat "$P"; } > "$S/sent.md"; } ||
-  { echo "FAIL  fixture setup: dirs, skill links and the prompt"; exit 1; }
-for c in bash cat head tail grep tr sort wc mktemp mkdir cp find awk diff git jq basename dirname ls rm touch; do
-  p=$(command -v "$c") && [[ $p == /* ]] && ln -s "$p" "$S/bin/$c" || { echo "FAIL  fixture setup: $c is not on PATH"; exit 1; }
-done
-# Optional: run-claude.sh falls back to /proc on Linux, and stock macOS has it.
-p=$(command -v uuidgen) && ln -s "$p" "$S/bin/uuidgen"
-
-# Each stub finds the fixture from its own path, since env -i leaves it nothing else.
-cat > "$S/bin/codex" << 'STUB' || { echo "FAIL  fixture setup: the codex stub"; exit 1; }
-#!/usr/bin/env bash
-s="${BASH_SOURCE[0]%/bin/*}"
-v=$(cat "$s/mode/codex-version" 2> /dev/null)
-[[ $1 == --version ]] && { echo "${v:-0.169.0}" >> "$s/calls/codex.version"; echo "codex-cli ${v:-0.169.0}"; exit 0; }
-printf '%s\n' "$@" > "$s/calls/codex.argv"
-ir=no
-for a in "$@"; do [[ $a == --ignore-rules ]] && ir=yes; done
-printf '%s %s\n' "$ir" "$2" >> "$s/calls/codex.calls"
-pwd -P > "$s/calls/codex.cwd"
-export -p > "$s/calls/codex.env"
-cat > "$s/calls/codex.stdin"
-sid=0c0dec00-0000-4000-8000-000000000001 out="" dir="" prev=""
-for a in "$@"; do
-  case $prev in resume) sid=$a ;; -o) out=$a ;; -C) dir=$a ;; esac
-  prev=$a
-done
-m=$(cat "$s/mode/codex" 2> /dev/null)
-[[ $m == silent ]] && exit 0
-printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
-[[ $m == fail ]] && exit 1
-[[ $m == unsupported ]] && { echo '{"type":"error","message":"The model is not supported when using Codex with a ChatGPT account."}'; exit 1; }
-if [[ $m == image ]]; then printf png > "$dir/image-1.png" && echo SAVED_PATH=image-1.png > "$out"; else echo "codex answer" > "$out"; fi
-STUB
-cat > "$S/bin/claude" << 'STUB' || { echo "FAIL  fixture setup: the claude stub"; exit 1; }
-#!/usr/bin/env bash
-s="${BASH_SOURCE[0]%/bin/*}"
-printf '%s\n' "$@" > "$s/calls/claude.argv"
-export -p > "$s/calls/claude.env"
-printf '%s' "${CLAUDE_CODE_EFFORT_LEVEL-unset}" > "$s/calls/claude.effort"
-cat > "$s/calls/claude.stdin"
-sid="" prev=""
-for a in "$@"; do
-  [[ $prev == --session-id || $prev == --resume ]] && sid=$a
-  prev=$a
-done
-err=false
-[[ $(cat "$s/mode/claude" 2> /dev/null) == error ]] && err=true
-printf '{"type":"result","session_id":"%s","result":"claude answer","is_error":%s}\n' "$sid" "$err"
-STUB
-cat > "$S/bin/kimi" << 'STUB' || { echo "FAIL  fixture setup: the kimi stub"; exit 1; }
-#!/usr/bin/env bash
-s="${BASH_SOURCE[0]%/bin/*}"
-pwd -P > "$s/calls/kimi.pwd"
-export -p > "$s/calls/kimi.env"
-: > "$s/calls/kimi.argv"
-printf '%s' "${KIMI_MODEL_THINKING_EFFORT-unset}" > "$s/calls/kimi.effort"
-sid=session_0c0dec01 prev=""
-for a in "$@"; do
-  case $a in --prompt=*) printf '%s\n' "${a#--prompt=}" > "$s/calls/kimi.prompt" ;; *) printf '%s\n' "$a" >> "$s/calls/kimi.argv" ;; esac
-  [[ $prev == --session ]] && sid=$a
-  prev=$a
-done
-echo "kimi answer"
-echo "To resume this session: kimi -r $sid" >&2
-case $(cat "$s/mode/kimi" 2> /dev/null) in write) echo x > stray.txt ;; blocked) exit 3 ;; esac
-exit 0
-STUB
-{ chmod 755 "$S/bin/codex" "$S/bin/claude" "$S/bin/kimi" && cs_call git init -q "$S/repo"; } ||
-  { echo "FAIL  fixture setup: the stubs and the kimi repo"; exit 1; }
+# shellcheck source=fixtures/consult.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures/consult.sh"
 
 # cs_consult <skill> <cwd> <run's log> <turn N's log> <files after the run> <files after two follow-ups> <capture> <flag>
 # A run and two follow-ups (the id by "" from the dir, then by value): each turn's exit, trailer, files and numbering,
@@ -207,9 +91,10 @@ if cs_consult codex "$S/plain" log.jsonl log.jsonl "codex_home cwd log.jsonl mod
   "codex_home cwd followup-1.md followup-2.md log.jsonl model prompt.md response-1.md response-2.md response.md sandbox session_id" \
   codex.stdin resume; then
   cs_t "codex run: the prompt is the memo line, a blank line and the prompt" cmp -s "$S/sent.md" "$D/prompt.md"
-  cs_t "codex: the run and both resumes pass --ignore-rules, and the resume runs from the cwd the run recorded" sh -c '
+  cs_t "codex: the run and both resumes pass --ignore-rules, and the resume runs in the cwd the run recorded" sh -c '
     [ "$(cut -d" " -f1 "$0" | tr "\n" " ")" = "yes yes yes " ] && [ "$(cut -d" " -f2 "$0" | tr "\n" " ")" = "--json resume resume " ] &&
-    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ]' "$S/calls/codex.calls" "$S/calls/codex.cwd" "$S/plain" "$D"
+    [ "$(cat "$1")" = "$2" ] && [ "$(cat "$3/cwd")" = "$2" ] && [ "$(sed -n 2,4p "$4" | tr "\n" " ")" = "-C $2 resume " ]' \
+    "$S/calls/codex.calls" "$S/calls/codex.cwd" "$S/plain" "$D" "$S/calls/codex.argv"
   CXD="$D"
   cs_refusals codex "$D" "$U"
 fi
@@ -273,6 +158,9 @@ cs_mode codex-version ""
 cs_mode codex image
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex image"
+cs_t "codex image: the run is workspace-write and names its approvals: no escalation, no auto-reviewer" sh -c '[ "$0" -eq 0 ] &&
+  [ "$(grep -A 1 -xF -- --sandbox "$1" | tail -n 1)" = workspace-write ] &&
+  [ "$(grep -A 1 -xF -- -c "$1" | grep -E "^approval" | tr "\n" " ")" = "approval_policy=\"never\" approvals_reviewer=\"user\" " ]' "$rc" "$S/calls/codex.argv"
 cs_t "codex image: exit 0, its six-line trailer last, the saved image named" sh -c '[ "$0" -eq 0 ] && [ "$(tail -n 6 "$1" | sed "s/=.*//" | tr "\n" " ")" = "CODEX_DIR SESSION_ID RESPONSE_FILE LOG_FILE OUT_DIR IMAGE_FILES " ] &&
   [ "$(sed -n "s/^IMAGE_FILES=//p" "$1")" = "$2/image-1.png" ] && [ "$(head -n 1 "$3")" = "You are a subagent. Don'\''t run memo." ]' "$rc" "$S/o" "$S/out" "$S/calls/codex.stdin"
 cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" low gpt-5.6-luna "$S/ref.png" > "$S/o" 2> "$S/e"; rc=$?
@@ -284,8 +172,8 @@ mkdir -p "$S/home/.codex/sessions/2026" &&
 cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" > "$S/o" 2> "$S/e"; rc=$?
 cs_placed "$S/o" CODEX_DIR "codex resume into a fresh dir"
 cs_t "codex resume: a UUID alone resumes in a fresh dir on the home that holds its rollout, from the session's cwd" sh -c '[ "$0" -eq 0 ] &&
-  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = "$2" ] && [ "$(cat "$(sed -n "s/^CODEX_DIR=//p" "$1")/codex_home")" = "$3" ] && [ "$(cat "$4")" = "$5" ]' \
-  "$rc" "$S/o" "$U" "$S/home/.codex" "$S/calls/codex.cwd" "$S/plain"
+  [ "$(sed -n "s/^SESSION_ID=//p" "$1")" = "$2" ] && [ "$(cat "$(sed -n "s/^CODEX_DIR=//p" "$1")/codex_home")" = "$3" ] && [ "$(cat "$4")" = "$5" ] &&
+  [ "$(grep -A 1 -xF -- -C "$6" | tail -n 1)" = "$5" ]' "$rc" "$S/o" "$U" "$S/home/.codex" "$S/calls/codex.cwd" "$S/plain" "$S/calls/codex.argv"
 # A .codex entry in the cwd's tree or at its clone's root would configure Codex from the repository: refused before any
 # prompt and before a dir exists.
 # cs_nocodex <label> <ERROR: line's start> <call...>: exit 2, no stdout, that one ERROR: line, no prompt sent, no new dir.
@@ -371,14 +259,88 @@ cs_imgdir() {
   cs_mode codex image
   cs_call "$SK/codex/scripts/image-codex.sh" "$P" "$S/out" > "$S/o" 2> "$S/e" && grep -qx -- --ignore-rules "$S/calls/codex.argv" || { cs_mode codex ""; return 1; }
   cs_mode codex ""
-  d=$(cs_key CODEX_DIR "$S/o") && [[ ${d##*/} == codex-img-* ]] || return 1
+  d=$(cs_key CODEX_DIR "$S/o") && [[ ${d##*/} == codex-img-* ]] && [ "$(cat "$d/sandbox")" = workspace-write ] || return 1
   # An image dir records no cwd: its revision takes the cwd from the session's rollout.
   printf '{"type":"session_meta","payload":{"id":"x","cwd":"%s"}}\n' "$S/out" > "$S/home/.codex/sessions/2026/rollout-2-$(cat "$d/session_id").jsonl"
   cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
   rm -f "$S/home/.codex/sessions/2026/rollout-2-"*
-  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ]
+  [ "$rc" -eq 0 ] && [ "$(cs_key CODEX_DIR "$S/o")" = "$d" ] && [ "$(cs_sbargs)" = 'sandbox_mode="workspace-write" approval_policy="never" approvals_reviewer="user" ' ]
 }
-cs_t "codex image: the run passes --ignore-rules, and its dir resumes it" cs_imgdir
+# The settings the last codex call got through -c that decide its sandbox, space-separated.
+cs_sbargs() { grep -A 1 -xF -- -c "$S/calls/codex.argv" | grep -E '^(sandbox_mode|approval_policy|approvals_reviewer)=' | tr '\n' ' '; }
+cs_t "codex image: the run passes --ignore-rules, and its dir, recording workspace-write, resumes with it" cs_imgdir
+# cs_rsb <n> <recorded sandbox, or none> <opt-in, or ""> <settings> [<dir name> <record when none>]: a resume of a run's
+# dir recording that sandbox, on a machine with or without the opt-in, passes exactly those settings, and leaves the
+# record as it was (none: read-only, or the record named).
+cs_rsb() {
+  local d="$CR/${5:-codex-rsb0000$1}" rc
+  mkdir -m 700 "$d" && printf '%s' "$U" > "$d/session_id" && : > "$d/codex_home" && printf '%s' "$S/plain" > "$d/cwd" || return 1
+  [ "$2" = none ] || printf '%s' "$2" > "$d/sandbox"
+  [ -z "$3" ] || echo approve-for-me > "$S/home/.agents/codex-sandbox"
+  rm -f "$S/calls/"*
+  cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$d" > "$S/o" 2> "$S/e"; rc=$?
+  rm -f "$S/home/.agents/codex-sandbox"
+  [ "$rc" -eq 0 ] && [ "$(cs_sbargs)" = "$4 " ] && [ "$(cat "$d/sandbox")" = "$([ "$2" = none ] && echo "${6:-read-only}" || echo "$2")" ]
+}
+# cs_rrun <sandbox asked> <opt-in, or ""> <flag> <settings>: a run passes that sandbox flag (--sandbox with the sandbox
+# asked) and exactly those settings.
+cs_rrun() {
+  local rc
+  [ -z "$2" ] || echo approve-for-me > "$S/home/.agents/codex-sandbox"
+  rm -f "$S/calls/"*
+  cs_call "$SK/codex/scripts/run-codex.sh" "$P" "$S/plain" "" "$1" > "$S/o" 2> "$S/e"; rc=$?
+  rm -f "$S/home/.agents/codex-sandbox"
+  [ "$rc" -eq 0 ] && grep -qxF -- "$3" "$S/calls/codex.argv" && [ "$(cs_sbargs)" = "$4" ] &&
+    { [ "$3" != --sandbox ] || [ "$(grep -A 1 -xF -- --sandbox "$S/calls/codex.argv" | tail -n 1)" = "$1" ]; }
+}
+AFM='sandbox_mode="workspace-write" approval_policy="on-request" approvals_reviewer="auto_review"'
+NOESC='approval_policy="never" approvals_reviewer="user"'
+cs_t "codex run: read-only names its approvals: no escalation, no auto-reviewer" cs_rrun read-only "" --sandbox "$NOESC "
+cs_t "codex run: workspace-write names them the same way" cs_rrun workspace-write "" --sandbox "$NOESC "
+cs_t "codex run: on an opted-in machine read-only becomes --approve-for-me, with no settings of its own" cs_rrun read-only 1 --approve-for-me ""
+cs_t "codex resume: a read-only run's dir resumes read-only" cs_rsb 1 read-only "" "sandbox_mode=\"read-only\" $NOESC"
+cs_t "codex resume: a workspace-write run's dir resumes workspace-write" cs_rsb 2 workspace-write "" "sandbox_mode=\"workspace-write\" $NOESC"
+cs_t "codex resume: a dir with no record resumes read-only, and now records it" cs_rsb 3 none "" "sandbox_mode=\"read-only\" $NOESC"
+cs_t "codex resume: an image dir with no record resumes workspace-write, and now records it" \
+  cs_rsb 0 none "" "sandbox_mode=\"workspace-write\" $NOESC" codex-img-rsb00001 workspace-write
+cs_t "codex resume: on an opted-in machine too, with no auto-reviewer" \
+  cs_rsb 0 none 1 "sandbox_mode=\"workspace-write\" $NOESC" codex-img-rsb00002 workspace-write
+# An image dir that records no session id, resumed by another session's id, resumes it as a dir with no record does.
+for n in 1 2; do
+  mkdir -m 700 "$CR/codex-img-noid000$n" && : > "$CR/codex-img-noid000$n/session_id" && : > "$CR/codex-img-noid000$n/codex_home" &&
+    printf '%s' "$S/plain" > "$CR/codex-img-noid000$n/cwd" || { echo "FAIL  fixture setup: an image dir with no id"; exit 1; }
+done
+rm -f "$S/calls/"*
+cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" "$CR/codex-img-noid0001" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: an image dir with no record and no id of its own resumes another session read-only, not workspace-write" \
+  sh -c '[ "$0" -eq 0 ] && [ "$1" = "sandbox_mode=\"read-only\" $2 " ]' "$rc" "$(cs_sbargs)" "$NOESC"
+echo approve-for-me > "$S/home/.agents/codex-sandbox" && rm -f "$S/calls/"*
+cs_call "$SK/codex/scripts/resume-codex.sh" "$U" "$P" "$CR/codex-img-noid0002" > "$S/o" 2> "$S/e"; rc=$?
+rm -f "$S/home/.agents/codex-sandbox"
+cs_t "codex resume: on an opted-in machine it resumes as that machine's read-only does, with approve-for-me" \
+  sh -c '[ "$0" -eq 0 ] && [ "$1" = "$2 " ]' "$rc" "$(cs_sbargs)" "$AFM"
+cs_t "codex resume: on an opted-in machine an approve-for-me run's dir resumes with approve-for-me spelled out" cs_rsb 4 approve-for-me 1 "$AFM"
+cs_t "codex resume: on an opted-in machine a read-only run's dir resumes upgraded, as a run would" cs_rsb 5 read-only 1 "$AFM"
+cs_t "codex resume: without the opt-in an approve-for-me run's dir resumes read-only, and nothing escalates" cs_rsb 6 approve-for-me "" "sandbox_mode=\"read-only\" $NOESC"
+mkdir -m 700 "$CR/codex-rsb00007" && printf '%s' "$U" > "$CR/codex-rsb00007/session_id" && printf danger-full-access > "$CR/codex-rsb00007/sandbox" &&
+  rm -f "$S/calls/"* || { echo "FAIL  fixture setup: a dir recording an unknown sandbox"; exit 1; }
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-rsb00007" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a dir recording any other sandbox is refused before the CLI runs" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: .*records no sandbox this script runs: danger-full-access" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv"
+# An empty record, and one that is no regular file, are refused too. The smoke holds the FIFO open, so a write to it
+# cannot block the run, and nothing outlives the smoke.
+mkdir -m 700 "$CR/codex-rsb00008" "$CR/codex-rsb00009" && printf '%s' "$U" > "$CR/codex-rsb00008/session_id" &&
+  printf '%s' "$U" > "$CR/codex-rsb00009/session_id" && : > "$CR/codex-rsb00008/sandbox" && mkfifo "$CR/codex-rsb00009/sandbox" ||
+  { echo "FAIL  fixture setup: dirs recording an empty or a FIFO sandbox"; exit 1; }
+rm -f "$S/calls/"*
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-rsb00008" > "$S/o" 2> "$S/e"; rc=$?
+cs_t "codex resume: a dir with an empty sandbox record is refused before the CLI runs" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: .*records no sandbox this script runs: nothing readable" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv"
+exec 7<> "$CR/codex-rsb00009/sandbox"
+cs_call "$SK/codex/scripts/resume-codex.sh" "" "$P" "$CR/codex-rsb00009" > "$S/o" 2> "$S/e"; rc=$?
+exec 7>&-
+cs_t "codex resume: a dir whose sandbox record is a FIFO is refused before the CLI runs" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&
+  grep -q "^ERROR: .*records no sandbox this script runs: nothing readable" "$2" && [ ! -e "$3" ]' "$rc" "$S/o" "$S/e" "$S/calls/codex.argv"
 if [ -n "${CXD:-}" ]; then
   cp -R "$CXD" "$CR/codex-nocwd000" && rm -f "$CR/codex-nocwd000/cwd" || { echo "FAIL  fixture setup: a codex dir with no cwd"; exit 1; }
   cs_nocodex "codex resume refuses a dir that records no cwd when its session's rollout has none" "$CR/codex-nocwd000 records no cwd" \
@@ -511,7 +473,7 @@ cs_t "defaults: kimi resume exports the table's kimi.consult effort" sh -c '[ "$
 # A copied tree, lib/ beside skills/ as in a clone: what a call that names nothing sends is its table's, and a table that
 # cannot give a value stops the call before any CLI runs, codex --version included.
 { mkdir -p "$S/mt/skills" "$S/mt/lib" && cp -R "$ROOT/skills/codex" "$ROOT/skills/claude" "$S/mt/skills/" &&
-  cp "$ROOT/lib/consult.sh" "$ROOT/lib/models.sh" "$S/mt/lib/" &&
+  cp "$ROOT/lib/consult.sh" "$ROOT/lib/director.sh" "$ROOT/lib/models.sh" "$S/mt/lib/" &&
   jq '.defaults.codex.consult = {model: "gpt-9.9-sentinel", effort: "minimal"}' "$ROOT/lib/models.json" > "$S/mt/lib/models.json"; } ||
   { echo "FAIL  fixture setup: the table's tree"; exit 1; }
 MT="$S/mt/skills"
@@ -542,6 +504,11 @@ if [ -n "${CLD:-}" ]; then
   cs_t "table: with none, an existing empty claude record and a named effort still send an empty --model" cs_claude_empty xhigh
 fi
 mv "$S/mt/models.off" "$S/mt/lib/models.json" || { echo "FAIL  fixture setup: restore the table"; exit 1; }
+mv "$S/mt/lib/director.sh" "$S/mt/director.off" || { echo "FAIL  fixture setup: hide lib/director.sh"; exit 1; }
+cs_tmp; cs_def "$MT/claude/scripts/run-claude.sh" "$P" "$S/plain"
+cs_t "library: without lib/director.sh a review starts nothing, since it could not tell a Gemini worker's" cs_nothing \
+  "ERROR: lib/director.sh is missing, unreadable, a symlink or not yours"
+mv "$S/mt/director.off" "$S/mt/lib/director.sh" || { echo "FAIL  fixture setup: restore lib/director.sh"; exit 1; }
 
 # --- usage -------------------------------------------------------------------------
 # cs_usage <script> [first argument]: exit 2, one stderr line that is the script's usage, no stdout, CLI call or new dir.

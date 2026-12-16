@@ -10,6 +10,7 @@
 #                so prior turns are preserved. If both session-id and codex-dir
 #                are supplied, the script verifies they match when the dir
 #                records an id, and refuses to run if they do not. If codex-dir is omitted, a fresh dir is created.
+#                Under a Gemini worker it is required: a read-only run's dir.
 #   effort       Optional. Defaults to codex.consult.effort in lib/models.json.
 #   model        Optional. Defaults to the model run-codex.sh recorded in
 #                <codex-dir>/model, so a session stays on the model it
@@ -17,6 +18,12 @@
 #                codex.consult.model in lib/models.json. A UUID-only resume
 #                of a session on any other model must therefore name its
 #                model here. The CLI floor is checked for that resolved model.
+#
+# Each resume passes the sandbox <codex-dir>/sandbox records, which run-codex.sh or
+# image-codex.sh wrote, since Codex takes a resume's sandbox from the call, not the
+# session. A dir with no record resumes read-only, an image dir workspace-write. As
+# in run-codex.sh, read-only becomes approve-for-me where this machine opts in, and a
+# recorded approve-for-me resumes read-only where it does not.
 #
 # The session is resumed from the cwd run-codex.sh recorded (<codex-dir>/cwd;
 # without codex-dir, the session's own), which is checked for a .codex entry
@@ -48,6 +55,7 @@ if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/
 fi
 # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
 . "$CONSULT_LIB/consult.sh"
+consult_admit || exit 2
 consult_mark
 consult_abs_path
 
@@ -69,6 +77,42 @@ fi
 
 # Absolute before the cd into the recorded tree below.
 [[ -z "$CODEX_DIR" ]] || { consult_resume_dir "$CODEX_DIR" codex codex-img; CODEX_DIR=$RESUME_DIR; }
+SANDBOX_OVERRIDE_FILE="$HOME/.agents/codex-sandbox"
+HOST_OPT_IN=""
+[[ -r "$SANDBOX_OVERRIDE_FILE" ]] && HOST_OPT_IN=$(tr -d '[:space:]' < "$SANDBOX_OVERRIDE_FILE")
+# A resume does not keep its session's sandbox, so the record decides: only a missing one defaults, and an unreadable,
+# non-regular or unknown one fails closed.
+RECORDED_SANDBOX=""
+SANDBOX=read-only
+# An image dir with no record defaults to its run's workspace-write only while it holds its own session id, so no
+# other session resumes writable through it.
+if [[ ${CODEX_DIR##*/} == codex-img-* && -f "$CODEX_DIR/session_id" ]] &&
+  [[ $(cat "$CODEX_DIR/session_id") =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  SANDBOX=workspace-write
+fi
+if [[ -n "$CODEX_DIR" && (-e "$CODEX_DIR/sandbox" || -L "$CODEX_DIR/sandbox") ]]; then
+  [[ -f "$CODEX_DIR/sandbox" && -r "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
+  SANDBOX=$RECORDED_SANDBOX
+  case $SANDBOX in
+    read-only | workspace-write | approve-for-me) ;;
+    *) echo "ERROR: $CODEX_DIR/sandbox records no sandbox this script runs: ${SANDBOX:-nothing readable}" >&2; exit 2 ;;
+  esac
+fi
+[[ $SANDBOX == approve-for-me && $HOST_OPT_IN != approve-for-me ]] && SANDBOX=read-only
+[[ $SANDBOX == read-only && $HOST_OPT_IN == approve-for-me ]] && SANDBOX=approve-for-me
+# Under a Gemini worker a resume stays a reviewer: only the dir of a run recorded read-only (or this machine's upgrade of
+# it), holding the id it resumes. A UUID alone could name any session a home holds, a writer's included.
+if ((CONSULT_GEMINI)); then
+  RECORDED_SID=""
+  [[ -n "$CODEX_DIR" && -f "$CODEX_DIR/session_id" ]] && RECORDED_SID=$(cat "$CODEX_DIR/session_id")
+  if ! [[ "$RECORDED_SANDBOX" == read-only || ("$RECORDED_SANDBOX" == approve-for-me && "$HOST_OPT_IN" == approve-for-me) ]] ||
+    [[ ! "$RECORDED_SID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ || -n "$SID" && "$SID" != "$RECORDED_SID" ]]; then
+    echo "ERROR: under a Gemini worker a resume needs the CODEX_DIR of a read-only run that recorded its session id" >&2
+    exit 2
+  fi
+  # The id checked here, never one a later read of the record might give.
+  SID=$RECORDED_SID
+fi
 consult_sid CODEX "$SID" "$CODEX_DIR" '^[0-9a-f-]{36}$' 'a UUID'
 # The session's own model beats the script default: a resume that silently
 # switched a Sol session to Astra would change the reviewer mid-conversation.
@@ -137,24 +181,17 @@ TREE=$CODEX_TREE
 [[ -f "$CODEX_DIR/session_id" ]] || printf '%s' "$SID" > "$CODEX_DIR/session_id"
 [[ -f "$CODEX_DIR/codex_home" ]] || printf '%s' "${CODEX_HOME:-}" > "$CODEX_DIR/codex_home"
 [[ -f "$CODEX_DIR/cwd" ]] || printf '%s' "$TREE" > "$CODEX_DIR/cwd"
+[[ -e "$CODEX_DIR/sandbox" || -L "$CODEX_DIR/sandbox" ]] || printf '%s' "$SANDBOX" > "$CODEX_DIR/sandbox"
 
 MODEL_ARGS=(-m "$MODEL")
 [[ -f "$CODEX_DIR/model" ]] || printf '%s' "$MODEL" > "$CODEX_DIR/model"
 
-# A resume inherits the session's sandbox but not its approvals reviewer, so an
-# approve-for-me session would fall back to prompting nobody and run nothing.
-# Gated on THIS machine's opt-in file, so a dir carried to another host never
-# re-arms it. With no record (UUID-only resume, older dir) the opt-in alone
-# decides: on a session that was really read-only the reviewer is inert.
-SANDBOX_OVERRIDE_FILE="$HOME/.agents/codex-sandbox"
-HOST_OPT_IN=""
-[[ -r "$SANDBOX_OVERRIDE_FILE" ]] && HOST_OPT_IN=$(tr -d '[:space:]' < "$SANDBOX_OVERRIDE_FILE")
-RECORDED_SANDBOX="$HOST_OPT_IN"
-[[ -f "$CODEX_DIR/sandbox" ]] && RECORDED_SANDBOX=$(cat "$CODEX_DIR/sandbox")
-REVIEWER_ARGS=()
-if [[ "$HOST_OPT_IN" == approve-for-me && "$RECORDED_SANDBOX" == approve-for-me ]]; then
-  REVIEWER_ARGS=(-c 'approvals_reviewer="auto_review"')
-fi
+# codex exec resume takes no --sandbox or --approve-for-me, so both go through -c; approve-for-me is run-codex.sh's
+# --approve-for-me spelled out. Every other resume names its approvals too: unnamed, they carry over from the thread,
+# an approve-for-me thread's auto-reviewer included.
+SANDBOX_ARGS=(-c "sandbox_mode=\"$SANDBOX\"" -c 'approval_policy="never"' -c 'approvals_reviewer="user"')
+[[ $SANDBOX == approve-for-me ]] &&
+  SANDBOX_ARGS=(-c 'sandbox_mode="workspace-write"' -c 'approval_policy="on-request"' -c 'approvals_reviewer="auto_review"')
 
 consult_followup "$CODEX_DIR" "$PROMPT_FILE"
 RESPONSE_FILE="$CODEX_DIR/response-$N.md"
@@ -168,14 +205,15 @@ echo "Output dir: $CODEX_DIR" >&2
 
 set +e
 cd -- "$TREE" || exit 2
-codex exec resume "$SID" \
+# -C: a resume otherwise runs in the cwd its session saved, whatever the process's.
+codex exec -C "$TREE" resume "$SID" \
   --json \
   --ignore-rules \
   --skip-git-repo-check \
   "${MODEL_ARGS[@]}" \
   -c "model_reasoning_effort=$EFFORT" \
   -c "project_doc_max_bytes=$DOC_MAX" \
-  ${REVIEWER_ARGS[@]+"${REVIEWER_ARGS[@]}"} \
+  "${SANDBOX_ARGS[@]}" \
   -o "$RESPONSE_FILE" \
   - < "$CODEX_DIR/followup-$N.md" \
   >> "$LOG_FILE" 2>&1

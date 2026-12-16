@@ -1,179 +1,9 @@
 #!/usr/bin/env bash
-# Smoke test for skills/gemini/scripts/worker-gemini.sh: real tmux on private sockets, real Bun, a temp HOME and a stand-in
-# agy compiled from tests/fixtures/agy-stub.ts. Only what a worker needs is staged in a temp tree (the launcher, the CLI,
-# the shims, lib/director.sh, lib/agy-repo.sh and lib/sweep.sh), with an engines/agy.ts that is a harness running the real pump core
-# with that home, short limits and real signals. No consult entry point, real agy, key or network.
+# Smoke test for skills/gemini/scripts/worker-gemini.sh, on the fixture in tests/fixtures/gemini-worker.sh; the races
+# between two commands are in smoke-gemini-worker-race.sh.
 # shellcheck disable=SC2016 # literal $… in sh -c bodies
-set -uo pipefail
-export LC_ALL=C
-
-[ "$(uname -s)" = Linux ] || { echo "skip  Linux only"; exit 0; }
-for c in tmux python3 jq script pgrep bun git; do command -v "$c" > /dev/null || { echo "skip  $c not installed"; exit 0; }; done
-jq -n --raw-output0 '""' > /dev/null 2>&1 || { echo "FAIL  jq 1.7 or later is needed (--raw-output0)"; exit 1; }
-
-umask 077
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-S="$(mktemp -d)" && S="$(cd "$S" && pwd -P)" || { echo "FAIL  fixture setup: a temp dir"; exit 1; }
-SOCK="gws-$$" SOCK2="gws2-$$" FLAG=--dangerously-skip-permissions
-CLI="$S/tree/skills/gemini/scripts/worker-gemini.sh" SR="$S/home/.cache/gemini-worker" DIRS=() RACE=() FAIL=0
-gws_t() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "ok    $label"; else echo "FAIL  $label"; FAIL=1; fi; }
-gws_tn() { local label="$1"; shift; if "$@" > /dev/null 2>&1; then echo "FAIL  $label (expected failure)"; FAIL=1; else echo "ok    $label"; fi; }
-# Workers first, by the CLI's own stop, then the two racing tui calls (each timeout passes TERM on, then KILLs), the
-# directors and the two tmux servers this run made.
-gws_cleanup() {
-  local d
-  local -a stops=()
-  shopt -s nullglob
-  for d in "$SR"/*/; do
-    d="${d%/}"
-    [[ ${d##*/} == *.* ]] || { "$CLI" stop "${d##*/}" --force > /dev/null 2>&1 & stops+=("$!"); }
-  done
-  ((${#stops[@]})) && wait "${stops[@]}"
-  ((${#RACE[@]})) && { kill "${RACE[@]}" 2> /dev/null; wait "${RACE[@]}" 2> /dev/null; }
-  ((${#DIRS[@]})) && kill "${DIRS[@]}" 2> /dev/null
-  tmux -L "$SOCK" kill-server 2> /dev/null
-  tmux -L "$SOCK2" kill-server 2> /dev/null
-  # kill-server leaves the socket files behind.
-  rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK" "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK2"
-  if [ -n "${KEEP:-}" ]; then echo "kept $S"; else rm -rf "$S"; fi
-}
-trap gws_cleanup EXIT
-export GEMINI_WORKER_TMUX_SOCKET="$SOCK" HOME="$S/home" TMPDIR="$S/tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-export GWS_FIFO="$S/rc.fifo" CLAUDE_CODE_MESSAGING_TOKEN=director-secret
-unset TMUX CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID AGENT_WRITER AGENT_CONSULT ORCHY_LEAD
-CANARY=AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3
-# A subscription home with a fake login, staged from the start: key mode never looks there.
-SUBH="$HOME/.gemini-accounts/sub" LOGIN="$HOME/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
-REPO="$S/repo" WT1="$S/repo/.claude/worktrees/w1" WT2="$S/repo/.claude/worktrees/w2" WT3="$S/repo/.claude/worktrees/w3"
-
-# --- fixtures: the stub, the home, the tree, the repo ---------------------------------------------------------------
-{ mkdir -p "$HOME/bin" "$HOME/.agents" "$HOME/.gemini/antigravity-cli" "$HOME/.config/gemini" "$TMPDIR" "$S/agents" "$S/tree/skills" &&
-  bun build --compile --outfile "$S/agy-stub" "$ROOT/tests/fixtures/agy-stub.ts" > /dev/null &&
-  cp "$S/agy-stub" "$HOME/bin/agy" && SHA=$(sha256sum "$HOME/bin/agy" | cut -d' ' -f1) &&
-  printf 'path=%s\nsha256=%s\nversion=1.5.15-stub\n' "$HOME/bin/agy" "$SHA" > "$HOME/.agents/gemini-agy" &&
-  echo key > "$HOME/.agents/gemini-auth" && echo '{ "modelProvider": "gemini" }' > "$HOME/.gemini/antigravity-cli/settings.json" &&
-  echo "GEMINI_API_KEY=$CANARY" > "$HOME/.config/gemini/.env" && mkfifo "$GWS_FIFO" && mkdir -p "${LOGIN%/*}" &&
-  echo '{"access_token":"ya.SmokeAccessPieceAlphaBravo"}' > "$LOGIN" &&
-  mkdir -p "$S/tree/skills/gemini/engines" "$S/tree/skills/gemini/scripts" "$S/tree/lib" &&
-  cp "$ROOT/skills/gemini/engines/agy" "$S/tree/skills/gemini/engines/agy" && cp -R "$ROOT/skills/gemini/shims" "$S/tree/skills/gemini/shims" &&
-  cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$ROOT/lib/sweep.sh" "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$S/tree/lib/"; } ||
-  { echo "FAIL  fixture setup: the stub, the home and the tree"; exit 1; }
-cat > "$S/tree/skills/gemini/engines/agy.ts" << EOF || { echo "FAIL  fixture setup: the harness"; exit 1; }
-// The real pump core, auth and usage with the smoke's home, short limits and real signals. The stub records itself first
-// thing, so a worker's spawn returns once that record exists: a stub that exits at once is then gone before the pump
-// checks it. tui, signin and usage spawn as the engine does: the owner's agy writes to the terminal, and a probe's exits
-// at once.
-import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, writeSync } from "node:fs";
-import { createInterface } from "node:readline";
-import { auth, type Deps, LIMITS, pump, usage } from "$ROOT/skills/gemini/engines/agy.ts";
-
-const home = "$HOME";
-const settled = (child: ChildProcess) =>
-  new Promise<ChildProcess>((done) => {
-    child.on("error", () => {});
-    const end = Date.now() + 5000;
-    const tick = () => (existsSync(\`\${home}/stub/\${child.pid}.json\`) || child.exitCode !== null || Date.now() > end ? setTimeout(() => done(child), 100) : setTimeout(tick, 10));
-    tick();
-  });
-const tui = ["tui", "signin", "usage"].includes(process.argv[2]);
-const deps: Deps = {
-  home, uid: process.getuid?.() ?? -1, now: () => Date.now(),
-  timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
-  limits: { ...LIMITS, director: 1000, grace: 1000, poll: 100 },
-  spawn: (file, args, opts) => (tui ? spawn(file, args, opts) : settled(spawn(file, args, opts))),
-  signals: (stop) => {
-    for (const s of ["SIGINT", "SIGHUP", "SIGTERM"] as const) process.on(s, () => stop(s));
-  },
-  input: (line) => {
-    createInterface({ input: process.stdin, terminal: false }).on("line", line);
-  },
-  // With slow-pane in the home, a turn line is slow to reach the pane, as on a loaded tmux; the log is written first.
-  out: (line) => {
-    if (/ gw type=turn /.test(line) && existsSync(\`\${home}/slow-pane\`)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
-    try {
-      writeSync(1, \`\${line}\n\`);
-    } catch {}
-  },
-  env: process.env,
-};
-const rest = process.argv.slice(3);
-process.exit(process.argv[2] === "auth" ? auth(rest, deps) : process.argv[2] === "usage" ? await usage(rest, deps) : await pump(process.argv.slice(2), deps));
-EOF
-{ git init -q "$REPO" && echo x > "$REPO/README" && git -C "$REPO" add . && git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -qm init &&
-  (cd "$REPO" && for w in w1 w2 w3; do AGENTS_DIR="$S/agents" "$ROOT/bin/agent-worktree" new "$w" --no-start > /dev/null 2>&1 || exit 1; done) &&
-  (for w in wh wm wl; do git -C "$REPO" worktree add -q "$REPO/.claude/worktrees/$w" || exit 1; done) &&
-  git -C "$REPO" worktree add -q "$S/elsewhere" && git init -q "$REPO/.claude/worktrees/plain" && mkdir "$WT1/sub" "$REPO/.claude/worktrees/wh/.agents" \
-    "$REPO/.claude/worktrees/wm/.agents" && echo '{}' > "$REPO/.claude/worktrees/wh/.agents/hooks.json" &&
-  echo '{}' > "$REPO/.claude/worktrees/wm/.agents/mcp_config.json" && ln -s "$S" "$REPO/.claude/worktrees/wl/.agents" &&
-  printf 'first task\n' > "$S/m1" && printf 'second task\n' > "$S/m2"; } || { echo "FAIL  fixture setup: the repo and its worktrees"; exit 1; }
-# Every 10-character piece of the canary: a key split across streamed events would show only as pieces.
-for ((i = 0; i + 10 <= ${#CANARY}; i++)); do printf '%s\n' "${CANARY:i:10}"; done > "$S/frags"
-# A server that already carries the director's variables and one more, as a contaminated one would, and another server.
-tmux -L "$SOCK" -f /dev/null new-session -d -s keep sleep 600 && tmux -L "$SOCK" set-environment -g LEAK 1 &&
-  tmux -L "$SOCK2" -f /dev/null new-session -d -s crew-x sleep 600 || { echo "FAIL  fixture setup: the tmux servers"; exit 1; }
-
-FD_DIR="$S/fd"
-# shellcheck source=fixtures/fake-director.sh
-. "$ROOT/tests/fixtures/fake-director.sh"
-fd_init || { echo "FAIL  fixture setup: the fake directors"; exit 1; }
-# A Claude Code director: CLAUDE_PID is its own pid, and argv[1] holds the flag (or --plain) where the CLI's check reads
-# it. It runs one command as its child, writes that command's exit code to the fifo, then lives on as its director for
-# 600 s, running as its children the commands gws_as queues. It runs as a copy of python3 named claude, started
-# detached (gws_director), so no session running this smoke is among its ancestors.
-DIRECTOR="${FD_DETACH_PY}"'
-import subprocess, sys
-out = sys.argv[2]
-env = dict(os.environ, CLAUDE_PID=str(os.getpid()))
-open(out + ".pid", "w").write(str(os.getpid()))
-def run(argv, o, e):
-    with open(o, "w") as fo, open(e, "w") as fe:
-        return subprocess.call(argv, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe, env=env)
-rc = run(sys.argv[3:], out + ".out", out + ".err")
-with open(os.environ["GWS_FIFO"], "w") as f:
-    f.write(str(rc) + "\n")
-q, t0 = out + ".q", time.time()
-while time.time() - t0 < 600:
-    for r in sorted(os.listdir(q)) if os.path.isdir(q) else []:
-        if r.endswith(".req"):
-            p = os.path.join(q, r[:-4])
-            a = open(p + ".req", "rb").read().split(b"\0")[:-1]
-            os.unlink(p + ".req")
-            open(p + ".tmp", "w").write(str(run(a[2:], a[0], a[1])))
-            os.rename(p + ".tmp", p + ".rc")
-    time.sleep(0.05)'
-# gws_director <argv...>: starts DIRECTOR with those arguments in $GWS_CWD (default here), adds its pid to DIRS and
-# sets GWS_D to it.
-gws_director() {
-  rm -f "$2.pid"
-  (cd "${GWS_CWD:-.}" && FD_DETACH=$$ exec setsid "$FD_DIR/claude" -c "$DIRECTOR" "$@" < /dev/null &)
-  for _ in $(seq 100); do [ -s "$2.pid" ] && break; sleep 0.05; done
-  GWS_D=$(cat "$2.pid") && DIRS+=("$GWS_D")
-}
-# gws_as <director prefix> <stdout> <stderr> <command>...: runs the command as a child of that live DIRECTOR, so it is
-# the nearest harness above it, and returns the command's exit code (124 when it has not ended within 60 s).
-gws_as() {
-  local q="$1.q" o=$2 e=$3 n
-  shift 3
-  n="${EPOCHREALTIME/./}-$BASHPID"
-  { mkdir -p "$q" && printf '%s\0' "$o" "$e" "$@" > "$q/$n.part" && mv "$q/$n.part" "$q/$n.req"; } || return 125
-  for _ in $(seq 1200); do [ -s "$q/$n.rc" ] && return "$(cat "$q/$n.rc")"; sleep 0.05; done
-  return 124
-}
-# Runs its arguments as a child with the markers unset, so they are set only in an ancestor's environment.
-printf '#!/usr/bin/env bash\nunset GEMINI_WORKER CREW_WORKER AGENT_CONSULT AGENT_WRITER ORCHY_LEAD\n"$@"\n' > "$S/unmark" && chmod +x "$S/unmark" ||
-  echo "FAIL  fixture: the marker-unsetting wrapper"
-# Refused: exit 2 ($0), one stderr line ($1), no gemini session on server $2, nothing under state root $3.
-NONE='[ "$0" = 2 ] && [ "$(grep -c . "$1")" = 1 ] && ! tmux -L "$2" list-sessions -F "#{session_name}" | grep -q "^gemini-" && [ -z "$(ls -A "$3" 2> /dev/null)" ]'
-# Nothing the stub recorded in $0 is left: no process holds its marker, and its session and its child's are empty.
-# Polls for 8 s: a pump tears down after its gone line.
-EMPTY='m=$(jq -r ".env.GEMINI_WORKER_ID // empty" "$0") s=$(jq -r "[.sid, .child // empty] | map(tostring) | join(\",\")" "$0")
-[ -n "$m" ] && [ -n "$s" ] || exit 1
-for _ in $(seq 40); do
-  grep -lzxF "GEMINI_WORKER_ID=$m" /proc/[0-9]*/environ 2> /dev/null | grep -q . || pgrep -s "$s" > /dev/null || exit 0
-  sleep 0.2
-done
-exit 1'
+# shellcheck source=fixtures/gemini-worker.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures/gemini-worker.sh"
 
 env -i WORKER_PATH="$PATH" "$S/tree/skills/gemini/engines/agy" auth > "$S/au" 2>&1; rc=$?
 gws_t "auth: the launcher reaches the harness, which answers key from the smoke's home" sh -c '[ "$0" = 0 ] && [ "$(cat "$1")" = key ]' "$rc" "$S/au"
@@ -405,6 +235,7 @@ CLAUDE_PID=$D9 "$CLI" wait big 0 --timeout 3 > "$S/bw"; rc=$?
 gws_t "wait: a 100 KB message, logged cut, is a running turn: busy at the timeout, never idle" sh -c '[ "$0" = 3 ] && grep -qx GEMINI_WORKER_STATE=busy "$1" && jq -enR "[inputs | fromjson? | select(.src == \"in\" and .cut == true)] | length == 1" "$2"' "$rc" "$S/bw" "$SR/big/log.ndjson"
 # Once wait sleeps between polls, another director's worker takes the name: its tagged session in one tmux command,
 # then a state dir whose log holds a turn.
+t0=$SECONDS
 CLAUDE_PID=$D9 "$CLI" wait big 0 --timeout 30 > "$S/bw2" 2> "$S/be2" & WP=$!
 for _ in $(seq 100); do pgrep -P "$WP" -x sleep > /dev/null && break; sleep 0.1; done
 tmux -L "$SOCK" kill-session -t =gemini-big \; new-session -d -s gemini-big sleep 600 \; set-option @gemini_owner 1
@@ -412,7 +243,8 @@ tmux -L "$SOCK" kill-session -t =gemini-big \; new-session -d -s gemini-big slee
   printf '%s\n' '{"src":"gw","type":"ready","director":{"pid":1}}' '{"src":"gw","type":"turn","n":1,"answer":"not yours"}' > "$SR/big/log.ndjson"; } ||
   echo "FAIL  fixture: replace big's state dir"
 wait "$WP"; rc=$?
-gws_t "wait: a worker replaced by another director's between two polls exits 2 and shows none of it" sh -c '[ "$0" = 2 ] && grep -q "another director" "$1" && ! grep -q "not yours" "$2"' "$rc" "$S/be2" "$S/bw2"
+gws_t "wait: a worker replaced by another director's between two polls: wait reads its own, gone at once, and none of the other's" \
+  sh -c '[ "$0" = 1 ] && [ "$2" -lt 15 ] && grep -qx GEMINI_WORKER_STATE=gone "$1" && ! grep -q "not yours" "$1"' "$rc" "$S/bw2" "$((SECONDS - t0))"
 tmux -L "$SOCK" kill-session -t =gemini-big
 { rm -rf -- "$SR/big" && mv -T -- "$SR/big.0" "$SR/big"; } || echo "FAIL  fixture: restore big's state dir"
 gws_as "$S/d9" /dev/null /dev/null "$CLI" stop big || echo "FAIL  stop big"
@@ -615,12 +447,13 @@ gws_t "sub-worker: send, wait and stop on a worker that recorded no director eac
   "$rc" "$rc2" "$rc3" "$S/e" "$S/e2" "$S/e3" "$SR/nobody"
 fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop theirs; rc=$?
 gws_t "sub-worker: stop on another director's worker exits 2" sh -c '[ "$0" = 2 ] && grep -q "belongs to another director" "$1"' "$rc" "$S/e"
-{ mkdir -p "$SR/badid" && jq -cn --argjson d "$CW" '{src: "gw", type: "ready", director: {pid: $d}, pid: 1, sid: 1, start: 1, marker: "x"}' > "$SR/badid/log.ndjson"; } ||
+CWS=$(sed 's/.*) //' "/proc/$CW/stat" | cut -d' ' -f20)
+{ mkdir -p "$SR/badid" && jq -cn --argjson d "$CW" --arg s "$CWS" '{src: "gw", type: "ready", director: {pid: $d, start: $s}, pid: 1, sid: 1, start: 1, marker: "x"}' > "$SR/badid/log.ndjson"; } ||
   echo "FAIL  fixture: an own worker whose ready line names no process"
 fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop badid; rc=$?
 gws_t "sub-worker: stop on its own worker whose ready line names no process to stop exits 2" sh -c '[ "$0" = 2 ] && grep -q "names no process to stop" "$1"' "$rc" "$S/e"
 # A ready line naming the worker, and a live session of that name another director started since.
-{ mkdir -p "$SR/mixed" && jq -cn --argjson d "$CW" --arg m "mixed.$(printf '%032x' 7)" '{src: "gw", type: "ready", director: {pid: $d}, pid: 999999, sid: 999999, start: 1, marker: $m}' > "$SR/mixed/log.ndjson" &&
+{ mkdir -p "$SR/mixed" && jq -cn --argjson d "$CW" --arg s "$CWS" --arg m "mixed.$(printf '%032x' 7)" '{src: "gw", type: "ready", director: {pid: $d, start: $s}, pid: 999999, sid: 999999, start: 1, marker: $m}' > "$SR/mixed/log.ndjson" &&
   tmux -L "$SOCK" new-session -d -s gemini-mixed sleep 600 && tmux -L "$SOCK" set-option -t =gemini-mixed: @gemini_owner 1; } ||
   echo "FAIL  fixture: a session of the worker's name that another director started"
 fd_as "$S/q-cw" /dev/null "$S/e" "$CLI" stop mixed; rc=$?
@@ -656,20 +489,20 @@ NEST
 { jq -n --arg c "bash $S/nest.sh" '{child: true, turns: [{sh: $c}]}' > "$HOME/stub.json" && mkdir -p "$SR/theirs" &&
   jq -cn '{src: "gw", type: "ready", director: {pid: 1}, pid: 999999, sid: 999999, start: 1, marker: "theirs.x"}' > "$SR/theirs/log.ndjson"; } ||
   echo "FAIL  fixture: the nesting stub and another director's worker"
-(cd "$S" && FD_QUEUE="$S/q-gp" fd_run claude "$S/gp" "$FLAG" -- "$CLI" start "$WT1" --name gp --may-start gemini,writer-codex); rc=$?
+(cd "$S" && FD_QUEUE="$S/q-gp" fd_run claude "$S/gp" "$FLAG" -- "$CLI" start "$WT1" --name gp --may-start consult,gemini,writer-codex); rc=$?
 GP=$(cat "$S/gp.pid") && DIRS+=("$GP")
 RP=$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$SR/gp/log.ndjson")
 RP="$SUBH/stub/$RP.json"
 fd_as "$S/q-gp" /dev/null /dev/null "$CLI" send gp "$S/mcx"; rc2=$?
 for _ in $(seq 600); do [ -e "$S/nest.done" ] && break; sleep 0.5; done
 fd_as "$S/q-gp" "$S/gpw" /dev/null "$CLI" wait gp 0 --timeout 30; rc3=$?
-gws_t "gemini parent: a director started without checks starts one granted gemini,writer-codex, whose agy alone carries it" sh -c '[ "$0$1$2" = 000 ] &&
-  [ -e "$3" ] && jq -e --arg h "$4" ".env.AGENT_MAY_START == \"gemini,writer-codex\" and .env.HOME == \$h" "$5" &&
-  [ "$(cat "$6")" = "$(printf "%s\ngemini,writer-codex" "$4")" ] && grep -q "^turn 1: from=director" "$7"' \
+gws_t "gemini parent: a director started without checks starts one granted gemini,writer-codex,consult, whose agy alone carries it" sh -c '[ "$0$1$2" = 000 ] &&
+  [ -e "$3" ] && jq -e --arg h "$4" ".env.AGENT_MAY_START == \"gemini,writer-codex,consult\" and .env.HOME == \$h" "$5" &&
+  [ "$(cat "$6")" = "$(printf "%s\ngemini,writer-codex,consult" "$4")" ] && grep -q "^turn 1: from=director" "$7"' \
   "$rc" "$rc2" "$rc3" "$S/nest.done" "$SUBH" "$RP" "$S/nest.env.out" "$S/gpw"
 gws_t "gemini parent: --may-start all, crew or empty under it exit 2 and start nothing" sh -c '[ "$(cat "$0.all.rc" "$0.crew.rc" "$0.empty.rc")" = "$(printf "2\n2\n2")" ] &&
-  grep -q "a grant only narrows: writer-claude is not in this worker.s grant (gemini,writer-codex)" "$0.all.err" &&
-  grep -q "a grant is a comma-separated list of: gemini, writer-codex, writer-claude; or all" "$0.crew.err" &&
+  grep -q "a grant only narrows: writer-claude is not in this worker.s grant (gemini,writer-codex,consult)" "$0.all.err" &&
+  grep -q "a grant is a comma-separated list of: gemini, writer-codex, writer-claude, consult; or all" "$0.crew.err" &&
   grep -q "a grant is a comma-separated list of" "$0.empty.err" && [ ! -e "$1/na" ] && [ ! -e "$1/nc" ] && [ ! -e "$1/ne" ]' "$S/nest" "$SR"
 RN=$(jq -rR 'fromjson? | select(.type == "spawned") | .pid' "$SR/nest/log.ndjson")
 RN="$SUBH/stub/$RN.json"

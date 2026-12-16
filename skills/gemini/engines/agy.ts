@@ -44,7 +44,7 @@ const preamble = (grant: string | null) =>
         NO_CHILDREN,
         `- Start other agents only with the launcher scripts your brief names, only the kinds in your grant (${grant}), and never run claude, codex or agy yourself. Carry these rules into every child's brief.`,
       );
-const GRANT = /^(gemini|writer-codex|writer-claude)(,(gemini|writer-codex|writer-claude))*$/;
+const GRANT = /^(gemini|writer-codex|writer-claude|consult)(,(gemini|writer-codex|writer-claude|consult))*$/;
 const MODEL = /^[a-z0-9][a-z0-9.-]*$/;
 const PIN = /^path=(\/[^\n]*)\nsha256=([0-9a-f]{64})\nversion=([^\n]+)\n?$/;
 // send names a message $EPOCHREALTIME-$$, which sorts in send order, and a typed line takes the suffix -owner; any other
@@ -478,7 +478,7 @@ function parseArgs(argv: string[]): Args | string {
   if (!/^(0|[1-9][0-9]*)$/.test(cap) || !Number.isSafeInteger(Number(cap))) return "the cap must be 0 or a positive whole number of tokens";
   if (!/^[1-9][0-9]*$/.test(director) || !Number.isSafeInteger(Number(director))) return "the director must be a pid";
   if (grant !== undefined && (!GRANT.test(grant) || new Set(grant.split(",")).size !== grant.split(",").length)) {
-    return "the grant must be a comma-separated list of distinct kinds: gemini, writer-codex, writer-claude";
+    return "the grant must be a comma-separated list of distinct kinds: gemini, writer-codex, writer-claude, consult";
   }
   return { state, worktree, model, effort, cap: Number(cap) || null, director: Number(director), grant: grant ?? null, slug: basename(state) };
 }

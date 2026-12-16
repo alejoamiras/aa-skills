@@ -113,6 +113,9 @@ drs_case "claude --permission-mode=auto: rung 2" "kind=claude rank=2 above=3" cl
 drs_case "claude without permission checks: rung 3" "kind=claude rank=3 above=3" claude "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 # agy as the Gemini engine starts it: exec'd from a descriptor (its comm a number, only its executable says agy), marked.
 AGY=(bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/agy" -c "${FD_CODE}")
+GEMINI_WORKER=1 fd_run agyfd "${S}/hm" -- env -u GEMINI_WORKER HOME=/h/u/.gemini-accounts/sub bash -c \
+  '. "$0" && director_home && printf "%s" "${HOME}"' "${ROOT}/lib/director.sh"
+drs_t "home: a command that cleared GEMINI_WORKER below a Gemini worker's agy still gets the home above" test "$(cat "${S}/hm.out")" = /h/u
 GEMINI_WORKER=1 drs_case "agy from a descriptor, without permission checks: rung 3" "kind=agy rank=3 above=3" agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 GEMINI_WORKER=1 drs_case "agy without the flag: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" -- "${P[@]}"
 GEMINI_WORKER=1 drs_case "agy with the flag only as an option's value: rung 0" "kind=agy rank=0 above=3" agyfd "${S}/r" --model --dangerously-skip-permissions -- "${P[@]}"
@@ -220,7 +223,7 @@ GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini drs_rule "rule: a granted a
 GEMINI_WORKER=1 CREW_WORKER=1 AGENT_MAY_START=gemini drs_rule "rule: a granted agy started by name is no director" \
   "refused: under a worker (CREW_WORKER), no director: *" agy "${S}/r" --dangerously-skip-permissions -- "${R[@]}" start gemini
 drs_rule "an agy from a descriptor without GEMINI_WORKER, even without permission checks, fails the walk" \
-  "none: ancestor N runs agy without GEMINI_WORKER: only an agy the Gemini engine started directs" \
+  "none: ancestor N runs agy, and the environment it started with holds no GEMINI_WORKER: an agy directs only with that marker" \
   agyfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 drs_rule "rule: a numeric comm whose executable cannot be read fails the walk" \
   "none: ancestor N has a numeric name and an executable that cannot be read" plain "${S}/r" -- \
@@ -258,7 +261,7 @@ drs_rule "rule: a malformed grant is none" "refused: a worker (CREW_WORKER) star
   plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew,bogus "${W[@]}" "${R[@]}" start crew
 drs_rule "rule: a worker cannot widen what it hands on" "refused: a grant only narrows: gemini is not in this worker's grant (crew)" \
   plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=crew "${W[@]}" "${R[@]}" grant all
-drs_rule "rule: a non-worker hands on all of it" "grant=crew,gemini,writer-codex,writer-claude" claude "${S}/r" -- "${R[@]}" grant all
+drs_rule "rule: a non-worker hands on all of it" "grant=crew,gemini,writer-codex,writer-claude,consult" claude "${S}/r" -- "${R[@]}" grant all
 drs_rule "rule: all means the child's possible kinds" "grant=gemini,writer-codex,writer-claude" claude "${S}/r" -- \
   "${R[@]}" grant all "gemini writer-codex writer-claude"
 drs_rule "rule: ...and a kind the child cannot use is refused" "refused: a grant is a comma-separated list of*" claude "${S}/r" -- \
