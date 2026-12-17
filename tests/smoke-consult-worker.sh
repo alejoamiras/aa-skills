@@ -91,7 +91,8 @@ else
   cs_gw_resumes "$U" "" "a UUID alone"
   cs_gw_resumes "" "$W" "a workspace-write run's dir"
   cs_gw_resumes "$U" "$CR/codex-norec000" "a dir with no sandbox record"
-  cs_gw_resumes "$U" "$CR/codex-img-norec000" "an image dir with no sandbox record"
+  cs_gw "$S/gw10" consult --dangerously-skip-permissions "$SK/codex/scripts/resume-codex.sh" "$U" "$P" "$CR/codex-img-norec000"; RC=$?
+  cs_t "gemini worker: granted consult, a Codex resume of an image run's dir is refused" cs_gw_refused "$S/gw10" "$RC" "not a codex consult dir"
   cs_gw_resumes "$U" "$CR/codex-noid0000" "a read-only dir that records no session id, by another id"
   cs_gw_resumes "" "$CR/codex-hexid000" "a read-only dir whose recorded id is not a UUID"
   cs_gw_resumes "$U" "$D" "a read-only run's dir by another id"
@@ -116,6 +117,9 @@ else
   cs_t "gemini worker: on that host, a Codex run that asks for approve-for-me itself is refused" \
     cs_gw_refused "$S/gw13" "$RC" "a consult runs read-only, not approve-for-me"
   rm -f "$S/home/.agents/codex-sandbox"
+  cs_gw "$S/gw19" consult --dangerously-skip-permissions "$SK/codex/scripts/image-codex.sh" "$P" "$S/plain"; RC=$?
+  cs_t "gemini worker: even granted consult, an image run is refused: it writes files" \
+    cs_gw_refused "$S/gw19" "$RC" "under a Gemini worker no image run starts"
   cs_gw "$S/gw14" gemini --dangerously-skip-permissions "$SK/kimi/scripts/run-kimi.sh" "$P" "$S/repo"; RC=$?
   cs_t "gemini worker: a grant without consult refuses a Kimi run" cs_gw_refused "$S/gw14" "$RC" "not consult"
   cs_gw "$S/gw15" gemini --dangerously-skip-permissions "$SK/kimi/scripts/resume-kimi.sh" session_fresh "$P"; RC=$?
@@ -133,16 +137,16 @@ fi
 # which unset it, refuses before any CLI runs.
 cs_below() {
   local f rc
-  for f in codex/scripts/run-codex.sh codex/scripts/resume-codex.sh claude/scripts/run-claude.sh claude/scripts/resume-claude.sh \
-    kimi/scripts/run-kimi.sh kimi/scripts/resume-kimi.sh; do
+  for f in codex/scripts/run-codex.sh codex/scripts/resume-codex.sh codex/scripts/image-codex.sh claude/scripts/run-claude.sh \
+    claude/scripts/resume-claude.sh kimi/scripts/run-kimi.sh kimi/scripts/resume-kimi.sh; do
     rm -f "$S/calls/"*
     cs_call "$1=1" "$S/bin/bash" -c 'unset "$0"; "$@"; exit $?' "$1" "$SK/$f" "$P" "$S/plain" > "$S/o" 2> "$S/e"; rc=$?
     [ "$rc" = 2 ] && [ ! -s "$S/o" ] && [ "$(wc -l < "$S/e")" = 1 ] && grep -qxF "ERROR: $2" "$S/e" && [ -z "$(ls "$S/calls")" ] || return 1
   done
 }
 if [[ -r /proc/$$/stat ]]; then
-  cs_t "below a writer: each review and research script refuses, the marker read from an ancestor" cs_below AGENT_WRITER "a writer starts nothing (AGENT_WRITER)"
-  cs_t "below a consult: each review and research script refuses the same way" cs_below AGENT_CONSULT \
+  cs_t "below a writer: each review, research and image script refuses, the marker read from an ancestor" cs_below AGENT_WRITER "a writer starts nothing (AGENT_WRITER)"
+  cs_t "below a consult: each review, research and image script refuses the same way" cs_below AGENT_CONSULT \
     "a consult or review leg starts nothing (AGENT_CONSULT)"
   # A parent that made itself non-dumpable (sshd's per-user process) hides its environment; that alone refuses nothing.
   if [ "$(id -u)" -eq 0 ] || ! command -v python3 > /dev/null; then
