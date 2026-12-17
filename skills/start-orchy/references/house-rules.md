@@ -33,7 +33,7 @@ Each rule was paid for once. The orchestrator reads this file before its first t
 - **One canonical clone, one worktree per lane, `bun install` in each**; the orchestrator's shell stays in the clone and reaches a worktree with `git -C`. *Evidence: a `cd` into a lead's worktree left the orchestrator editing the lead's branch.*
 - **`agent-worktree new` is never piped into `head`**: SIGPIPE kills it after the branch exists and before the directory does. Redirect to a file.
 - **Create worktrees sequentially**: two parallel `new` calls race `.git/config`.
-- **Teardown follows the merge**: `done --merged` once the archived plan is on the trunk. It proves each branch by ancestry on the trunk or by its merged PR from this repository, refuses rather than forces, and a refusal goes to the owner; nothing removes a lane's worktree by hand. *Evidence: a content proof of the squash failed once a later PR rewrote a file the squash carried, and a hand removal keyed on "has a merged PR" was too loose: a branch can hold a merged PR and newer commits at once.*
+- **Teardown follows the merge**: `done --merged` once the archived plan is on the trunk. It proves each branch by ancestry on the trunk, by its merged PR from this repository, or inside the head of another merged PR from it, refuses rather than forces, and a refusal goes to the owner; nothing removes a lane's worktree by hand. *Evidence: a content proof of the squash failed once a later PR rewrote a file the squash carried, and a hand removal keyed on "has a merged PR" was too loose: a branch can hold a merged PR and newer commits at once.*
 - **Scratch goes to real disk** (`$ORCHY_HOME/scratch/<lane>/`), never `/tmp`: a killed run pins a tmpfs file in RAM until the holder dies, and `/tmp` dies with the session.
 
 ## Text that leaves the machine
@@ -156,7 +156,7 @@ A finding becomes a change only once its path is written (initial conditions, ac
 - A run compares its findings only with runs on the trunk: one nobody landed is no baseline, so the next run reads its findings new again.
 - A harden run started by hand beside a program leaves out the machine's never-list but cannot know which account runs that program's orchestrator, so its fan-out may load it.
 - A dead lead with no final marker leaves its run `started` until a resume reports.
-- Each scheduled run's worktree stays until the owner lands or discards it, one more every week a schedule runs: nothing tears one down, `agent-worktree list` shows them, and a schedule counts only those of its last six runs.
+- Each scheduled run's worktree stays until the owner lands or discards it (`agent-worktree done <lane> --drop`, then the `--confirm` command it prints), one more every week a schedule runs: nothing tears one down, `agent-worktree list` shows them, and a schedule counts only those of its last six runs.
 - Two schedules of one focus due on the same UTC date share a lane: while the first's worktree stands, the second's run is recorded skipped, its reason naming that worktree.
 - A hand edit of `orchy.json` that lands between a schedule command's compare and its rename is lost.
 - `wt-new` installs the trunk's dependencies before a scheduled lead reads its brief, as for every lane, so the trunk's own install scripts run as the owner.

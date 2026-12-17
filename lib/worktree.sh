@@ -61,16 +61,27 @@ aw_origin_same() {
   [ -n "$AW_FETCH_URL" ] && [ "$(aw_url "$1")" = "$AW_FETCH_URL" ] && [ "$(aw_url "$1" --push)" = "$AW_PUSH_URL" ]
 }
 
+# aw_grafted <root>: fails unless the clone has no info/grafts; GIT_NO_REPLACE_OBJECTS leaves grafts in force, and one
+# can make any commit read as reachable.
+aw_grafted() {
+  local g
+  AW_WHY="can't read the clone's git dir"
+  g=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) || return 1
+  [ ! -e "$g/info/grafts" ] || { AW_WHY="the clone has info/grafts, which can fake ancestry"; return 1; }
+}
+# aw_symtrk <root> <branch>: refs/remotes/origin/<branch> is a symbolic ref, or one git can't read (a chain past its
+# depth limit); only exit 1 means a plain or absent ref. A fetch into a symbolic one, or a push's cleanup of it, writes
+# through to the ref it names, which can be any local branch.
+aw_symtrk() { local s=0; git -C "$1" symbolic-ref -q "refs/remotes/origin/$2" >/dev/null 2>&1 || s=$?; [ "$s" != 1 ]; }
 # aw_trunk <root> [<name>]: AW_DEFAULT is origin's default branch, read now (a cached origin/HEAD can be stale; empty
 # when origin's HEAD names no branch, allowed only with <name>);
 # AW_TRUNK the branch proven against (<name>, else the default); AW_TRUNK_SHA its tip, fetched now and pinned. Only
 # that tracking ref is written, and only forward: `--refmap=` switches off the configured refspecs, which could move
-# local branches, and a rewritten trunk refuses rather than drop the old tip's last ref here.
+# local branches, and a rewritten trunk refuses rather than drop the old tip's last ref here (`--show-forced-updates`:
+# fetch.showForcedUpdates=false would skip that ancestry check).
 aw_trunk() {
-  local root="$1" g out
-  AW_WHY="can't read the clone's git dir"
-  g=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || return 1
-  [ ! -e "$g/info/grafts" ] || { AW_WHY="the clone has info/grafts, which can fake ancestry"; return 1; }
+  local root="$1" out
+  aw_grafted "$root" || return 1
   out=$(GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote --symref origin HEAD 2>/dev/null) \
     || { AW_WHY="can't read origin's default branch (offline?)"; return 1; }
   AW_DEFAULT=$(awk -F'\t' '$2 == "HEAD" && $1 ~ /^ref: refs\/heads\// { sub(/^ref: refs\/heads\//, "", $1); print $1; exit }' <<< "$out")
@@ -78,8 +89,9 @@ aw_trunk() {
   AW_TRUNK=${2:-$AW_DEFAULT}
   { [ "$AW_TRUNK" != HEAD ] && git check-ref-format --branch "$AW_TRUNK" >/dev/null 2>&1; } \
     || { AW_WHY="--trunk needs an exact branch name: $AW_TRUNK"; return 1; }
+  ! aw_symtrk "$root" "$AW_TRUNK" || { AW_WHY="refs/remotes/origin/$AW_TRUNK here is a symbolic or unreadable ref"; return 1; }
   GIT_TERMINAL_PROMPT=0 git -C "$root" fetch --quiet --refmap= --no-prune --no-prune-tags --no-tags --no-recurse-submodules \
-    --no-write-fetch-head origin "refs/heads/$AW_TRUNK:refs/remotes/origin/$AW_TRUNK" 2>/dev/null \
+    --show-forced-updates --no-write-fetch-head origin "refs/heads/$AW_TRUNK:refs/remotes/origin/$AW_TRUNK" 2>/dev/null \
     && AW_TRUNK_SHA=$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$AW_TRUNK^{commit}") \
     || { AW_WHY="can't fetch origin/$AW_TRUNK (offline, or it no longer fast-forwards from the copy here)"; return 1; }
 }
@@ -369,6 +381,6 @@ aw_lost() {
   stash=$(git -C "$root" log -g --format=%H refs/stash 2>/dev/null) || stash=""
   # --exclude applies only to the next --branches, so it must stay right before it.
   # shellcheck disable=SC2046,SC2086  # oids: one word each
-  git -C "$root" rev-list $list --not "$AW_TRUNK_SHA" $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) $stash \
+  git -C "$root" rev-list $list --not ${AW_TRUNK_SHA:+"$AW_TRUNK_SHA"} $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) $stash \
     ${ex[@]+"${ex[@]}"} --branches --remotes --tags
 }
