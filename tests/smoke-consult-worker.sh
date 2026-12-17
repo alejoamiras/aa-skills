@@ -44,7 +44,8 @@ else
   cs_t "gemini worker: granted consult, a review runs Codex in the home above the subscription home, past the shims and without the key" \
     sh -c '[ "$0" = 0 ] && [ "${1%/*}" = "$2" ] && [ -d "$1" ] && grep -qx "codex answer" "$1/response.md"' "$RC" "$D" "$CR"
   cs_t "gemini worker: that Codex run is marked a consult and still the worker's" cs_gw_env codex
-  cs_gw "$S/gwp" consult --dangerously-skip-permissions "$S/bin/bash" -c 'set -u; unset PATH; . "$0"; consult_admit' "$ROOT/lib/consult.sh"; RC=$?
+  cs_gw "$S/gwp" consult --dangerously-skip-permissions "$S/bin/bash" -c 'set -u; unset PATH; . "$0"; consult_admit
+    r=$?; [ -z "${PATH+x}" ] || echo "ERROR: PATH came back set" >&2; exit "$r"' "$ROOT/lib/consult.sh"; RC=$?
   cs_t "gemini worker: granted consult, a caller whose shell unset PATH is refused for it, not stopped by set -u" \
     cs_gw_refused "$S/gwp" "$RC" "PATH holds no absolute dir"
   cs_gw "$S/gw2" consult --dangerously-skip-permissions "$SK/codex/scripts/resume-codex.sh" "" "$P" "$D"; RC=$?

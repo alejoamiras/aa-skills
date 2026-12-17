@@ -636,7 +636,11 @@ cs_admit() {
   shift
   set -- "$ENV_BIN" -u AGENT_CONSULT -u AGENT_WRITER -u GEMINI_WORKER -u CREW_WORKER -u AGENT_MAY_START ${@+"$@"} bash -c \
     'set -euo pipefail; . "$0"; gc_admit "$1"; echo admitted' "$ROOT/skills/gemini/scripts/consult-lib.sh" "$k"
-  if declare -F fd_run > /dev/null; then fd_run plain "$S/adm" -- "$@"; else "$@" < /dev/null > "$S/adm.out" 2> "$S/adm.err"; fi
+  if declare -F fd_run > /dev/null; then
+    (unset AGENT_CONSULT AGENT_WRITER GEMINI_WORKER CREW_WORKER AGENT_MAY_START && fd_run plain "$S/adm" -- "$@")
+  else
+    "$@" < /dev/null > "$S/adm.out" 2> "$S/adm.err"
+  fi
 }
 cs_admit_refused() { [ "$1" -eq 2 ] && [ ! -s "$S/adm.out" ] && [ "$(grep -c '' "$S/adm.err")" -eq 1 ] && grep -q '^ERROR: ' "$S/adm.err"; }
 cs_admit consult; rc=$?

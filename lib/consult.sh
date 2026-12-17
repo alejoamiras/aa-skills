@@ -41,12 +41,12 @@ consult_admit() {
   fi
   # shellcheck source=director.sh
   . "$d/director.sh" || return 2
-  # Exact names: an ancestry it cannot read leaves a reason in DIRECTOR_MARK, not a marker, and so refuses nothing.
+  # Exact names: an unreadable ancestor leaves a reason in DIRECTOR_MARK and refuses nothing; the depth limit refuses,
+  # since the ancestors above it, which may hold a mark, go unread.
   director_marked AGENT_CONSULT AGENT_WRITER || true
   case $DIRECTOR_MARK in
     AGENT_CONSULT) echo "ERROR: a consult or review leg starts nothing (AGENT_CONSULT)" >&2; return 2 ;;
     AGENT_WRITER) echo "ERROR: a writer starts nothing (AGENT_WRITER)" >&2; return 2 ;;
-    # A walk cut off at its depth limit leaves the ancestors above it, which may hold a mark, unread.
     "$DIRECTOR_TOO_DEEP") echo "ERROR: the command's ancestry cannot be read ($DIRECTOR_TOO_DEEP)" >&2; return 2 ;;
   esac
   if [[ $kind == consult ]]; then
