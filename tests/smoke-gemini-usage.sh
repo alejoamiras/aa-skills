@@ -250,19 +250,20 @@ gus_t "gate: a reset that passes while the probe runs leaves no usable reading: 
   grep -qx "stop: no usable quota reading: the reading went stale while the probe ran" "$1.out"' "$(gus_calls)" "$S/g12"
 
 # A clock whose first `date +%s` reads the time in clock/now and each later one 700 s after the one before, counted
-# in clock/n.
+# in clock/n: past the 10-minute reuse window, so a reading judged usable at one read is stale at the next.
 mkdir -p "$S/clock" && printf '#!/bin/sh\n[ "$1" = +%%s ] || exec %s "$@"\nn=$(cat "${0%%/*}/n" 2> /dev/null || echo 0)\necho $((n + 1)) > "${0%%/*}/n"\necho $(($(cat "${0%%/*}/now") + 700 * n))\n' \
   "$(command -v date)" > "$S/clock/date" && chmod +x "$S/clock/date" || { echo "FAIL  fixture setup: the clock"; exit 1; }
-gus_clock() { gus_fresh; rm -f "$S/clock/n"; date +%s > "$S/clock/now"; gus_snap "$@" > "$SNAP"; }
+# A row dated by the clock's first read, so the tool's first read sees the same second.
+gus_clock() { gus_fresh; date +%s > "$S/clock/now"; rm -f "$S/clock/n"; PATH="$S/clock:$PATH" gus_snap "$@" > "$SNAP"; rm -f "$S/clock/n"; }
 gus_clock 0 +300 99 +7980 -60 -
 gus_run k1 env PATH="$S/clock:$PATH" "$GU" gate
 gus_clock 87 +259000 99 +7980 -590 -
 gus_run k2 env PATH="$S/clock:$PATH" "$GU" gate
 gus_t "gate: validity and verdict share one clock sample, so the week resetting or the reading aging past 10 minutes between them changes nothing" sh -c '
-  grep -qx "stop: the week is spent, back in 5m" "$1.out" && [ "$(cat "$2")" = 1 ] && grep -qx "ok: week 87% left, 5h 99% left" "$3.out" && [ "$0" = 0 ]' \
+  [ "$(cat "$1.rc")" = 1 ] && grep -qx "stop: the week is spent, back in 5m" "$1.out" && [ "$(cat "$2")" = 1 ] && grep -qx "ok: week 87% left, 5h 99% left" "$3.out" && [ "$0" = 0 ]' \
   "$(gus_calls)" "$S/k1" "$S/clock/n" "$S/k2"
 # Usable at the first read, stale at the table's own: its age and both cells come from that one read.
-gus_clock 87 +259000 99 +1000 -590 -
+gus_clock 87 +256300 99 +1000 -590 -
 gus_run k3 env PATH="$S/clock:$PATH" "$GU"
 gus_t "table: the age note and both cells read the table's one clock sample, so the clock moving while it prints changes none" sh -c '
   [ "$0" = 0 ] && grep -Eqx "│ sub +│  87%  2d23h +│  99%  5m +│" "$1.out" && grep -q "sub: numbers are 21m old" "$1.out"' "$(gus_calls)" "$S/k3"

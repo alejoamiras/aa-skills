@@ -210,8 +210,8 @@ exact_flag() {
   return 1
 }
 
-# <seconds> as 3d4h, 2h13m, 7m or <1m; "now" for none. A caller that judged a moment against its own clock
-# read formats from that read with this: until_reset and elapsed read the clock again.
+# <seconds> as 3d4h, 2h13m, 7m or <1m, "now" when not positive. It reads no clock: a caller that judged a moment
+# against its own read formats from that read with this, not with until_reset or elapsed.
 span() {
   local d h m
   (($1 > 0)) || { printf 'now'; return; }
@@ -226,11 +226,11 @@ span() {
 # Compact time until <epoch>: 3d4h, 2h13m, 7m, <1m, now; "-" for anything but an epoch.
 until_reset() {
   [[ $1 =~ ^[0-9]+$ ]] || { printf -- '-'; return; }
-  span $(( $1 - $(date +%s) ))
+  span "$(( $1 - $(date +%s) ))"
 }
 
 # Elapsed since <epoch>, in until_reset's compact format.
-elapsed() { span $(( $(date +%s) - $1 )); }
+elapsed() { span "$(( $(date +%s) - $1 ))"; }
 
 # The same inside a sentence: "in 3d4h", or "now" once it has passed.
 in_reset() {
