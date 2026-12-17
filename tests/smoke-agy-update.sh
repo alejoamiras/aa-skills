@@ -26,7 +26,7 @@ saup_stubs() {
   cat > "$X/curl" << 'EOF' || return 1
 #!/bin/bash
 # Records argv, checks its shape, and serves the fixture its URL names: a scripted exit before any header, else a
-# status line in the -D file and the body on stdout, exiting 23 as curl does when the reader closes early.
+# status line in the -D file and the body on stdout, exiting 23 as curl does when the reader closes early (marked cut).
 printf '%s\n' "$*" >> "@C@/curl.log"
 a=" $* " url=${!#} hdr=""
 [[ $1 == -q && $a == *" --proto =https "* && $a == *" -o - "* && $a == *" -D "* && $a != *" -L "* &&
@@ -45,7 +45,7 @@ case $url in
 esac
 [[ -f @C@/$k.exit ]] && exit "$(cat "@C@/$k.exit")"
 printf 'HTTP/2 %s\r\n\r\n' "$(cat "@C@/$k.status" 2> /dev/null || echo 200)" > "$hdr"
-cat -- "@C@/$k.body" || exit 23
+cat -- "@C@/$k.body" || { : > "@C@/$k.cut"; exit 23; }
 EOF
   cat > "$X/getent" << 'EOF' || return 1
 #!/bin/bash
@@ -68,7 +68,7 @@ EOF
 }
 
 # Archives whose one member `antigravity` is: true(1), a link, two copies, cut short, text, another machine's ELF, or
-# a relocatable object.
+# a relocatable object; and the good one compressed twice, which tar must not decompress again.
 saup_fixtures() {
   local d e='\xb7'
   [ "$(uname -m)" = x86_64 ] || e='\x3e'
@@ -79,7 +79,8 @@ saup_fixtures() {
     printf "$e\\x00" | dd of="$F/arch/antigravity" bs=1 seek=18 conv=notrunc 2> /dev/null &&
     printf '\x01\x00' | dd of="$F/rel/antigravity" bs=1 seek=16 conv=notrunc 2> /dev/null || return 1
   for d in good link noelf arch rel; do tar -C "$F/$d" -czf "$F/$d.tar.gz" antigravity || return 1; done
-  tar -C "$F/good" -czf "$F/dup.tar.gz" antigravity antigravity && head -c 2000 "$F/good.tar.gz" > "$F/trunc.tar.gz"
+  tar -C "$F/good" -czf "$F/dup.tar.gz" antigravity antigravity && head -c 2000 "$F/good.tar.gz" > "$F/trunc.tar.gz" &&
+    gzip -c "$F/good.tar.gz" > "$F/nested.tar.gz"
 }
 
 saup_pin() {
@@ -158,7 +159,7 @@ saup_real_curl() {
       b+=("${a[i]}")
       [ "${a[i]}" = -D ] && b+=("$S/real-curl.h") && i=$((i + 1))
     done
-    /usr/bin/curl "${b[@]}" file:///dev/null > /dev/null 2>&1
+    env -i /usr/bin/curl "${b[@]}" file:///dev/null > /dev/null 2>&1
     [ $? -eq 1 ] || return 1
   done < "$C/curl.log"
 }
@@ -202,8 +203,8 @@ saup_case_cadence() {
   saup_t "checked an hour ago: no fetch, no output" eval 'saup_fetches 0 && saup_quiet && saup_untouched'
   printf 'checked %s\n' "$(saup_ago -86400)" > "$STATE" && saup_run n
   saup_t "a check dated tomorrow counts as absent: fetched and asked" eval 'saup_fetches 1 && saup_asked'
-  printf 'checked 1\nnonsense\n' > "$STATE" && saup_run n
-  saup_t "a state with a line out of shape counts as empty" eval 'saup_fetches 1 && saup_asked'
+  printf 'checked %s\ndeclined 1.6.0 %s\nnonsense\n' "$(saup_ago 3600)" "$(saup_ago 3600)" > "$STATE" && saup_run n
+  saup_t "a fresh check and decline beside a line out of shape count as empty" eval 'saup_fetches 1 && saup_asked'
   saup_home 1.6.0 && saup_offer 1.6 good && saup_run y
   saup_t "1.6 against pin 1.6.0: the same version, not asked" eval 'saup_fetches 1 && saup_quiet && saup_untouched'
   saup_home && saup_offer 1.5.9 good && saup_run y
@@ -253,15 +254,15 @@ saup_case_archive_cap() {
     saup_home && saup_offer 1.6.0 good && saup_run y
   saup_t "an archive exactly at its cap installs" saup_installed 1.6.0
   sed "s|^AUP_ARCHIVE_CAP=.*|AUP_ARCHIVE_CAP=$((n - 1))|" "$LIB" > "$S/lib-cap.sh" && saup_home &&
-    saup_offer 1.6.0 good && saup_run y
-  saup_t "one byte over its cap: the download fails, untouched, declined" eval \
-    'saup_said "the download failed" && saup_untouched && saup_declined 1.6.0'
+    saup_offer 1.6.0 good && head -c 2097152 /dev/zero >> "$C/archive.body" && saup_run y
+  saup_t "over its cap: the stream is cut there, the download fails, untouched, declined" eval \
+    '[ -e "$C/archive.cut" ] && saup_said "the download failed" && saup_untouched && saup_declined 1.6.0'
   LIB2=""
 }
 
 saup_case_refusals() {
-  local a
-  for a in link dup trunc noelf arch rel; do
+  local a pid
+  for a in link dup trunc noelf arch rel nested; do
     saup_home && saup_offer 1.6.0 "$a" && saup_run y
     saup_t "a release whose member is $a: one line, untouched, declined" eval \
       'saup_said "holds no single agy" && saup_untouched && saup_declined 1.6.0'
@@ -273,23 +274,29 @@ saup_case_refusals() {
   saup_t "HOME other than the passwd home: nothing fetched" eval 'saup_fetches 0 && saup_quiet && saup_untouched'
   saup_home && saup_offer 1.6.0 good && chmod 777 "$H/.agents" && saup_run y
   saup_t "the pin's dir writable by others: nothing fetched" eval 'saup_fetches 0 && saup_quiet'
-  saup_home && saup_offer 1.6.0 good && mkdir -m 700 "$H/.cache/gemini-worker/.locks" &&
-    { flock "$H/.cache/gemini-worker/.locks/.agy-update" sh -c 'touch "$1"; sleep 20' _ "$S/held" & } &&
-    for _ in $(seq 100); do [ -e "$S/held" ] && break; sleep 0.1; done && saup_run y
+  saup_home && saup_offer 1.6.0 good && mkdir -m 700 "$H/.cache/gemini-worker/.locks" || return 1
+  # The sleep itself holds the lock, so killing it leaves nothing behind.
+  (exec 9>> "$H/.cache/gemini-worker/.locks/.agy-update" && flock 9 && : > "$S/held" && exec sleep 20) > /dev/null 2>&1 &
+  pid=$!
+  for _ in $(seq 100); do [ -e "$S/held" ] && break; sleep 0.1; done && saup_run y
   saup_t "the lock held by another start: nothing fetched" eval 'saup_fetches 0 && saup_quiet && saup_untouched'
-  kill %1 2> /dev/null
-  wait 2> /dev/null
+  kill "$pid" 2> /dev/null
+  wait "$pid" 2> /dev/null || :
 }
 
 saup_case_commit() {
+  local rc
   saup_home && saup_offer 1.6.0 good && echo edit > "$C/mv.mode" && saup_run y
   saup_t "the pin edited during the update: no switch, the new dir removed, one line" eval \
     'saup_said "the pin changed" && grep -q "^# edited" "$H/.agents/gemini-agy" && saup_no_version && saup_no_temps'
   saup_home && saup_offer 1.6.0 good && echo fail > "$C/mv.mode" && saup_run y
   saup_t "the pin rename failing: the old pair intact, the new dir removed, declined" eval \
     'saup_said "could not switch the pin" && saup_untouched && saup_declined 1.6.0'
-  saup_home && saup_offer 1.6.0 good && echo term > "$C/mv.mode" && saup_run y
-  saup_t "TERM right after the pin rename: the pinned agy survives cleanup" eval 'saup_installed 1.6.0 && saup_no_temps'
+  saup_home && saup_offer 1.6.0 good && echo term > "$C/mv.mode" || return 1
+  saup_run y
+  rc=$?
+  saup_t "TERM right after the pin rename: exit 143 before the report, and the pinned agy survives cleanup" eval \
+    "[ $rc -eq 143 ]"' && ! grep -q -- "->" "$S/err" && saup_installed 1.6.0 && saup_no_temps'
 }
 
 saup_case_second() {
@@ -307,6 +314,7 @@ saup_case_second() {
 # Ctrl-C at the prompt: SIGINT to the process group, as a terminal sends it; python restores SIGINT's default, which
 # a non-interactive bash cannot.
 saup_case_sigint() {
+  local rc
   saup_home && saup_offer 1.6.0 good || return 1
   python3 - "$LIB" "$H" "$S/int" << 'PY'
 import os, signal, subprocess, sys, time
@@ -316,29 +324,27 @@ with open(out + ".err", "w") as err:
     p = subprocess.Popen(["/bin/bash", "-c", '(cd / && HOME="$1" && . "$2" && aup_run); echo "after $?" > "$3"', "_",
                           home, lib, out], stdin=r, stdout=subprocess.DEVNULL, stderr=err,
                          preexec_fn=lambda: (signal.signal(signal.SIGINT, signal.SIG_DFL), os.setsid()))
+    seen = False
     for _ in range(100):
         time.sleep(0.1)
         if "Update now?" in open(out + ".err").read():
+            seen = True
             break
     os.killpg(p.pid, signal.SIGINT)
     p.wait(timeout=20)
+sys.exit(0 if seen else 3)
 PY
+  rc=$?
   saup_t "Ctrl-C at the prompt: the launcher goes on, nothing declined or installed" eval \
-    'grep -qx "after 130" "$S/int" && ! grep -q declined "$STATE" && saup_untouched'
+    "[ $rc -eq 0 ]"' && grep -qx "after 130" "$S/int" && ! grep -q declined "$STATE" && saup_untouched'
 }
 
 if ! saup_stubs || ! saup_fixtures; then
   echo "FAIL  fixture setup: stubs and archives"
   exit 1
 fi
-saup_case_yes
-saup_case_declines
-saup_case_cadence
-saup_case_transport
-saup_case_archive_cap
-saup_case_refusals
-saup_case_commit
-saup_case_second
-saup_case_sigint
+for c in yes declines cadence transport archive_cap refusals commit second sigint; do
+  "saup_case_$c" || { echo "FAIL  $c: its setup failed"; FAIL=1; }
+done
 saup_t "curl's argv kept its shape in every call" test ! -e "$S/curl.bad"
 exit "$FAIL"

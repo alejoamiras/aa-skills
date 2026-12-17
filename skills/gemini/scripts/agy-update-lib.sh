@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Offers Google's newer agy when the owner starts a bare tui, at most once a day, and on a yes installs it beside the
 # pinned one and switches the pin with one rename. worker-gemini.sh sources this inside a subshell and ignores its
-# status, so any failure leaves the pin as it was and agy starts.
+# status, so agy starts either way, and a failure before the switch leaves the pin as it was.
 
 AUP_MANIFEST="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_"
 AUP_URL_RE='^https://storage\.googleapis\.com/antigravity-public/antigravity-cli/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\.tar\.gz$'
@@ -45,8 +45,8 @@ aup_cleanup() {
   return 0
 }
 
-# The physical dirs: the cache (state, lock, downloads) and ~/.agents (the pin). Group write is allowed on the dirs
-# this shares, as umask 002 with a private group makes them; the dirs it makes are its own alone.
+# Group write is allowed on the dirs this shares, as umask 002 with a private group makes them; the dirs it makes are
+# its own alone.
 aup_paths() {
   local home=${HOME%"${HOME##*[!/]}"} pw
   pw=$(aup_t getent passwd "${UID}") || return 1
@@ -74,13 +74,12 @@ aup_sweep() {
   return 0
 }
 
-# AUP_CHECKED and AUP_DECL (version -> epoch). A file that is not a small regular one, or holds any line out of
-# shape, counts as empty; an epoch after now counts as absent, and a decline older than a week as gone.
+# Sets AUP_CHECKED and AUP_DECL (version -> epoch).
 aup_state_read() {
   local now=$1 f="${AUP_C}/.agy-update" s l v t
   AUP_CHECKED=0
   AUP_DECL=()
-  [[ -f ${f} && ! -L ${f} ]] && s=$(aup_size "${f}") && ((s <= 65536)) || return 0
+  [[ -f ${f} && ! -L ${f} && -r ${f} ]] && s=$(aup_size "${f}") && ((s <= 65536)) || return 0
   while IFS= read -r l || [[ -n ${l} ]]; do
     if [[ ${l} =~ ^checked\ ([1-9][0-9]{0,11})$ ]]; then
       t=${BASH_REMATCH[1]}
@@ -96,30 +95,29 @@ aup_state_read() {
   done < "${f}"
 }
 
-# Checked now, every live decline, and $2 declined now when given; one rename, so a reader sees all or nothing.
+# $2, when given, is declined now. One write whose status is checked, then one rename.
 aup_state_write() {
-  local now=$1 tmp v
+  local now=$1 tmp v body
   [[ -n ${2:-} ]] && AUP_DECL[$2]=${now}
+  printf -v body 'checked %s\n' "${now}"
+  for v in "${!AUP_DECL[@]}"; do printf -v body '%sdeclined %s %s\n' "${body}" "${v}" "${AUP_DECL[${v}]}"; done
   tmp=$(aup_t mktemp -- "${AUP_C}/.agy-update.XXXXXX") || return 1
   AUP_TEMPS+=("${tmp}")
-  {
-    printf 'checked %s\n' "${now}"
-    for v in "${!AUP_DECL[@]}"; do printf 'declined %s %s\n' "${v}" "${AUP_DECL[${v}]}"; done
-  } > "${tmp}" && aup_t mv -Tf -- "${tmp}" "${AUP_C}/.agy-update"
+  printf '%s' "${body}" 2> /dev/null > "${tmp}" && aup_t mv -Tf -- "${tmp}" "${AUP_C}/.agy-update"
 }
 
 # The pin under the engine's rule (openPinned in engines/agy.ts), plus a canonical label to compare: AUP_OLD the
-# label, AUP_SUM the hash of its bytes, which the commit checks again.
+# label, AUP_SUM the hash of the very bytes parsed, so the commit's re-read compares against the pin that was offered on.
 aup_pin_read() {
-  local f="${AUP_A}/gemini-agy" s c re=$'^path=(/[^\n]*)\nsha256=([0-9a-f]{64})\nversion=([^\n]+)\n?$'
-  [[ -f ${f} && ! -L ${f} ]] && s=$(aup_t stat -c '%u %a %s' -- "${f}") || return 1
+  local f="${AUP_A}/gemini-agy" s c="" re=$'^path=(/[^\n]*)\nsha256=([0-9a-f]{64})\nversion=([^\n]+)\n?$'
+  [[ -f ${f} && ! -L ${f} && -r ${f} ]] && s=$(aup_t stat -c '%u %a %s' -- "${f}") || return 1
   read -r -a s <<< "${s}"
   [[ ${s[0]} == "${UID}" ]] && ((!(8#${s[1]} & 8#022) && s[2] <= 4096)) || return 1
   IFS= read -r -d '' c < "${f}"
   [[ ${c} =~ ${re} ]] || return 1
   AUP_OLD=${BASH_REMATCH[3]}
   [[ ${AUP_OLD} =~ ${AUP_VERSION_RE} ]] || return 1
-  AUP_SUM=$(aup_t sha256sum -- "${f}") && AUP_SUM=${AUP_SUM%% *}
+  AUP_SUM=$(printf '%s' "${c}" | aup_t sha256sum) && AUP_SUM=${AUP_SUM%% *}
 }
 
 # AUP_NEW, AUP_URL and AUP_SHA from Google's manifest. A network failure stays silent; an answer that is not one
@@ -137,6 +135,7 @@ aup_manifest() {
     -D "${t}/h" -o - "${AUP_MANIFEST}${AUP_ARCH}.json" 2> /dev/null |
     aup_t head -c $((AUP_MANIFEST_CAP + 1)) > "${t}/m"
   rc=("${PIPESTATUS[@]}")
+  # 23: head closed the pipe at the cap; 63: --max-filesize. Both are judged by size below.
   [[ ${rc[0]} =~ ^(0|23|63)$ && ${rc[1]} == 0 ]] && m=$(aup_code "${t}/h") || return 1
   [[ ${m} == 200 ]] || { printf 'agy update: the release list answered HTTP %s\n' "${m}" >&2; return 1; }
   if [[ ${rc[0]} != 0 ]] || ! n=$(aup_size "${t}/m") || ((n > AUP_MANIFEST_CAP)); then
@@ -153,7 +152,7 @@ aup_manifest() {
   return 1
 }
 
-# True when version $1 is newer than $2; a missing component counts as 0.
+# True when version $1 is newer than $2.
 aup_newer() {
   local -a x y
   local i
@@ -166,7 +165,6 @@ aup_newer() {
   return 1
 }
 
-# One line for a failure after the owner's yes; that version is asked again in a week.
 aup_fail() {
   printf 'agy update: %s; agy %s starts as before\n' "$2" "${AUP_OLD}" >&2
   aup_state_write "$1" "${AUP_NEW}"
@@ -174,25 +172,26 @@ aup_fail() {
 }
 
 # The verified archive's one member `antigravity`, a 64-bit little-endian executable for this machine, into a temp in
-# the versions dir: AUP_BIN, and AUP_BINSHA its sha256. Decompression is capped before either tar pass reads it.
+# the versions dir: AUP_BIN, and AUP_BINSHA its sha256. tar reads the capped stream on stdin, where it refuses a
+# compressed archive instead of decompressing it again past the cap; --numeric-owner keeps the size the third field.
 aup_unpack() {
   local t=$1 l n s h
   aup_t gzip -dc -- "${t}/a.tar.gz" 2> /dev/null | aup_t head -c $((AUP_BIN_CAP + 1048577)) > "${t}/a.tar"
   [[ ${PIPESTATUS[*]} == "0 0" ]] && n=$(aup_size "${t}/a.tar") && ((n <= AUP_BIN_CAP + 1048576)) || return 1
-  l=$(aup_t tar --no-recursion -tvf "${t}/a.tar" -- antigravity 2> /dev/null) && [[ ${l} != *$'\n'* ]] || return 1
+  l=$(aup_t tar --no-recursion --numeric-owner -tvf - -- antigravity < "${t}/a.tar" 2> /dev/null) &&
+    [[ ${l} != *$'\n'* ]] || return 1
   read -r -a l <<< "${l}"
-  [[ ${l[0]} == -* && ${l[2]} =~ ^[1-9][0-9]{0,9}$ ]] && ((l[2] <= AUP_BIN_CAP)) || return 1
+  [[ ${l[0]:-} == -* && ${l[2]:-} =~ ^[1-9][0-9]{0,9}$ ]] && ((l[2] <= AUP_BIN_CAP)) || return 1
   AUP_BIN=$(aup_t mktemp -- "${AUP_V}/.agy.XXXXXX") || return 1
   AUP_TEMPS+=("${AUP_BIN}")
-  aup_t tar --no-recursion -xOf "${t}/a.tar" -- antigravity > "${AUP_BIN}" 2> /dev/null &&
-    s=$(aup_size "${AUP_BIN}") && ((s == l[2])) || return 1
+  aup_t tar --no-recursion -xOf - -- antigravity < "${t}/a.tar" 2> /dev/null | aup_t head -c $((l[2] + 1)) > "${AUP_BIN}"
+  [[ ${PIPESTATUS[*]} == "0 0" ]] && s=$(aup_size "${AUP_BIN}") && ((s == l[2])) || return 1
   # e_ident: ELF, 64-bit, little-endian; e_type: executable or shared object; e_machine: this machine.
   h=$(aup_t od -An -tx1 -N20 -v -- "${AUP_BIN}") && h=${h//[$' \n']/} &&
     [[ ${h:0:12} == 7f454c460201 && ${h:32:4} =~ ^0[23]00$ && ${h:36:4} == "${AUP_ELF}" ]] || return 1
-  aup_t chmod 755 -- "${AUP_BIN}" && AUP_BINSHA=$(aup_t sha256sum -- "${AUP_BIN}") && AUP_BINSHA=${AUP_BINSHA%% *}
+  aup_t chmod 755 -- "${AUP_BIN}" && AUP_BINSHA=$(aup_t sha256sum < "${AUP_BIN}") && AUP_BINSHA=${AUP_BINSHA%% *}
 }
 
-# Only the latest version stays: every other dir this file made goes, unless the live pin names it now.
 aup_prune() {
   local d live
   live=$(aup_pin_path) || return 1
@@ -202,19 +201,23 @@ aup_prune() {
   done
 }
 
-# The binary is staged and durable before the pin names it, and the pin temp before it replaces the pin: the rename
-# is the one commit, so every reader sees the old pair or the new one, across a crash too.
+# The binary and every dir entry on its path that this run made are durable before the pin names it, and the pin temp
+# before it replaces the pin: the rename is the one commit, so every reader sees the old pair or the new one, across a
+# crash too.
 aup_commit() {
   local now=$1 d pt s
+  local -a dur
   d=$(aup_t mktemp -d -- "${AUP_V}/${AUP_NEW}.XXXXXX") || { aup_fail "${now}" "could not stage it"; return 1; }
   AUP_CAND=${d}
-  aup_t mv -Tf -- "${AUP_BIN}" "${d}/agy" && aup_t sync -- "${d}/agy" "${d}" "${AUP_V}" "${AUP_V%/*}" &&
+  dur=("${d}/agy" "${d}" "${AUP_V}" "${AUP_V%/*}")
+  [[ -z ${AUP_MADE} ]] || dur+=("${AUP_HOME}/.local" "${AUP_HOME}")
+  # The basename stays agy: lib/director.sh tells a Gemini worker's process by it.
+  aup_t mv -Tf -- "${AUP_BIN}" "${d}/agy" && aup_t sync -- "${dur[@]}" &&
     pt=$(aup_t mktemp -- "${AUP_A}/.gemini-agy.XXXXXX") && AUP_TEMPS+=("${pt}") &&
     printf 'path=%s\nsha256=%s\nversion=%s\n' "${d}/agy" "${AUP_BINSHA}" "${AUP_NEW}" > "${pt}" &&
     aup_t sync -- "${pt}" || { aup_fail "${now}" "could not stage it"; return 1; }
-  s=$(aup_t sha256sum -- "${AUP_A}/gemini-agy") && [[ ${s%% *} == "${AUP_SUM}" ]] ||
+  s=$(aup_t sha256sum < "${AUP_A}/gemini-agy") && [[ ${s%% *} == "${AUP_SUM}" ]] ||
     { aup_fail "${now}" "the pin changed during the update"; return 1; }
-  # -f: mv asks before replacing a read-only pin when its stdin is a terminal.
   aup_t mv -Tf -- "${pt}" "${AUP_A}/gemini-agy" || { aup_fail "${now}" "could not switch the pin"; return 1; }
   aup_t sync -- "${AUP_A}" && aup_prune "${d}" ||
     printf 'agy update: agy %s is pinned, but cleaning up after it failed\n' "${AUP_NEW}" >&2
@@ -223,18 +226,20 @@ aup_commit() {
 
 aup_install() {
   local now=$1 t=${AUP_DL} rc p n
+  [[ -e ${AUP_HOME}/.local/share ]] || AUP_MADE=1
+  # The pin is a line per field, so a path holding a newline cannot be pinned.
   aup_t mkdir -p -- "${AUP_HOME}/.local/share" &&
-    p=$(cd -P -- "${AUP_HOME}/.local/share" 2> /dev/null && pwd -P) && aup_dir "${p}" 002 &&
+    p=$(cd -P -- "${AUP_HOME}/.local/share" 2> /dev/null && pwd -P) && [[ ${p} != *$'\n'* ]] && aup_dir "${p}" 002 &&
     { aup_t mkdir -m 700 -- "${p}/gemini-agy" 2> /dev/null || :; } && aup_dir "${p}/gemini-agy" 022 ||
     { aup_fail "${now}" "${AUP_HOME}/.local/share/gemini-agy is not a private dir of this user"; return 1; }
   AUP_V=${p}/gemini-agy
-  aup_sweep "${AUP_V}"/.agy.*
+  aup_sweep "${AUP_C}"/.agy-dl.* "${AUP_C}"/.agy-update.* "${AUP_A}"/.gemini-agy.* "${AUP_V}"/.agy.*
   aup_t curl -q -f --proto =https --connect-timeout 10 --max-time 900 --max-filesize "${AUP_ARCHIVE_CAP}" -# \
     -D "${t}/h2" -o - "${AUP_URL}" | aup_t head -c $((AUP_ARCHIVE_CAP + 1)) > "${t}/a.tar.gz"
   rc=("${PIPESTATUS[@]}")
   [[ ${rc[*]} == "0 0" && $(aup_code "${t}/h2") == 200 ]] && n=$(aup_size "${t}/a.tar.gz") && ((n <= AUP_ARCHIVE_CAP)) ||
     { aup_fail "${now}" "the download failed"; return 1; }
-  n=$(aup_t sha512sum -- "${t}/a.tar.gz") && [[ ${n%% *} == "${AUP_SHA}" ]] ||
+  n=$(aup_t sha512sum < "${t}/a.tar.gz") && [[ ${n%% *} == "${AUP_SHA}" ]] ||
     { aup_fail "${now}" "the download does not match the release's SHA-512"; return 1; }
   aup_unpack "${t}" || { aup_fail "${now}" "the release holds no single agy for this machine"; return 1; }
   aup_commit "${now}"
@@ -244,18 +249,18 @@ aup_run() {
   local now a
   umask 077
   exec 3<&0 < /dev/null
-  AUP_TEMPS=() AUP_CAND="" AUP_DL=""
+  AUP_TEMPS=() AUP_CAND="" AUP_DL="" AUP_MADE=""
   declare -gA AUP_DECL=()
   trap aup_cleanup EXIT
   trap 'exit 129' HUP
+  # Exiting from a trap, not by the signal, lets worker-gemini.sh go on to start agy after a Ctrl-C.
   trap 'exit 130' INT
   trap 'exit 143' TERM
   printf -v now '%(%s)T' -1
   aup_paths && aup_lock || return 0
-  aup_sweep "${AUP_C}"/.agy-dl.* "${AUP_C}"/.agy-update.* "${AUP_A}"/.gemini-agy.*
   aup_state_read "${now}"
   ((AUP_CHECKED && now - AUP_CHECKED < 86400)) && return 0
-  # A pin this file cannot compare stops here, before anything is written or fetched.
+  # A pin this file cannot compare stops here, before the state is written or anything fetched.
   aup_pin_read || return 0
   aup_state_write "${now}" && aup_manifest && aup_newer "${AUP_NEW}" "${AUP_OLD}" || return 0
   [[ -z ${AUP_DECL[${AUP_NEW}]:-} ]] || return 0
