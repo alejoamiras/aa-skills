@@ -60,7 +60,6 @@ if [[ " $* " == *" --output-format json "* ]]; then
   printf '{"type":"result","session_id":"%s","result":"ok","is_error":false}\n' "$sid"
 fi
 STUB
-chmod +x "$S/bin/claude"
 # Every --json reply must parse strictly: python3 refuses what grep and jq let through, such as an
 # epoch with a leading zero. Traced runs (bash -x) call the script itself.
 CU_BIN="$CU"
@@ -99,7 +98,7 @@ code=$(head -1 "$f")
 printf 'HTTP/2 %s\r\n' "$code"; tail -n +2 "$f" | sed 's/$/\r/'; printf '\r\n\n%s\n' "$code"
 exit "$(cat "$f.exit" 2>/dev/null || echo 0)"   # e.g. 28: timed out after the headers
 STUB
-chmod +x "$S/bin/curl"
+chmod +x "$S/bin/claude" "$S/bin/curl"
 
 # The slot's stack, as install.sh would leave it.
 mkdir -p "$HOME/.claude/skills/alpha" "$HOME/.claude/skills/beta" "$HOME/.claude/skills/synced" "$HOME/.claude/plugins/cache"
@@ -109,8 +108,7 @@ for f in CLAUDE.md AGENTS.md statusline.sh settings.json; do echo "main $f" > "$
 # puts zzz-soon ahead of aaa-late.
 mkdir -p "$CLAUDE_ACCOUNTS_ROOT"/{aaa-late,zzz-soon,fresh,fresh.lock}
 ahead 3 > "$CLAUDE_ACCOUNTS_ROOT/aaa-late/reset"
-SOON=$(( $(date +%s) + 86400 )); ahead 1 > "$CLAUDE_ACCOUNTS_ROOT/zzz-soon/reset"
-touch "$CLAUDE_ACCOUNTS_ROOT/zzz-soon/flaky"
+SOON=$(( $(date +%s) + 86400 )); ahead 1 > "$CLAUDE_ACCOUNTS_ROOT/zzz-soon/reset"; touch "$CLAUDE_ACCOUNTS_ROOT/zzz-soon/flaky"
 
 "$CU" --json > "$S/out.json"
 order=$(grep -o '"account":"[^"]*"' "$S/out.json" | cut -d'"' -f4 | tr '\n' ' ')
@@ -152,8 +150,11 @@ pinned "$DR" 1793507400 table > "$S/dst.table"
 t "table: a reset reads as the time left, and as the CLI's text when it has no epoch" sh -c 'grep -qE "near +│[^│]*│[^│]*│ +50%  4d4h +│" "$1" &&
   grep -qE "ny +│[^│]*│[^│]*│ +50%  Nov 1 1:30am +│" "$1"' _ "$S/dst.table"
 SR="$S/session-root"; mkacct "$SR/soon" "Nov 5, 9am" UTC; echo "Nov 1, 4:31am" > "$SR/soon/session"
-t "table: a session reset a minute ahead reads 1m, from the read that judged it, though the clock moves a minute right after that read" grep -qE "soon +│[^│]*│ +100%  1m +│" \
-  <(date() { if [[ ${1-} != +%s ]]; then command date "$@"; elif [[ -e $SR/moved ]]; then echo 1793507460; else echo 1793507400; [[ ${FUNCNAME[1]} != session_when ]] || : > "$SR/moved"; fi; }; export -f date; export SR; pinned "$SR" 1793507400 table)
+(date() { if [[ ${1-} != +%s ]]; then command date "$@"; elif [[ -e $SR/moved ]]; then echo 1793507460; else echo 1793507400; [[ ${FUNCNAME[1]} != session_when ]] || : > "$SR/moved"; fi; }; export -f date; export SR; pinned "$SR" 1793507400 table) > "$SR.table"; echo "$?" > "$SR.rc"
+t "table: a session reset reads from the clock read that judged it, though the clock moves a minute after it" sh -c '[ "$(cat "$0.rc")" = 0 ] && [ -e "$0/moved" ] && grep -qE "soon +│[^│]*│ +100%  1m +│" "$0.table"' "$SR"
+YR="$S/year-root"; mkacct "$YR/eve" "Jan 5, 9am" UTC; echo "Dec 31, 11:30pm" > "$YR/eve/session"
+(date() { if [[ ${1-} == +%s ]]; then echo 1798761599; else : > "$YR/turned"; PINNED_NOW=1798761600 command date "$@"; fi; }; export -f date; export YR; pinned "$YR" 1798761599 table) > "$YR.table"; echo "$?" > "$YR.rc"
+t "table: a session reset passed at 23:30 reads reset when the year turns between the clock's reads, its year from the read that dated it" sh -c '[ "$(cat "$0.rc")" = 0 ] && [ -e "$0/turned" ] && grep -qE "eve +│[^│]*│ +100%  reset +│" "$0.table"' "$YR"
 t "table --exact: the CLI's date, its comma dropped" sh -c '"$1" --exact > "$2" && grep -qE "aaa-late .*[A-Z][a-z]{2} [0-9]{1,2} [0-9]" "$2" && ! grep -qE "[A-Z][a-z]{2} [0-9]{1,2}, " "$2"' _ "$CU" "$S/table.out"
 
 "$CU" refresh
@@ -246,8 +247,7 @@ A="$CLAUDE_ACCOUNTS_ROOT/aaa-late"
 t "stack: files link to the slot's paths" sh -c 'for f in CLAUDE.md AGENTS.md statusline.sh settings.json plugins; do [ "$(readlink "$1/$f")" = "$2/.claude/$f" ] || exit 1; done' _ "$A" "$HOME"
 t "stack: skills linked one by one, synced/ left to the account" sh -c '[ -L "$1/skills/alpha" ] && [ -L "$1/skills/beta" ] && [ ! -e "$1/skills/synced" ]' _ "$A"
 
-Z="$CLAUDE_ACCOUNTS_ROOT/zzz-soon"
-echo "mine" > "$Z/CLAUDE.md"; mkdir -p "$Z/skills/alpha" "$Z/plugins/synced"; echo own > "$Z/skills/alpha/SKILL.md"
+Z="$CLAUDE_ACCOUNTS_ROOT/zzz-soon"; echo "mine" > "$Z/CLAUDE.md"; mkdir -p "$Z/skills/alpha" "$Z/plugins/synced"; echo own > "$Z/skills/alpha/SKILL.md"
 for _ in 1 2 3 4 5 6; do "$CU" run zzz-soon -p x 2> /dev/null & done; wait
 t "stack: concurrent runs all reach claude" test "$(grep -c "^dir=$Z " "$CALLS")" -eq 6
 t "stack: a real file is moved aside, not clobbered" sh -c 'grep -qx mine "$1"/.claude-usage-backup/*/CLAUDE.md && [ "$(readlink "$1/CLAUDE.md")" = "$2/.claude/CLAUDE.md" ]' _ "$Z" "$HOME"
