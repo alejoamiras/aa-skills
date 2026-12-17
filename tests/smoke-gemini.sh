@@ -416,7 +416,7 @@ gm_below() { local p=$1 m=$2; shift 2; (cd "$S/caller" && env "$m=1" bash -c 'un
 { mkdir -m 700 "$S/pend2" && printf high > "$S/pend2/effort" && : > "$S/pend2/model" && printf 'p\n' > "$S/pend2/prompt.md" &&
   printf abc > "$S/pend2/id.txt" && rm -f "$AGY/auth.called" "$AGY/calls" "$GM_CALLS" && echo answer > "$AGY/mode"; } ||
   { echo "FAIL  fixture setup: a second pending key turn"; exit 1; }
-n=$(gm_dirs)
+n=$(gm_dirs) before=$(find "$DS" "$S/pend2" -printf '%P %y %m %s %T@\n' | sort)
 for c in "run:$RUN $P" "resume:$RES $DS $P" "fetch:$FET $S/pend2" "a missing prompt:$RUN $S/none.md"; do
   # shellcheck disable=SC2086 # the call's words
   gm_below "$S/ac" AGENT_CONSULT ${c#*:}; rc=$?
@@ -424,7 +424,7 @@ for c in "run:$RUN $P" "resume:$RES $DS $P" "fetch:$FET $S/pend2" "a missing pro
 done
 gm_below "$S/aw" AGENT_WRITER "$RUN" "$P"; rc=$?
 gm_t "admission: below a writer, run refuses" gm_refused "$S/aw" "$rc" "a writer starts nothing" "$n"
-if command -v python3 > /dev/null; then
+if command -v python3 > /dev/null && command -v setsid > /dev/null; then
   # shellcheck disable=SC2034 # read by the fixture
   FD_DIR="$S/fd"
   # shellcheck source=fixtures/fake-director.sh
@@ -460,8 +460,9 @@ if command -v python3 > /dev/null; then
   gm_t "admission: a crew worker granted nothing still consults Gemini" \
     sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/response.md")" = "agy answer 0" ]' "$rc" "$(gm_key GEMINI_DIR "$S/cn.out")"
 else
-  echo "skip  admission under workers: python3 missing"
+  echo "skip  admission under workers: python3 or setsid missing"
 fi
+gm_t "admission: the refused resume and fetch left their dirs as they were" test "$before" = "$(find "$DS" "$S/pend2" -printf '%P %y %m %s %T@\n' | sort)"
 
 # The real scripts, launcher and engine on a staged home and a stand-in agy: the scripts' WORKER_PATH finds bun, and a
 # bunfig.toml or .env in the consult dir, the state dir the launcher enters first, never loads.

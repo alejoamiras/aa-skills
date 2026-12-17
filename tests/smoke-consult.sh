@@ -626,7 +626,7 @@ done
 cs_admit() {
   local k=$1
   shift
-  env -u AGENT_CONSULT -u AGENT_WRITER -u GEMINI_WORKER -u CREW_WORKER -u AGENT_MAY_START "$@" bash -c \
+  env -u AGENT_CONSULT -u AGENT_WRITER -u GEMINI_WORKER -u CREW_WORKER -u AGENT_MAY_START ${@+"$@"} bash -c \
     'set -euo pipefail; . "$0"; gc_admit "$1"; echo admitted' "$ROOT/skills/gemini/scripts/consult-lib.sh" "$k" > "$S/o" 2> "$S/e"
 }
 cs_refused() { [ "$1" -eq 2 ] && [ ! -s "$S/o" ] && [ "$(grep -c '' "$S/e")" -eq 1 ] && grep -q '^ERROR: ' "$S/e"; }

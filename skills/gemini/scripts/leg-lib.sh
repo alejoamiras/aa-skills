@@ -28,9 +28,8 @@ gl_unavailable() {
 }
 
 # --- usage checks (exit 2) ------------------------------------------------------------------------------------------
-# The caller first (consult_admit): nothing below a consult or a writer, and a worker only with grant gemini, since agy
-# runs with this user's power. Then every command the leg starts carries the consult mark; gl_engine marks the engine,
-# whose launcher clears its environment.
+# Admits the caller for kind gemini (lib/consult.sh's consult_admit), since agy runs with this user's power, then marks
+# what the leg starts as a consult; gl_engine marks the turn's engine again above its cleared environment.
 gl_admit() {
   gc_admit gemini
   export AGENT_CONSULT=1

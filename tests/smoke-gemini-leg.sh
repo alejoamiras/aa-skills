@@ -518,7 +518,7 @@ if command -v python3 > /dev/null; then
     "$(gls_rc gg)" "$S/gg.out" "$(gls_key gg GEMINI_DIR)" "$SUBGL" "$S/planted"
   n=$(GL="$SUBGL" gls_runs) g=$(gls_glog)
   gls_worker cn claude "" "$SUBH" "$SUBRUN" --check "$REPO"
-  gls_t "admission: a crew worker granted nothing refuses --check" gls_refused "" "$n" "$g" cn
+  gls_t "admission: a crew worker granted nothing refuses --check" gls_refused "not gemini" "$n" "$g" cn
   gls_worker cg claude gemini "$SUBH" "$SUBRUN" --check "$REPO"
   gls_t "admission: a crew worker granted gemini: --check exits 0" test "$(gls_rc cg)" = 0
   # A parent that made itself non-dumpable hides its environment: alone it refuses nothing, and a mark above it still

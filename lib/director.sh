@@ -177,7 +177,7 @@ director_env() {
 # initial environment (empty for another user's, walked through unread). One of this user's whose environment cannot
 # be read (it made itself non-dumpable) is passed over uncalled, so it hides no mark above it. The callback must not
 # start another walk. Returns 1 when the callback returns non-zero; else 0 at the top, or 2 when the walk cannot finish
-# or passed one over, with DW_WHY naming the first gap.
+# or passed one over, with DW_WHY naming the first one passed over or the failure that ended the walk.
 director_walk_env() {
   local dw_p dw_n dw_u
   DW_WHY=""

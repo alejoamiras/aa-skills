@@ -1,8 +1,8 @@
 # shellcheck shell=bash disable=SC2034 # CONSULT_GEMINI and the CONSULT_CODEX_* constants are read by the scripts that source this file
 # The consult steps shared by the codex, claude and kimi skills' run-*.sh and resume-*.sh (and image-codex.sh), each of
 # which sources this file through its own physical dir; the gemini skill's consult scripts and review leg admit their
-# caller through it (consult-lib.sh's gc_admit), and its run-gemini.sh and claude-usage's prune use its consult dirs. Bash 3.2 syntax: the scripts run on stock macOS too. Every refusal is exit 2 with no trailer, as the
-# scripts document.
+# caller through it (consult-lib.sh's gc_admit), and its run-gemini.sh and claude-usage's prune use its consult dirs.
+# Bash 3.2 syntax: the scripts run on stock macOS too. Every refusal is exit 2 with no trailer, as the scripts document.
 
 # A consult's prompt opens with it: reviewers and workers never touch the shared memory the owner's AGENTS.md tells
 # sessions to use.
