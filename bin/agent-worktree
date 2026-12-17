@@ -565,10 +565,9 @@ done_prove_merged() {
     done_proven "$b" "$tip" "$del"
     [ "$AW_KIND" != ancestry ] || anc="$anc$b"$'\n'
   done <<< "$cands"
-  # Every merged PR head of a name this worktree wrote can hold a lower layer, whatever proved that name or left it:
-  # an upper on the trunk since, or deleted, or recreated. The deleted and recreated ones also cover commits.
-  [ -z "$todo" ] || while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$anc"
-  while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$gone"
+  # Every merged PR head of a name this worktree wrote can hold a lower layer, a detached HEAD or a flagged commit,
+  # whatever proved that name or left it: an upper on the trunk since, deleted, or recreated.
+  while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$anc$gone"
   # Then each tip inside any of those heads: a lower layer inside its upper's PR, whichever came first.
   while read -r b tip del rwhy; do
     [ -n "$b" ] || continue

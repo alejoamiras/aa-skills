@@ -96,7 +96,7 @@ aw_walk_fns() {
     function prove() { gl[++ng] = cand; if (!(cn in has) && !(cn in dn)) { dn[cn] = 1; print "D " cn }; ck = 0 }
     function makes(m) { return m !~ /^cherry-pick: fast-forward$/ && (m ~ /^(commit( \([a-z-]+\))?|cherry-pick|revert|am): / \
       || m ~ /^(merge|pull)( .*)?: Merge made by /) }
-    function picks(m) { return m ~ /^(rebase|pull)( [^(]*)? \((pick|reword|edit|squash|fixup|continue)\): / }
+    function picks(m) { return m ~ /^(rebase|pull)( .*)? \((pick|reword|edit|squash|fixup|continue)\): / }
     function after(l) { return substr(l, index(l, " ") + 1, index(l, "\t") - index(l, " ") - 1) }   # new, ident, time
     # A write to the checked-out branch is logged as the same row in the HEAD reflog and the branch reflog, so that
     # twin (tw) names the branch; a row in two reflogs names none. Rows a branch inherited from a copy (branch -c)
@@ -125,7 +125,7 @@ aw_walk_fns() {
 # worktree's HEAD reflog and prints `W <branch> <oid>` for each branch it made a commit on (oid: its last write there,
 # of any kind), `O <oid>` for a commit HEAD held detached, or on a branch deleted or recreated since, that no branch's
 # reflog names (`O <oid> made` when HEAD made it detached and no branch was started on it there), `V <oid> <tip>...`
-# for one of those HEAD only moved to, detached each time from a branch then at <tip>, `G <tip>` for the old tip of a rebase run on
+# for one of those HEAD only moved to (never one it made), detached each time from a branch then at <tip>, `G <tip>` for the old tip of a rebase run on
 # its own branch, `R <branch>` for a branch to leave alone (recreated, or moved since the worktree's last write) and
 # `D <branch>` for a deleted one it wrote to. Every G precedes every O and V. Fails on a reftable repository.
 aw_walk() {
@@ -154,12 +154,12 @@ aw_walk() {
         b = msg; sub(/^.* \((finish|abort)\): returning to refs\/heads\//, "", b)
         if (ck && b == cn) prove()
         k = b "\t" after($0); np = 0; ad = ""; uf = ""
-        if (msg !~ / \(finish\): /) {} else if ((k in tw) && tw[k] != "") wrote(tw[k], new, !ffw[k], k)
+        if (msg !~ / \(finish\): /) {} else if ((k in tw) && tw[k] != "") { if (tw[k] != b) left(b); wrote(tw[k], new, !ffw[k], k) }
         else { if (!(k in tw)) { uf = b; ufn = new }; orphan(new) }
         inrb = 1; fin = msg ~ / \(finish\): /; cur = b; sure = 0; ck = 0
       } else if (inrb && msg ~ / \(start\): checkout /) {
         # A rebase that moved b logs a twin in b, so b lacking it was recreated or deleted since (a no-op logs none).
-        inrb = 0; if (uf != "") { if (old != ufn) left(uf); else sure = 1 }; uf = ""   # a no-op leaves HEAD on uf
+        inrb = 0; if (uf != "") { if (old != ufn) left(uf); else sure = 1 }; uf = ""   # no-op: HEAD stayed (bar `rebase x uf`)
         if (fin && old != new) { ck = 1; cand = old; cn = cur }
       } else if (inrb && msg !~ /^checkout: moving from /) {
       } else if (msg ~ /^checkout: moving from /) {
@@ -177,6 +177,7 @@ aw_walk() {
         if (msg == "reset: moving to HEAD" && old == new) crk = rows
         else if (msg == "" && old ~ /^0+$/ && crk == rows - 1 && ck && cn == init) prove()
       } else if (($0 in tw) && tw[$0] != "") {
+        if (sure && cur != "" && cur != tw[$0]) left(cur)   # renamed away since: a branch under the old name is new
         cur = tw[$0]; sure = 1; if (ck) { if (cur == cn) prove(); else ck = 0 }
         wrote(cur, new, makes(msg), $0)
       } else if (($0 in tw) || ((cur in has) && !(cur in logged))) {
@@ -184,7 +185,8 @@ aw_walk() {
       } else {
         if (cur != "" && sure) left(cur)
         if (ck && (cn in logged) && !(cn in r)) ck = 0   # cn kept this row unless it was recreated since
-        if (cur == "") {
+        if (cur != "") { if (makes(msg)) mh[new] = 1 }
+        else {
           if (!makes(msg) && !picks(msg)) { pv[++np] = new; ad = "" }
           else if (new == ad) ad = old
           else { dm[new] = 1; ad = "" }
@@ -197,7 +199,7 @@ aw_walk() {
     END {
       for (i = 1; i <= nw; i++) if (wb[i] in own) print (wk[wb[i]] == lastk[wb[i]] ? "W " : "R ") wb[i] " " last[wb[i]]
       for (i = 1; i <= ng; i++) print "G " gl[i]
-      for (i = 1; i <= no; i++) print (ord[i] in dm ? "O " ord[i] " made" : ord[i] in vis ? "V " ord[i] vis[ord[i]] : "O " ord[i])
+      for (i = 1; i <= no; i++) print (ord[i] in dm ? "O " ord[i] " made" : (ord[i] in vis) && !(ord[i] in mh) ? "V " ord[i] vis[ord[i]] : "O " ord[i])
     }'
 }
 
@@ -252,10 +254,10 @@ aw_live() {
   done
 }
 
-# aw_proof <root> <branch> <tip>: sets AW_KIND to `ancestry` (the tip is on the pinned trunk) or `pr` (inside the head
-# of the branch's own merged PR), with AW_PR and AW_H; else AW_KIND is empty and AW_WHY says why. Each proven head
-# joins AW_HEADS ("<n> <oid>" lines). With no tip (a deleted or recreated branch) every merged PR of that name joins
-# AW_HEADS, to cover commits only.
+# aw_proof <root> <branch> [<tip>]: sets AW_KIND to `ancestry` (the tip is on the pinned trunk) or `pr` (inside the
+# head of the branch's own merged PR), with AW_PR and AW_H; else AW_KIND is empty and AW_WHY says why. Every verified
+# merged PR of that name, whether or not it holds the tip, joins AW_HEADS ("<n> <oid>" lines), which aw_via and the
+# loss check read: a lower layer or a commit inside any of them is on origin.
 aw_proof() {
   local root="$1" b="$2" tip="$3" out n st url base head oid cross mc why=""
   AW_KIND="" AW_PR="" AW_H="" AW_WHY=""
@@ -284,16 +286,17 @@ aw_proof() {
       elif ! git -C "$root" merge-base --is-ancestor "$mc" "$AW_TRUNK_SHA" 2>/dev/null; then
         why="PR #$n's merge commit ${mc:0:9} is not on origin/$AW_TRUNK"
       elif ! aw_pull_head "$root" "$n" "$oid"; then why=$AW_PULL_WHY
-      elif [ -n "$tip" ] && ! git -C "$root" merge-base --is-ancestor "$tip" "$oid" 2>/dev/null; then
-        why="PR #$n's head ${oid:0:9} does not hold ${tip:0:9}"
       else
-        AW_KIND=pr AW_PR=$n AW_H=$oid AW_HEADS="$AW_HEADS$n $oid"$'\n'
-        [ -z "$tip" ] || return 0
+        AW_HEADS="$AW_HEADS$n $oid"$'\n'
+        if [ -n "$tip" ] && ! git -C "$root" merge-base --is-ancestor "$tip" "$oid" 2>/dev/null; then
+          why="PR #$n's head ${oid:0:9} does not hold ${tip:0:9}"
+        elif [ -n "$tip" ] && [ -z "$AW_KIND" ]; then AW_KIND=pr AW_PR=$n AW_H=$oid
+        fi
       fi
     done <<< "$out"
     [ -n "$why" ] || why="not on origin/$AW_TRUNK, and no merged PR from $b into $AW_TRUNK"
   fi
-  AW_WHY=$why
+  [ -n "$AW_KIND" ] || AW_WHY=$why
 }
 
 # aw_via <root> <tip>: sets AW_KIND to `via`, with AW_PR and AW_H, when a PR head in AW_HEADS holds <tip> (a lower

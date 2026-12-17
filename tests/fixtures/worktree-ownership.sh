@@ -98,6 +98,31 @@ env -C "$MR" "$AW" new ud --no-start >/dev/null 2>&1 && work ud ud1.txt && git -
 git -C "$(wt ud)" push -q origin ud-second && merge_pr 92 ud-second && git -C "$(wt ud)" switch -q worktree-ud
 git -C "$(wt ud)" push -q origin :ud-second && git -C "$(wt ud)" branch -q -D ud-second
 t "HEAD inside an upper's merged PR, the upper deleted since: done exit 0" "$AW" 'done' ud --merged
+env -C "$MR" "$AW" new vo --no-start >/dev/null 2>&1 && git -C "$(wt vo)" switch -q -c vo-side && work vo vo.txt && VO=$(git -C "$(wt vo)" rev-parse HEAD)
+git -C "$(wt vo)" switch -q --detach HEAD && git -C "$(wt vo)" switch -q vo-side && git -C "$(wt vo)" switch -q worktree-vo && git -C "$MR" branch -q -D vo-side
+git -C "$(wt vo)" switch -q --detach "$VO" && git -C "$(wt vo)" switch -q worktree-vo && git -C "$(wt vo)" switch -q --detach main
+refused "a commit made on a branch deleted since, visited from that branch earlier, refuses" "would drop the last ref" "$AW" 'done' vo --merged
+ln -s "$GB" "$S/origin(copy).git" && env -C "$MR" "$AW" new pp --no-start >/dev/null 2>&1 && git -C "$MR" checkout -q -b pp-source && for f in pp-a pp-b; do
+  echo "$f" > "$MR/$f.txt" && git -C "$MR" add "$f.txt" && "${GC[@]}" -C "$MR" commit -qm "$f"; done
+git -C "$MR" checkout -q main && bump pp && git -C "$(wt pp)" switch -q --detach pp-source
+"${GC[@]}" -C "$(wt pp)" pull -q --rebase "file://$S/origin(copy).git" main && PPI=$(git -C "$(wt pp)" rev-parse HEAD^) && PPT=$(git -C "$(wt pp)" rev-parse HEAD)
+git -C "$(wt pp)" switch -q --detach "$PPI" && git -C "$(wt pp)" switch -q -c pp-second "$PPT" && bump pp
+"${GC[@]}" -C "$(wt pp)" rebase -q main && git -C "$MR" merge -q --ff-only pp-second && git -C "$MR" push -q origin main
+git -C "$(wt pp)" switch -q --detach main
+refused "...the same from a pull URL holding parentheses, refuses" "would drop the last ref" "$AW" 'done' pp --merged
+env -C "$MR" "$AW" new rz --no-start >/dev/null 2>&1 && work rz rz1.txt && bump rz && "${GC[@]}" -C "$(wt rz)" rebase -q main
+git -C "$MR" merge -q --ff-only worktree-rz && git -C "$(wt rz)" switch -q -c rz-second main && bump rz
+git -C "$MR" branch -q -m worktree-rz rz-kept && git -C "$MR" branch -q worktree-rz main && git -C "$MR" push -q origin rz-kept worktree-rz
+t "worktree-<slug> rebased, renamed away and recreated: done exit 0" "$AW" 'done' rz --merged
+t "...the recreated branch survives here and on origin" both_have worktree-rz
+t "...and so does the renamed one" both_have rz-kept
+env -C "$MR" "$AW" new hx --no-start >/dev/null 2>&1 && work hx hx1.txt && work hx hx2.txt && HX=$(git -C "$(wt hx)" rev-parse HEAD^)
+git -C "$(wt hx)" push -q origin worktree-hx && merge_pr 93 worktree-hx && git -C "$(wt hx)" reset -q --hard main && git -C "$(wt hx)" switch -q --detach "$HX"
+t "detached at a squash-merged interior commit, its branch reset to the trunk: done exit 0" "$AW" 'done' hx --merged
+env -C "$MR" "$AW" new up --no-start >/dev/null 2>&1 && work up up1.txt && git -C "$(wt up)" switch -q -c up-topic && work up up2.txt
+git -C "$(wt up)" push -q origin up-topic && merge_pr 94 up-topic && git -C "$(wt up)" reset -q --hard main && work up up3.txt
+git -C "$(wt up)" push -q -f origin up-topic && merge_pr 95 up-topic && git -C "$(wt up)" switch -q worktree-up
+t "HEAD inside the first of two merged PRs from one upper name: done exit 0" "$AW" 'done' up --merged
 env -C "$MR" "$AW" new lr --no-start >/dev/null 2>&1 && git -C "$(wt lr)" checkout -q -b lr-topic && work lr lr.txt && git -C "$(wt lr)" checkout -q worktree-lr
 git -C "$MR" branch -q -f lr-topic main && work lr lr2.txt
 LR=$("$AW" 'done' lr --merged 2>&1) && echo "FAIL  ...lr unexpectedly succeeded"
