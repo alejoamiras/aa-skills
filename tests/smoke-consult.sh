@@ -232,12 +232,12 @@ cs_t "codex image: a failed turn, or one that also says unavailable, copies noth
   [ -z "$(ls -A "$2")" ] && grep -qx "IMAGE_FILES=" "$3"' "$R1" "$IRC" "$S/io-d" "$S/o"
 RE="IMAGE=$S/home-link/.codex/generated_images/$XS/exec-1.png AS=ok.png
 IMAGE=exec-2.png AS=e.png"
-cs_img "$S/io-e" "" "$RE" PATH="$S/catfail:$S/bin" HOME="$S/home-link"
+cs_img "$S/io-e" "" "$RE" PATH="$S/catfail:$S/bin" HOME="$S/home-link/"
 cs_t "codex image: a copy that fails midway is removed, the others kept; an empty CODEX_HOME is unset; a path through the \
 home Codex was given is the session dir" sh -c '[ "$0" -eq 0 ] &&
   [ "$(ls "$1")" = ok.png ] && grep -qx "IMAGE_FILES=$1/ok.png" "$3" && grep -q "^WARNING: copying .* failed: removed it$" "$2" &&
   ! grep -q "^declare -x CODEX_HOME=" "$4"' "$IRC" "$S/io-e" "$S/e" "$S/o" "$S/calls/codex.env"
-cs_img "$S/io-e2" "" "$RE" PATH="$S/rmfail:$S/catfail:$S/bin" HOME="$S/home-link"
+cs_img "$S/io-e2" "" "$RE" PATH="$S/rmfail:$S/catfail:$S/bin" HOME="$S/home-link/"
 cs_t "codex image: a partial copy that cannot be removed is named, and the run still ends with the trailer" sh -c '[ "$0" -eq 0 ] &&
   [ "$(tail -n 1 "$3")" = "IMAGE_FILES=$1/ok.png" ] && grep -qxF "WARNING: copying $4/exec-2.png to $1/e.png failed, and the \
 partial copy could not be removed: $1/e.png" "$2"' "$IRC" "$S/io-e2" "$S/e" "$S/o" "$S/home/.codex/generated_images/$XS"

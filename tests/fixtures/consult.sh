@@ -80,7 +80,7 @@ for a in "$@"; do
 done
 m=$(cat "$s/mode/codex" 2> /dev/null)
 [[ $m == silent ]] && exit 0
-# image: a diagnostic before the id event and a reply with no final newline, as the real CLI's can be.
+# image: a diagnostic before the id event and a reply without a final newline, as the real CLI's can be.
 [[ $m == image ]] && echo "2026-12-16T00:00:00Z WARN codex_core: a diagnostic before the first event" >&2
 [[ -e $s/mode/codex-noid ]] || printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
 [[ $m == fail ]] && exit 1

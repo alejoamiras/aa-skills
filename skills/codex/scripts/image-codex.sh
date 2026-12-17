@@ -81,7 +81,7 @@ img_kind() { case $1 in [pP][nN][gG]) echo png ;; [wW][eE][bB][pP]) echo webp ;;
 
 # Trusted: the session dir holds only this session's image tool output.
 image_copy() {
-  local home="${CODEX_HOME:-$HOME/.codex}" gen line src as stem ext dst v f rc msg names=" " copied=" " nn=0 nc=0
+  local home="${CODEX_HOME:-${HOME%"${HOME##*[!/]}"}/.codex}" gen line src as stem ext dst v f rc msg names=" " copied=" " nn=0 nc=0
   if [[ ! $SID =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
     img_msg "WARNING: no session id in $LOG_FILE, so nothing is copied; image_gen saves under $home/generated_images"
     return 0
@@ -95,8 +95,8 @@ image_copy() {
   for f in "$gen"/*; do
     if [[ ${f##*/} =~ $IMG_NAME && -f $f && ! -L $f && -O $f ]]; then names="$names${f##*/} " nn=$((nn + 1)); fi
   done
-  # Codex ends its reply with no newline: grep ends the last line for read. The loop runs in this shell, so IMAGE_FILES
-  # reaches the trailer.
+  # Codex can end its reply without a newline: grep ends the last line for read. The loop runs in this shell, so
+  # IMAGE_FILES reaches the trailer.
   while IFS= read -r line; do
     line=${line%$'\r'}
     [[ $line =~ $IMG_LINE ]] || { img_msg "WARNING: not an IMAGE=<file> AS=<name> line: $line"; continue; }
@@ -120,7 +120,7 @@ image_copy() {
     # noclobber still opens an existing FIFO or device (a link to /dev/null is claimed with 0, a FIFO blocks the open),
     # so a slot with any entry is skipped before the claim. One descriptor claims and fills, never reopening the entry
     # by name; without `command`, a failed claim ends the subshell with 1 in POSIX mode, and the cleanup below would
-    # remove an entry that is not ours. A name taken meanwhile moves on to the next slot.
+    # remove an entry that is not ours.
     dst=""
     for v in "" 2 3 4 5 6 7 8 9; do
       f=$OUT_DIR/$stem${v:+-v$v}.${as##*.}
