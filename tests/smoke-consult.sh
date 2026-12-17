@@ -174,14 +174,15 @@ cs_t "codex image: a reference image reaches the CLI after -i" sh -c '[ "$0" -eq
 # cs_img <out dir> <codex home, "" for ~/.codex> <reply> [name=value...]: an image run whose CLI replies <reply>; exit in IRC.
 cs_img() {
   local out=$1 home=$2
-  printf '%s\n' "$3" > "$S/mode/codex-reply" && shift 3 && rm -f "$S/calls/"* || return 1
+  printf %s "$3" > "$S/mode/codex-reply" && shift 3 && rm -f "$S/calls/"* || return 1
   cs_call CODEX_HOME="$home" "$@" "$SK/codex/scripts/image-codex.sh" "$P" "$out" > "$S/o" 2> "$S/e"; IRC=$?
   rm -f "$S/mode/codex-reply"
 }
 TAB=$'\t' ESC=$'\033' IH="$S/ih" GA="$S/ih/a/generated_images/$XS" GB="$S/ih/b/generated_images/$XS" GC="$S/ih/c/generated_images/$XS"
 { mkdir -p "$IH/a" "$IH/b" "$GC" "$IH/c/generated_images/other" "$IH/h/generated_images" "$S/io-b" "$S/nlh" "$S/nlh"$'\n' "$S/catfail" \
   "$S/rmfail" "$IH/lt" "$IH/ls/generated_images" "$IH/real/$XS" && ln -s "$IH/real" "$IH/lt/generated_images" &&
-  ln -s "$IH/real/$XS" "$IH/ls/generated_images/$XS" && ln -s "$IH/a" "$IH/a-link" && ln -s "$S/nlh"$'\n' "$S/nlh-link" &&
+  ln -s "$IH/real/$XS" "$IH/ls/generated_images/$XS" && ln -s "$IH/a" "$IH/a-link" && ln -s "$IH/c" "$IH/c-link" &&
+  ln -s "$S/home" "$S/home-link" && mkdir -p "$IH/dash/-" "$S/io-a" && ln -s /dev/null "$S/io-a/null.png" && ln -s "$S/nlh"$'\n' "$S/nlh-link" &&
   printf old > "$S/io-b/hero.png" && printf old > "$S/io-b/hero-v2.png" && ln -s "$S/nowhere" "$S/io-b/logo.png" &&
   printf real > "$S/real.png" && ln -s "$S/real.png" "$GC/exec-link.png" && printf 'png 9' > "$IH/c/generated_images/other/exec-1.png" &&
   printf 'png 0' > "$IH/h/generated_images/exec-1.png" && echo approve-for-me > "$S/home/.agents/codex-sandbox" &&
@@ -190,12 +191,15 @@ TAB=$'\t' ESC=$'\033' IH="$S/ih" GA="$S/ih/a/generated_images/$XS" GB="$S/ih/b/g
     "$(readlink "$S/bin/bash")" "$(readlink "$S/bin/rm")" > "$S/rmfail/rm" && chmod 755 "$S/catfail/cat" "$S/rmfail/rm"; } || { echo "FAIL  fixture setup: image homes and out dirs"; exit 1; }
 cs_mode codex image
 cs_img "$S/io-a" "$IH/a-link" "IMAGE=exec-2.png AS=second.png
-IMAGE=$IH/a-link/generated_images/$XS/exec-1.png${TAB}AS=first.png"
+IMAGE=$IH/a/generated_images/$XS/exec-1.png${TAB}AS=first.png
+IMAGE=exec-3.png AS=null.png"
 rm -f "$S/home/.agents/codex-sandbox"
-cs_t "codex image: on an opted-in host still read-only, never escalating; both named images copied byte for byte, in reply order" sh -c '[ "$0" -eq 0 ] &&
+cs_t "codex image: on an opted-in host still read-only, never escalating; the named images copied byte for byte, in reply order, \
+a link to /dev/null passed over" sh -c '[ "$0" -eq 0 ] &&
   [ "$(grep -A 1 -xF -- --sandbox "$1" | tail -n 1)" = read-only ] && ! grep -qx -- --approve-for-me "$1" && grep -qxF "approvals_reviewer=\"user\"" "$1" &&
-  grep -qxF "declare -x CODEX_HOME=\"$2/ih/a\"" "$3" && [ "$(sed -n "s/^IMAGE_FILES=//p" "$4")" = "$2/io-a/second.png;$2/io-a/first.png" ] &&
-  cmp -s "$2/io-a/second.png" "$5/exec-2.png" && cmp -s "$2/io-a/first.png" "$5/exec-1.png"' "$IRC" "$S/calls/codex.argv" "$S" "$S/calls/codex.env" "$S/o" "$GA"
+  grep -qxF "declare -x CODEX_HOME=\"$2/ih/a\"" "$3" &&
+  [ "$(sed -n "s/^IMAGE_FILES=//p" "$4")" = "$2/io-a/second.png;$2/io-a/first.png;$2/io-a/null-v2.png" ] &&
+  cmp -s "$2/io-a/second.png" "$5/exec-2.png" && cmp -s "$2/io-a/first.png" "$5/exec-1.png" && cmp -s "$2/io-a/null-v2.png" "$5/exec-3.png"' "$IRC" "$S/calls/codex.argv" "$S" "$S/calls/codex.env" "$S/o" "$GA"
 cs_img "$S/io-b" "$IH/b" "IMAGE=exec-1.png AS=hero.png
 IMAGE=exec-2.png AS=logo.png
 IMAGE=exec-3.png AS=photo.jpg
@@ -207,6 +211,7 @@ in any letter case, is copied once" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/hero.p
   grep -q "^WARNING: already copied: " "$3" && grep -q "^WARNING: not an image this session saved: IMAGE=EXEC-1.PNG " "$3" &&
   [ "$(ls "$1" | tr "\n" " ")" = "hero-v2.png hero-v3.png hero.png logo-v2.png logo.png photo.png " ]' "$IRC" "$S/io-b" "$GB" "$S/e"
 cs_img "$S/io-c" "$IH/c" "IMAGE=$GC/../$XS/exec-1.png AS=a.png
+IMAGE=$IH/c-link/generated_images/$XS/exec-1.png AS=f.png
 IMAGE=$IH/c/generated_images/other/exec-1.png AS=b.png
 IMAGE=exec-link.png AS=c.png
 IMAGE=exec-1.png AS=.hidden.png
@@ -214,8 +219,8 @@ IMAGE=exec-1.png AS=sub/d.png
 IMAGE=exec-1.png AS=notes.txt
 IMAGE=exec-1.png${ESC}[2J
 IMAGE=exec-1.pngtAS=e.png"
-cs_t "codex image: lines naming a .. path, another dir, a link, a dotfile, a path, a non-image, no AS or a fake tab copy nothing: exit 4" \
-  sh -c '[ "$0" -eq 4 ] && [ -z "$(ls -A "$1")" ] && [ "$(grep -c "^WARNING: " "$2")" -eq 8 ] && grep -qx "IMAGE_FILES=" "$4" &&
+cs_t "codex image: lines naming a .. path, a linked path, another dir, a link, a dotfile, a path, a non-image, no AS or a fake tab \
+copy nothing: exit 4" sh -c '[ "$0" -eq 4 ] && [ -z "$(ls -A "$1")" ] && [ "$(grep -c "^WARNING: " "$2")" -eq 9 ] && grep -qx "IMAGE_FILES=" "$4" &&
     grep -qxF "NOTE: 3 image(s) in $3 were not copied" "$2" && ! grep -qF "$5" "$2"' "$IRC" "$S/io-c" "$S/e" "$GC" "$S/o" "$ESC"
 RL=""; for k in lt ls; do cs_img "$S/io-$k" "$IH/$k" "IMAGE=exec-1.png AS=k.png"; RL="$RL$IRC $(grep -c " is missing or a link," "$S/e") "; done
 cs_t "codex image: a generated_images or session dir that is a link is not read, though the image is there: exit 4" sh -c '
@@ -225,13 +230,14 @@ rm -f "$S/mode/codex-exit" && cs_img "$S/io-d" "" "IMAGE=exec-1.png AS=d.png
 IMAGEGEN_UNAVAILABLE=usage limit"
 cs_t "codex image: a failed turn, or one that also says unavailable, copies nothing (exits 1 and 3)" sh -c '[ "$0" -eq 1 ] && [ "$1" -eq 3 ] &&
   [ -z "$(ls -A "$2")" ] && grep -qx "IMAGE_FILES=" "$3"' "$R1" "$IRC" "$S/io-d" "$S/o"
-RE="IMAGE=exec-1.png AS=ok.png
+RE="IMAGE=$S/home-link/.codex/generated_images/$XS/exec-1.png AS=ok.png
 IMAGE=exec-2.png AS=e.png"
-cs_img "$S/io-e" "" "$RE" PATH="$S/catfail:$S/bin"
-cs_t "codex image: a copy that fails midway is removed, the others kept; an empty CODEX_HOME is unset" sh -c '[ "$0" -eq 0 ] &&
+cs_img "$S/io-e" "" "$RE" PATH="$S/catfail:$S/bin" HOME="$S/home-link"
+cs_t "codex image: a copy that fails midway is removed, the others kept; an empty CODEX_HOME is unset; a path through the \
+home Codex was given is the session dir" sh -c '[ "$0" -eq 0 ] &&
   [ "$(ls "$1")" = ok.png ] && grep -qx "IMAGE_FILES=$1/ok.png" "$3" && grep -q "^WARNING: copying .* failed: removed it$" "$2" &&
   ! grep -q "^declare -x CODEX_HOME=" "$4"' "$IRC" "$S/io-e" "$S/e" "$S/o" "$S/calls/codex.env"
-cs_img "$S/io-e2" "" "$RE" PATH="$S/rmfail:$S/catfail:$S/bin"
+cs_img "$S/io-e2" "" "$RE" PATH="$S/rmfail:$S/catfail:$S/bin" HOME="$S/home-link"
 cs_t "codex image: a partial copy that cannot be removed is named, and the run still ends with the trailer" sh -c '[ "$0" -eq 0 ] &&
   [ "$(tail -n 1 "$3")" = "IMAGE_FILES=$1/ok.png" ] && grep -qxF "WARNING: copying $4/exec-2.png to $1/e.png failed, and the \
 partial copy could not be removed: $1/e.png" "$2"' "$IRC" "$S/io-e2" "$S/e" "$S/o" "$S/home/.codex/generated_images/$XS"
@@ -250,11 +256,12 @@ cs_t "codex image: with no session id nothing is looked up, not even a decoy at 
 if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then
   { mkdir -p "$S/io-p" && cat > "$S/race.sh"; } << 'EOF' || { echo "FAIL  fixture setup: the claim race hook"; exit 1; }
 set -o posix; set -T
-trap '[[ $BASH_COMMAND == "rc=0" && -n ${dst:-} ]] && printf taken > "$dst"' DEBUG
+trap '[[ $BASH_COMMAND == "rc=0" && ${f:-} == */p.png ]] && printf taken > "$f"' DEBUG
 EOF
   cs_img "$S/io-p" "" "IMAGE=exec-1.png AS=p.png" BASH_ENV="$S/race.sh"
-  cs_t "codex image: in POSIX mode a name taken between the check and the claim is kept, not removed: exit 4" sh -c '[ "$0" -eq 4 ] &&
-    [ "$(cat "$1/p.png")" = taken ] && grep -q "^WARNING: .* appeared meanwhile" "$2"' "$IRC" "$S/io-p" "$S/e"
+  cs_t "codex image: in POSIX mode a name taken between the check and the claim is kept, and the copy takes the next slot" sh -c '
+    [ "$0" -eq 0 ] && [ "$(cat "$1/p.png")" = taken ] && cmp -s "$1/p-v2.png" "$3/exec-1.png" && grep -qx "IMAGE_FILES=$1/p-v2.png" "$4" &&
+    ! grep -q "^WARNING: " "$2"' "$IRC" "$S/io-p" "$S/e" "$S/home/.codex/generated_images/$XS" "$S/o"
 else
   echo "skip  codex image: a claim race in POSIX mode (bash $BASH_VERSION)"
 fi
@@ -263,6 +270,9 @@ cs_img "$S/io-f" "$S/nohome" ""; R1=$IRC
 cs_img "$S/io-f" "$S/nlh-link" ""
 cs_t "codex image: a CODEX_HOME that is no dir, or resolves to a name ending in a newline, exits 2 before any dir is made" sh -c '[ "$0" -eq 2 ] &&
   [ "$1" -eq 2 ] && [ ! -e "$2" ] && [ "$(ls "$3" | wc -l)" -eq "$4" ] && [ ! -e "$5" ]' "$R1" "$IRC" "$S/io-f" "$CR" "$n" "$S/calls/codex.argv"
+(cd "$IH/dash" && cs_img "$S/io-m" - "IMAGE=exec-1.png AS=m.png" OLDPWD="$IH/a"; echo "$IRC" > "$S/m.rc")
+cs_t "codex image: CODEX_HOME=- is the dir named -, never the previous dir" sh -c '[ "$(cat "$0")" -eq 0 ] &&
+  cmp -s "$1/m.png" "$2/generated_images/$3/exec-1.png"' "$S/m.rc" "$S/io-m" "$IH/dash/-" "$XS"
 cs_mode codex ""
 mkdir -p "$S/home/.codex/sessions/2026" &&
   printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s"}}\n' "$U" "$S/plain" > "$S/home/.codex/sessions/2026/rollout-0-$U.jsonl"

@@ -80,8 +80,7 @@ for a in "$@"; do
 done
 m=$(cat "$s/mode/codex" 2> /dev/null)
 [[ $m == silent ]] && exit 0
-# image: a diagnostic first, as the real CLI's stderr can be; image_gen saves three images outside the out dir, and the
-# reply names them (mode/codex-reply, else the first); mode/codex-noid drops the id event, mode/codex-exit sets the exit.
+# image: a diagnostic before the id event and a reply with no final newline, as the real CLI's can be.
 [[ $m == image ]] && echo "2026-12-16T00:00:00Z WARN codex_core: a diagnostic before the first event" >&2
 [[ -e $s/mode/codex-noid ]] || printf '{"type":"thread.started","thread_id":"%s"}\n' "$sid"
 [[ $m == fail ]] && exit 1
@@ -89,7 +88,7 @@ m=$(cat "$s/mode/codex" 2> /dev/null)
 if [[ $m == image ]]; then
   g=${CODEX_HOME:-$HOME/.codex}/generated_images/$sid
   mkdir -p "$g" && for n in 1 2 3; do printf 'png %s' "$n" > "$g/exec-$n.png"; done
-  if [[ -f $s/mode/codex-reply ]]; then cat "$s/mode/codex-reply" > "$out"; else echo IMAGE=exec-1.png AS=image-1.png > "$out"; fi
+  if [[ -f $s/mode/codex-reply ]]; then cat "$s/mode/codex-reply" > "$out"; else printf %s 'IMAGE=exec-1.png AS=image-1.png' > "$out"; fi
   exit "$(cat "$s/mode/codex-exit" 2> /dev/null || echo 0)"
 fi
 echo "codex answer" > "$out"

@@ -67,7 +67,7 @@ img_phys() {
   [[ $p != *$'\n'* ]] && printf '%s' "$p"
 }
 
-# Reply text reaches the terminal through this: $1, or stdin, on stderr with ASCII control bytes but LF removed.
+# Strips ASCII controls but LF from reply diagnostics.
 img_msg() {
   if (($#)); then printf '%s\n' "$1"; else cat; fi | LC_ALL=C tr -d '\000-\011\013-\037\177' >&2
 }
@@ -79,10 +79,9 @@ IMG_NAME="^[$IMG_N][$IMG_N._-]{0,99}\\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][
 IMG_LINE="^IMAGE=([^$IMG_B]+)[$IMG_B]+AS=([^$IMG_B]+)[$IMG_B]*\$"
 img_kind() { case $1 in [pP][nN][gG]) echo png ;; [wW][eE][bB][pP]) echo webp ;; *) echo jpeg ;; esac; }
 
-# The session dir is trusted to hold only this session's image_gen output: its entries are the only sources, each
-# copied at most once, and no copy replaces an entry of OUT_DIR.
+# Trusted: the session dir holds only this session's image tool output.
 image_copy() {
-  local home=${CODEX_HOME:-$HOME/.codex} gen line src as stem ext dst v f rc msg names=" " copied=" " nn=0 nc=0
+  local home="${CODEX_HOME:-$HOME/.codex}" gen line src as stem ext dst v f rc msg names=" " copied=" " nn=0 nc=0
   if [[ ! $SID =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
     img_msg "WARNING: no session id in $LOG_FILE, so nothing is copied; image_gen saves under $home/generated_images"
     return 0
@@ -96,15 +95,20 @@ image_copy() {
   for f in "$gen"/*; do
     if [[ ${f##*/} =~ $IMG_NAME && -f $f && ! -L $f && -O $f ]]; then names="$names${f##*/} " nn=$((nn + 1)); fi
   done
+  # Codex ends its reply with no newline: grep ends the last line for read. The loop runs in this shell, so IMAGE_FILES
+  # reaches the trailer.
   while IFS= read -r line; do
     line=${line%$'\r'}
     [[ $line =~ $IMG_LINE ]] || { img_msg "WARNING: not an IMAGE=<file> AS=<name> line: $line"; continue; }
     src=${BASH_REMATCH[1]} as=${BASH_REMATCH[2]}
+    # A path is compared as text, never entered: a dir the reply names could be a hung mount.
     if [[ $src == */* ]]; then
-      case /$src/ in */./* | */../*) img_msg "WARNING: a . or .. in the path: $line"; continue ;; esac
-      [[ $(img_phys "${src%/*}/") == "$gen" ]] || { img_msg "WARNING: not in this session's image dir: $line"; continue; }
-      src=${src##*/}
+      case ${src%/*} in
+        "$gen" | "${home%/}/generated_images/$SID") src=${src##*/} ;;
+        *) img_msg "WARNING: not in this session's image dir: $line"; continue ;;
+      esac
     fi
+    # Quoted, " $src " matches literally, and the padding keeps an empty name out.
     [[ $names == *" $src "* ]] || { img_msg "WARNING: not an image this session saved: $line"; continue; }
     [[ $copied != *" $src "* ]] || { img_msg "WARNING: already copied: $line"; continue; }
     [[ $as =~ $IMG_NAME ]] || { img_msg "WARNING: not a plain image file name: $line (the image: $gen/$src)"; continue; }
@@ -113,22 +117,24 @@ image_copy() {
       img_msg "WARNING: $as is saved as $stem.$ext, the format image_gen wrote"
       as=$stem.$ext
     fi
+    # noclobber still opens an existing FIFO or device (a link to /dev/null is claimed with 0, a FIFO blocks the open),
+    # so a slot with any entry is skipped before the claim. One descriptor claims and fills, never reopening the entry
+    # by name; without `command`, a failed claim ends the subshell with 1 in POSIX mode, and the cleanup below would
+    # remove an entry that is not ours. A name taken meanwhile moves on to the next slot.
     dst=""
     for v in "" 2 3 4 5 6 7 8 9; do
       f=$OUT_DIR/$stem${v:+-v$v}.${as##*.}
-      [[ -e $f || -L $f ]] || { dst=$f; break; }
+      [[ -e $f || -L $f ]] && continue
+      rc=0
+      (set -C; command exec 3> "$f" || exit 9; cat -- "$gen/$src" >&3) 2> /dev/null || rc=$?
+      ((rc == 9)) && [[ -e $f || -L $f ]] && continue
+      dst=$f
+      break
     done
     [[ -n $dst ]] || { img_msg "WARNING: $as and its -v2 to -v9 siblings all exist: not copied (the image: $gen/$src)"; continue; }
-    # One descriptor claims and fills: the claimed entry is never reopened by name. Without `command`, a failed claim
-    # ends the subshell with 1 in POSIX mode, and the cleanup below would remove an entry that is not ours.
-    rc=0
-    (set -C; command exec 3> "$dst" || exit 9; cat -- "$gen/$src" >&3) 2> /dev/null || rc=$?
     case $rc in
       0) copied="$copied$src " nc=$((nc + 1)) IMAGE_FILES="${IMAGE_FILES:+$IMAGE_FILES;}$dst" ;;
-      9)
-        if [[ -e $dst || -L $dst ]]; then msg="$dst appeared meanwhile"; else msg="could not create $dst"; fi
-        img_msg "WARNING: $msg: not copied (the image: $gen/$src)"
-        ;;
+      9) img_msg "WARNING: could not create $dst: not copied (the image: $gen/$src)" ;;
       *)
         msg="WARNING: copying $gen/$src to $dst failed"
         if rm -f -- "$dst" 2> /dev/null; then
@@ -161,10 +167,10 @@ for ref in ${REF_IMAGES[@]+"${REF_IMAGES[@]}"}; do
   fi
 done
 
-# Checked before any dir is made. The copy step reads the generated_images of the home Codex ran with.
+# Checked before any dir is made.
 if [[ -n ${CODEX_HOME:-} ]]; then
   consult_no_newline "$CODEX_HOME"
-  CODEX_HOME=$(img_phys "$CODEX_HOME") ||
+  CODEX_HOME=$(img_phys "$CODEX_HOME/") ||
     { echo "ERROR: CODEX_HOME is not a directory, or resolves to a path holding a newline: $CODEX_HOME" >&2; exit 2; }
   export CODEX_HOME
 else
@@ -205,7 +211,7 @@ Rules:
 - Run no shell command, and create, copy, move or delete no file: the caller copies each image you name out of the folder image_gen saves it in.
 - One image_gen call per requested asset or variant. Inspect each result against the spec before you name it; regenerate at most once if it misses.
 - Keep any quoted text verbatim. Respect every avoid-list item.
-- Final reply, nothing else: one line per final image, in request order, `IMAGE=<file name image_gen saved it as, such as exec-....png> AS=<file name the request names>`. If the request names none, use `image-1.png`, `image-2.png`, ... A file name holds only letters, digits, `.`, `_` and `-`, and ends in .png, .jpg, .jpeg or .webp. If image generation is unavailable or refused, reply with the single line `IMAGEGEN_UNAVAILABLE=<one-sentence reason>`.
+- Final reply, nothing else: one line per final image, in request order, `IMAGE=<file name image_gen saved it as, such as exec-....png> AS=<file name the request names>`. If the request names none, use `image-1.png`, `image-2.png`, ... A file name starts with a letter or digit, holds only letters, digits, `.`, `_` and `-`, and ends in .png, .jpg, .jpeg or .webp. If image generation is unavailable or refused, reply with the single line `IMAGEGEN_UNAVAILABLE=<one-sentence reason>`.
 
 Request:
 EOF
