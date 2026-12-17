@@ -216,6 +216,11 @@ chmod 755 "${SNAP%/*}"
 gus_t "gate: a cache dir group can write is refused before its row is read: exit 3, a stop line naming it, no probe" sh -c '[ "$0" = 0 ] &&
   [ "$(cat "$1.rc")" = 3 ] && grep -Eqx "stop: no usable quota reading: .*/gemini-usage must be .*" "$1.out"' "$(gus_calls)" "$S/gw"
 gus_fresh
+gus_answer $'week 87 @+259000\nsession 99 @+7980' 0
+gus_run b4 "$GU" best
+gus_t "best: a cold cache probes once and answers from that reading" sh -c '[ "$0" = 1 ] && [ "$(cat "$1.rc")" = 0 ] &&
+  [ "$(cat "$1.out")" = "sub (week 87% left, 5h 99% left)" ]' "$(gus_calls)" "$S/b4"
+gus_fresh
 gus_answer "note login" 3
 gus_run g6 "$GU" gate
 gus_run b3 "$GU" best
