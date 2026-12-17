@@ -600,6 +600,14 @@ git -C "$(wt rl)" push -q origin rl-low && merge_pr 74 rl-low && git -C "$(wt rl
 git -C "$(wt rl)" branch -q -D rl-low && "${GC[@]}" -C "$(wt rl)" rebase -q main 2>/dev/null
 git -C "$(wt rl)" push -q origin worktree-rl && merge_pr 75 worktree-rl
 t "a lower layer rebased, squash-merged and deleted, the top rebased: done exit 0" "$AW" 'done' rl --merged
+env -C "$MR" "$AW" new dg --no-start >/dev/null 2>&1 && git -C "$(wt dg)" checkout -q --detach && work dg dg1.txt && work dg dg2.txt
+git -C "$(wt dg)" checkout -q -b dg-x && bump dg && "${GC[@]}" -C "$(wt dg)" rebase -q main && git -C "$(wt dg)" push -q origin dg-x
+merge_pr 78 dg-x && git -C "$(wt dg)" checkout -q worktree-dg
+refused "commits made detached, then branched, rebased and merged, refuse" "would drop the last ref" "$AW" 'done' dg --merged
+env -C "$MR" "$AW" new dx --no-start >/dev/null 2>&1 && work dx dx1.txt && work dx dx2.txt && bump dx && "${GC[@]}" -C "$(wt dx)" rebase -q main
+git -C "$(wt dx)" checkout -q --detach HEAD~1 && DX=$(git -C "$(wt dx)" rev-parse HEAD) && git -C "$(wt dx)" reset -q --hard main
+git -C "$(wt dx)" reset -q --hard "$DX" && git -C "$(wt dx)" checkout -q worktree-dx && git -C "$(wt dx)" reset -q --hard main
+t "a detached reset away and back inside a rebased branch, then a branch reset: done exit 0" "$AW" 'done' dx --merged
 env -C "$MR" "$AW" new rx --no-start >/dev/null 2>&1 && git -C "$(wt rx)" checkout -q -b rx-low && work rx rx1.txt && bump rx
 "${GC[@]}" -C "$(wt rx)" rebase -q main && git -C "$(wt rx)" checkout -q worktree-rx && git -C "$(wt rx)" branch -q -D rx-low
 refused "a layer rebased, then deleted unmerged, refuses" "would drop the last ref" "$AW" 'done' rx --merged

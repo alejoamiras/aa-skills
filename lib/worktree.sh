@@ -94,6 +94,8 @@ aw_walk_fns() {
     function wrote(b, s, mk, k) { if (!(b in last)) { last[b] = s; wk[b] = k; wb[++nw] = b }; if (mk) made[b] = 1 }
     function note(k, b) { if (!(k in tw)) tw[k] = b; else if (tw[k] != b) tw[k] = "" }
     function prove() { gl[++ng] = cand; if (!(cn in has) && !(cn in dn)) { dn[cn] = 1; print "D " cn }; ck = 0 }
+    function makes(m) { return m !~ /^cherry-pick: fast-forward$/ && (m ~ /^(commit( \([a-z-]+\))?|cherry-pick|revert|am): / \
+      || m ~ /^(merge|pull)[^:]*: Merge made by /) }
     function after(l) { return substr(l, index(l, " ") + 1, index(l, "\t") - index(l, " ") - 1) }   # new, ident, time
     # A write to the checked-out branch is logged as the same row in the HEAD reflog and the branch reflog, so that
     # twin (tw) names the branch; a row in two reflogs names none. Rows a branch inherited from a copy (branch -c)
@@ -120,8 +122,8 @@ aw_walk_fns() {
 
 # aw_walk <worktree> <checked-out branch, or empty when detached>: reads the worktree's HEAD reflog and prints
 # `W <branch> <oid>` for each branch it made a commit on (oid: its last write there, of any kind), `O <oid>` for a
-# commit HEAD held detached, or on a branch deleted or recreated since, that no branch's reflog names, `V <oid> <tip>`
-# for one of those HEAD only visited, detached from a branch then at <tip>, `G <tip>` for the old tip of a rebase run
+# commit HEAD held detached, or on a branch deleted or recreated since, that no branch's reflog names (`O <oid> made`
+# when HEAD made it detached), `V <oid> <tip>` for one of those HEAD only visited, detached from a branch then at <tip>, `G <tip>` for the old tip of a rebase run
 # on its own branch, `R <branch>` for a branch to leave alone (recreated, or moved since the worktree's last write)
 # and `D <branch>` for a deleted one it wrote to. Fails on a reftable repository, which keeps no logs/HEAD.
 aw_walk() {
@@ -165,13 +167,12 @@ aw_walk() {
         if (cur == "") orphan(new)
       } else if (($0 in tw) && tw[$0] != "") {
         cur = tw[$0]; sure = 1; if (ck) { if (cur == cn) prove(); else ck = 0 }
-        wrote(cur, new, msg !~ /^cherry-pick: fast-forward$/ && (msg ~ /^(commit( \([a-z-]+\))?|cherry-pick|revert|am): / \
-          || msg ~ /^(merge|pull)[^:]*: Merge made by /), $0)
+        wrote(cur, new, makes(msg), $0)
       } else if (($0 in tw) || ((cur in has) && !(cur in logged))) {
         # HEAD was on some branch: one of two that logged the same row, or one that keeps no reflog. Nothing to check.
       } else {
         if (ck && (cn in logged)) ck = 0
-        if (cur == "") dm[new] = 1
+        if (cur == "" && makes(msg)) dm[new] = 1
         if (sure && (cur in has) && !(cur in r)) { r[cur] = 1; print "R " cur }
         if (sure && cur != "" && !(cur in has) && !(cur in dn)) { dn[cur] = 1; print "D " cur }
         if (msg ~ /^commit \(amend\)/) sup[old] = 1
@@ -182,7 +183,7 @@ aw_walk() {
     END {
       for (i = 1; i <= nw; i++) if (wb[i] in made) print (wk[wb[i]] == lastk[wb[i]] ? "W " : "R ") wb[i] " " last[wb[i]]
       for (i = 1; i <= ng; i++) print "G " gl[i]
-      for (i = 1; i <= no; i++) print (ord[i] in vis && !(ord[i] in dm) ? "V " ord[i] " " vis[ord[i]] : "O " ord[i])
+      for (i = 1; i <= no; i++) print (ord[i] in dm ? "O " ord[i] " made" : ord[i] in vis ? "V " ord[i] " " vis[ord[i]] : "O " ord[i])
     }'
 }
 

@@ -576,7 +576,7 @@ done_prove_merged() {
 
 # done_walk <worktree>: aw_walk's records, settled. `W` stays only while it is the branch's tip, else `R`. A visited
 # commit inside the tip of the branch HEAD left (V) was that branch's to keep or drop, and one inside a rebased
-# branch's old tip (G) was rewritten, not lost; any other `O` stays.
+# branch's old tip (G) was rewritten, not lost, unless HEAD made it detached: no branch ever held it. Any other `O` stays.
 done_walk() {
   local walk kind b oid tip g gs=""
   walk="$(aw_walk "$1" "$pin_branch")" || return 1
@@ -586,7 +586,9 @@ done_walk() {
       D) echo "D $b" ;;
       O | V)
         [ "$kind" = O ] || ! git -C "$fetched_root" merge-base --is-ancestor "$b" "$oid" 2>/dev/null || continue
-        for g in $gs; do git -C "$fetched_root" merge-base --is-ancestor "$b" "$g" 2>/dev/null && continue 2; done
+        if [ "$oid" != made ]; then
+          for g in $gs; do git -C "$fetched_root" merge-base --is-ancestor "$b" "$g" 2>/dev/null && continue 2; done
+        fi
         echo "O $b" ;;
       W | R)
         if tip="$(git -C "$fetched_root" rev-parse --verify --quiet "refs/heads/$b")"; then
