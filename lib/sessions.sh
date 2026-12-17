@@ -448,11 +448,11 @@ ses_claude_offer() {   # <label> <id> <folder>
 ses_claude_route() {   # <label> <home> <id> <folder>
   local o row rname note obs tier
   for o in ${SES_OPTS[@]+"${SES_OPTS[@]}"}; do [[ ${o} == --model=* ]] && TARGET_MODEL=${o#--model=}; done
-  if [[ $2 == "${MAIN_DIR}" ]] && slot_out; then   # any account may take it, the one paired with the slot included
-    ses_say "main: ~/.claude is not logged in"; ses_claude_offer main "$3" "$4"; exit 1
-  fi
   ensure_snapshot live
   (($(snapshot_age) > TTL)) && ses_refresh
+  if [[ $2 == "${MAIN_DIR}" ]] && slot_out; then   # no exclusion: any account may take it, an alias of the slot included
+    ses_say "main: ~/.claude is not logged in"; ses_claude_offer "" "$3" "$4"; exit 1
+  fi
   row=$(snapshot_rows 2> /dev/null | awk -F'\t' -v n="$1" -v slot="$([[ $2 == "${MAIN_DIR}" ]] && printf 1)" '
     slot && $11 == 1 { a = $0 } $2 == n { r = $0 } END { print (a != "" ? a : r) }')
   IFS=$'\t' read -r _ rname _ _ _ _ _ _ _ _ _ _ obs _ _ _ note <<< "${row}"

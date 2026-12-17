@@ -369,7 +369,7 @@ t "table: a reset beyond one window shows no time" grep -qE 'tk-free +│[^│]*
 echo team > "$HOME/.claude/plan"
 t "pairing: never by org on a team plan" grep -q '"account":"main","active":true' <(nr --json)
 rm -f "$HOME/.claude/plan"
-# An empty slot: no row, never current, best or launched, refused by name, though the snapshot predates the logout.
+# The second best and the run read a snapshot taken before the logout.
 ER="$S/empty-root"; mkdir -p "$ER/solo"; ahead 2 > "$ER/solo/reset"; er() { env -u CLAUDE_USAGE_SKIP_MAIN CLAUDE_USAGE_MODEL=sonnet CLAUDE_ACCOUNTS_ROOT="$ER" XDG_CACHE_HOME="$S/cache-er" "$CU" "$@"; }
 er refresh; b=$(er best); touch "$HOME/.claude/loggedout"; b="$b|$(er best)"; er run -p x 2> /dev/null; l=$(last); { er run main; er resolve =main; er show main; } > "$S/er.err" 2>&1
 er > "$S/er.out"; er --json >> "$S/er.out"; er refresh; er statusline >> "$S/er.out"; c=$(er current); rm "$HOME/.claude/loggedout"

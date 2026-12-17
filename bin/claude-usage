@@ -1190,7 +1190,7 @@ best_row() {
     [[ -z ${name} ]] && continue
     # Expiry and the slot's login are re-checked live: the snapshot can predate either.
     [[ ${plan} == token && $(token_days_left "$(key_for "${name}")") == -* ]] && continue
-    [[ ${name} == main ]] && slot_out && continue
+    [[ ${name} == main && ${tier} != 3 ]] && slot_out && continue
     case ${tier} in
       0) printf '%s\t%s\t%s\t%s\tok\t%s\n' "${name}" "${pv}" "${pl}" "${wr}" "${wa}"; return 0 ;;
       1) [[ ${plan} == token ]] && pl=token
@@ -1567,7 +1567,7 @@ cmd_resolve() {
   else
     key=$(resolve_key "${q}") || exit 1
   fi
-  # Named, the slot is checked live like best_row's picks: it can be logged out since the last probe.
+  # best_row already checked a selector's pick of the slot live; a named slot is checked here.
   [[ ${key} == main && ${q} != best && ${q} != other ]] && slot_out && die "main: ~/.claude is not logged in"
   printf '%s\n' "${key}"
   return "${rc}"
