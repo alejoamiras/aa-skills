@@ -143,6 +143,15 @@ CB=$(git -C "$(wt cb)" rev-parse HEAD) && git -C "$(wt cb)" switch -q --detach H
 git -C "$(wt cb)" switch -q -c cb-topic && bump cb && "${GC[@]}" -C "$(wt cb)" rebase -q main
 git -C "$MR" merge -q --ff-only cb-topic && git -C "$MR" push -q origin main
 t "detached commits, a look back, a branch started on the tip, rebased and landed: done exit 0" "$AW" 'done' cb --merged
+env -C "$MR" "$AW" new nx --no-start >/dev/null 2>&1 && git -C "$(wt nx)" switch -q -c nx-topic && work nx nx1.txt && work nx nx2.txt && bump nx
+"${GC[@]}" -C "$(wt nx)" rebase -q main && git -C "$(wt nx)" switch -q --detach HEAD^ && git -C "$(wt nx)" switch -q -c nx-temp
+GIT_SEQUENCE_EDITOR=: "${GC[@]}" -C "$(wt nx)" rebase -q -i main && git -C "$(wt nx)" switch -q nx-topic && git -C "$(wt nx)" branch -q -D nx-temp
+git -C "$(wt nx)" reset -q --hard main
+t "a no-op interactive rebase on a branch made at an interior commit, deleted, then a reset: done exit 0" "$AW" 'done' nx --merged
+env -C "$MR" "$AW" new hy --no-start >/dev/null 2>&1 && git -C "$(wt hy)" switch -q -c hy-topic && work hy hy1.txt && work hy hy2.txt && bump hy
+"${GC[@]}" -C "$(wt hy)" rebase -q main && git -C "$(wt hy)" switch -q --detach && git -C "$(wt hy)" reset -q --hard HEAD^
+git -C "$(wt hy)" switch -q hy-topic && git -C "$(wt hy)" branch -q -m "$(printf 'abc%.0s' $(seq 13))a" 2>/dev/null && git -C "$(wt hy)" reset -q --hard main
+t "a branch later renamed to a hex-looking name: done exit 0" "$AW" 'done' hy --merged
 env -C "$MR" "$AW" new lr --no-start >/dev/null 2>&1 && git -C "$(wt lr)" checkout -q -b lr-topic && work lr lr.txt && git -C "$(wt lr)" checkout -q worktree-lr
 git -C "$MR" branch -q -f lr-topic main && work lr lr2.txt
 LR=$("$AW" 'done' lr --merged 2>&1) && echo "FAIL  ...lr unexpectedly succeeded"

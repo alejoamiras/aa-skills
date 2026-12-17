@@ -161,20 +161,20 @@ aw_walk() {
         k = b "\t" after($0); b = nm(b); np = 0; ad = ""; uf = ""
         if (ck && b == cn) prove()
         if (msg !~ / \(finish\): /) {} else if ((k in tw) && tw[k] != "") { if (tw[k] != b) left(b); wrote(tw[k], new, !ffw[k], k) }
-        else { if (!(k in tw)) { uf = b; ufn = new; mh[new] = 1 }; orphan(new) }
+        else { if (!(k in tw)) { uf = b; ufn = new }; orphan(new) }
         inrb = 1; fin = msg ~ / \(finish\): /; cur = b; sure = 0; ck = 0
       } else if (inrb && msg ~ / \(start\): checkout /) {
         # A rebase that moved b logs a twin in b, so b lacking it was recreated or deleted since (a no-op logs none).
-        inrb = 0; if (uf != "") { if (old != ufn) left(uf); else sure = 1 }; uf = ""   # no-op: HEAD stayed there (K38)
+        inrb = 0; if (uf != "") { if (old != ufn) { left(uf); mh[ufn] = 1 } else sure = 1 }; uf = ""   # no-op: HEAD stayed (K38)
         if (fin && old != new) { ck = 1; cand = old; cn = cur }
       } else if (inrb && msg !~ /^checkout: moving from /) {
       } else if (msg ~ /^checkout: moving from /) {
         inrb = 0; uf = ""; rest = substr(msg, 23); from = substr(rest, 1, index(rest, " to ") - 1)
-        if (!hex(from)) from = nm(from)
+        fx = hex(from); if (!fx) from = nm(from)   # a name renamed since may look like an oid now
         if (ck && nm(substr(rest, index(rest, " to ") + 4)) == cn) prove(); else ck = 0
         if (cur == "") { orphan(new); pv[++np] = new }
-        if (cur == "" && !hex(from)) { for (i = 1; i <= np; i++) vis[pv[i]] = vis[pv[i]] " " old; np = 0 }
-        if (!hex(from)) { cur = from; sure = 1 } else { orphan(old); if (cur != "") { np = 0; ad = old == new ? old : "" }; cur = "" }
+        if (cur == "" && !fx) { for (i = 1; i <= np; i++) vis[pv[i]] = vis[pv[i]] " " old; np = 0 }
+        if (!fx) { cur = from; sure = 1 } else { orphan(old); if (cur != "") { np = 0; ad = old == new ? old : "" }; cur = "" }
       } else if (msg ~ /^rebase[^:(]*: checkout /) {
         if (cur == "") orphan(new)
         cur = nm(substr(msg, index(msg, ": checkout ") + 11)); sure = 0; np = 0; ad = ""; if (ck && cur == cn) prove(); else ck = 0
