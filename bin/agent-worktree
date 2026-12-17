@@ -565,10 +565,9 @@ done_prove_merged() {
     done_proven "$b" "$tip" "$del"
     [ "$AW_KIND" != ancestry ] || anc="$anc$b"$'\n'
   done <<< "$cands"
-  # A merged PR head under a name the walk met (proven by ancestry, deleted, renamed or recreated since) can hold a
-  # lower layer, a detached HEAD or a flagged commit.
+  # An ancestry proof skips the PR lookup, so those names' heads and the former names' heads join AW_HEADS before any
+  # tip is tried against another branch's PR.
   while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$anc$gone"
-  # Only now is AW_HEADS complete: a tip inside any head proves its branch (a lower layer inside its upper's PR).
   while read -r b tip del rwhy; do
     [ -n "$b" ] || continue
     if aw_via "$fetched_root" "$tip"; then done_proven "$b" "$tip" "$del"

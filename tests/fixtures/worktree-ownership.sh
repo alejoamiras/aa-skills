@@ -136,6 +136,7 @@ git -C "$(wt nf)" switch -q worktree-nf && git -C "$(wt nf)" branch -q -D nf-new
 t "a branch renamed while checked out, rebased, merged and deleted: done exit 0" "$AW" 'done' nf --merged
 env -C "$MR" "$AW" new ng --no-start >/dev/null 2>&1 && git -C "$(wt ng)" switch -q -c ng-old && work ng ng1.txt && bump ng
 "${GC[@]}" -C "$(wt ng)" rebase -q main && git -C "$(wt ng)" branch -q -m ng-old ng-new && git -C "$(wt ng)" push -q origin ng-new && merge_pr 98 ng-new
+git -C "$(wt ng)" push -q origin :ng-new && git -C "$(wt ng)" fetch -q --prune origin
 git -C "$(wt ng)" switch -q worktree-ng && git -C "$(wt ng)" branch -q -D ng-new
 t "...the same with the rename after the rebase: done exit 0" "$AW" 'done' ng --merged
 env -C "$MR" "$AW" new cb --no-start >/dev/null 2>&1 && git -C "$(wt cb)" switch -q --detach && work cb cb1.txt && work cb cb2.txt
@@ -152,6 +153,18 @@ env -C "$MR" "$AW" new hy --no-start >/dev/null 2>&1 && git -C "$(wt hy)" switch
 "${GC[@]}" -C "$(wt hy)" rebase -q main && git -C "$(wt hy)" switch -q --detach && git -C "$(wt hy)" reset -q --hard HEAD^
 git -C "$(wt hy)" switch -q hy-topic && git -C "$(wt hy)" branch -q -m "$(printf 'abc%.0s' $(seq 13))a" 2>/dev/null && git -C "$(wt hy)" reset -q --hard main
 t "a branch later renamed to a hex-looking name: done exit 0" "$AW" 'done' hy --merged
+env -C "$MR" "$AW" new al --no-start >/dev/null 2>&1 && git -C "$(wt al)" switch -q -c al-topic && work al al-topic.txt
+git -C "$(wt al)" switch -q -c al-old worktree-al && work al al-wip.txt && git -C "$(wt al)" switch -q worktree-al && git -C "$(wt al)" switch -q al-old
+"${GC[@]}" -C "$MR" commit -q --allow-empty -m al-advance && "${GC[@]}" -C "$(wt al)" rebase -q --merge main al-topic
+git -C "$(wt al)" branch -q -D al-old && git -C "$(wt al)" branch -q -m al-old
+git -C "$MR" merge -q --ff-only al-old && git -C "$MR" push -q origin main
+refused "a branch rebased by name, then renamed to a name deleted just before, refuses for the old branch's commit" "would drop the last ref" "$AW" 'done' al --merged
+env -C "$MR" "$AW" new fq --no-start >/dev/null 2>&1 && work fq fq1.txt && work fq fq2.txt
+"${GC[@]}" -C "$MR" commit -q --allow-empty -m fq-advance && git -C "$MR" push -q origin main && "${GC[@]}" -C "$(wt fq)" rebase -q --merge main
+git -C "$(wt fq)" switch -q --detach HEAD^ && FQ=$(git -C "$(wt fq)" rev-parse HEAD) && git -C "$(wt fq)" switch -q -c fq-temp main
+"${GC[@]}" -C "$(wt fq)" rebase -q --merge "$FQ" && git -C "$(wt fq)" switch -q worktree-fq && git -C "$(wt fq)" branch -q -D fq-temp
+git -C "$(wt fq)" reset -q --hard main
+t "a fast-forwarding rebase onto a rebased interior commit, its branch deleted, then a reset: done exit 0" "$AW" 'done' fq --merged
 env -C "$MR" "$AW" new lr --no-start >/dev/null 2>&1 && git -C "$(wt lr)" checkout -q -b lr-topic && work lr lr.txt && git -C "$(wt lr)" checkout -q worktree-lr
 git -C "$MR" branch -q -f lr-topic main && work lr lr2.txt
 LR=$("$AW" 'done' lr --merged 2>&1) && echo "FAIL  ...lr unexpectedly succeeded"
