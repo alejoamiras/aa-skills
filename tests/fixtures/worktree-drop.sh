@@ -29,6 +29,7 @@ t "...the branch locally and on origin" gone "$(wt xw)" worktree-xw
 
 env -C "$MR" "$AW" new xc --no-start >/dev/null 2>&1 && work xc xc.txt
 git -C "$MR" config filter.hide.clean 'tr -d X' && echo aX > "$(wt xc)/xf.txt" && echo 'xf.txt filter=hide' > "$(wt xc)/.gitattributes"
+echo m1 > "$(wt xc)/xm.txt" && touch -t 200001010000 "$(wt xc)/xm.txt" && git -C "$(wt xc)" add xm.txt
 git -C "$(wt xc)" add xf.txt .gitattributes && "${GC[@]}" -C "$(wt xc)" commit -qm xf && git -C "$(wt xc)" push -q origin worktree-xc
 echo edit >> "$(wt xc)/README.md" && git -C "$MR" config core.autocrlf true
 echo 1 > "$(wt xc)/q" && echo 1 > "$(wt xc)/\"q\"" && ln -s t "$(wt xc)/sl"
@@ -40,6 +41,8 @@ changed "a new staged version, the working copy unchanged" 'cp "$(wt xc)/README.
 changed "a line-ending-only edit under core.autocrlf" 'printf "xc.txt\r\n" > "$(wt xc)/xc.txt"'
 changed "an executable bit on the edited file" 'chmod +x "$(wt xc)/README.md"'
 changed "a same-size edit a clean filter hides from status" 'echo Xa > "$(wt xc)/xf.txt" && touch -t 200001010000 "$(wt xc)/xf.txt"'
+changed "a same-size edit that keeps the mtime under core.trustctime=false" 'git -C "$MR" config core.trustctime false &&
+  echo m2 > "$(wt xc)/xm.txt" && touch -t 200001010000 "$(wt xc)/xm.txt"'
 changed "an edit to a file named with quotes" 'echo 2 > "$(wt xc)/\"q\""'
 changed "a newline added to a link target" 'ln -sfn "t
 " "$(wt xc)/sl"'
@@ -48,6 +51,7 @@ changed "a PR opened" : GH_OPEN_HEAD=9
 changed "a new commit" 'work xc xc2.txt'
 changed "origin repointed to another repository" 'git -C "$MR" remote set-url origin git@github.com:o/other.git'
 git -C "$MR" remote set-url origin git@github.com:o/r.git && git -C "$MR" config --unset core.autocrlf && git -C "$MR" config --unset filter.hide.clean
+git -C "$MR" config --unset core.trustctime
 t "drop: a session inside its worktree can preview its drop" env -C "$(wt xc)" "$AW" 'done' xc --drop
 t "...and the worktree is still there" test -e "$(wt xc)/.git"
 
@@ -83,8 +87,15 @@ done
 refused "done: --force is retired, naming --drop" "--drop" "$AW" 'done' xn --force
 
 # Plain done keeps every branch, and refuses to lose a commit only the worktree's reflog holds.
-env -C "$MR" "$AW" new xp --no-start >/dev/null 2>&1 && git -C "$(wt xp)" checkout -q --detach && work xp xp.txt && git -C "$(wt xp)" checkout -q worktree-xp
+env -C "$MR" "$AW" new xp --no-start >/dev/null 2>&1 && git -C "$(wt xp)" checkout -q --detach && work xp xp.txt && XPO=$(git -C "$(wt xp)" rev-parse HEAD)
+git -C "$(wt xp)" checkout -q worktree-xp
 refused "done: a detached commit only the reflog holds refuses" "would drop the last ref" "$AW" 'done' xp
+git -C "$(wt xp)" update-ref refs/worktree/keep "$(git -C "$MR" commit-tree -m private "$(git -C "$MR" rev-parse 'main^{tree}')")"
+git -C "$(wt xp)" branch -q xp-keep "$XPO"
+printf '%s %s %s\n' "$(git -C "$MR" rev-parse main)" "$(git -C "$MR" rev-parse main~1)" "$(git -C "$(wt xp)" rev-parse refs/worktree/keep)" > "$MR/.git/info/grafts"
+refused "done: a graft that fakes ancestry refuses plain done" "fake ancestry" "$AW" 'done' xp
+refused "...and a drop preview" "fake ancestry" "$AW" 'done' xp --drop
+rm -f "$MR/.git/info/grafts"
 git -C "$MR" worktree add -q "$MR/.claude/worktrees/agent-p" -b worktree-agent-p main
 t "done: an unregistered path (trailing slash) is removed, its branch kept" sh -c '"$0" done "$1/" && [ ! -d "$1" ] &&
   git -C "$2" show-ref -q --verify refs/heads/worktree-agent-p' "$AW" "$MR/.claude/worktrees/agent-p" "$MR"

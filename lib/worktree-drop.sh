@@ -42,6 +42,7 @@ done_quiet() {
 # shellcheck disable=SC2120  # done_remove_merged passes the doomed branches
 done_keeps() {
   local walk lost
+  aw_grafted "$root" || die "refusing: $AW_WHY — remove it or tear $path down by hand. Nothing was removed"
   walk="$(done_walk "$path")" || die "refusing: can't read $path's reflog"
   AW_WALK=$walk AW_ORPHANS="$(awk '$1 == "O" { print $2 }' <<< "$walk")" AW_DETACHED=""
   [ -n "$pin_branch" ] || AW_DETACHED="$pin_head"
@@ -63,8 +64,7 @@ done_remove_own() {
     | while read -r b; do echo "branch kept: $b"; done
 }
 
-# --drop previews what a forced removal discards and prints an id; --drop --confirm <id> removes it only when the id,
-# recomputed under the lock, still matches. The network answers come first, outside the lock.
+# The network answers come first, outside the manifest lock; the confirm recomputes the id under it.
 done_drop() {
   local path root id unreg tgt
   done_target "$arg"; path=$RESOLVED_PATH unreg=$AW_UNREG
@@ -108,6 +108,7 @@ drop_local() {
   local -a doomed=()
   pin_head=$(git -C "$path" rev-parse --verify --quiet HEAD) || die "refusing: $path's HEAD has no commit (an unborn branch). Nothing was removed"
   pin_branch=$(git -C "$path" branch --show-current)
+  aw_grafted "$root" || die "refusing: $AW_WHY — remove it or tear $path down by hand. Nothing was removed"
   walk="$(done_walk "$path")" || die "refusing: can't read $path's reflog"
   ws=" $(awk '$1 == "W" { printf "%s ", $2 }' <<< "$walk")" rs=" $(awk '$1 == "R" { printf "%s ", $2 }' <<< "$walk")"
   { [ "$AW_UNREG" = 1 ] && [ "$own" != "$pin_branch" ]; } || ws="$ws$own "
@@ -187,7 +188,7 @@ drop_rem() {
 
 # `remove --force` skips git's refusals for changes and initialized submodules (a lock still stops it), so drop refuses
 # submodule repositories and nested ones itself: status shows those as `?? <dir>/`, or file by file when bare. Each
-# listing must end in the record \001, which git never prints and which follows only its success.
+# listing must end in the record \001, never a whole record of git's, printed only after git succeeds.
 drop_checks() {
   local e p d g ok
   done_quiet "$((1 - AW_UNREG))"
@@ -218,7 +219,7 @@ drop_checks() {
   [ "$ok" = 1 ] || die "refusing: can't read the status of $path. Nothing was removed"
 }
 
-# The id binds the lists the preview printed as well as what git reads now, so nothing the preview missed can go.
+# The id binds the exact lists the preview printed, besides what git and the files hold now.
 drop_id() { drop_stream | git hash-object --stdin; }
 drop_stream() {
   local phys

@@ -71,6 +71,11 @@ AW_LIB=$(f=${BASH_SOURCE[0]}
 # and replace refs or a graft file make an unmerged commit read as an ancestor of the trunk. Probes refresh no index.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_CONFIG
 export GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
+# Clean means content: with core.trustctime off, an edit that keeps size and mtime would read as unchanged.
+AW_N=${GIT_CONFIG_COUNT:-0}
+[[ $AW_N =~ ^[0-9]+$ ]] || AW_N=0
+export "GIT_CONFIG_KEY_$AW_N=core.trustctime" "GIT_CONFIG_VALUE_$AW_N=true" "GIT_CONFIG_KEY_$((AW_N + 1))=core.checkStat" \
+  "GIT_CONFIG_VALUE_$((AW_N + 1))=default" GIT_CONFIG_COUNT=$((AW_N + 2))
 
 AGENTS_DIR="${AGENTS_DIR:-$HOME/.agents}"
 # `done` changes directory and may delete the one a relative path runs through.

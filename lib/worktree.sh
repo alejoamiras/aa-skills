@@ -66,11 +66,17 @@ aw_origin_same() {
 # AW_TRUNK the branch proven against (<name>, else the default); AW_TRUNK_SHA its tip, fetched now and pinned. Only
 # that tracking ref is written, and only forward: `--refmap=` switches off the configured refspecs, which could move
 # local branches, and a rewritten trunk refuses rather than drop the old tip's last ref here.
-aw_trunk() {
-  local root="$1" g out
+# aw_grafted <root>: fails unless the clone has no info/grafts; GIT_NO_REPLACE_OBJECTS leaves grafts in force, and one
+# can make any commit read as reachable.
+aw_grafted() {
+  local g
   AW_WHY="can't read the clone's git dir"
-  g=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || return 1
+  g=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) || return 1
   [ ! -e "$g/info/grafts" ] || { AW_WHY="the clone has info/grafts, which can fake ancestry"; return 1; }
+}
+aw_trunk() {
+  local root="$1" out
+  aw_grafted "$root" || return 1
   out=$(GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote --symref origin HEAD 2>/dev/null) \
     || { AW_WHY="can't read origin's default branch (offline?)"; return 1; }
   AW_DEFAULT=$(awk -F'\t' '$2 == "HEAD" && $1 ~ /^ref: refs\/heads\// { sub(/^ref: refs\/heads\//, "", $1); print $1; exit }' <<< "$out")
