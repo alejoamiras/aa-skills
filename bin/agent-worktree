@@ -552,10 +552,10 @@ done_prove_merged() {
   aw_origin "$fetched_root"
   aw_trunk "$fetched_root" "$trunk_name" || die "$AW_WHY — the merge can't be proven against a stale trunk. Nothing was removed"
   pin_head="$(git -C "$RESOLVED_PATH" rev-parse --verify --quiet HEAD)" \
-    || die "refusing: $RESOLVED_PATH's HEAD has no commit (an unborn branch). Nothing was removed"
+    || die "refusing: $RESOLVED_PATH's HEAD has no commit (an unborn branch). Nothing was removed — commit or switch to a branch, then rerun"
   pin_branch="$(git -C "$RESOLVED_PATH" branch --show-current)"
   [ -z "$pin_branch" ] || { [ "$pin_branch" != "$AW_TRUNK" ] && [ "$pin_branch" != "$AW_DEFAULT" ]; } \
-    || die "refusing: $RESOLVED_PATH is on the trunk branch itself"
+    || die "refusing: $RESOLVED_PATH is on the trunk branch itself — switch it off (git switch --detach) and rerun"
   AW_HEADS=""
   done_candidates
   while read -r b tip del; do
@@ -565,21 +565,21 @@ done_prove_merged() {
     done_proven "$b" "$tip" "$del"
     [ "$AW_KIND" != ancestry ] || anc="$anc$b"$'\n'
   done <<< "$cands"
-  # Every merged PR head of a name this worktree wrote can hold a lower layer, a detached HEAD or a flagged commit,
-  # whatever proved that name or left it: an upper on the trunk since, deleted, or recreated.
+  # A merged PR head under a name the walk met (proven by ancestry, deleted, renamed or recreated since) can hold a
+  # lower layer, a detached HEAD or a flagged commit.
   while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$anc$gone"
-  # Then each tip inside any of those heads: a lower layer inside its upper's PR, whichever came first.
+  # Only now is AW_HEADS complete: a tip inside any head proves its branch (a lower layer inside its upper's PR).
   while read -r b tip del rwhy; do
     [ -n "$b" ] || continue
     if aw_via "$fetched_root" "$tip"; then done_proven "$b" "$tip" "$del"
     else kept="${kept}branch kept ($rwhy): $b"$'\n'; [ "$b" != "$pin_branch" ] || why=$rwhy; fi
   done <<< "$todo"
-  [ -z "$why" ] || die "refusing: $pin_branch is not proven merged: $why. Nothing was removed"
+  [ -z "$why" ] || die "refusing: $pin_branch is not proven merged: $why. Nothing was removed — if it landed another way, reset it there (git reset --hard origin/$AW_TRUNK in $RESOLVED_PATH) and rerun"
   if [ -n "$pin_branch" ]; then
     [ -n "$head_ok" ] || die "refusing: $pin_branch could not be read while its merge was being proven — rerun. Nothing was removed"
   else
     aw_covered "$fetched_root" "$pin_head" \
-      || die "refusing: $RESOLVED_PATH's detached HEAD ${pin_head:0:9} is not on origin/$AW_TRUNK nor inside a merged PR. Nothing was removed"
+      || die "refusing: $RESOLVED_PATH's detached HEAD ${pin_head:0:9} is not on origin/$AW_TRUNK nor inside a merged PR. Nothing was removed — switch it to origin/$AW_TRUNK or onto a branch, then rerun"
   fi
 }
 
@@ -617,8 +617,8 @@ done_walk() {
 }
 
 # Candidates (`<branch> <tip> <1|0>`): worktree-<slug> and each branch this worktree made a commit on go (1) unless
-# they moved or were recreated since (R, which always wins); HEAD's branch comes first, and when it is none of those it
-# is proven only for HEAD's sake and for the heads that prove lower layers (0). Position alone nominates nothing: a
+# they moved, were renamed or were recreated since (R, which always wins); HEAD's branch, when it is none of those, is
+# proven only for HEAD's sake and for the heads that prove lower layers (0). Position alone nominates nothing: a
 # branch between HEAD and the trunk may be anyone's.
 done_candidates() {
   local walk b tip rs ws seen=" "
@@ -660,7 +660,7 @@ done_remove_merged() {
     || die "refusing: can't read the status of $path"
   [ -z "$st" ] || die "refusing: $path has uncommitted or untracked files — commit or delete them and rerun (--merged never discards work)"
   aw_hidden "$path" || die "refusing: index flags (assume-unchanged or skip-worktree) can hide edits in $path — clear them and rerun"
-  busy="$(aw_busy "$path")"; [ -z "$busy" ] || die "refusing: $path has a $busy in progress"
+  busy="$(aw_busy "$path")"; [ -z "$busy" ] || die "refusing: $path has a $busy in progress — finish or abort it, then rerun"
   walk="$(done_walk "$path")" || die "refusing: can't read $path's reflog"
   AW_ORPHANS="$(printf '%s\n' "$walk" | awk '$1 == "O" { print $2 }')"
   AW_DETACHED=""; [ -n "$pin_branch" ] || AW_DETACHED="$pin_head"

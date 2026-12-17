@@ -123,6 +123,26 @@ env -C "$MR" "$AW" new up --no-start >/dev/null 2>&1 && work up up1.txt && git -
 git -C "$(wt up)" push -q origin up-topic && merge_pr 94 up-topic && git -C "$(wt up)" reset -q --hard main && work up up3.txt
 git -C "$(wt up)" push -q -f origin up-topic && merge_pr 95 up-topic && git -C "$(wt up)" switch -q worktree-up
 t "HEAD inside the first of two merged PRs from one upper name: done exit 0" "$AW" 'done' up --merged
+env -C "$MR" "$AW" new ta --no-start >/dev/null 2>&1 && git -C "$(wt ta)" switch -q -c ta-topic && work ta ta1.txt && bump ta
+"${GC[@]}" -C "$(wt ta)" rebase -q main && git -C "$(wt ta)" switch -q --detach HEAD && git -C "$(wt ta)" switch -q ta-topic
+git -C "$(wt ta)" switch -q worktree-ta && git -C "$(wt ta)" branch -q -D ta-topic
+refused "a rebased branch, looked at detached, then deleted unmerged, refuses" "would drop the last ref" "$AW" 'done' ta --merged
+env -C "$MR" "$AW" new mr --no-start >/dev/null 2>&1 && work mr mr.txt && git -C "$(wt mr)" push -q origin worktree-mr
+merge_pr 96 worktree-mr && git -C "$(wt mr)" branch -q -m mr-renamed
+t "worktree-<slug> merged, then renamed while checked out: done exit 0" "$AW" 'done' mr --merged
+env -C "$MR" "$AW" new nf --no-start >/dev/null 2>&1 && git -C "$(wt nf)" switch -q -c nf-old && work nf nf1.txt && git -C "$(wt nf)" branch -q -m nf-old nf-new
+bump nf && "${GC[@]}" -C "$(wt nf)" rebase -q main && git -C "$(wt nf)" push -q origin nf-new && merge_pr 97 nf-new
+git -C "$(wt nf)" switch -q worktree-nf && git -C "$(wt nf)" branch -q -D nf-new
+t "a branch renamed while checked out, rebased, merged and deleted: done exit 0" "$AW" 'done' nf --merged
+env -C "$MR" "$AW" new ng --no-start >/dev/null 2>&1 && git -C "$(wt ng)" switch -q -c ng-old && work ng ng1.txt && bump ng
+"${GC[@]}" -C "$(wt ng)" rebase -q main && git -C "$(wt ng)" branch -q -m ng-old ng-new && git -C "$(wt ng)" push -q origin ng-new && merge_pr 98 ng-new
+git -C "$(wt ng)" switch -q worktree-ng && git -C "$(wt ng)" branch -q -D ng-new
+t "...the same with the rename after the rebase: done exit 0" "$AW" 'done' ng --merged
+env -C "$MR" "$AW" new cb --no-start >/dev/null 2>&1 && git -C "$(wt cb)" switch -q --detach && work cb cb1.txt && work cb cb2.txt
+CB=$(git -C "$(wt cb)" rev-parse HEAD) && git -C "$(wt cb)" switch -q --detach HEAD^ && git -C "$(wt cb)" switch -q --detach "$CB"
+git -C "$(wt cb)" switch -q -c cb-topic && bump cb && "${GC[@]}" -C "$(wt cb)" rebase -q main
+git -C "$MR" merge -q --ff-only cb-topic && git -C "$MR" push -q origin main
+t "detached commits, a look back, a branch started on the tip, rebased and landed: done exit 0" "$AW" 'done' cb --merged
 env -C "$MR" "$AW" new lr --no-start >/dev/null 2>&1 && git -C "$(wt lr)" checkout -q -b lr-topic && work lr lr.txt && git -C "$(wt lr)" checkout -q worktree-lr
 git -C "$MR" branch -q -f lr-topic main && work lr lr2.txt
 LR=$("$AW" 'done' lr --merged 2>&1) && echo "FAIL  ...lr unexpectedly succeeded"
