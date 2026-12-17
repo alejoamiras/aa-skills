@@ -189,7 +189,7 @@ aw_walk() {
         # branch, since two refs can have distinct histories before one takes the former name of the other.
         if (match(msg, /^Branch: renamed refs\/heads\/.* to refs\/heads\//) && new ~ /^0+$/) {
           rn = substr(msg, RLENGTH + 1); on = substr(msg, 28, RLENGTH - 27 - 15)
-          cur = on; sure = 1; if (ck && cn == rn) cn = on; if (!(on in has)) left(on); if (!(rn in has)) left(rn)
+          cur = on; sure = 1; if (ck) { if (cn == rn) cn = on; else ck = 0 }; if (!(on in has)) left(on); if (!(rn in has)) left(rn)
         }
       } else if (($0 in tw) && tw[$0] != "") {
         if (sure && cur != "" && cur != tw[$0]) left(cur); else cur = tw[$0]

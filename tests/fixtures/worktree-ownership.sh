@@ -165,6 +165,16 @@ git -C "$(wt fq)" switch -q --detach HEAD^ && FQ=$(git -C "$(wt fq)" rev-parse H
 "${GC[@]}" -C "$(wt fq)" rebase -q --merge "$FQ" && git -C "$(wt fq)" switch -q worktree-fq && git -C "$(wt fq)" branch -q -D fq-temp
 git -C "$(wt fq)" reset -q --hard main
 t "a fast-forwarding rebase onto a rebased interior commit, its branch deleted, then a reset: done exit 0" "$AW" 'done' fq --merged
+env -C "$MR" "$AW" new ls --no-start >/dev/null 2>&1 && git -C "$(wt ls)" switch -q -c ls-topic && work ls ls-wip.txt && git -C "$(wt ls)" branch -q -m ls-parked
+git -C "$MR" switch -q -c ls-topic && echo t > "$MR/ls-target.txt" && git -C "$MR" add ls-target.txt && "${GC[@]}" -C "$MR" commit -qm ls-target
+git -C "$MR" switch -q main && "${GC[@]}" -C "$MR" commit -q --allow-empty -m ls-advance && "${GC[@]}" -C "$(wt ls)" rebase -q --merge main ls-topic
+git -C "$(wt ls)" branch -q -D ls-parked && git -C "$MR" merge -q --ff-only ls-topic && git -C "$MR" push -q origin main
+refused "the checked-out branch renamed away, a new one under its old name rebased from it, the renamed one deleted, refuses" "would drop the last ref" "$AW" 'done' ls --merged
+env -C "$MR" "$AW" new tz --no-start >/dev/null 2>&1 && work tz tz-wip.txt && git -C "$(wt tz)" branch -q -m tz-topic && git -C "$(wt tz)" branch -q -m tz-parked
+git -C "$MR" switch -q -c worktree-tz && echo t > "$MR/tz-target.txt" && git -C "$MR" add tz-target.txt && "${GC[@]}" -C "$MR" commit -qm tz-target
+git -C "$MR" switch -q main && "${GC[@]}" -C "$MR" commit -q --allow-empty -m tz-advance && "${GC[@]}" -C "$(wt tz)" rebase -q --merge main worktree-tz
+git -C "$(wt tz)" branch -q -D tz-parked && git -C "$MR" merge -q --ff-only worktree-tz && git -C "$MR" push -q origin main
+refused "...the same rebasing a third name HEAD was on before both renames, refuses" "would drop the last ref" "$AW" 'done' tz --merged
 env -C "$MR" "$AW" new lr --no-start >/dev/null 2>&1 && git -C "$(wt lr)" checkout -q -b lr-topic && work lr lr.txt && git -C "$(wt lr)" checkout -q worktree-lr
 git -C "$MR" branch -q -f lr-topic main && work lr lr2.txt
 LR=$("$AW" 'done' lr --merged 2>&1) && echo "FAIL  ...lr unexpectedly succeeded"
