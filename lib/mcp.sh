@@ -259,9 +259,9 @@ mcp_validate() {
   ((rc == 0)) || mcp_fail "claude plugin validate rejects $1 (run it yourself to see why)"
 }
 
-# Deletes from home i its prunable entries. The test and mcp_quiet run inside config_update, under its lock, so an
-# entry edited since the listing stays. Prune holds the usage refresh lock, which a refresh that runs Claude on every
-# account also takes, across the write; a holder past its stale age can still lose it.
+# The test and mcp_quiet run inside config_update, under its lock, so an entry edited since the listing stays.
+# Prune holds the usage refresh lock, which a refresh that runs Claude on every account also takes, across
+# the write; a holder past its stale age can still lose it.
 mcp_delete() {
   local i="$1" p="$2" key="${MCP_KEYS[$1]}" cfg before after rc
   cfg=$(account_cfg "${key}")
