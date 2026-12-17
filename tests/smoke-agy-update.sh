@@ -91,7 +91,7 @@ saup_pin() {
 # A fresh owner: ~/.local/share links to $S/share, the shared dirs are 775 as umask 002 makes them, the old agy and
 # its pin labelled $1, and getent naming this HOME.
 saup_home() {
-  rm -rf "$H" "$S/share" "$C" && mkdir -p "$H/.cache/gemini-worker" "$H/.agents" "$H/.local/bin" "$S/share" "$C" &&
+  rm -rf "$H" "$S/share" "$C" "$S/err" && mkdir -p "$H/.cache/gemini-worker" "$H/.agents" "$H/.local/bin" "$S/share" "$C" &&
     ln -s "$S/share" "$H/.local/share" && chmod 775 "$H/.agents" "$H/.local" "$S/share" &&
     chmod 700 "$H/.cache/gemini-worker" && printf 'old agy\n' > "$H/.local/bin/agy" && chmod 755 "$H/.local/bin/agy" &&
     saup_pin "${1:-1.5.15}" && cp "$H/.agents/gemini-agy" "$S/pin.orig" && printf '%s\n' "$H" > "$C/home"
@@ -148,7 +148,7 @@ saup_installed() {
 }
 
 # Each recorded argv through the real curl, its -D file and URL swapped: --proto refuses a file URL (exit 1) only
-# after every option parsed (a bad one exits 2).
+# after every option parsed (a bad one exits 2). Its own leading -q keeps any ~/.curlrc out, the stub checks the code's.
 saup_real_curl() {
   local -a a b
   local i
@@ -159,7 +159,7 @@ saup_real_curl() {
       b+=("${a[i]}")
       [ "${a[i]}" = -D ] && b+=("$S/real-curl.h") && i=$((i + 1))
     done
-    env -i /usr/bin/curl "${b[@]}" file:///dev/null > /dev/null 2>&1
+    env -i /usr/bin/curl -q "${b[@]}" file:///dev/null > /dev/null 2>&1
     [ $? -eq 1 ] || return 1
   done < "$C/curl.log"
 }
@@ -254,9 +254,12 @@ saup_case_archive_cap() {
     saup_home && saup_offer 1.6.0 good && saup_run y
   saup_t "an archive exactly at its cap installs" saup_installed 1.6.0
   sed "s|^AUP_ARCHIVE_CAP=.*|AUP_ARCHIVE_CAP=$((n - 1))|" "$LIB" > "$S/lib-cap.sh" && saup_home &&
-    saup_offer 1.6.0 good && head -c 2097152 /dev/zero >> "$C/archive.body" && saup_run y
-  saup_t "over its cap: the stream is cut there, the download fails, untouched, declined" eval \
-    '[ -e "$C/archive.cut" ] && saup_said "the download failed" && saup_untouched && saup_declined 1.6.0'
+    saup_offer 1.6.0 good && saup_run y
+  saup_t "one byte over its cap: curl gets that cap, the download fails, untouched, declined" eval \
+    'grep -q -- "--max-filesize $((n - 1)) " "$C/curl.log" && saup_said "the download failed" && saup_untouched &&
+      saup_declined 1.6.0'
+  saup_home && saup_offer 1.6.0 good && head -c 2097152 /dev/zero >> "$C/archive.body" && saup_run y
+  saup_t "2 MiB over its cap: the stream is cut there" eval '[ -e "$C/archive.cut" ] && saup_said "the download failed"'
   LIB2=""
 }
 
@@ -270,6 +273,8 @@ saup_case_refusals() {
   saup_home 1.5.15-stub && saup_offer 1.6.0 good && saup_run y
   saup_t "a pin label that is not a version: nothing fetched or written" eval \
     'saup_fetches 0 && saup_quiet && [ ! -e "$STATE" ] && saup_untouched'
+  saup_home && saup_offer 1.6.0 good && printf '\0junk' >> "$H/.agents/gemini-agy" && saup_run y
+  saup_t "a pin with a NUL after its lines: nothing fetched" eval 'saup_fetches 0 && saup_quiet'
   saup_home && saup_offer 1.6.0 good && printf '%s\n' "$S/elsewhere" > "$C/home" && saup_run y
   saup_t "HOME other than the passwd home: nothing fetched" eval 'saup_fetches 0 && saup_quiet && saup_untouched'
   saup_home && saup_offer 1.6.0 good && chmod 777 "$H/.agents" && saup_run y

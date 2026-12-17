@@ -95,7 +95,7 @@ aup_state_read() {
   done < "${f}"
 }
 
-# $2, when given, is declined now. One write whose status is checked, then one rename.
+# $2, when given, is declined now.
 aup_state_write() {
   local now=$1 tmp v body
   [[ -n ${2:-} ]] && AUP_DECL[$2]=${now}
@@ -113,7 +113,8 @@ aup_pin_read() {
   [[ -f ${f} && ! -L ${f} && -r ${f} ]] && s=$(aup_t stat -c '%u %a %s' -- "${f}") || return 1
   read -r -a s <<< "${s}"
   [[ ${s[0]} == "${UID}" ]] && ((!(8#${s[1]} & 8#022) && s[2] <= 4096)) || return 1
-  IFS= read -r -d '' c < "${f}"
+  # A read that ends at a NUL, not at EOF, would parse only a prefix of the pin.
+  IFS= read -r -d '' c < "${f}" && return 1
   [[ ${c} =~ ${re} ]] || return 1
   AUP_OLD=${BASH_REMATCH[3]}
   [[ ${AUP_OLD} =~ ${AUP_VERSION_RE} ]] || return 1
@@ -135,7 +136,7 @@ aup_manifest() {
     -D "${t}/h" -o - "${AUP_MANIFEST}${AUP_ARCH}.json" 2> /dev/null |
     aup_t head -c $((AUP_MANIFEST_CAP + 1)) > "${t}/m"
   rc=("${PIPESTATUS[@]}")
-  # 23: head closed the pipe at the cap; 63: --max-filesize. Both are judged by size below.
+  # 23: head closed the pipe at the cap; 63: --max-filesize. Either means the list is too big.
   [[ ${rc[0]} =~ ^(0|23|63)$ && ${rc[1]} == 0 ]] && m=$(aup_code "${t}/h") || return 1
   [[ ${m} == 200 ]] || { printf 'agy update: the release list answered HTTP %s\n' "${m}" >&2; return 1; }
   if [[ ${rc[0]} != 0 ]] || ! n=$(aup_size "${t}/m") || ((n > AUP_MANIFEST_CAP)); then
@@ -152,7 +153,6 @@ aup_manifest() {
   return 1
 }
 
-# True when version $1 is newer than $2.
 aup_newer() {
   local -a x y
   local i
@@ -201,18 +201,15 @@ aup_prune() {
   done
 }
 
-# The binary and every dir entry on its path that this run made are durable before the pin names it, and the pin temp
-# before it replaces the pin: the rename is the one commit, so every reader sees the old pair or the new one, across a
-# crash too.
+# The binary and the dir entries up to the home, which mkdir -p may have made, are synced before the pin names it, and
+# the pin temp before it replaces the pin: the rename is the one commit, so the pin names a whole binary across a crash.
 aup_commit() {
   local now=$1 d pt s
-  local -a dur
   d=$(aup_t mktemp -d -- "${AUP_V}/${AUP_NEW}.XXXXXX") || { aup_fail "${now}" "could not stage it"; return 1; }
   AUP_CAND=${d}
-  dur=("${d}/agy" "${d}" "${AUP_V}" "${AUP_V%/*}")
-  [[ -z ${AUP_MADE} ]] || dur+=("${AUP_HOME}/.local" "${AUP_HOME}")
   # The basename stays agy: lib/director.sh tells a Gemini worker's process by it.
-  aup_t mv -Tf -- "${AUP_BIN}" "${d}/agy" && aup_t sync -- "${dur[@]}" &&
+  aup_t mv -Tf -- "${AUP_BIN}" "${d}/agy" &&
+    aup_t sync -- "${d}/agy" "${d}" "${AUP_V}" "${AUP_V%/*}" "${AUP_HOME}/.local" "${AUP_HOME}" &&
     pt=$(aup_t mktemp -- "${AUP_A}/.gemini-agy.XXXXXX") && AUP_TEMPS+=("${pt}") &&
     printf 'path=%s\nsha256=%s\nversion=%s\n' "${d}/agy" "${AUP_BINSHA}" "${AUP_NEW}" > "${pt}" &&
     aup_t sync -- "${pt}" || { aup_fail "${now}" "could not stage it"; return 1; }
@@ -226,7 +223,6 @@ aup_commit() {
 
 aup_install() {
   local now=$1 t=${AUP_DL} rc p n
-  [[ -e ${AUP_HOME}/.local/share ]] || AUP_MADE=1
   # The pin is a line per field, so a path holding a newline cannot be pinned.
   aup_t mkdir -p -- "${AUP_HOME}/.local/share" &&
     p=$(cd -P -- "${AUP_HOME}/.local/share" 2> /dev/null && pwd -P) && [[ ${p} != *$'\n'* ]] && aup_dir "${p}" 002 &&
@@ -249,7 +245,7 @@ aup_run() {
   local now a
   umask 077
   exec 3<&0 < /dev/null
-  AUP_TEMPS=() AUP_CAND="" AUP_DL="" AUP_MADE=""
+  AUP_TEMPS=() AUP_CAND="" AUP_DL=""
   declare -gA AUP_DECL=()
   trap aup_cleanup EXIT
   trap 'exit 129' HUP
