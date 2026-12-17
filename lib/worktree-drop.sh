@@ -63,8 +63,8 @@ done_remove_own() {
     | while read -r b; do echo "branch kept: $b"; done
 }
 
-# --drop: a preview of everything removal discards, with an id over all of it; --drop --confirm <id> removes exactly
-# that when the id still matches under the lock. The network answers (origin's tips, open PRs) come first.
+# --drop previews what a forced removal discards and prints an id; --drop --confirm <id> removes it only when the id,
+# recomputed under the lock, still matches. The network answers come first, outside the lock.
 done_drop() {
   local path root id unreg tgt
   done_target "$arg"; path=$RESOLVED_PATH unreg=$AW_UNREG
@@ -128,7 +128,8 @@ drop_local() {
   AW_ORPHANS="$(awk '$1 == "O" { print $2 }' <<< "$walk")" AW_DETACHED=""
   [ -n "$pin_branch" ] || AW_DETACHED="$pin_head"
   DROP_LOST="$(aw_lost "$root" "$path" ${doomed[@]+"${doomed[@]}"})" || die "refusing: can't tell which commits removing $path loses"
-  DROP_IGN="$(git --no-optional-locks -C "$path" status --porcelain=v1 --ignored=traditional --untracked-files=normal)" \
+  DROP_ST="$(git --no-optional-locks -C "$path" status --porcelain=v1 --untracked-files=all --ignore-submodules=none --no-renames)" \
+    && DROP_IGN="$(git --no-optional-locks -C "$path" status --porcelain=v1 --ignored=traditional --untracked-files=normal)" \
     || die "refusing: can't read the status of $path"
   DROP_IGN="$(sed -n 's/^!! //p' <<< "$DROP_IGN")"
 }
@@ -184,8 +185,9 @@ drop_rem() {
   done <<< "$DROP_CANDS"
 }
 
-# A forced removal skips git's own refusals, so drop makes them: initialized submodules (their repositories), and
-# nested repositories, which status shows as `?? <dir>/`, or file by file when bare.
+# `remove --force` skips git's refusals for changes and initialized submodules (a lock still stops it), so drop refuses
+# submodule repositories and nested ones itself: status shows those as `?? <dir>/`, or file by file when bare. Each
+# listing must end in the record \001, which git never prints and which follows only its success.
 drop_checks() {
   local e p d g ok
   done_quiet "$((1 - AW_UNREG))"
@@ -216,13 +218,14 @@ drop_checks() {
   [ "$ok" = 1 ] || die "refusing: can't read the status of $path. Nothing was removed"
 }
 
-# drop_id: a hash over everything the preview shows and everything a forced removal discards.
+# The id binds the lists the preview printed as well as what git reads now, so nothing the preview missed can go.
 drop_id() { drop_stream | git hash-object --stdin; }
 drop_stream() {
   local phys
   phys=$(cd -P -- "$path" && pwd -P) || return 1
   printf 'agent-worktree drop 1\nrepo %s %s\npath %s\nhead %s %s\n' "$AW_REPO" "$AW_PUSH_URL" "$phys" "$pin_head" "$pin_branch"
-  printf 'branches\n%skept\n%sremotes\n%snet\n%slost\n%s\nindex\n' "$DROP_CANDS" "$DROP_KEPT" "$DROP_REM" "$DROP_NET" "$DROP_LOST"
+  printf 'branches\n%skept\n%sremotes\n%snet\n%slost\n%s\nshown\n%s\n%s\nindex\n' "$DROP_CANDS" "$DROP_KEPT" "$DROP_REM" "$DROP_NET" \
+    "$DROP_LOST" "$DROP_ST" "$DROP_IGN"
   git -C "$path" ls-files -s -z || return 1
   printf '\nstatus\n'
   git --no-optional-locks -C "$path" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none --no-renames || return 1
@@ -254,11 +257,9 @@ drop_records() {
 }
 
 drop_preview() {
-  local st b tip rtip trk why n o
+  local b tip rtip trk why n o
   echo "drop preview for $path (nothing is removed until the confirm line runs):"
-  st=$(git --no-optional-locks -C "$path" status --porcelain=v1 --untracked-files=all --ignore-submodules=none --no-renames) \
-    || die "refusing: can't read the status of $path"
-  if [ -n "$st" ]; then echo "  uncommitted work that goes:"; sed 's/^/    /' <<< "$st"; else echo "  no uncommitted work"; fi
+  if [ -n "$DROP_ST" ]; then echo "  uncommitted work that goes:"; sed 's/^/    /' <<< "$DROP_ST"; else echo "  no uncommitted work"; fi
   [ -z "$DROP_IGN" ] || echo "  ignored paths that go too (contents not checked): $(tr '\n' ' ' <<< "$DROP_IGN")"
   while read -r b tip; do
     [ -n "$b" ] || continue
@@ -308,8 +309,10 @@ drop_remotes() {
 # reap_root <dir>: the physical root of the clone <dir> is the top of, else fails.
 reap_root() {
   local p c
-  p=$(cd -P -- "$1" 2>/dev/null && pwd -P) && c=$(git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
-    && [ "$c" = "$p/.git" ] && printf '%s\n' "$p"
+  p=$(cd -P -- "$1" 2>/dev/null && pwd -P && echo .) || return 1
+  p=${p%$'\n.'}
+  [[ $p != *$'\n'* ]] || return 1   # one line per clone: a newline would name another
+  c=$(git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ "$c" = "$p/.git" ] && printf '%s\n' "$p"
 }
 
 # reap_clones: the known clones, once each: the roots of manifest rows, then clones.md rows (`- <name> → <path>`: the
@@ -383,16 +386,21 @@ reap_idle() {
 }
 
 # reap_lock <reason>: `stale` for a Claude Code lock whose pid is gone or, on Linux, started at another time (field 22
-# of /proc/<pid>/stat, after the last `)`); `live` when that cannot be shown; `manual` for any other lock.
+# of /proc/<pid>/stat, after the last `)`); `live` when that cannot be shown (macOS has only ps, and an error is no
+# answer); `manual` for any other lock.
 reap_lock() {
   local pid st out cur rc
   [[ $1 =~ $AW_LOCK_RE ]] || { echo manual; return; }
   pid=${BASH_REMATCH[2]} st=${BASH_REMATCH[3]}
   [[ $pid =~ ^[1-9][0-9]{0,6}$ ]] && [ "$pid" -le 4194304 ] || { echo manual; return; }   # ps reads a bad pid as absent
-  out=$(ps -p "$pid" -o pid= 2>/dev/null) && rc=0 || rc=$?
-  if [ "$rc" = 1 ] && [ -z "$out" ]; then echo stale; return; fi
-  cur=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | awk '{ print $20 }') || cur=""
-  if [[ $cur =~ ^[0-9]+$ ]] && [ "$cur" != "$st" ]; then echo stale; else echo live; fi
+  if [ -r "/proc/$$/stat" ]; then
+    [ -e "/proc/$pid" ] || { echo stale; return; }
+    cur=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | awk '{ print $20 }') || cur=""
+    if [[ $cur =~ ^[0-9]+$ ]] && [ "$cur" != "$st" ]; then echo stale; else echo live; fi
+    return
+  fi
+  out=$(ps -p "$pid" -o pid= 2>&1) && rc=0 || rc=$?
+  if [ "$rc" = 1 ] && [ -z "$out" ]; then echo stale; else echo live; fi
 }
 
 # Run by a reap's child under the lock, right before the unforced removal: still no row, still idle, and a lock only
