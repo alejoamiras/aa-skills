@@ -17,7 +17,7 @@ case "$#:${1:-}" in
   *) printf 'usage: agents-usage [--exact]\n' >&2; exit 2 ;;
 esac
 
-# Unchecked, a failed readlink resolves to the link's parent dir.
+# Unchecked, a failed readlink resolves to the dir above the link's.
 bin=$(f=${BASH_SOURCE[0]}
   while [[ -L ${f} ]]; do l=$(readlink "${f}") || exit 1; [[ ${l} == /* ]] || l="$(dirname "${f}")/${l}"; f=${l}; done
   dirname "${f}") || exit 1

@@ -39,7 +39,7 @@ au_run a5 "$AU" table
 au_t "a usage error exits 2 and runs no tool" sh -c '[ "$(cat "$1.rc")$(cat "$2.rc")" = 22 ] && grep -qx "usage: agents-usage \[--exact\]" "$1.err" &&
   [ ! -s "$1.calls" ] && [ ! -s "$2.calls" ] && [ ! -s "$1.out" ]' _ "$S/a4" "$S/a5"
 { mkdir -p "$S/norl" && printf '#!/bin/sh\nexit 1\n' > "$S/norl/readlink" && chmod +x "$S/norl/readlink"; } || echo "FAIL  fixture setup: a failing readlink"
-au_run a6 env PATH="$S/norl:$PATH" "$AU"
+au_run a6 env PATH="$S/norl:$S/link:$PATH" "$AU"
 au_t "a link that cannot be read exits 1 before any output or tool" sh -c '[ "$(cat "$1.rc")" = 1 ] && [ ! -s "$1.out" ] && [ ! -s "$1.calls" ]' _ "$S/a6"
 au_run h1 "$AU" -h
 au_t "-h: the leading comment block, through the link" sh -c '[ "$(cat "$1.rc")" = 0 ] && head -n 1 "$1.out" | grep -q "^agents-usage — " &&
