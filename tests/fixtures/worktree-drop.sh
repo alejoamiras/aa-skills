@@ -129,6 +129,8 @@ t "done: an unregistered path (trailing slash) is removed, its branch kept" sh -
   git -C "$2" show-ref -q --verify refs/heads/worktree-agent-p' "$AW" "$MR/.claude/worktrees/agent-p" "$MR"
 git -C "$MR" worktree add -q "$MR/.claude/worktrees/agent-q" -b worktree-agent-q main
 refused "done: a path with a .. component refuses" "native worktree path" "$AW" 'done' "$MR/.claude/worktrees/../worktrees/agent-q"
+ln -s "$MR" "$S/mr-link"
+t "drop: an unregistered path whose clone root is a link previews" "$AW" 'done' "$S/mr-link/.claude/worktrees/agent-q" --drop
 mkrepo "$S/symc" && mkdir -p "$S/symc-real" && ln -s "$S/symc-real" "$S/symc/.claude"
 git -C "$S/symc" worktree add -q "$S/symc/.claude/worktrees/agent-s" -b worktree-agent-s 2>/dev/null
 refused "done: a path under a symlinked .claude refuses" "symlink" "$AW" 'done' "$S/symc/.claude/worktrees/agent-s"
@@ -166,7 +168,7 @@ refused "reap: the floor is checked again under the lock" "active in the last 60
   env AW_REAPING=1 "$AW" 'done' "$MR/.claude/worktrees/agent-f" --merged
 "$AW" list --all 2>&1 | sed -n '/^unregistered worktrees/,$p' > "$S/la.out"
 t "list --all: unregistered worktrees, native or outside the layout, and no registered one" sh -c 'grep -q "agent-a .*native" "$0" &&
-  grep -q "$1 .*outside layout" "$0" && grep -q "agent-k" "$0" && ! grep -qF "$2" "$0"' "$S/la.out" "$S/outside" "$(wt xc)"
+  grep -q "$1 .*outside layout" "$0" && grep -q "agent-k" "$0" && ! grep -qF "$2" "$0"' "$S/la.out" "$(cd -P "$S/outside" && pwd -P)" "$(cd -P "$(wt xc)" && pwd -P)"
 for a in agent-a agent-c agent-s agent-l agent-m agent-u agent-x agent-z; do age "$MR/.claude/worktrees/$a"; done; age "$AK"; age "$AH"; age "$AY"
 (cd "$MR/.claude/worktrees/agent-c" && HOME="$S/fakehome" PATH="$S/psbin:$PATH" PS_FAIL="$LIVE" "$AW" 'done' --merged --unregistered) > "$S/reap.out" 2>&1
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null

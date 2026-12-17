@@ -5,9 +5,10 @@ AW_UNREG=0 AW_TRUNK="" AW_TRUNK_SHA="" AW_DEFAULT="" AW_HEADS=""
 AW_LOCK_RE='^claude (session|agent) [^ ]+ \(pid ([0-9]+) start ([0-9]+)\)$'
 
 # done_target <slug | repo/slug | path>: the manifest row; else an absolute path, checked as given, must be a linked
-# worktree in its clone's native layout that git lists (AW_UNREG=1).
+# worktree in its clone's native layout that git lists (AW_UNREG=1). The clone root is read physically, as git records
+# it (macOS's /var is a link); `.claude` and below are not, so a link there still refuses.
 done_target() {
-  local a="$1" n p l
+  local a="$1" n p l r
   AW_UNREG=0
   case "$a" in /*) ;; *) resolve_row "$a"; return ;; esac
   while [[ $a == */ ]]; do a=${a%/}; done
@@ -15,6 +16,9 @@ done_target() {
   n=${a##*/}
   case "/$a/" in */./* | */../*) die "refusing: $1 is not a native worktree path (a . or .. component)" ;; esac
   { [[ $n =~ $AW_NAME ]] && [[ $a == */.claude/worktrees/"$n" ]]; } || die "refusing: $1 is not a native worktree path (<clone>/.claude/worktrees/<name>)"
+  r=$(cd -P -- "${a%/.claude/worktrees/"$n"}" && pwd -P) || die "refusing: can't enter the clone $1 names"
+  a=$r/.claude/worktrees/$n
+  ! resolve_row "$a" soft || return 0
   verify_layout "$a" "$n"
   p=$(cd -P -- "$a" && pwd -P) && l=$(git -C "$WT_ROOT" worktree list --porcelain) || die "refusing: can't list $WT_ROOT's worktrees"
   while read -r l; do
@@ -251,7 +255,7 @@ drop_records() {
   local -a reg=()
   while IFS= read -r -d '' p; do
     [[ $p != *$'\n'* ]] || return 1
-    if [ -L "$path/$p" ]; then l=$(readlink "$path/$p" && echo .) || return 1; printf 'l %s\0%s\0' "$p" "${l%.}"
+    if [ -L "$path/$p" ]; then l=$(readlink -n "$path/$p" && echo .) || return 1; printf 'l %s\0%s\0' "$p" "${l%.}"
     elif [ -f "$path/$p" ]; then x=-; [ ! -x "$path/$p" ] || x=x; printf 'f%s %s\0' "$x" "$p"; reg+=("$p")
     elif [ -e "$path/$p" ]; then printf 'o %s\0' "$p"
     else printf -- '- %s\0' "$p"; fi
