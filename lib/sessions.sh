@@ -443,7 +443,7 @@ ses_claude_offer() {   # <label> <id> <folder>
   fi
 }
 
-# A dead credential or a spent bucket stops with the command that opens the session elsewhere by hand;
+# A dead credential, an empty slot or a spent bucket stops with the command that opens the session elsewhere by hand;
 # anything not read fresh (no row, an old row, a failed probe) reopens on the same account.
 ses_claude_route() {   # <label> <home> <id> <folder>
   local o row rname note obs tier
@@ -453,8 +453,9 @@ ses_claude_route() {   # <label> <home> <id> <folder>
   row=$(snapshot_rows 2> /dev/null | awk -F'\t' -v n="$1" -v slot="$([[ $2 == "${MAIN_DIR}" ]] && printf 1)" '
     slot && $11 == 1 { a = $0 } $2 == n { r = $0 } END { print (a != "" ? a : r) }')
   IFS=$'\t' read -r _ rname _ _ _ _ _ _ _ _ _ _ obs _ _ _ note <<< "${row}"
+  [[ -z ${row} && $2 == "${MAIN_DIR}" ]] && slot_out && note="not logged in"
   case ${note:-} in
-    'logged out'* | 'token expired'* | 'token rejected'* | 'token file unreadable'*)
+    'logged out'* | 'not logged in' | 'token expired'* | 'token rejected'* | 'token file unreadable'*)
       ses_say "$1: ${note} (if that is wrong, run: claude-usage refresh)"
       ses_claude_offer "${rname:-$1}" "$3" "$4"; exit 1 ;;
   esac

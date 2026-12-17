@@ -21,7 +21,7 @@
 # the slot to the roster by email, else (personal max/pro plans only, where an
 # organization is one person) by organization id, and marks that account
 # ACTIVE; a slot login nobody in the roster matches is listed as "main" until
-# you `add` it.
+# you `add` it; an empty slot is not listed at all.
 #
 #   claude-usage                 table for every account; a reset reads as the
 #                                time left (1d6h, 2h13m, 49m)
@@ -716,7 +716,10 @@ probe() {
   obs=$(date +%s)
   auth=$(run_claude "${dir}" auth status --json 2> /dev/null)
   if [[ ${auth} != *'"loggedIn": true'* ]]; then
-    [[ ${auth} == *'"loggedIn": false'* ]] && note="logged out — run: claude-usage add ${name} --login (or paste a setup-token)"
+    if [[ ${auth} == *'"loggedIn": false'* ]]; then
+      [[ ${dir} == "${MAIN_DIR}" ]] && return 0   # an empty slot is no account, so it gets no row
+      note="logged out — run: claude-usage add ${name} --login (or paste a setup-token)"
+    fi
     printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t0\t-\t%s\t-\t-\t-\t%s\n' "${NEVER}" "${name}" "${obs}" "${note:-no usage data (auth check failed)}"
     return
   fi
@@ -977,7 +980,7 @@ table() {
   rows=$(gather) || exit 1
 
   local -a n_c=() p_c=() s_pl=() s_pa=() w_pl=() w_pa=() x_pl=() x_pa=() notes=()
-  local plabel="PREMIUM" when days why tokens=0 nowin=0 dead_alias
+  local plabel="PREMIUM" when days why tokens=0 nowin=0 dead_alias slot="nothing logged into ~/.claude"
   # The roster row the slot would have been, had its credential worked.
   dead_alias=$(awk -F'\t' '
     $2 == "main" { me = $3; mo = $12; personal = ($4 == "max" || $4 == "pro") }
@@ -997,7 +1000,7 @@ table() {
 
     when=$(week_when "${wr}" "${wa}")
     if [[ ${active} == 1 ]]; then
-      n_c+=("▶ ${name}")
+      n_c+=("▶ ${name}"); slot="▶ = active in ~/.claude"
       if [[ ${name} == main ]]; then
         if [[ -n ${dead_alias} ]]; then
           notes+=("main: same account as ${dead_alias}, whose credential is unusable — main is used instead")
@@ -1073,7 +1076,7 @@ table() {
   done
   hrule "└" "┴" "┘" "${w0}" "${w1}" "${w2}" "${w3}" "${w4}"
 
-  local legend="  ▶ = active in ~/.claude · all values = % LEFT"
+  local legend="  ${slot} · all values = % LEFT"
   ((nowin)) && legend+=" · session none = no 5-hour window"
   [[ -n ${GRN} ]] && legend="${DIM}${legend}   ${GRN}green >50${RST}${DIM} · ${YEL}yellow ≤50${RST}${DIM} · ${RED}red ≤15${RST}"
   printf '%s\n' "${legend}"
@@ -1153,7 +1156,8 @@ snapshot_rows() {
 
 # Which account this shell is pointed at. Claude Code's status-line payload
 # carries no account identity, so the config dir is the only signal. An unset
-# variable means the slot, whose name is whatever the snapshot matched it to.
+# variable means the slot, whose name is whatever the snapshot matched it to;
+# a slot with no row (logged out, or never probed) cannot be told.
 # $1: finalized rows already read, else the snapshot's.
 current_account() {
   local d="${CLAUDE_CONFIG_DIR:-}" rows="${1:-}" key name email plan sl sr wl wr pl pv active org obs sa wa pa note
@@ -1162,7 +1166,7 @@ current_account() {
     while IFS=$'\t' read -r key name email plan sl sr wl wr pl pv active org obs sa wa pa note; do
       [[ ${active} == 1 ]] && { printf '%s' "${name}"; return; }
     done <<< "${rows}"
-    printf 'main'; return
+    printf '%s' "${UNKNOWN}"; return
   fi
   d=$(cd "${d}" 2> /dev/null && pwd -P) || { printf '%s' "${UNKNOWN}"; return; }
   # Immediate child only: $ACCOUNTS_ROOT/b/a is not the account "a".
@@ -1420,6 +1424,7 @@ cmd_show() {
   local name="${1:-}"
   [[ -n ${name} ]] || die "usage: claude-usage show <name>"
   local dir; dir=$(resolve_dir "${name}") || exit 1
+  [[ ${dir} == "${MAIN_DIR}" ]] && slot_out && die "main: ~/.claude is not logged in"
   if [[ ${dir} != "${MAIN_DIR}" ]] && is_token "$(basename "${dir}")"; then
     local k obs result org sl sr ss wl wr ws pv pr ps why
     k=$(basename "${dir}")
@@ -1549,19 +1554,21 @@ literal_key() {
 }
 
 cmd_resolve() {
-  local q="${1:-}" rc=0
+  local q="${1:-}" rc=0 key
   [[ -n ${q} ]] || die "usage: claude-usage resolve <name|best|other>"
   if [[ ${q} == best ]]; then
-    best_key || rc=$?
+    key=$(best_key) || rc=$?
     ((rc == 2)) && die "no usable account — run: claude-usage"
   elif [[ ${q} == other ]]; then
-    other_key || exit 1
+    key=$(other_key) || exit 1
   elif [[ ${q} == =* ]]; then
-    literal_key "${q#=}" || exit 1
+    key=$(literal_key "${q#=}") || exit 1
   else
-    resolve_key "${q}" || exit 1
+    key=$(resolve_key "${q}") || exit 1
   fi
-  printf '\n'
+  # Live, not from the snapshot: the slot can be logged out since the last probe.
+  [[ ${key} == main ]] && slot_out && die "main: ~/.claude is not logged in"
+  printf '%s\n' "${key}"
   return "${rc}"
 }
 
@@ -1899,16 +1906,8 @@ cmd_run() {
   elif [[ -n ${1:-} && ${1} != -* ]]; then
     q="$1"; shift
   fi
-  if [[ ${q} == best ]]; then
-    key=$(best_key) || rc=$?
-    ((rc == 2)) && die "no usable account — run: claude-usage"
-  elif [[ ${q} == other ]]; then
-    key=$(other_key) || exit 1
-  elif [[ ${q} == =* ]]; then
-    key=$(literal_key "${q#=}") || exit 1
-  else
-    key=$(resolve_key "${q}") || exit 1
-  fi
+  key=$(cmd_resolve "${q}") || rc=$?
+  [[ -n ${key} ]] || exit 1
 
   scrub_auth_env
   if [[ ${key} == main ]]; then
