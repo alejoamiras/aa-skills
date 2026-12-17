@@ -671,6 +671,8 @@ gw_owner_agy() {
   mkdir -m 700 -- "${state}" 2> /dev/null || [[ -d ${state} ]] || gw_die 2 "cannot create ${state}"
   [[ -d ${state} && ! -L ${state} && -O ${state} ]] || gw_die 2 "${state} must be a real dir of this user"
   why=$(agy_repo_runs_code "${state}") && gw_die 2 "${why}: review and remove it"
+  # A subshell, so the update's traps, umask and fds end with it; its status is ignored.
+  [[ $1 == tui && $# == 1 ]] && (. "${HERE}/agy-update-lib.sh" && aup_run)
   exec "${ENV_BIN}" -i "${GW_ENV[@]}" "${ENGINE}" "$1" "${state}" "${@:2}"
 }
 

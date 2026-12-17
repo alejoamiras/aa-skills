@@ -25,7 +25,7 @@ The key lives in `~/.config/gemini/.env`, mode 600, outside every repo: one line
 Every path on the subscription runs on Linux only.
 
 1. **A separate Google account** with the Google AI subscription, holding nothing else of value and with no Cloud billing account. Every command a worker or the review leg runs can read the login, so a separate account limits what a leaked login reaches. One account, no rotation. Google's Antigravity terms, as read on 2026-12-02, permit running the unmodified `agy` through its supported interfaces (headless mode, and being called as a tool from another harness) and forbid using its login directly in other software; a breach can suspend Antigravity access. This skill only starts `agy`, and reads the login in memory to redact it. The login's OAuth scopes are unknown: that account's third-party access page shows them and revokes the login.
-2. **`agy` and its pin**: the [live worker's](#live-worker-linux) setup steps 1, 2 and 5 below (self-update off, `agy` installed by hand, the pin).
+2. **`agy` and its pin**: the [live worker's](#live-worker-linux) setup steps 1, 2 and 5 below (self-update off, the first `agy` installed by hand, the pin). Later releases come through `tui`'s offer (step 6).
 3. **Sign in, in your own terminal, never under an agent: `gemini-usage login`.** It runs `worker-gemini.sh signin`: the pinned `agy` in the subscription home `~/.gemini-accounts/sub`, made mode 700 if absent. Sign in with the separate account. On "Terms of Service & Data Use", untick the data-collection box before Done; in `/config`, set Enable Telemetry off; then quit. `gemini-usage login` then drops the quota snapshot and says whether the login now exists. The snapshot and its refresh lock live in `~/.cache/gemini-usage`, found from `HOME` alone (`XDG_CACHE_HOME` is not read), so your shell, the status line and the leg's gate share one reading. `gemini-usage` creates that dir mode 700; one that already exists keeps its mode. Before any read it refuses the dir when it is a link, not yours, or writable by group or others, and the gate then stops every leg call (`off-setup`); it ignores a snapshot that is not a regular file of yours closed to group and others, and the next probe replaces it. The dir holds only the cache, so a refused one can be removed: the next command makes it again. The login is a file under that home, mode 600: a credential agents never read, copy or print. No local file was found to record the data-use or telemetry choice, so whether the leg's and the consult's private homes inherit it is unverified.
 4. **No `~/.agents/gemini-auth`**, or one holding `subscription`. `gemini-usage` should then show both quota windows.
 5. **Never copy a run dir or consult dir with `cp -L`, `tar -h` or `rsync -L`.** During a turn, and after an engine killed mid-turn, its private home holds a link to the login, and those follow it.
@@ -61,16 +61,16 @@ Invocation, cost and the hard rules live in [`SKILL.md`](SKILL.md).
 On the subscription the worker runs on the login `gemini-usage login` made, with the subscription home as `HOME`; in key mode it uses the consult's key file in your default home. It never needs `~/.agents/gemini-engine`. It needs Linux, tmux, jq 1.7 or later, git and a real `bun` on `PATH`. Steps 3 and 4 are key mode's; on the subscription the sign-in already made step 6's choices, and `tui` later opens that same home.
 
 1. Turn off `agy`'s self-update: put `export AGY_CLI_DISABLE_AUTO_UPDATE=true` in your shell profile. The worker sets it for its own `agy`, but a run by hand without it lets `agy` replace itself, and the next start refuses the changed file.
-2. Install `agy` by hand. Read Google's installer (`https://antigravity.google/cli/install.sh`), then do its steps yourself: download the archive, check its SHA512 against the manifest, and copy the binary to `~/.local/bin/agy`. Skip `agy install`: it only edits shell profiles.
+2. Install `agy` by hand. Read Google's installer (`https://antigravity.google/cli/install.sh`), then do its steps yourself: download the archive, check its SHA512 against the manifest, and copy the binary to `~/.local/bin/agy`. Skip `agy install`: it only edits shell profiles. This is for the first `agy`; `tui` offers each later one (step 6).
 3. Key mode: put `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`. Without it `agy` ignores the key and may run on a Google sign-in, a consumer plan, so a key-mode worker refuses to start.
 4. Key mode: never sign in with Google inside your default home's `agy`; if a sign-in exists there, sign out first. Its header should read "Gemini API key". The subscription's sign-in lives only in `~/.gemini-accounts/sub`.
-5. Write the pin, the record of the `agy` you approve. Only you write it; agents never do.
+5. Write the pin, the record of the `agy` you approve. Only you write it, by hand or through `tui`'s update on your yes; agents never do.
 
    ```sh
    (umask 077; p=$(realpath ~/.local/bin/agy); printf 'path=%s\nsha256=%s\nversion=%s\n' "$p" "$(sha256sum "$p" | cut -d' ' -f1)" "$("$p" --version | head -1)" > ~/.agents/gemini-agy)
    ```
 
-   Its three lines are `path=` (the binary's real path), `sha256=` (its hash) and `version=` (its `--version`). The worker hashes the binary at every start, runs exactly the file it hashed, and refuses any other. After every `agy` update, check the new binary, then rewrite the pin. After a re-pin, check by hand that the review leg's edit tools are still refused; nothing enforces it.
+   Its three lines are `path=` (the binary's real path), `sha256=` (its hash) and `version=` (its `--version`). The worker hashes the binary at every start, runs exactly the file it hashed, and refuses any other. `tui`'s update writes the pin itself; after an update by hand, check the new binary, then rewrite the pin. To go back to an older `agy`, put it at `~/.local/bin/agy` and run this command again. After an update or a re-pin, check by hand that the review leg's edit tools are still refused; nothing enforces it.
 6. In your own terminal, never inside Claude Code, run `~/.claude/skills/gemini/scripts/worker-gemini.sh tui`. It starts the pinned `agy` interactively without the permission flag, in key mode with the key in your default home and on the subscription in the subscription home, and refuses to run where it sees an agent's environment (a guard against accidents, not a boundary). It runs `agy` in `~/.cache/gemini-worker/.tui` and refuses that dir when it is a link or holds `.agents/hooks.json` or `.agents/mcp_config.json`, which `agy` would run, as `start` refuses them in a worktree. When `agy` exits, `tui` ends whatever it left running.
    - Pick a colour scheme.
    - On "Terms of Service & Data Use", untick the data-collection box before Done: pressing Done accepts the terms.
@@ -78,6 +78,8 @@ On the subscription the worker runs on the login `gemini-usage login` made, with
    - In `/config`, set Enable Telemetry off, then quit.
 
    `worker-gemini.sh tui models` lists the model names.
+
+   A bare `tui` first asks Google's release list, at most once a day and for at most 5 s, whether a newer `agy` is out, and if so asks `Update now? [y/N]`. It compares only a pin whose `version=` is plain dotted numbers, such as `1.5.15`, and stays silent for any other. On `y` it downloads the archive, checks its SHA-512 against the list, checks the one binary in it, installs it as `~/.local/share/gemini-agy/<version>.XXXXXX/agy`, switches the pin to it in one rename and removes the versions it installed before; `~/.local/bin/agy` is never touched. Any other answer is asked again after 7 days. A failure prints one line and starts the old `agy`. The hash comes from the same list as the archive, so it proves the download intact, not the release safe. `tui models`, `tui --conversation` and `signin` never check.
 
 A worker can plant files that run code with the key or the login at every later start, your own `agy` included. So the worker refuses `.gemini/config/hooks.json` in the home it runs in (`~/.gemini-accounts/sub` on the subscription, your default home in key mode), and refuses `mcp_config.json` there unless it is empty or has no `mcpServers` entry. `agy` writes an empty `mcp_config.json` itself. It also refuses a `hooks` or `mcpServers` key in that home's `.gemini/antigravity-cli/settings.json`, whether or not `agy` acts on them there, and leaves its other keys, permissions included, to you. A `settings.json` that is not strict JSON (comments, trailing commas) is refused there too; an empty or whitespace-only one passes. `tui`, `signin` and the quota probe check the home they start `agy` in the same way.
 
@@ -104,7 +106,7 @@ No quota gate stands before a worker's turns, so on the subscription a worker ca
 - A worker outliving its director.
 - Listing or tailing beyond `tmux -L gemini-worker ls` and `wait`.
 - macOS, and pruning old state dirs under `~/.cache/gemini-worker/`.
-- `agy acp`, a key-injecting proxy, a guardian process, an installer or an updater.
+- `agy acp`, a key-injecting proxy, a guardian process, or an installer: `tui` only updates an `agy` already pinned.
 
 ## Review leg (Linux)
 

@@ -67,6 +67,7 @@ jobs:
       - run: bash tests/smoke-gemini-worker-race.sh
       - run: bash tests/smoke-gemini-usage.sh
       - run: bash tests/smoke-agy-repo.sh
+      - run: bash tests/smoke-agy-update.sh
 
   gemini-status:
     needs: [changes, smoke]
