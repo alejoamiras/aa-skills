@@ -143,6 +143,9 @@ mc_rc 0 "prune --delete a1: the identical copy goes" "$CU" mcp prune --delete a1
 mc_ok "the conflicting copy stays" eval 'mc_has "a1       removed: beta-mcp" && test "$("$REALJQ" -c ".mcpServers | keys" "$A/a1/.claude.json")" = "[\"alpha-mcp\"]"'
 mc_rc 0 "prune --delete bee" "$CU" mcp prune --delete bee
 mc_ok "a copy another user entry shadows stays" test "$("$REALJQ" -c ".mcpServers | keys" "$A/k-b/.claude.json")" = '["beta-mcp","beta2"]'
+mc_cfg "$A/a1/.claude.json" '.mcpServers += {"beta3": (.mcpServers["beta-mcp"] | .url += "?p=o"), "beta4": (.mcpServers["beta-mcp"] | .url |= sub("://"; "://u@"))}'
+mc_rc 0 "prune --delete a1 beside aliases that differ by query or userinfo" "$CU" mcp prune --delete a1
+mc_ok "a query or userinfo makes another endpoint: both copies go" eval 'mc_has "a1       removed: alpha-mcp, beta-mcp" && test "$("$REALJQ" -c ".mcpServers | keys" "$A/a1/.claude.json")" = "[\"beta3\",\"beta4\"]"'
 
 mc_reset; rm "$A/k-b/.claude.json"
 mc_cfg "$HOME/.claude.json" '.mcpServers = {"own-mcp": {"type": "http", "url": ("https://own.example/" + $x)}}'

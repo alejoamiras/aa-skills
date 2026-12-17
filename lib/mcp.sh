@@ -31,9 +31,9 @@ mcp_usage() {
 MCP_JQ_DEFS='def clean: tostring | gsub("[[:cntrl:]]"; "?");
 def endpoint: if type != "object" then null
   elif (.url | type) == "string" then
-    (.url | capture("^(?<s>[^:/?#]+)://(?:[^/?#@]*@)?(?<h>\\[[^]]*\\]|[^:/?#]*)(?::(?<p>[0-9]+))?(?<r>[^?#]*)") // null) as $m
+    (.url | capture("^(?<s>[^:/?#]+)://(?<i>[^/?#@]*@)?(?<h>\\[[^]]*\\]|[^:/?#]*)(?::(?<p>[0-9]+))?(?<r>[^?#]*)(?<q>\\?[^#]*)?") // null) as $m
     | if $m == null then {u: .url} else ($m.s | ascii_downcase) as $s
-      | {u: "\($s)://\($m.h | ascii_downcase)\(if $m.p == null or ({https: "443", wss: "443", http: "80", ws: "80"}[$s] == $m.p) then "" else ":" + $m.p end)\($m.r | sub("/+$"; ""))"} end
+      | {u: "\($s)://\($m.i // "")\($m.h | ascii_downcase)\(if $m.p == null or ({https: "443", wss: "443", http: "80", ws: "80"}[$s] == $m.p) then "" else ":" + $m.p end)\($m.r | sub("/+$"; ""))\($m.q // "")"} end
   elif (.command | type) == "string" then {c: ([.command] + (.args | if type == "array" then . else [] end))}
   else null end;
 def prunable($s): . as $u
@@ -62,8 +62,8 @@ mcp_homes() {
   done < <(account_rows)
 }
 
-# The shared plugin: a minimal manifest and a typed server list, so that a user entry equal to a shared one
-# is one Claude Code actually serves from the plugin. Prints the reason per server and key, never a value.
+# The shared plugin: a minimal manifest and, per transport, only the keys and types Claude Code's plugin schema
+# accepts. Prints the reason per server and key, never a value.
 mcp_load_shared() {
   local p="$1" bad
   [[ -L ${p} && ! -e ${p} ]] && mcp_fail "${p} is a broken symlink"
@@ -259,16 +259,15 @@ mcp_validate() {
   ((rc == 0)) || mcp_fail "claude plugin validate rejects $1 (run it yourself to see why)"
 }
 
-# Deletes from home i its prunable entries. The test runs inside config_update, on the file as read under its
-# lock, so an entry edited since the listing stays. The usage refresh lock keeps a background refresh, which
-# runs Claude on every account, out of the read-to-rename window; the liveness check follows the slow validator.
+# Deletes from home i its prunable entries. The test and mcp_quiet run inside config_update, under its lock, so an
+# entry edited since the listing stays. Prune holds the usage refresh lock, which a refresh that runs Claude on every
+# account also takes, across the write; a holder past its stale age can still lose it.
 mcp_delete() {
   local i="$1" p="$2" key="${MCP_KEYS[$1]}" cfg before after rc
   cfg=$(account_cfg "${key}")
   [[ -L ${cfg} || (-e ${cfg} && ! -f ${cfg}) ]] && mcp_fail "${cfg} is a symlink or not a regular file — not touching it"
   mcp_validate "${p}"
   take_refresh_lock || { mcp_line "${MCP_LABELS[i]}" "busy (usage refresh), retry later"; return 1; }
-  mcp_quiet "${MCP_DIRS[i]}" || { release_lock; mcp_line "${MCP_LABELS[i]}" "busy, retry later"; return 1; }
   before=$(mcp_redundant "${i}" "${p}") || { release_lock; exit 2; }
   config_update "${key}" "${MCP_JQ_DEFS}"'
     if ($sh | length) == 1 and ($sh[0] | type) == "object" and ($sh[0].mcpServers | type) == "object"

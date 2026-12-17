@@ -197,7 +197,7 @@ UNKNOWN='?'   # rejected by valid_name, so no real account can collide with it
 # Code keeps beside a config dir; one can outlive the session that took it.
 valid_name() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* && $1 != *.lock ]]; }
 
-# Cached JSON, prune, mcp and last never invoke the CLI (user services may lack it on PATH); resume-last and mcp prune --delete check for it.
+# These skip the CLI check, since user services may lack it on PATH; resume-last and mcp prune --delete check for it later.
 [[ ${1:-} == prune || ${1:-} == mcp || ${1:-} == last || ${1:-} == resume-last || (${1:-} == --json && ${2:-} == --cached) ]] || command -v claude > /dev/null || die "claude CLI not on PATH"
 
 # Every account dir, as "<name>\t<config-dir>".
@@ -1716,8 +1716,8 @@ config_lock() {
 }
 config_unlock() { [[ -n ${CFG_LOCK} ]] && rm -f "${CFG_LOCK}/holder" && rmdir "${CFG_LOCK}"; CFG_LOCK=""; }
 
-# Applies a jq filter to an account's .claude.json under the mutex, through pipes: bash spills a large
-# here-string to a temp file. 0 = applied or nothing to change; 1 = malformed file; 2 = busy or locked.
+# Applies a jq filter to an account's .claude.json under the mutex, through pipes (bash spills a large here-string to
+# a temp file); a loaded lib/mcp.sh adds mcp_quiet to the busy test. 0 = applied or no change; 1 = malformed; 2 = busy or locked.
 config_update() {
   local key="$1" filter="$2" home cfg cur new tmp mode rc=0 f
   shift 2
@@ -1731,7 +1731,7 @@ config_update() {
   fi
   new=$(printf '%s' "${cur}" | jq -c "$@" "${filter}" 2> /dev/null) || { config_unlock; return 1; }
   if [[ ${new} != "${cur}" ]]; then
-    if account_busy "${home}"; then
+    if account_busy "${home}" || { declare -F mcp_quiet > /dev/null && ! mcp_quiet "${home}"; }; then
       printf 'claude-usage: %s has a live session; not editing %s while it runs\n' "${key}" "${cfg}" >&2
       rc=2
     else
