@@ -1,11 +1,9 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016 # jq programs, not shell
 # claude-usage mcp: compares every account's user-scope MCP servers with the shared skills-folder plugin, and
-# deletes the user copies that the plugin makes redundant (an identical user entry hides the plugin's copy).
-# Sourced by bin/claude-usage, whose account_rows, account_cfg, config_update, reservation_live, take_refresh_lock,
-# release_lock, xtrace_off and xtrace_restore it uses. Bash 3.2. Entries can hold credentials, so no entry value
-# reaches argv or a message: jq reads every file by path and prints names only, and xtrace stays off while
-# config_update holds a config in shell variables.
+# deletes the user copies that the plugin makes redundant (a user entry at a plugin server's endpoint hides it).
+# Entries can hold credentials, so no entry value reaches argv or a message: jq reads every file by path and
+# prints names only, and xtrace stays off while config_update holds a config in shell variables. Bash 3.2.
 
 MCP_ID="shared-mcp@skills-dir"
 MCP_LABELS=() MCP_KEYS=() MCP_DIRS=()
@@ -27,15 +25,21 @@ mcp_usage() {
     '    Refuses (exit 1) while the account or a usage refresh is busy.'
 }
 
-# Names come from files the owner writes; control characters would reach the terminal.
+# Names come from files the owner writes; control characters would reach the terminal. index([$x]) wraps its
+# needle so an array-typed value never matches as a subarray. prunable: an identical copy is deletable only
+# when no user entry that survives shares its endpoint, since that entry would go on hiding the plugin's.
 MCP_JQ_DEFS='def clean: tostring | gsub("[[:cntrl:]]"; "?");
 def endpoint: if type != "object" then null
   elif (.url | type) == "string" then
     (.url | capture("^(?<s>[^:/?#]+)://(?:[^/?#@]*@)?(?<h>\\[[^]]*\\]|[^:/?#]*)(?::(?<p>[0-9]+))?(?<r>[^?#]*)") // null) as $m
     | if $m == null then {u: .url} else ($m.s | ascii_downcase) as $s
       | {u: "\($s)://\($m.h | ascii_downcase)\(if $m.p == null or ({https: "443", wss: "443", http: "80", ws: "80"}[$s] == $m.p) then "" else ":" + $m.p end)\($m.r | sub("/+$"; ""))"} end
-  elif (.command | type) == "string" then {c: ([.command] + (.args // []))}
-  else null end;'
+  elif (.command | type) == "string" then {c: ([.command] + (.args | if type == "array" then . else [] end))}
+  else null end;
+def prunable($s): . as $u
+  | [to_entries[] | select(.key as $k | ($s | has($k)) and $s[$k] == .value) | .key] as $red
+  | [to_entries[] | select(.key as $k | $red | index([$k]) | not) | .value | endpoint | select(. != null)] as $kept
+  | [$red[] | select(($u[.] | endpoint) as $ep | $ep == null or ($kept | index([$ep])) == null)];'
 
 # A missing file reads as {}; anything present must be one JSON object, and a broken link fails closed.
 mcp_obj() {
@@ -71,22 +75,24 @@ mcp_load_shared() {
     mcp_fail "${p}/.claude-plugin/plugin.json: only string name (shared-mcp), description and version are supported"
   bad=$(jq -r "${MCP_JQ_DEFS}"'
     def strs: type == "object" and all(.[]; type == "string");
+    def only($n; $ok): keys[] | . as $k | select($ok | index([$k]) | not) | "\($n): \($k | clean)";
     if keys != ["mcpServers"] or (.mcpServers | type) != "object" then "the file: only an object mcpServers"
     else .mcpServers | to_entries[] | (.key | clean) as $n | .value as $e
       | if ($e | type) != "object" then "\($n): not an object"
-        else ($e | keys[] | . as $k | select((["type", "command", "args", "env", "url", "headers", "headersHelper"] | index([$k])) == null) | "\($n): \($k | clean)"),
-          (if ($e | has("command")) == ($e | has("url")) then "\($n): needs exactly one of command and url" else empty end),
-          (if $e | has("command") then
-            (if ($e.type // "stdio") != "stdio" then "\($n): type" else empty end),
-            (if ($e.command | type) != "string" then "\($n): command" else empty end),
-            (if ($e | has("args")) and (($e.args | type) != "array" or ($e.args | any(type != "string"))) then "\($n): args" else empty end),
-            (if ($e | has("env")) and ($e.env | strs | not) then "\($n): env" else empty end)
-          else
-            (if (["http", "sse", "ws"] | index([$e.type])) == null then "\($n): type (http, sse or ws)" else empty end),
-            (if ($e.url | type) != "string" then "\($n): url" else empty end),
-            (if ($e | has("headers")) and ($e.headers | strs | not) then "\($n): headers" else empty end),
-            (if ($e | has("headersHelper")) and ($e.headersHelper | type) != "string" then "\($n): headersHelper" else empty end)
-          end) end end' "${p}/.mcp.json" 2> /dev/null) || mcp_fail "${p}/.mcp.json: cannot be read"
+        elif ($e | has("command")) == ($e | has("url")) then "\($n): needs exactly one of command and url"
+        elif $e | has("command") then
+          ($e | only($n; ["type", "command", "args", "env"])),
+          (if ($e | has("type")) and $e.type != "stdio" then "\($n): type" else empty end),
+          (if ($e.command | type) != "string" then "\($n): command" else empty end),
+          (if ($e | has("args")) and (($e.args | type) != "array" or ($e.args | any(type != "string"))) then "\($n): args" else empty end),
+          (if ($e | has("env")) and ($e.env | strs | not) then "\($n): env" else empty end)
+        else
+          ($e | only($n; ["type", "url", "headers", "headersHelper"])),
+          (if (["http", "sse", "ws"] | index([$e.type])) == null then "\($n): type (http, sse or ws)" else empty end),
+          (if ($e.url | type) != "string" then "\($n): url" else empty end),
+          (if ($e | has("headers")) and ($e.headers | strs | not) then "\($n): headers" else empty end),
+          (if ($e | has("headersHelper")) and ($e.headersHelper | type) != "string" then "\($n): headersHelper" else empty end)
+        end end' "${p}/.mcp.json" 2> /dev/null) || mcp_fail "${p}/.mcp.json: cannot be read"
   [[ -z ${bad} ]] || mcp_fail "${p}/.mcp.json: unsupported entry fields:"$'\n'"${bad}"
 }
 
@@ -102,8 +108,8 @@ mcp_lint() {
           (if test("[?]") then "\($n): url query" else empty end),
           ((capture("^(?<s>[^:/?#]+)://(?:[^/?#@]*@)?(?<h>\\[[^]]*\\]|[^:/?#]*)") // {s: "", h: ""}) as $m
             | ($m.h | ascii_downcase) as $h
-            | if (["https", "wss"] | index([$m.s | ascii_downcase])) != null or $h == "localhost" or $h == "[::1]" or ($h | test("^127\\.")) then empty
-              else "\($n): url scheme (https or wss)" end))' "$1/.mcp.json" 2> /dev/null || printf 'the file: unreadable\n'
+            | if (["https", "wss"] | index([$m.s | ascii_downcase])) != null or $h == "localhost" or $h == "[::1]" or ($h | test("^127(\\.[0-9]{1,3}){3}$")) then empty
+              else "\($n): url scheme (https or wss)" end))' "$1/.mcp.json" 2> /dev/null || mcp_fail "$1/.mcp.json: cannot be read"
 }
 
 # on, off, or bad: the plugin's state in the slot's settings.json, which every linked account shares.
@@ -115,27 +121,29 @@ mcp_enabled() {
       elif ($e | has($id)) then (if $e[$id] == true then "on" else "off" end) else "on" end' "${f}" 2> /dev/null || printf bad
 }
 
-# ok, or why prune must leave home i alone: it does not load this plugin through the slot's settings.
+# ok, or why prune must leave home i alone: it does not load this plugin through the slot's settings. Linking
+# moves a home's own settings.json aside, so that is named whether or not the home is linked.
 mcp_state() {
-  local i="$1" h="${MCP_DIRS[$1]}" s="${MAIN_DIR}/settings.json"
+  local i="$1" h="${MCP_DIRS[$1]}" s="${MAIN_DIR}/settings.json" why=""
   if [[ ${MCP_KEYS[i]} != main ]]; then
-    [[ ${h}/skills/shared-mcp -ef ${MAIN_DIR}/skills/shared-mcp ]] || { printf 'not linked'; return; }
-    if ! [[ ${h}/settings.json -ef ${s} ]]; then
-      [[ -e ${h}/settings.json || -L ${h}/settings.json || -e ${s} || -L ${s} ]] && { printf 'own settings.json'; return; }
+    if ! [[ ${h}/settings.json -ef ${s} ]] && [[ -e ${h}/settings.json || -L ${h}/settings.json || -e ${s} || -L ${s} ]]; then
+      why='own settings.json'
     fi
+    [[ ${h}/skills/shared-mcp -ef ${MAIN_DIR}/skills/shared-mcp ]] || why="${why:+${why}, }not linked"
   fi
+  [[ -n ${why} ]] && { printf '%s' "${why}"; return; }
   [[ ${MCP_ON} == on ]] || { printf 'plugin disabled'; return; }
   printf ok
 }
 
-# Home i against the shared set, one "<kind>: <detail>" line each: redundant, conflict, shadows, opt-outs.
+# Home i against the shared set, one line per kind.
 mcp_compare() {
   jq -n -r --slurpfile c "$(mcp_src "$(account_cfg "${MCP_KEYS[$1]}")")" --slurpfile sh "$2/.mcp.json" "${MCP_JQ_DEFS}"'
     ($c[0] // {}) as $cfg | ($cfg.mcpServers // {}) as $u | $sh[0].mcpServers as $s
     | [$u | keys[] | select(. as $k | $s | has($k))] as $same
-    | [$same[] | select(. as $k | $u[$k] == $s[$k])] as $red
+    | ($u | prunable($s)) as $red
     | (if ($red | length) > 0 then "redundant: \($red | map(clean) | join(", "))" else empty end),
-      (($same - $red) | if length > 0 then "conflict: \(map(clean) | join(", "))" else empty end),
+      (($same - [$same[] | select(. as $k | $u[$k] == $s[$k])]) | if length > 0 then "conflict: \(map(clean) | join(", "))" else empty end),
       ($u | to_entries[] | select(.key as $k | $s | has($k) | not) | .key as $k | (.value | endpoint) as $ep
         | select($ep != null) | $s | to_entries[] | select((.value | endpoint) == $ep)
         | "shadows: \($k | clean) (same endpoint as shared \(.key | clean))"),
@@ -179,8 +187,10 @@ mcp_check() {
   mcp_load_shared "${p}"
   mcp_homes
   mcp_settle
-  mcp_line shared "shared-mcp: $(jq -r "${MCP_JQ_DEFS}"'.mcpServers | keys | map(clean) | join(", ")' "${p}/.mcp.json")"
-  lint=$(mcp_lint "${p}")
+  out=$(jq -r "${MCP_JQ_DEFS}"'.mcpServers | keys | map(clean) | join(", ")' "${p}/.mcp.json" 2> /dev/null) ||
+    mcp_fail "${p}/.mcp.json: cannot be read"
+  mcp_line shared "shared-mcp: ${out}"
+  lint=$(mcp_lint "${p}") || exit 2
   while IFS= read -r line; do [[ -n ${line} ]] && { mcp_line secret "${line}"; rc=1; }; done <<< "${lint}"
   for ((i = 0; i < ${#MCP_KEYS[@]}; i++)); do
     out=$(mcp_compare "${i}" "${p}") || exit 2
@@ -201,7 +211,8 @@ mcp_check() {
   return "${rc}"
 }
 
-# Home index for an exact key or label; a query naming two homes, or none, refuses.
+# Home index for an exact key or label; a query naming two homes, or none, refuses. Not resolve_key: its
+# substring match would let `other` select an account labelled `another`.
 mcp_pick() {
   local q="$1" i hit=""
   for ((i = 0; i < ${#MCP_KEYS[@]}; i++)); do
@@ -213,8 +224,8 @@ mcp_pick() {
   printf '%s' "${hit}"
 }
 
-# Stricter than account_busy: any session file naming a live pid counts, procStart or not (a recycled
-# pid only fails safe), and so does a session dir or file that cannot be read.
+# Stricter than account_busy, which config_update runs: any session file naming a live pid counts, procStart
+# or not (a recycled pid only fails safe), and so does a session dir or file that cannot be read.
 mcp_quiet() {
   local h="$1" f pid
   [[ ! -e ${h}/sessions || (-r ${h}/sessions && -x ${h}/sessions) ]] || return 1
@@ -230,11 +241,10 @@ mcp_quiet() {
   return 0
 }
 
-# The redundant names of home i, one per line.
 mcp_redundant() {
   jq -n -r --slurpfile c "$(mcp_src "$(account_cfg "${MCP_KEYS[$1]}")")" --slurpfile sh "$2/.mcp.json" "${MCP_JQ_DEFS}"'
     ($c[0].mcpServers // {}) as $u | $sh[0].mcpServers as $s
-    | $u | keys[] | select(. as $k | ($s | has($k)) and $u[$k] == $s[$k]) | clean' 2> /dev/null ||
+    | $u | prunable($s)[] | clean' 2> /dev/null ||
     mcp_fail "cannot compare ${MCP_LABELS[$1]}"
 }
 
@@ -249,20 +259,21 @@ mcp_validate() {
   ((rc == 0)) || mcp_fail "claude plugin validate rejects $1 (run it yourself to see why)"
 }
 
-# Deletes from home i each user entry identical to the shared entry of its name. The test runs inside
-# config_update, on the file as read under its lock, so an entry edited since the listing stays. The usage
-# refresh lock is held across the read-to-rename window: a refresh probe runs Claude on every account.
+# Deletes from home i its prunable entries. The test runs inside config_update, on the file as read under its
+# lock, so an entry edited since the listing stays. The usage refresh lock keeps a background refresh, which
+# runs Claude on every account, out of the read-to-rename window; the liveness check follows the slow validator.
 mcp_delete() {
   local i="$1" p="$2" key="${MCP_KEYS[$1]}" cfg before after rc
   cfg=$(account_cfg "${key}")
   [[ -L ${cfg} || (-e ${cfg} && ! -f ${cfg}) ]] && mcp_fail "${cfg} is a symlink or not a regular file — not touching it"
-  mcp_quiet "${MCP_DIRS[i]}" || { mcp_line "${MCP_LABELS[i]}" "busy, retry later"; return 1; }
   mcp_validate "${p}"
   take_refresh_lock || { mcp_line "${MCP_LABELS[i]}" "busy (usage refresh), retry later"; return 1; }
+  mcp_quiet "${MCP_DIRS[i]}" || { release_lock; mcp_line "${MCP_LABELS[i]}" "busy, retry later"; return 1; }
   before=$(mcp_redundant "${i}" "${p}") || { release_lock; exit 2; }
-  config_update "${key}" 'if ($sh | length) == 1 and ($sh[0] | type) == "object" and ($sh[0].mcpServers | type) == "object"
-      and type == "object" and (.mcpServers | type) == "object"
-    then $sh[0].mcpServers as $s | .mcpServers |= with_entries(select(.key as $k | ($s | has($k)) and $s[$k] == .value | not))
+  config_update "${key}" "${MCP_JQ_DEFS}"'
+    if ($sh | length) == 1 and ($sh[0] | type) == "object" and ($sh[0].mcpServers | type) == "object"
+      and ($sh[0].mcpServers | all(.[]; type == "object")) and type == "object" and (.mcpServers | type) == "object"
+    then (.mcpServers | prunable($sh[0].mcpServers)) as $del | .mcpServers |= with_entries(select(.key as $k | $del | index([$k]) | not))
     else . end' --slurpfile sh "${p}/.mcp.json"
   rc=$?
   release_lock

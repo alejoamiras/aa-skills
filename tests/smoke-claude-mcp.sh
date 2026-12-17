@@ -88,13 +88,13 @@ mc_rc 0 "prune --delete main" "$CU" mcp prune --delete main
 mc_rc 0 "all pruned: check exits 0" "$CU" mcp check
 mc_ok "sentinel absent from output and jq argv so far" mc_no_mark
 
-mc_reset; rm "$A/a1/skills/shared-mcp"; rm "$A/k-b/settings.json"; printf '{}\n' > "$A/k-b/settings.json"
+mc_reset; rm "$A/a1/skills/shared-mcp" "$A/a1/settings.json" "$A/k-b/skills/shared-mcp"; printf '{}\n' > "$A/a1/settings.json"
 mc_rc 1 "unlinked and own-settings homes" "$CU" mcp check
-mc_ok "check names them" eval 'mc_has "a1       not linked" && mc_has "bee      own settings.json"'
-mc_rc 1 "prune --delete skips an unlinked home" "$CU" mcp prune --delete a1
-mc_ok "skip line, copies kept" eval 'mc_has "a1       skipped: not linked" && "$REALJQ" -e ".mcpServers[\"alpha-mcp\"]" "$A/a1/.claude.json"'
-mc_cfg "$A/a1/.claude.json" 'del(.mcpServers["alpha-mcp", "beta-mcp"])'
-mc_rc 0 "an unlinked home with no copy: prune says nothing" "$CU" mcp prune a1
+mc_ok "check names them; own settings show even when unlinked" eval 'mc_has "a1       own settings.json, not linked" && mc_has "bee      not linked"'
+mc_rc 1 "prune --delete skips such a home" "$CU" mcp prune --delete a1
+mc_ok "skip line, copies kept" eval 'mc_has "a1       skipped: own settings.json, not linked" && "$REALJQ" -e ".mcpServers[\"alpha-mcp\"]" "$A/a1/.claude.json"'
+mc_cfg "$A/k-b/.claude.json" 'del(.mcpServers["alpha-mcp", "beta-mcp"])'
+mc_rc 0 "an unlinked home with no copy: prune says nothing" "$CU" mcp prune bee
 mc_reset; rm "$M/settings.json" "$A/a1/settings.json" "$A/k-b/settings.json"
 mc_rc 1 "no settings.json anywhere counts as shared" "$CU" mcp check
 mc_ok "no own-settings line" eval '! grep -q "own settings" "$S/out"'
@@ -107,8 +107,8 @@ mc_rc 2 "enabledPlugins of the wrong type" "$CU" mcp check
 mc_ok "its value is not shown" mc_no_mark
 
 mc_reset; before=$(mc_sum "$A/a1/.claude.json")
+printf 'k-b=another\n' > "$A/labels.conf"
 for q in "" best other anoth nobody alias; do
-  [[ $q == anoth ]] && printf 'k-b=another\n' > "$A/labels.conf"
   [[ $q == alias ]] && ln -s "$A/a1" "$A/alias"
   mc_rc 2 "prune --delete '${q}' refuses" "$CU" mcp prune --delete ${q:+"$q"}
 done
@@ -132,29 +132,34 @@ mc_rc 0 "a dead session file does not block" "$CU" mcp prune --delete a1
 mc_ok "the refresh lock is released after the write" test ! -e "$XDG_CACHE_HOME/claude-usage/refresh.lock"
 
 mc_reset
-mc_cfg "$A/a1/.claude.json" '.mcpServers["alpha-mcp"].url += "x" | .mcpServers["beta-mcp"] = null'
-mc_cfg "$A/k-b/.claude.json" '.mcpServers["beta2"] = (.mcpServers["beta-mcp"] | .url |= sub("example/"; "EXAMPLE:443/") | .url |= rtrimstr("/")) | del(.mcpServers["beta-mcp"])'
+mc_cfg "$HOME/.claude.json" '.mcpServers["beta-mcp"] = null'
+mc_cfg "$A/a1/.claude.json" '.mcpServers["alpha-mcp"].url += "x"'
+mc_cfg "$A/k-b/.claude.json" '.mcpServers["beta2"] = (.mcpServers["beta-mcp"] | .url |= sub("example/"; "EXAMPLE:443/") | .url |= rtrimstr("/"))'
 mc_rc 1 "conflict and shadows" "$CU" mcp check
-mc_ok "conflict, shadows by endpoint, null not redundant" eval 'mc_has "a1       conflict: alpha-mcp, beta-mcp" && grep -qxF "bee      shadows: beta2 (same endpoint as shared beta-mcp)" "$S/out"'
-mc_rc 0 "prune keeps a conflicting copy" "$CU" mcp prune --delete a1
-mc_ok "conflicting copy kept" "$REALJQ" -e '.mcpServers["alpha-mcp"]' "$A/a1/.claude.json"
+mc_ok "conflict, null not redundant, shadows by endpoint hold back the copy they hide" eval 'mc_has "a1       conflict: alpha-mcp" &&
+  mc_has "a1       redundant: beta-mcp" && mc_has "main     conflict: beta-mcp" && mc_has "bee      redundant: alpha-mcp" &&
+  mc_has "bee      shadows: beta2 (same endpoint as shared beta-mcp)"'
+mc_rc 0 "prune --delete a1: the identical copy goes" "$CU" mcp prune --delete a1
+mc_ok "the conflicting copy stays" eval 'mc_has "a1       removed: beta-mcp" && test "$("$REALJQ" -c ".mcpServers | keys" "$A/a1/.claude.json")" = "[\"alpha-mcp\"]"'
+mc_rc 0 "prune --delete bee" "$CU" mcp prune --delete bee
+mc_ok "a copy another user entry shadows stays" test "$("$REALJQ" -c ".mcpServers | keys" "$A/k-b/.claude.json")" = '["beta-mcp","beta2"]'
 
 mc_reset; rm "$A/k-b/.claude.json"
 mc_cfg "$HOME/.claude.json" '.mcpServers = {"own-mcp": {"type": "http", "url": ("https://own.example/" + $x)}}'
-mc_cfg "$A/a1/.claude.json" '.mcpServers = {"own-mcp": {"type": "http", "url": "https://other.example/"}, "esc\u001b[31m": {}} | .projects = {"/p1": {"disabledMcpServers": ["alpha-mcp"]}, "/p2": {"disabledMcpServers": ["alpha-mcp", 7]}}'
+mc_cfg "$A/a1/.claude.json" '.mcpServers = {"own-mcp": {"type": "http", "url": "https://other.example/"}, "esc\u001b[31m": {}, "odd": {"command": "run", "args": "-x"}} | .projects = {"/p1": {"disabledMcpServers": ["alpha-mcp"]}, "/p2": {"disabledMcpServers": ["alpha-mcp", 7]}}'
 mc_rc 0 "per-account servers and opt-outs are informational" "$CU" mcp check
 mc_ok "a home without .claude.json reads as empty; only, differs, opt-outs" eval 'mc_has "only     own-mcp: main, a1" && mc_has "differs  own-mcp: main, a1" && mc_has "a1       opt-outs: alpha-mcp in 2 project(s)"'
 mc_ok "a control character in a name never reaches the terminal" eval 'mc_has "only     esc?[31m: a1" && ! grep -q "$(printf "\033")" "$S/out"'
 
-mc_reset; mkdir -p "$S/cand/.claude-plugin"; cp "$P/.claude-plugin/plugin.json" "$S/cand/.claude-plugin/"
+mc_reset; rm "$A/a1/skills/shared-mcp"; mkdir -p "$S/cand/.claude-plugin"; cp "$P/.claude-plugin/plugin.json" "$S/cand/.claude-plugin/"
 "$REALJQ" --arg x "$MARK" '.mcpServers += {
   "e1": {"command": "run", "env": {"K": $x}}, "e2": {"command": "run", "env": {"K": "${K}"}},
   "h1": {"type": "http", "url": "https://h.example/", "headers": {"X": ("Bearer " + $x)}},
   "u1": {"type": "http", "url": ("https://h.example/?k=" + $x)}, "u2": {"type": "sse", "url": ("https://u:" + $x + "@h.example/")},
   "u3": {"type": "http", "url": "http://h.example/"}, "u4": {"type": "http", "url": "https://h.example/@org/mcp"},
-  "u5": {"type": "ws", "url": "ws://127.0.0.1:8080/mcp"}}' "$P/.mcp.json" > "$S/cand/.mcp.json"
+  "u5": {"type": "ws", "url": "ws://127.0.0.1:8080/mcp"}, "u6": {"type": "http", "url": "http://127.evil.example/mcp"}}' "$P/.mcp.json" > "$S/cand/.mcp.json"
 mc_rc 1 "candidate lint" "$CU" mcp check "$S/cand"
-mc_ok "secret lines name server and field only" eval 'test "$(grep -c "^secret" "$S/out")" = 5 && mc_has "secret   e1: env K" && mc_has "secret   h1: header X" && mc_has "secret   u1: url query" && mc_has "secret   u2: url userinfo" && mc_has "secret   u3: url scheme (https or wss)"'
+mc_ok "secret lines name server and field only" eval 'test "$(grep -c "^secret" "$S/out")" = 6 && mc_has "secret   u6: url scheme (https or wss)" && mc_has "secret   e1: env K" && mc_has "secret   h1: header X" && mc_has "secret   u1: url query" && mc_has "secret   u2: url userinfo" && mc_has "secret   u3: url scheme (https or wss)"'
 mc_ok "candidate: no link lines, nothing leaked" eval '! grep -q "not linked" "$S/out" && mc_no_mark'
 
 mc_schema() {
@@ -173,6 +178,9 @@ mc_schema "an unknown entry key" "$P/.mcp.json" '.mcpServers["alpha-mcp"].oauth 
 mc_schema "url a number" "$P/.mcp.json" '.mcpServers["alpha-mcp"].url = 17'
 mc_schema "url without type" "$P/.mcp.json" '.mcpServers["alpha-mcp"] |= del(.type)'
 mc_schema "command and url" "$P/.mcp.json" '.mcpServers["alpha-mcp"].command = $x'
+mc_schema "stdio type false" "$P/.mcp.json" '.mcpServers["alpha-mcp"] = {"command": $x, "type": false}'
+mc_schema "remote args" "$P/.mcp.json" '.mcpServers["alpha-mcp"].args = 17'
+mc_schema "stdio headers" "$P/.mcp.json" '.mcpServers["alpha-mcp"] = {"command": "run", "headers": $x}'
 mc_schema "a home's mcpServers not an object" "$A/a1/.claude.json" '.mcpServers = $x'
 mc_reset; printf '{"a": "%s"} {}\n' "$MARK" > "$A/a1/.claude.json"
 mc_rc 2 "a two-document config" "$CU" mcp check
@@ -193,7 +201,8 @@ mc_rc 2 "the validator rejects the plugin" "$CU" mcp prune --delete a1
 rm "$S/validate.rc"
 mc_rc 2 "no claude CLI for --delete" env PATH="$S/nojq:$S/bin.jq" bash "$CU" mcp prune --delete a1
 mc_ok "validator refusals wrote nothing" test "$(mc_sum "$A/a1/.claude.json")" = "$before"
-mc_rc 1 "check and the listing need no claude CLI" env PATH="$S/bin.jq:$S/nojq" bash "$CU" mcp prune
+mc_rc 1 "check needs no claude CLI" env PATH="$S/bin.jq:$S/nojq" bash "$CU" mcp check
+mc_rc 1 "the listing needs no claude CLI" env PATH="$S/bin.jq:$S/nojq" bash "$CU" mcp prune
 mc_rc 2 "no jq" env PATH="$S/nojq" bash "$CU" mcp check
 
 mc_reset; : > "$S/jq.argv"

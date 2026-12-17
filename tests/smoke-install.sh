@@ -49,6 +49,9 @@ install_as Linux plugin "$S/alias"; rc=$?
 assert_install "plugin: install succeeds" test "$rc" = 0
 assert_install "plugin: linked for Claude Code only" eval 'test "$(readlink "$S/home/.claude/skills/shared-mcp")" = "$S/alias/claude/shared-mcp" && test ! -e "$S/home/.agents/skills/shared-mcp"'
 assert_install "plugin: the submodule's commits get this repo's hooks, by physical path" test "$(git -C "$R/claude" config core.hooksPath)" = "$R/hooks"
+mkdir -p "$R/hooks"; printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$S" > "$R/hooks/pre-commit"; chmod +x "$R/hooks/pre-commit"
+git -C "$R/claude" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m t > /dev/null 2>&1
+assert_install "plugin: a commit in the submodule runs that hook" test -e "$S/hook-ran"
 rm "$R/claude/shared-mcp/.claude-plugin/plugin.json"
 install_as Linux unplugged; rc=$?
 assert_install "unplugged: its link, made through the alias, is removed" eval 'test "$rc" = 0 && test ! -L "$S/home/.claude/skills/shared-mcp"'

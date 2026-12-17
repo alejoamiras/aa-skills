@@ -227,11 +227,8 @@ git -C "${REPO_DIR}" config core.hooksPath hooks
 echo "hooks   core.hooksPath = hooks"
 # aa-claude ships no hooks: the same scan guards its commits, by absolute path from its own checkout.
 if [ -e "${REPO_DIR}/claude/.git" ]; then
-  if git -C "${REPO_DIR}/claude" config core.hooksPath "${REPO_REAL}/hooks"; then
-    echo "hooks   claude: core.hooksPath = ${REPO_REAL}/hooks"
-  else
-    echo "warn    claude: could not set core.hooksPath" >&2
-  fi
+  git -C "${REPO_DIR}/claude" config core.hooksPath "${REPO_REAL}/hooks"
+  echo "hooks   claude: core.hooksPath = ${REPO_REAL}/hooks"
 fi
 
 # Shared memory (private submodule) runs last, so its failure can't stop the rest.

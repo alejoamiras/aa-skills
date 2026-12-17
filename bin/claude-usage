@@ -197,7 +197,7 @@ UNKNOWN='?'   # rejected by valid_name, so no real account can collide with it
 # Code keeps beside a config dir; one can outlive the session that took it.
 valid_name() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* && $1 != *.lock ]]; }
 
-# Cached JSON, prune, mcp and last never invoke the CLI (user services may lack it on PATH); resume-last checks for it.
+# Cached JSON, prune, mcp and last never invoke the CLI (user services may lack it on PATH); resume-last and mcp prune --delete check for it.
 [[ ${1:-} == prune || ${1:-} == mcp || ${1:-} == last || ${1:-} == resume-last || (${1:-} == --json && ${2:-} == --cached) ]] || command -v claude > /dev/null || die "claude CLI not on PATH"
 
 # Every account dir, as "<name>\t<config-dir>".
