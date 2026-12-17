@@ -45,7 +45,8 @@ case $url in
 esac
 [[ -f @C@/$k.exit ]] && exit "$(cat "@C@/$k.exit")"
 printf 'HTTP/2 %s\r\n\r\n' "$(cat "@C@/$k.status" 2> /dev/null || echo 200)" > "$hdr"
-cat -- "@C@/$k.body" || { : > "@C@/$k.cut"; exit 23; }
+# Silent as curl -s: where SIGPIPE is ignored, as under a CI runner, cat reports the closed pipe instead of dying.
+cat -- "@C@/$k.body" 2> /dev/null || { : > "@C@/$k.cut"; exit 23; }
 EOF
   cat > "$X/getent" << 'EOF' || return 1
 #!/bin/bash
