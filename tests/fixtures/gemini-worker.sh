@@ -1,9 +1,9 @@
 # shellcheck shell=bash disable=SC2016,SC2034 # literal $… in sh -c bodies; what it sets is read by the smokes
 # The Gemini worker smokes' fixture (smoke-gemini-worker.sh, smoke-gemini-worker-race.sh), sourced first: real tmux on
 # private sockets, real Bun, a temp HOME and a stand-in agy compiled from tests/fixtures/agy-stub.ts. Only what a worker
-# needs is staged in a temp tree (the launcher, the CLI, the shims, lib/director.sh, lib/agy-repo.sh and lib/sweep.sh),
-# with an engines/agy.ts that is a harness running the real pump core with that home, short limits and real signals. No
-# consult entry point, real agy, key or network. Everything it makes goes at exit.
+# needs is staged in a temp tree (the launcher and its update library, the CLI, the shims, lib/director.sh,
+# lib/agy-repo.sh and lib/sweep.sh), with an engines/agy.ts that is a harness running the real pump core with that home,
+# short limits and real signals. No consult entry point, real agy, key or network. Everything it makes goes at exit.
 set -uo pipefail
 export LC_ALL=C
 
@@ -62,6 +62,19 @@ WT4="$S/repo/.claude/worktrees/w4" WT5="$S/repo/.claude/worktrees/w5"
   cp "$ROOT/skills/gemini/engines/agy" "$S/tree/skills/gemini/engines/agy" && cp -R "$ROOT/skills/gemini/shims" "$S/tree/skills/gemini/shims" &&
   cp "$ROOT/skills/gemini/scripts/worker-gemini.sh" "$S/tree/skills/gemini/scripts/worker-gemini.sh" && cp "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$ROOT/lib/sweep.sh" "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$S/tree/lib/"; } ||
   { echo "FAIL  fixture setup: the stub, the home and the tree"; exit 1; }
+# The update library with its tools led by stubs, so no smoke reaches the network: curl logs each fetch and serves
+# $S/aup/manifest or $S/aup/archive by URL with a 200 (exit 6, a failed lookup, when absent); getent names this HOME.
+AUP_LIB="$S/tree/skills/gemini/scripts/agy-update-lib.sh"
+{ mkdir -p "$S/aup/bin" && sed "s|^AUP_TOOLS=.*|AUP_TOOLS=$S/aup/bin:/usr/bin:/bin|" "$ROOT/skills/gemini/scripts/agy-update-lib.sh" > "$AUP_LIB" &&
+  grep -q "^AUP_TOOLS=$S/aup/bin:" "$AUP_LIB" && printf '#!/bin/sh\necho "me:x:$2:$2:me:%s:/bin/sh"\n' "$HOME" > "$S/aup/bin/getent" &&
+  cat > "$S/aup/bin/curl" << EOF && chmod 755 "$S/aup/bin/getent" "$S/aup/bin/curl"; } || { echo "FAIL  fixture setup: the update library"; exit 1; }
+#!/bin/bash
+printf '%s\n' "\$*" >> "$S/aup/curl.log"
+case \${!#} in */manifests/linux_*) f=$S/aup/manifest ;; *) f=$S/aup/archive ;; esac
+while ((\$#)); do [[ \$1 == -D ]] && h=\$2; shift; done
+[[ -f \$f ]] || exit 6
+printf 'HTTP/2 200\r\n\r\n' > "\$h" && cat -- "\$f"
+EOF
 cat > "$S/tree/skills/gemini/engines/agy.ts" << EOF || { echo "FAIL  fixture setup: the harness"; exit 1; }
 // The real pump core, auth and usage with the smoke's home, short limits and real signals. The stub records itself first
 // thing, so a worker's spawn returns once that record exists: a stub that exits at once is then gone before the pump

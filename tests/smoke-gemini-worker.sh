@@ -345,21 +345,30 @@ echo '{"child":true}' > "$HOME/stub.json"
 (cd "$SR/.tui" && env -i PATH=/usr/bin:/bin XDG_CONFIG_HOME="$SR/.tui" "$(command -v bun)" --no-env-file --no-install "$S/proof/engines/agy.ts")
 gws_t "fixture: the planted bunfig.toml loads when Bun starts in .tui" grep -q '/engines/agy\.ts' "$S/tui-mark"
 rm -f "$S/tui-mark"
+# From here agy 1.6.0 is on offer to a 0400 pin labelled 1.5.15, with no update state, so only the run that must offer
+# it fetches. The release's binary is the stub plus one byte: another hash, the same behaviour.
+{ cp "$S/agy-stub" "$S/aup/antigravity" && printf x >> "$S/aup/antigravity" && SHA2=$(sha256sum "$S/aup/antigravity" | cut -d' ' -f1) &&
+  tar -C "$S/aup" -cf - antigravity | gzip -1 > "$S/aup/archive" && rm "$S/aup/antigravity" &&
+  printf '{"version":"1.6.0","url":"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0/linux-x64/cli_linux_x64.tar.gz","sha512":"%s"}\n' \
+    "$(sha512sum "$S/aup/archive" | cut -d' ' -f1)" > "$S/aup/manifest" && cp "$HOME/.agents/gemini-agy" "$S/pin.orig" &&
+  sed -i 's/^version=.*/version=1.5.15/' "$HOME/.agents/gemini-agy" && chmod 400 "$HOME/.agents/gemini-agy"; } ||
+  echo "FAIL  fixture: agy 1.6.0 on offer to a 0400 pin at 1.5.15"
 "${NOAGENT[@]}" script -qec "$CLI tui models" /dev/null < /dev/null > "$S/t3" 2>&1; rc=$?
 # The stub agy is a Bun executable itself and loads it from its cwd, .tui; only the pump must not.
 gws_tn "tui: the pump starts outside the reused .tui dir, so a bunfig.toml there never loads into it" grep -q '/engines/agy\.ts' "$S/tui-mark"
 R9=$(ls -t "$HOME"/stub/*.json | head -n 1)
 gws_t "tui: the owner's own run reaches the pinned stub through the launcher, in the tui state dir" sh -c '[ "$0" = 0 ] && jq -e --arg d "$1" ".args == [\"models\"] and .cwd == \$d" "$2"' "$rc" "$SR/.tui" "$R9"
 gws_t "tui: nothing it started is left, its child ignoring HUP and TERM included" sh -c "$EMPTY" "$R9"
+gws_t "tui: tui models, with a newer agy on offer, fetches nothing" sh -c '[ "$0" = 0 ] && [ ! -e "$1" ]' "$rc" "$S/aup/curl.log"
 # agy runs .agents/ hooks from its cwd, .tui, as start refuses them in a worktree; a link would lead it elsewhere.
 N0=$(ls "$HOME"/stub/*.json | wc -l)
 { mkdir "$SR/.tui/.agents" && echo '{}' > "$SR/.tui/.agents/hooks.json"; } || echo "FAIL  fixture: plant .tui/.agents/hooks.json"
-"${NOAGENT[@]}" script -qec "$CLI tui models" /dev/null < /dev/null > "$S/t8" 2>&1; rc=$?
+"${NOAGENT[@]}" script -qec "$CLI tui" /dev/null < /dev/null > "$S/t8" 2>&1; rc=$?
 rm -rf -- "$SR/.tui/.agents"
 { mv -T -- "$SR/.tui" "$SR/tui.real" && ln -s "$SR/tui.real" "$SR/.tui"; } || echo "FAIL  fixture: link .tui"
-"${NOAGENT[@]}" script -qec "$CLI tui models" /dev/null < /dev/null > "$S/t9" 2>&1; rc2=$?
+"${NOAGENT[@]}" script -qec "$CLI tui" /dev/null < /dev/null > "$S/t9" 2>&1; rc2=$?
 { rm -- "$SR/.tui" && mv -T -- "$SR/tui.real" "$SR/.tui"; } || echo "FAIL  fixture: restore .tui"
-gws_t "tui: a hooks.json in .tui/.agents, or a .tui that is a link, exits 2 and starts nothing" sh -c '[ "$0$1" = 22 ] && grep -q "hooks.json would run code" "$2" && grep -q "must be a real dir" "$3" && [ "$(ls "$5"/stub/*.json | wc -l)" = "$4" ]' "$rc" "$rc2" "$S/t8" "$S/t9" "$N0" "$HOME"
+gws_t "tui: a hooks.json in .tui/.agents, or a .tui that is a link, exits 2, starts nothing and fetches nothing" sh -c '[ "$0$1" = 22 ] && grep -q "hooks.json would run code" "$2" && grep -q "must be a real dir" "$3" && [ "$(ls "$5"/stub/*.json | wc -l)" = "$4" ] && [ ! -e "$6" ]' "$rc" "$rc2" "$S/t8" "$S/t9" "$N0" "$HOME" "$S/aup/curl.log"
 
 # --- the subscription: signin, then tui ---------------------------------------------------------------------------------
 echo '{}' > "$HOME/stub.json"
@@ -371,8 +380,8 @@ gws_t "signin: under a terminal, CLAUDE_PID alone exits 2 and starts nothing" sh
 rm -rf -- "$HOME/.gemini-accounts"
 "${NOAGENT[@]}" script -qec "$CLI signin" /dev/null < /dev/null > "$S/t6" 2>&1; rc=$?
 R10=$(ls -t "$SUBH"/stub/*.json 2> /dev/null | head -n 1)
-gws_t "signin: the owner's run makes the subscription home and its parent mode 700, and starts the stub there with no argument, login or key" \
-  sh -c '[ "$0" = 0 ] && [ "$(stat -c %a "$1" "$1/..")" = "$(printf "700\n700")" ] && jq -e --arg h "$1" --arg d "$3" ".env.HOME == \$h and .args == [] and .cwd == \$d and .login == \"none\" and (.envNames | index(\"GEMINI_API_KEY\") | not)" "$2"' "$rc" "$SUBH" "$R10" "$SR/.tui"
+gws_t "signin: the owner's run makes the subscription home and its parent mode 700, and starts the stub there with no argument, login or key, fetching nothing" \
+  sh -c '[ "$0" = 0 ] && [ ! -e "$4" ] && [ "$(stat -c %a "$1" "$1/..")" = "$(printf "700\n700")" ] && jq -e --arg h "$1" --arg d "$3" ".env.HOME == \$h and .args == [] and .cwd == \$d and .login == \"none\" and (.envNames | index(\"GEMINI_API_KEY\") | not)" "$2"' "$rc" "$SUBH" "$R10" "$SR/.tui" "$S/aup/curl.log"
 { mkdir -p "${LOGIN%/*}" && echo '{"access_token":"ya.SmokeAccessPieceAlphaBravo"}' > "$LOGIN" && echo subscription > "$HOME/.agents/gemini-auth"; } ||
   echo "FAIL  fixture: the subscription login and auth"
 "${NOAGENT[@]}" script -qec "$CLI tui models" /dev/null < /dev/null > "$S/t7" 2>&1; rc=$?
@@ -387,6 +396,18 @@ gws_t "usage: the launcher starts Bun in the engine's own dir, and the engine re
   sh -c 'c=$(jq -r .cwd "$4") && [ "$0" = 0 ] && [ "$4" != "$5" ] && ! grep -qs "/engines/agy\.ts" "$2" && [ "${c%/.usage-*}" = "$3" ] && [ ! -e "$c" ] &&
     [ "$(cat "$1")" = "$(printf "week 99 %s\nsession 99 %s" "$(date -ud 2026-12-06T22:04:16Z +%s)" "$(date -ud 2026-11-30T03:04:16Z +%s)")" ] &&
     jq -e --arg h "$3" ".env.HOME == \$h and .args == [\"-p\", \"/usage\"]" "$4"' "$rc" "$S/us" "$S/tui-mark" "$SUBH" "$R12" "$R11"
+# A bare tui, answered with one y: the update installs 1.6.0 in a fresh dir under ~/.local/share/gemini-agy and pins it,
+# then the engine starts that binary, which takes its stub.json from that dir. The fixture's pin comes back after.
+{ mkdir -p "$HOME/.local/share/gemini-agy" && echo '{}' > "$HOME/.local/share/gemini-agy/stub.json"; } || echo "FAIL  fixture: the versions dir"
+printf 'y\n' | "${NOAGENT[@]}" script -qec "$CLI tui" /dev/null > "$S/t10" 2>&1; rc=$?
+P=$(sed -n 's/^path=//p' "$HOME/.agents/gemini-agy") R13=$(ls -t "$SUBH"/stub/*.json | head -n 1)
+gws_t "tui: a bare tui asks once, and on a y pins agy 1.6.0 from its versioned path and starts it there, the old one untouched" \
+  sh -c '[ "$0" = 0 ] && [ "$(grep -c "Update now?" "$1")" = 1 ] && grep -q "agy update: 1.5.15 -> 1.6.0" "$1" && [ "$3" != "$4" ] &&
+    [ "${2%/1.6.0.??????/agy}" = "$5/.local/share/gemini-agy" ] && [ "$(sha256sum < "$2")" = "$6  -" ] && [ "$(sha256sum < "$5/bin/agy")" = "$7  -" ] &&
+    grep -qx "sha256=$6" "$5/.agents/gemini-agy" && grep -qx version=1.6.0 "$5/.agents/gemini-agy" && jq -e --arg p "$2" ".argv0 == \$p and .args == []" "$3"' \
+  "$rc" "$S/t10" "$P" "$R13" "$R12" "$HOME" "$SHA2" "$SHA"
+{ rm -rf -- "$HOME/.agents/gemini-agy" "$HOME/.local" "$S/aup/archive" "$S/aup/manifest" && cp "$S/pin.orig" "$HOME/.agents/gemini-agy"; } ||
+  echo "FAIL  fixture: restore the pin"
 
 # --- a Codex director: the nearest harness, started without checks, as its fake's own child ----------------------------
 echo '{"child":true}' > "$HOME/stub.json" && printf 'hello\n' > "$S/mcx"
