@@ -313,12 +313,12 @@ to_epoch() {
   printf '%012d' "${out}"
 }
 
-# The zone a reset clause names when it is unambiguous: UTC, GMT or an IANA name. An abbreviation
-# (PDT) is ambiguous, so it leaves the process zone, which is the CLI's own.
+# The zone a reset clause names when it is unambiguous and this machine has its data: UTC, GMT or an IANA
+# name. Else (PDT, or a name TZ would silently read as UTC) the process zone, which is the CLI's own.
 parse_zone() {
   local z
   z=$(sed -nE 's/.*resets [^(]*\(([^)]*)\).*/\1/p' <<< "$1")
-  if [[ ${z} == UTC || ${z} == GMT || ${z} =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$ ]]; then printf '%s' "${z}"; fi
+  if [[ ${z} == UTC || ${z} == GMT ]] || [[ ${z} =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$ && -f ${TZDIR:-/usr/share/zoneinfo}/${z} ]]; then printf '%s' "${z}"; fi
 }
 
 # Runs a reset reader under the zone its clause named, else under the process zone.
@@ -949,15 +949,15 @@ session_epoch() {
 # time that a DST fall-back repeats does not have. Its text, as the CLI spelled it, is shown then.
 relative() { [[ ${TIMES} == relative && $1 =~ ^[0-9]+$ ]]; }
 
-# A 5h reset as its table cell shows it, from its text and its epoch: the time left, else its wall
-# time (alone when it falls today, with the day otherwise); "reset" once it has passed (the reading
-# predates it, so its percentage is stale); nothing when it is unreadable or beyond one window ahead,
-# which also rejects to_epoch's year rollover of an old reading. The wall time assumes the CLI prints
-# this machine's timezone, as WEEK does.
+# A 5h reset as its table cell shows it, from its epoch, else its text: the time left, else its wall time
+# in this machine's zone (alone when it falls today, with the day otherwise); "reset" once it has passed
+# (the reading predates it, so its percentage is stale); nothing when it is unreadable or beyond one
+# window ahead, which also rejects to_epoch's year rollover of an old reading. The probe's epoch keeps
+# its instant in any display zone; text is re-read in this machine's zone, right only if the CLI's.
 session_when() {
   local e now
   now=$(date +%s)
-  if relative "$2"; then e=$2; else e=$(session_epoch "$1" "${now}"); fi
+  if [[ $2 =~ ^[0-9]+$ ]]; then e=$2; else e=$(session_epoch "$1" "${now}"); fi
   [[ -z ${e} ]] && return 0
   ((e <= now)) && { printf 'reset'; return 0; }
   ((e > now + SESSION_WINDOW)) && return 0

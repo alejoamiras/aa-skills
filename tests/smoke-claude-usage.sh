@@ -7,8 +7,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CU="$ROOT/bin/claude-usage"
-RUNC="$ROOT/skills/claude/scripts/run-claude.sh"
-RESC="$ROOT/skills/claude/scripts/resume-claude.sh"
+RUNC="$ROOT/skills/claude/scripts/run-claude.sh"; RESC="$ROOT/skills/claude/scripts/resume-claude.sh"
 # Physical path: claude-usage canonicalises the accounts root (/var → /private/var).
 S="$(cd "$(mktemp -d)" && pwd -P)"
 trap '[ -n "${KEEP:-}" ] && echo "kept $S ${TH:-}" || rm -rf "$S" ${TH:+"$TH"}' EXIT
@@ -62,8 +61,7 @@ fi
 STUB
 # Every --json reply must parse strictly: python3 refuses what grep and jq let through, such as an
 # epoch with a leading zero. Traced runs (bash -x) call the script itself.
-CU_BIN="$CU"
-CU="$S/claude-usage-json"
+CU_BIN="$CU"; CU="$S/claude-usage-json"
 cat > "$CU" <<STUB
 #!/usr/bin/env bash
 [[ " \$* " == *" --json "* ]] || exec "$CU_BIN" "\$@"
@@ -152,6 +150,9 @@ t "table: a reset reads as the time left, and as the CLI's text when it has no e
 SR="$S/session-root"; mkacct "$SR/soon" "Nov 5, 9am" UTC; echo "Nov 1, 4:31am" > "$SR/soon/session"
 (date() { if [[ ${1-} != +%s ]]; then command date "$@"; elif [[ -e $SR/moved ]]; then echo 1793507460; else echo 1793507400; [[ ${FUNCNAME[1]} != session_when ]] || : > "$SR/moved"; fi; }; export -f date; export SR; pinned "$SR" 1793507400 table) > "$SR.table"; echo "$?" > "$SR.rc"
 t "table: a session reset reads from the clock read that judged it, though the clock moves a minute after it" sh -c '[ "$(cat "$0.rc")" = 0 ] && [ -e "$0/moved" ] && grep -qE "soon +│[^│]*│ +100%  1m +│" "$0.table"' "$SR"
+t "table --exact: a session reset printed in UTC, read in UTC+5, is its epoch's wall time there, not its text re-read" grep -qE "soon +│[^│]*│ +100%  9:31am +│" <(TZ=XXX-5 pinned "$SR" 1793507400 --exact)
+MR="$S/mars-root"; mkacct "$MR/far" "Nov 5, 9am" Mars/Olympus; echo "Nov 1, 4:31am" > "$MR/far/session"
+t "table: a clause naming a zone this machine has no data for is read in the process zone, never as UTC" grep -qE "far +│[^│]*│ +100%  3h1m +│" <(TZ=XXX3 pinned "$MR" 1793507400 table)
 YR="$S/year-root"; mkacct "$YR/eve" "Jan 5, 9am" UTC; echo "Dec 31, 11:30pm" > "$YR/eve/session"   # in UTC: the re-read parses in the process zone
 (date() { local t=1798761599; [[ -e $YR/moved ]] && t=1798761600; [[ ${1-} == +%s ]] || { PINNED_NOW=$t command date "$@"; return; }; echo "$t"; [[ ${FUNCNAME[1]} != session_when ]] || : > "$YR/moved"; }; export -f date; export YR TZ=UTC; pinned "$YR" 1798761599 table) > "$YR.table"; echo "$?" > "$YR.rc"
 t "table: a passed session reset re-read as the year turns reads reset, in the year of session_when's read" sh -c '[ "$(cat "$0.rc")" = 0 ] && [ -e "$0/moved" ] && grep -qE "eve +│[^│]*│ +100%  reset +│" "$0.table"' "$YR"
@@ -398,8 +399,7 @@ t "cached json: token rows from their cached reading, never probed" sh -c 'test 
 t "statusline: an old token reading is marked stale" grep -q stale <(CLAUDE_CONFIG_DIR="$NR/tk-free" nr statusline)
 
 # Ranking and exhaustion, on tokens alone: <name> <session used> <week used> <fable used> [status].
-RK="$S/rank-root"
-rk() { env CLAUDE_ACCOUNTS_ROOT="$RK" XDG_CACHE_HOME="$S/cache-rk" "$CU" "$@"; }
+RK="$S/rank-root"; rk() { env CLAUDE_ACCOUNTS_ROOT="$RK" XDG_CACHE_HOME="$S/cache-rk" "$CU" "$@"; }
 tokacct() {
   local tk; tk=$(mktok "$1")
   reply "$tk" "${6:-200}" "anthropic-organization-id: org-$5" "$H-5h-utilization: $2" "$H-7d-utilization: $3" \
