@@ -86,12 +86,20 @@ git -C "$MR" branch -q ys-keep worktree-ys && git -C "$MR" symbolic-ref refs/rem
 DYI=$(did ys)
 t "drop: a symbolic origin/<b> here keeps the remote and the branch it names" sh -c '"$0" done ys --drop --confirm "$1" &&
   git -C "$2" show-ref -q --verify refs/heads/worktree-ys && git -C "$3" show-ref -q --verify refs/heads/ys-keep' "$AW" "$DYI" "$GB" "$MR"
+env -C "$MR" "$AW" new yd --no-start >/dev/null 2>&1 && work yd yd.txt && git -C "$(wt yd)" push -q origin worktree-yd
+git -C "$MR" branch -q yd-keep worktree-yd && git -C "$MR" update-ref -d refs/remotes/origin/worktree-yd
+for i in "" 1 2 3 4; do git -C "$MR" symbolic-ref "refs/remotes/origin/worktree-yd$i" "refs/remotes/origin/worktree-yd$((${i:-0} + 1))"; done
+git -C "$MR" symbolic-ref refs/remotes/origin/worktree-yd5 refs/heads/yd-keep   # six links: past git's read depth
+DYD=$(did yd)
+t "drop: a symbolic origin/<b> chain too deep to read keeps the remote and the branch at its end" sh -c '"$0" done yd --drop --confirm "$1" &&
+  git -C "$2" show-ref -q --verify refs/heads/worktree-yd && git -C "$3" show-ref -q --verify refs/heads/yd-keep' "$AW" "$DYD" "$GB" "$MR"
+for i in "" 1 2 3 4 5; do git -C "$MR" update-ref -d --no-deref "refs/remotes/origin/worktree-yd$i"; done
 env -C "$MR" "$AW" new yq --no-start >/dev/null 2>&1 && work yq yq.txt && git -C "$(wt yq)" push -q origin worktree-yq
 git -C "$MR" merge -q --ff-only worktree-yq && git -C "$MR" push -q origin main
 git -C "$MR" branch -q yq-keep worktree-yq && git -C "$MR" symbolic-ref refs/remotes/origin/worktree-yq refs/heads/yq-keep
 YQT=$(git -C "$MR" rev-parse refs/remotes/origin/main) && git -C "$MR" branch -q yq-trunk "$YQT"
 git -C "$MR" symbolic-ref refs/remotes/origin/main refs/heads/yq-trunk
-refused "merged: a symbolic origin/<trunk> here refuses before any fetch" "symbolic ref" "$AW" 'done' yq --merged
+refused "merged: a symbolic origin/<trunk> here refuses before any fetch" "symbolic or unreadable ref" "$AW" 'done' yq --merged
 git -C "$MR" update-ref --no-deref refs/remotes/origin/main "$YQT" && git -C "$MR" branch -q -D yq-trunk
 t "merged: a symbolic origin/<b> here keeps the remote and the branch it names" sh -c '"$0" done yq --merged &&
   git -C "$1" show-ref -q --verify refs/heads/worktree-yq && git -C "$2" show-ref -q --verify refs/heads/yq-keep' "$AW" "$GB" "$MR"
@@ -131,6 +139,19 @@ git -C "$MR" worktree add -q "$MR/.claude/worktrees/agent-q" -b worktree-agent-q
 refused "done: a path with a .. component refuses" "native worktree path" "$AW" 'done' "$MR/.claude/worktrees/../worktrees/agent-q"
 ln -s "$MR" "$S/mr-link"
 t "drop: an unregistered path whose clone root is a link previews" "$AW" 'done' "$S/mr-link/.claude/worktrees/agent-q" --drop
+for r in repo "repo"$'\n'; do git init -q -b main "$S/nlc/$r" && "${GC[@]}" -C "$S/nlc/$r" commit -q --allow-empty -m i &&
+  git -C "$S/nlc/$r" worktree add -q "$S/nlc/$r/.claude/worktrees/task" -b worktree-task; done
+refused "done: a path whose clone name ends in a newline refuses" "newline" "$AW" 'done' "$S/nlc/repo"$'\n'"/.claude/worktrees/task"
+t "...and both worktrees stay" sh -c '[ -d "$0/repo/.claude/worktrees/task" ] && [ -d "$0/repo
+/.claude/worktrees/task" ]' "$S/nlc"
+git init -q --bare -b main "$S/fr.git" && git init -q -b main "$S/fr" && "${GC[@]}" -C "$S/fr" commit -q --allow-empty -m i
+git -C "$S/fr" remote add origin "$S/fr.git" && git -C "$S/fr" push -q -u origin main
+git -C "$S/fr" worktree add -q "$S/fr/.claude/worktrees/agent-r" -b worktree-agent-r main && FRO=$(git -C "$S/fr" rev-parse refs/remotes/origin/main)
+git -C "$S/fr.git" update-ref refs/heads/main "$("${GC[@]}" -C "$S/fr.git" commit-tree -m rewritten 'main^{tree}')"
+git -C "$S/fr" config fetch.showForcedUpdates false
+refused "merged: a rewritten trunk refuses under fetch.showForcedUpdates=false" "no longer fast-forwards" "$AW" 'done' "$S/fr/.claude/worktrees/agent-r" --merged
+t "...and the drop preview says so and leaves origin/main where it was" sh -c 'o=$("$0" done "$1" --drop) && printf "%s" "$o" | grep -q "no longer fast-forwards" &&
+  [ "$(git -C "$2" rev-parse refs/remotes/origin/main)" = "$3" ]' "$AW" "$S/fr/.claude/worktrees/agent-r" "$S/fr" "$FRO"
 mkrepo "$S/symc" && mkdir -p "$S/symc-real" && ln -s "$S/symc-real" "$S/symc/.claude"
 git -C "$S/symc" worktree add -q "$S/symc/.claude/worktrees/agent-s" -b worktree-agent-s 2>/dev/null
 refused "done: a path under a symlinked .claude refuses" "symlink" "$AW" 'done' "$S/symc/.claude/worktrees/agent-s"

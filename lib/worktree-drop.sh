@@ -4,19 +4,22 @@
 AW_UNREG=0 AW_TRUNK="" AW_TRUNK_SHA="" AW_DEFAULT="" AW_HEADS=""
 AW_LOCK_RE='^claude (session|agent) [^ ]+ \(pid ([0-9]+) start ([0-9]+)\)$'
 
-# done_target <slug | repo/slug | path>: the manifest row; else an absolute path, checked as given, must be a linked
-# worktree in its clone's native layout that git lists (AW_UNREG=1). The clone root is read physically, as git records
-# it (macOS's /var is a link); `.claude` and below are not, so a link there still refuses.
+# done_target <slug | repo/slug | path>: the manifest row; else an absolute path, holding no newline, must be a linked
+# worktree in its clone's native layout that git lists (AW_UNREG=1). Only the clone prefix is resolved, as git records
+# it (macOS's /var is a link); `.claude/worktrees/<name>` stays as given, for verify_layout to refuse a link there.
 done_target() {
   local a="$1" n p l r
   AW_UNREG=0
   case "$a" in /*) ;; *) resolve_row "$a"; return ;; esac
+  [[ $a != *$'\n'* ]] || die "refusing: the path holds a newline"
   while [[ $a == */ ]]; do a=${a%/}; done
   ! resolve_row "$a" soft || return 0
   n=${a##*/}
   case "/$a/" in */./* | */../*) die "refusing: $1 is not a native worktree path (a . or .. component)" ;; esac
   { [[ $n =~ $AW_NAME ]] && [[ $a == */.claude/worktrees/"$n" ]]; } || die "refusing: $1 is not a native worktree path (<clone>/.claude/worktrees/<name>)"
-  r=$(cd -P -- "${a%/.claude/worktrees/"$n"}" && pwd -P) || die "refusing: can't enter the clone $1 names"
+  r=$(cd -P -- "${a%/.claude/worktrees/"$n"}" && pwd -P && echo .) || die "refusing: can't enter the clone $1 names"
+  r=${r%$'\n.'}
+  [[ $r != *$'\n'* ]] || die "refusing: the clone $1 names resolves to a path holding a newline"
   a=$r/.claude/worktrees/$n
   ! resolve_row "$a" soft || return 0
   verify_layout "$a" "$n"
@@ -28,8 +31,8 @@ done_target() {
   RESOLVED_ROW="" RESOLVED_SLUG=$n RESOLVED_REPO=$(basename "$WT_ROOT") RESOLVED_PATH=$a AW_UNREG=1
 }
 
-# The checks every removal runs under the lock on $path; done_quiet's argument spares the caller's ancestors (1). Status
-# flags are explicit because status.showUntrackedFiles and diff.ignoreSubmodules can hide work.
+# Checks a removal runs under the lock on $path; done_quiet's argument spares the caller's ancestors (1). The status flags
+# override status.showUntrackedFiles and diff.ignoreSubmodules, which can hide work.
 done_clean() {
   local st
   st="$(git --no-optional-locks -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none)" \
@@ -184,7 +187,7 @@ drop_rem() {
     trk=$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$b") || trk=-
     if [ "$rtip" != "$tip" ]; then why="kept: its tip is not the local one"
     elif [ "$prs" != none ]; then why="kept: $prs"
-    elif aw_symtrk "$root" "$b"; then why="kept: origin/$b here is a symbolic ref"
+    elif aw_symtrk "$root" "$b"; then why="kept: origin/$b here is a symbolic or unreadable ref"
     elif [ "$trk" != - ] && [ "$trk" != "$rtip" ] && ! git -C "$root" merge-base --is-ancestor "$trk" "$tip" 2>/dev/null \
         && ! aw_covered "$root" "$trk"; then why="kept: origin/$b here holds commits this preview does not show"
     else why=goes; fi
@@ -255,6 +258,7 @@ drop_records() {
   local -a reg=()
   while IFS= read -r -d '' p; do
     [[ $p != *$'\n'* ]] || return 1
+    # -n and the sentinel keep a trailing newline of the target.
     if [ -L "$path/$p" ]; then l=$(readlink -n "$path/$p" && echo .) || return 1; printf 'l %s\0%s\0' "$p" "${l%.}"
     elif [ -f "$path/$p" ]; then x=-; [ ! -x "$path/$p" ] || x=x; printf 'f%s %s\0' "$x" "$p"; reg+=("$p")
     elif [ -e "$path/$p" ]; then printf 'o %s\0' "$p"
@@ -305,7 +309,7 @@ drop_remotes() {
     if [ "$now" != "$rtip" ]; then echo "remote branch kept (moved since the preview): origin/$b"
     elif [ "$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$b" || echo -)" != "$trk" ]; then
       echo "remote branch kept (origin/$b here moved since the preview): origin/$b"
-    elif aw_symtrk "$root" "$b"; then echo "remote branch kept (origin/$b here is a symbolic ref): origin/$b"
+    elif aw_symtrk "$root" "$b"; then echo "remote branch kept (origin/$b here is a symbolic or unreadable ref): origin/$b"
     elif aw_origin_same "$root" && GIT_TERMINAL_PROMPT=0 git -C "$root" push --quiet --no-recurse-submodules \
         --force-with-lease="refs/heads/$b:$rtip" origin ":refs/heads/$b" 2>/dev/null; then echo "deleted remote branch: origin/$b"
     else echo "remote branch kept (delete rejected — moved, protected, or no push access): origin/$b"; fi

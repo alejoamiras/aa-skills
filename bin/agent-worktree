@@ -71,8 +71,8 @@ AW_LIB=$(f=${BASH_SOURCE[0]}
 # and replace refs or a graft file make an unmerged commit read as an ancestor of the trunk. Probes refresh no index.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_CONFIG
 export GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
-# Clean means content: with core.trustctime off, an edit that keeps size and mtime would read as unchanged. Appended
-# to the `git -c` list, which outranks config files and GIT_CONFIG_COUNT, and whose last value wins.
+# core.trustctime=false or core.checkStat=minimal lets an edit that keeps size and mtime read as clean. Appended to the
+# `git -c` list, which outranks config files and GIT_CONFIG_COUNT, and whose last value wins.
 export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'core.trustctime=true' 'core.checkstat=default'"
 
 AGENTS_DIR="${AGENTS_DIR:-$HOME/.agents}"
@@ -668,7 +668,6 @@ done_candidates() {
   done)"
 }
 
-# Runs under the lock.
 done_remove_merged() {
   local b tip kind h n why
   local -a doomed=()
@@ -726,7 +725,7 @@ done_delete_remotes() {
       echo "remote branch kept (its own PR is not merged): origin/$b"; continue
     fi
     trk="$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$b")" || trk=""
-    if aw_symtrk "$root" "$b"; then echo "remote branch kept (origin/$b here is a symbolic ref): origin/$b"; continue; fi
+    if aw_symtrk "$root" "$b"; then echo "remote branch kept (origin/$b here is a symbolic or unreadable ref): origin/$b"; continue; fi
     if [ -n "$trk" ] && [ "$trk" != "$rtip" ] && ! aw_covered "$root" "$trk"; then
       echo "remote branch kept (origin/$b here holds commits no proof covers): origin/$b"; continue
     fi
