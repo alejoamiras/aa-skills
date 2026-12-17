@@ -19,7 +19,7 @@ ENG="$S/tree/skills/gemini/engines/api"
 P="$S/prompt.md"
 { mkdir -p "$HOME/.agents" "$HOME/.claude/skills" "$TMPDIR" "$S/caller/rel" "$S/other" "$S/tree/skills/gemini/engines" &&
   cp -R "$ROOT/skills/gemini/scripts" "$S/tree/skills/gemini/scripts" && ln -s "$S/tree/skills/gemini" "$HOME/.claude/skills/gemini" &&
-  mkdir "$S/tree/lib" && cp "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$ROOT/lib/consult.sh" "$S/tree/lib/" &&
+  mkdir "$S/tree/lib" && cp "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$ROOT/lib/consult.sh" "$ROOT/lib/director.sh" "$S/tree/lib/" &&
   printf 'Review this.\nSecond line.\n' > "$P"; } || { echo "FAIL  fixture setup: the scripts tree, HOME and the prompt"; exit 1; }
 FAIL=0
 
@@ -403,13 +403,74 @@ gm_t "sub resume: then refused, claiming no turn and starting no engine" sh -c "
 (cd "$S/caller" && "$FET" "$DS") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "sub fetch: the unrecorded turn 3 exits 2, no engine" sh -c "$REFUSED"' && [ ! -e "$4" ]' "$rc" "$S/o" "$S/e" "turn 3 has no recorded outcome" "$AGY/calls"
 
+# --- who may start a consult (lib/consult.sh's consult_admit, kind consult) -----------------------------------------
+# gm_refused <prefix> <exit code> <cause> <dirs before>: exit 2, one ERROR line naming the cause, nothing on stdout, no
+# new dir, and neither auth nor an engine ran.
+gm_refused() {
+  [ "$2" -eq 2 ] && [ ! -s "$1.out" ] && [ "$(grep -c '' "$1.err")" -eq 1 ] && grep -q '^ERROR: ' "$1.err" && grep -qF "$3" "$1.err" &&
+    [ "$4" -eq "$(gm_dirs)" ] && [ ! -e "$AGY/auth.called" ] && [ ! -e "$AGY/calls" ] && [ ! -e "$GM_CALLS" ]
+}
+# gm_below <prefix> <marker> <command>...: started from the caller dir by a bash whose start environment holds the
+# marker, which it unsets.
+gm_below() { local p=$1 m=$2; shift 2; (cd "$S/caller" && env "$m=1" bash -c 'unset "$0"; "$@"; exit $?' "$m" "$@") > "$p.out" 2> "$p.err"; }
+{ mkdir -m 700 "$S/pend2" && printf high > "$S/pend2/effort" && : > "$S/pend2/model" && printf 'p\n' > "$S/pend2/prompt.md" &&
+  printf abc > "$S/pend2/id.txt" && rm -f "$AGY/auth.called" "$AGY/calls" "$GM_CALLS" && echo answer > "$AGY/mode"; } ||
+  { echo "FAIL  fixture setup: a second pending key turn"; exit 1; }
+n=$(gm_dirs) before=$(find "$DS" "$S/pend2" -printf '%P %y %m %s %T@\n' | sort)
+for c in "run:$RUN $P" "resume:$RES $DS $P" "fetch:$FET $S/pend2" "a missing prompt:$RUN $S/none.md" \
+  "a resume's missing prompt:$RES $DS $S/none.md"; do
+  # shellcheck disable=SC2086 # the call's words
+  gm_below "$S/ac" AGENT_CONSULT ${c#*:}; rc=$?
+  gm_t "admission: below a consult, ${c%%:*} refuses before auth or any engine" gm_refused "$S/ac" "$rc" "a consult or review leg starts nothing" "$n"
+done
+gm_below "$S/aw" AGENT_WRITER "$RUN" "$P"; rc=$?
+gm_t "admission: below a writer, run refuses" gm_refused "$S/aw" "$rc" "a writer starts nothing" "$n"
+if command -v python3 > /dev/null && command -v setsid > /dev/null; then
+  # shellcheck disable=SC2034 # read by the fixture
+  FD_DIR="$S/fd"
+  # shellcheck source=fixtures/fake-director.sh
+  . "$ROOT/tests/fixtures/fake-director.sh"
+  { fd_init && mkdir "$S/canary"; } || { echo "FAIL  fixture setup: the fake directors"; exit 1; }
+  for c in readlink dirname; do
+    { printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/canary.log" "$(command -v "$c")" > "$S/canary/$c" && chmod 755 "$S/canary/$c"; } ||
+      { echo "FAIL  fixture setup: a canary $c"; exit 1; }
+  done
+  # gm_worker <prefix> <claude|agyfd> <grant or ""> <home> <command>...: from the caller dir, below a detached fake worker
+  # started without permission checks, its marks in its own start environment and the command's, the canaries first on
+  # PATH. The fake agy holds both of a Gemini worker's marks, as the engine sets them.
+  gm_worker() {
+    local p=$1 k=$2 gr=$3 h=$4
+    local -a m=(CREW_WORKER=1)
+    shift 4
+    [ "$k" = agyfd ] && m+=(GEMINI_WORKER=1 GEMINI_WORKER_ID=gw.canary)
+    [ -n "$gr" ] && m+=(AGENT_MAY_START="$gr")
+    (cd "$S/caller" && unset AGENT_CONSULT AGENT_WRITER GEMINI_WORKER CREW_WORKER AGENT_MAY_START && export "${m[@]}" &&
+      fd_run "$k" "$p" --dangerously-skip-permissions -- env -i HOME="$h" PATH="$S/canary:$PATH" TMPDIR="$TMPDIR" "${m[@]}" "$@")
+  }
+  GH="$HOME/.gemini-accounts/sub"
+  for c in "run:$RUN $P" "resume:$RES $DS $P" "fetch:$FET $S/pend2"; do
+    # shellcheck disable=SC2086 # the call's words
+    gm_worker "$S/gg" agyfd gemini "$GH" ${c#*:}; rc=$?
+    gm_t "admission: a Gemini worker granted gemini alone: ${c%%:*} refuses" gm_refused "$S/gg" "$rc" "not consult" "$n"
+  done
+  gm_worker "$S/gc" agyfd consult "$GH" "$RUN" "$P"; rc=$?
+  DW=$(gm_key GEMINI_DIR "$S/gc.out")
+  gm_t "admission: a Gemini worker granted consult answers, its dir in the home above the subscription home, no canary run" \
+    sh -c '[ "$0" -eq 0 ] && [ "${1%/*}" = "$2" ] && [ "$(cat "$1/response.md")" = "agy answer 0" ] && [ ! -e "$3" ]' "$rc" "$DW" "$CR" "$S/canary.log"
+  gm_worker "$S/cn" claude "" "$HOME" "$RUN" "$P"; rc=$?
+  gm_t "admission: a crew worker granted nothing still consults Gemini" \
+    sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1/response.md")" = "agy answer 0" ]' "$rc" "$(gm_key GEMINI_DIR "$S/cn.out")"
+else
+  echo "skip  admission under workers: python3 or setsid missing"
+fi
+gm_t "admission: the refused resume and fetch left their dirs as they were" test "$before" = "$(find "$DS" "$S/pend2" -printf '%P %y %m %s %T@\n' | sort)"
+
 # The real scripts, launcher and engine on a staged home and a stand-in agy: the scripts' WORKER_PATH finds bun, and a
 # bunfig.toml or .env in the consult dir, the state dir the launcher enters first, never loads.
 command -v bun > /dev/null && command -v jq > /dev/null || { echo "skip  the real launcher: bun or jq missing"; exit "$FAIL"; }
 # shellcheck source=fixtures/agy-leg.sh
 . "$ROOT/tests/fixtures/agy-leg.sh"
-{ agy_stage "$S/agy" "$ROOT" sub && cp "$ROOT/skills/gemini/scripts/"{run,resume,fetch}-gemini.sh "$ROOT/skills/gemini/scripts/consult-lib.sh" "${AGY_RUN%/*}/" &&
-  cp "$ROOT/lib/consult.sh" "${AGY_RUN%/*}/../../../lib/"; } ||
+{ agy_stage "$S/agy" "$ROOT" sub && cp "$ROOT/skills/gemini/scripts/"{run,resume,fetch}-gemini.sh "$ROOT/skills/gemini/scripts/consult-lib.sh" "${AGY_RUN%/*}/"; } ||
   { echo "FAIL  fixture setup: the staged tree"; exit 1; }
 SR="${AGY_RUN%/*}"
 (cd "$S/pcaller" && HOME="$AGY_HOME" PATH=".:$PATH" "$SR/run-gemini.sh" "$P") > "$S/o" 2> "$S/e"; rc=$?

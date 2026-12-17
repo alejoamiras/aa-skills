@@ -704,6 +704,35 @@ if mkdir "$S/acl-probe" && cs_acl_add "$S/acl-probe"; then
 else
   echo "skip  lib: a consult root carrying an ACL (neither setfacl nor chmod +a sets one here)"
 fi
+# The Gemini consult scripts and their admission, on the bash this job runs: stock 3.2 on macOS.
+for f in {run,resume,fetch}-gemini.sh consult-lib.sh; do cs_t "gemini: $f parses" bash -n "$ROOT/skills/gemini/scripts/$f"; done
+# cs_admit <kind> [name=value...]: gc_admit under set -euo pipefail, unmarked unless given, detached where fd_run exists
+# so no session running this smoke lends it a mark. A refusal's cause depends on the platform: only its shape is pinned.
+if [ "$(uname -s)" = Linux ] && command -v python3 > /dev/null && command -v setsid > /dev/null; then
+  # shellcheck disable=SC2034 # read by the fixture
+  FD_DIR="$S/fd"
+  # shellcheck source=fixtures/fake-director.sh
+  . "$ROOT/tests/fixtures/fake-director.sh"
+  fd_init || { echo "FAIL  fixture setup: the fake directors"; exit 1; }
+fi
+cs_admit() {
+  local k=$1
+  shift
+  set -- "$ENV_BIN" -u AGENT_CONSULT -u AGENT_WRITER -u GEMINI_WORKER -u CREW_WORKER -u AGENT_MAY_START ${@+"$@"} bash -c \
+    'set -euo pipefail; . "$0"; gc_admit "$1"; echo admitted' "$ROOT/skills/gemini/scripts/consult-lib.sh" "$k"
+  if declare -F fd_run > /dev/null; then
+    (unset AGENT_CONSULT AGENT_WRITER GEMINI_WORKER CREW_WORKER AGENT_MAY_START && fd_run plain "$S/adm" -- "$@")
+  else
+    "$@" < /dev/null > "$S/adm.out" 2> "$S/adm.err"
+  fi
+}
+cs_admit_refused() { [ "$1" -eq 2 ] && [ ! -s "$S/adm.out" ] && [ "$(grep -c '' "$S/adm.err")" -eq 1 ] && grep -q '^ERROR: ' "$S/adm.err"; }
+cs_admit consult; rc=$?
+cs_t "gemini: gc_admit consult admits an unmarked caller" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1")" = admitted ] && [ ! -s "$2" ]' "$rc" "$S/adm.out" "$S/adm.err"
+cs_admit consult AGENT_CONSULT=1; cs_t "gemini: gc_admit consult refuses a consult" cs_admit_refused "$?"
+cs_admit gemini CREW_WORKER=1; cs_t "gemini: gc_admit gemini refuses an ungranted crew worker" cs_admit_refused "$?"
+cs_admit bogus; rc=$?
+cs_t "gemini: gc_admit refuses an unknown kind" eval 'cs_admit_refused "$rc" && grep -q "unknown kind: bogus" "$S/adm.err"'
 n=$(cs_dirs)
 mkdir "$S/gone" && (cd "$S/gone" && rmdir "$S/gone" && cs_call "$SK/kimi/scripts/resume-kimi.sh" session_gone "$P") > "$S/o" 2> "$S/e"; rc=$?
 cs_t "kimi resume: from a removed cwd, exit 2 saying so and no new consult dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] &&

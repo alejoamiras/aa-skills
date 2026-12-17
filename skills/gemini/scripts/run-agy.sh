@@ -8,10 +8,12 @@
 # works in its top level. effort: low|medium|high, or xhigh on neon. profile: open. model: neon|carbon. limit: counted
 # tokens (input, output and cached reads), 100000 to 4000000, default 4000000: one figure for the call and its wrap-up,
 # a trigger on observed tokens, not a bound on dollars.
-# Exit: 0 answered · 1 sent, no answer · 2 usage, or a prompt that holds the key: one stderr line, no trailer · 4 nothing
+# Exit: 0 answered · 1 sent, no answer · 2 usage, a refused caller (a consult, a writer, or a worker without grant
+# gemini: lib/consult.sh's consult_admit), or a prompt that holds the key: one stderr line, no trailer · 4 nothing
 # sent (off, the engine's setup checks, or on the subscription bin/gemini-usage gate: cap when it stops the call,
-# off-setup when it gives no verdict): the record line only. --check stops after the off checks with 0 or 4, never runs
-# the gate, and on 0 prints "auth: subscription|key" on stderr; a key-mode call that was sent prints "auth: key" there.
+# off-setup when it gives no verdict): the record line only. --check admits the caller (2 on a refusal), then stops
+# after the off checks with 0 or 4, never runs the gate, and on 0 prints "auth: subscription|key" on stderr; a key-mode
+# call that was sent prints "auth: key" there.
 # Stdout on 0 and 1: the record line, then GEMINI_DIR=, SESSION_ID=, RESPONSE_FILE= (empty when no answer was kept) and
 # LOG_FILE=. Record line: "GEMINI: answered (<model> <effort> rev=<sha7>[-dirty] in=<n> out=<n> cached=<n> tools=<n>
 # <m>m<s>s[ tree=changed| tree=unknown][ conf=changed| conf=unknown])" or "GEMINI: unavailable (<reason>[ in=<n>
@@ -19,15 +21,14 @@
 # info/exclude and hooks.
 # The run dir, ~/.cache/gemini-leg/<UTC stamp>-<random>/, is kept on 0 and 1 and removed on 2 and 4.
 set -uo pipefail
-unset CDPATH
-# The engine clears the environment it passes on, so lib/director.sh's consult marker must be in this script's own
-# initial environment: one re-exec sets it (BASH_ENV already ran once).
-[[ ${AGENT_CONSULT:-} == 1 ]] || BASH_ENV="" AGENT_CONSULT=1 exec "${BASH}" -- "$0" "$@"
+# BASH_ENV already ran in this shell; a later bash, the fingerprint's among them, would run it again.
+unset CDPATH BASH_ENV
 case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac
 HERE="$(cd -P -- "${HERE}" && pwd -P)" || exit 2
 GL_NAME=run-agy
 # shellcheck source=SCRIPTDIR/leg-lib.sh
 . "${HERE}/leg-lib.sh" || exit 2
+gl_admit
 
 [[ ${HOME:-} == /* ]] || gl_die 2 "HOME is not set"
 if [[ ${1:-} == --check ]]; then

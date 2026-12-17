@@ -94,7 +94,7 @@ rm -rf "$REPO/.agents"
 mkdir -p "$REPO/node_modules/.bin" && printf '#!/bin/sh\necho planted >> "%s"\nexec "%s" "$@"\n' "$S/planted" "$(command -v bun)" > "$REPO/node_modules/.bin/bun" &&
   chmod +x "$REPO/node_modules/.bin/bun" || echo "FAIL  fixture: plant a bun"
 # Beside it, each tool the scripts run before git has named the top level: it logs its name, then runs the real one.
-for c in git getent cut wc stat id; do
+for c in git getent cut wc stat id dirname readlink; do
   printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$S/planted" "$(command -v "$c")" > "$REPO/node_modules/.bin/$c" &&
     chmod +x "$REPO/node_modules/.bin/$c" || echo "FAIL  fixture: plant $c"
 done
@@ -379,7 +379,7 @@ printf 'echo "$0" >> "%s"\n' "$S/bashenv.log" > "$S/bashenv"
 BASH_ENV="$S/bashenv" HOME="$SUBH" gls_call s1 "$SUBRUN" "$S/p.md" "$REPO" high open neon
 DS=$(gls_key s1 GEMINI_DIR)
 gls_t "run: on the subscription answers with no auth line, meta and result.json say subscription, the stub saw the link, none is left" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && ! grep -q "^auth: " "$2" && grep -qx auth=subscription "$3/meta" && [ "$(jq -r .auth "$3/result.json")" = subscription ] && [ "$(jq -r .login "$4")" = link ] && [ ! -e "$3/$5" ] && [ ! -L "$3/$5" ] && [ "$(stat -c "%F %a" "$6")" = "regular file 600" ]' "$(gls_rc s1)" "$S/s1.out" "$S/s1.err" "$DS" "$(gls_rec "$DS")" home/.gemini/antigravity-cli/antigravity-oauth-token "$SUBLOGIN"
-gls_t "gate: that call ran it once from /, with HOME, PATH and the WORKER_ values only; the caller's BASH_ENV ran in run-agy.sh, never there" sh -c '[ "$(cat "$0")" = "gemini-usage gate cwd=/ env=HOME,PATH,WORKER_LANG,WORKER_LOGNAME,WORKER_PATH,WORKER_SHELL,WORKER_TMPDIR,WORKER_USER" ] && [ "$(grep -c "/run-agy\.sh$" "$1")" = 1 ] && ! grep -q "/gemini-usage$" "$1"' "$GLOG" "$S/bashenv.log"
+gls_t "gate: that call ran it once from /, with HOME, PATH and the WORKER_ values only; the caller's BASH_ENV ran once, in run-agy.sh, in no later bash" sh -c '[ "$(cat "$0")" = "gemini-usage gate cwd=/ env=HOME,PATH,WORKER_LANG,WORKER_LOGNAME,WORKER_PATH,WORKER_SHELL,WORKER_TMPDIR,WORKER_USER" ] && [ "$(grep -c "" "$1")" = 1 ] && grep -q "/run-agy\.sh$" "$1"' "$GLOG" "$S/bashenv.log"
 HOME="$SUBH" gls_call s2 "$SUBRESUME" "" "$S/p2.md" "$DS"
 gls_t "resume: on the subscription answers turn 2 with the login linked again" sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && [ "$(jq -r .auth "$2/result.2.json")" = subscription ] && [ "$(jq -r .login "$3")" = link ]' "$(gls_rc s2)" "$S/s2.out" "$DS" "$(gls_rec "$DS")"
 ln -s "$SUBLOGIN" "$S/lp.md"
@@ -463,5 +463,77 @@ echo "$?" > "$S/q.rc"
 gls_t "gate: a resume queued behind the lock is judged when it starts, after the lock and its fingerprint: exit 4 cap" sh -c '[ "$0" = 4 ] && [ "$(cat "$1")" = "GEMINI: unavailable (cap)" ] && [ "$2" = "$3" ] && [ "$4" = "released fingerprint gemini-usage" ]' "$(gls_rc q)" "$S/q.out" "$g" "$queued" "$(gls_order "$g")"
 gls_t "gate: the stopped resume leaves its run dir as it was" test "$before" = "$(gls_snap "$DF")"
 gls_gate 0 "$GATE_OK"
+
+# --- who may start the leg (lib/consult.sh's consult_admit, kind gemini) ----------------------------------------------
+# gls_refused <cause> <runs before> <gate lines before> <name>...: each call exited 2 with one ERROR line naming the
+# cause, nothing on stdout, no new run dir, the gate never run.
+gls_refused() {
+  local why=$1 n=$2 g=$3 c
+  shift 3
+  for c; do
+    [ "$(gls_rc "$c")" = 2 ] && [ ! -s "$S/$c.out" ] && [ "$(grep -c '' "$S/$c.err")" = 1 ] && grep -qF "$why" "$S/$c.err" &&
+      grep -q '^ERROR: ' "$S/$c.err" || return 1
+  done
+  [ "$n" = "$(GL="$SUBGL" gls_runs)" ] && [ "$g" = "$(gls_glog)" ]
+}
+# gls_below <name> <marker> <command>...: started by a bash whose start environment holds the marker, which it unsets.
+gls_below() { local name=$1 m=$2; shift 2; HOME="$SUBH" gls_call "$name" env "$m=1" bash -c 'unset "$0"; "$@"; exit $?' "$m" "$@"; }
+n=$(GL="$SUBGL" gls_runs) g=$(gls_glog) before=$(gls_snap "$DS")
+gls_below ac AGENT_CONSULT "$SUBRUN" "$S/p.md" "$REPO" high open neon
+gls_below acr AGENT_CONSULT "$SUBRESUME" "" "$S/p2.md" "$DS"
+gls_below acc AGENT_CONSULT "$SUBRUN" --check "$REPO"
+HOME="$SUBH" gls_call ao env AGENT_CONSULT=1 "$SUBRUN" "$S/p.md" "$REPO" high open neon
+gls_t "admission: below a consult, or marked one itself, run, resume and --check each refuse" \
+  gls_refused "a consult or review leg starts nothing" "$n" "$g" ac acr acc ao
+gls_t "admission: the refused resume leaves its run dir as it was" test "$before" = "$(gls_snap "$DS")"
+gls_below aw AGENT_WRITER "$SUBRUN" "$S/p.md" "$REPO" high open neon
+gls_t "admission: below a writer, run refuses" gls_refused "a writer starts nothing" "$n" "$g" aw
+
+if command -v python3 > /dev/null; then
+  # shellcheck disable=SC2034 # read by the fixture
+  FD_DIR="$S/fd"
+  # shellcheck source=fixtures/fake-director.sh
+  . "$ROOT/tests/fixtures/fake-director.sh"
+  fd_init || echo "FAIL  fixture: the fake directors"
+  # gls_worker <name> <claude|agyfd> <grant or ""> <home> <command>...: run below a detached fake worker started without
+  # permission checks, its marks in its own start environment and the command's, the planted tools first on PATH. The
+  # fake agy holds both of a Gemini worker's marks, as the engine sets them.
+  gls_worker() {
+    local name=$1 k=$2 gr=$3 h=$4
+    local -a m=(CREW_WORKER=1)
+    shift 4
+    [ "$k" = agyfd ] && m+=(GEMINI_WORKER=1 GEMINI_WORKER_ID=gw.canary)
+    [ -n "$gr" ] && m+=(AGENT_MAY_START="$gr")
+    (unset AGENT_CONSULT AGENT_WRITER GEMINI_WORKER CREW_WORKER AGENT_MAY_START && export "${m[@]}" &&
+      fd_run "$k" "$S/$name" --dangerously-skip-permissions -- env -i HOME="$h" PATH="$REPO/node_modules/.bin:$PATH" "${m[@]}" "$@")
+    echo "$?" > "$S/$name.rc"
+  }
+  rm -f "$S/planted"
+  gls_worker gc agyfd consult "$SUBH/.gemini-accounts/sub" "$SUBRUN" "$S/p.md" "$REPO" high open neon
+  gls_worker gcr agyfd consult "$SUBH/.gemini-accounts/sub" "$SUBRESUME" "" "$S/p2.md" "$DS"
+  gls_t "admission: a Gemini worker granted consult alone: run and resume refuse" gls_refused "not gemini" "$n" "$g" gc gcr
+  gls_worker gg agyfd gemini "$SUBH/.gemini-accounts/sub" "$SUBRUN" "$S/p.md" "$REPO" high open neon
+  gls_t "admission: a Gemini worker granted gemini answers from the home above the subscription home, nothing planted run" \
+    sh -c '[ "$0" = 0 ] && head -n 1 "$1" | grep -q "^GEMINI: answered " && [ "${2%/*}" = "$3" ] && [ ! -e "$4" ]' \
+    "$(gls_rc gg)" "$S/gg.out" "$(gls_key gg GEMINI_DIR)" "$SUBGL" "$S/planted"
+  n=$(GL="$SUBGL" gls_runs) g=$(gls_glog)
+  gls_worker cn claude "" "$SUBH" "$SUBRUN" --check "$REPO"
+  gls_t "admission: a crew worker granted nothing refuses --check" gls_refused "not gemini" "$n" "$g" cn
+  gls_worker cg claude gemini "$SUBH" "$SUBRUN" --check "$REPO"
+  gls_t "admission: a crew worker granted gemini: --check exits 0" test "$(gls_rc cg)" = 0
+  # A parent that made itself non-dumpable hides its environment: alone it refuses nothing, and a mark above it still
+  # counts.
+  NODUMP='import ctypes, subprocess, sys; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); sys.exit(subprocess.call(sys.argv[1:]))'
+  if [ "$(id -u)" = 0 ] || python3 -c "$NODUMP" sh -c 'cat "/proc/$PPID/environ"' > /dev/null 2>&1; then
+    echo "skip  admission below a non-dumpable parent: its environment is readable here"
+  else
+    HOME="$SUBH" gls_call nd python3 -c "$NODUMP" "$SUBRUN" --check "$REPO"
+    gls_t "admission: below a non-dumpable parent, --check exits 0" test "$(gls_rc nd)" = 0
+    gls_below ndc AGENT_CONSULT python3 -c "$NODUMP" "$SUBRUN" --check "$REPO"
+    gls_t "admission: a consult above a non-dumpable parent still refuses" gls_refused "a consult or review leg starts nothing" "$n" "$g" ndc
+  fi
+else
+  echo "skip  admission under workers: python3 missing"
+fi
 
 exit "$FAIL"

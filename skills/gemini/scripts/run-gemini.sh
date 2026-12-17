@@ -4,10 +4,17 @@
 # dir's agy/.
 # Usage: run-gemini.sh <prompt-file> [cwd] [effort] [model]   (an empty argument takes its default)
 # Stdout is only the trailer (GEMINI_DIR, RESPONSE_FILE, LOG_FILE, ENGINE), also printed on stderr before the engine starts.
-# Exit: 0 answered; 1 ended, or no recorded outcome; 2 usage or configuration, no trailer; 3 pending: run fetch-gemini.sh
-# (key mode only).
+# Exit: 0 answered; 1 ended, or no recorded outcome; 2 usage, configuration or a refused caller (lib/consult.sh's
+# consult_admit), no trailer; 3 pending: run fetch-gemini.sh (key mode only).
 set -euo pipefail
 unset CDPATH
+
+case "${BASH_SOURCE[0]}" in */*) GC_SKILL="${BASH_SOURCE[0]%/*}/.." ;; *) GC_SKILL=.. ;; esac
+GC_SKILL="$(cd "$GC_SKILL" && pwd -P)"
+# shellcheck source=SCRIPTDIR/consult-lib.sh
+. "$GC_SKILL/scripts/consult-lib.sh"
+gc_path
+gc_admit consult
 
 [[ $# -ge 1 && $# -le 4 && -n "$1" ]] || { echo "usage: run-gemini.sh <prompt-file> [cwd] [effort] [model]" >&2; exit 2; }
 PROMPT_FILE="$1"
@@ -18,22 +25,7 @@ EFFORT="${3:-}"
 MODEL="${4:-}"
 
 [[ -f "$PROMPT_FILE" && -r "$PROMPT_FILE" ]] || { echo "ERROR: prompt file not found: $PROMPT_FILE" >&2; exit 2; }
-case "${BASH_SOURCE[0]}" in */*) GC_SKILL="${BASH_SOURCE[0]%/*}/.." ;; *) GC_SKILL=.. ;; esac
-GC_SKILL="$(cd "$GC_SKILL" && pwd -P)"
-# shellcheck source=SCRIPTDIR/consult-lib.sh
-. "$GC_SKILL/scripts/consult-lib.sh"
-gc_path
 [[ -n "$EFFORT" ]] || EFFORT=$(gc_default gemini.consult.effort) || exit 2
-# The skill dir is a link into the clone, so lib/ is reached through GC_SKILL's physical path. A skill dir copied out of
-# the clone would reach whatever sits two levels up, so only a regular file of this user's is sourced.
-CONSULT_LIB="$(cd -P -- "$GC_SKILL/../../lib" 2> /dev/null && pwd -P)" || CONSULT_LIB=""
-if [[ ! -O "$CONSULT_LIB" || ! -f "$CONSULT_LIB/consult.sh" || -L "$CONSULT_LIB/consult.sh" || ! -r "$CONSULT_LIB/consult.sh" ||
-  ! -O "$CONSULT_LIB/consult.sh" ]]; then
-  echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
-  exit 2
-fi
-# shellcheck source=SCRIPTDIR/../../../lib/consult.sh
-. "$CONSULT_LIB/consult.sh"
 # Before any turn file exists: the engine would refuse to send a secret, but the copy would stay behind.
 gc_open "$PROMPT_FILE"
 # Checked, never entered or recorded: it catches a shifted call such as `run-gemini.sh p.md low`.

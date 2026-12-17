@@ -3,19 +3,22 @@
 # subscription the conversation keeps ended turns too.
 # Usage: resume-gemini.sh <gemini-dir> <prompt-file>   One call at a time per dir.
 # Stdout is only the trailer (GEMINI_DIR, RESPONSE_FILE, LOG_FILE, ENGINE), also printed on stderr before the engine starts.
-# Exit: 0 answered; 1 ended, or no recorded outcome; 2 usage, configuration or conversation state, no trailer; 3 pending: run fetch-gemini.sh.
+# Exit: 0 answered; 1 ended, or no recorded outcome; 2 usage, configuration, conversation state or a refused caller
+# (lib/consult.sh's consult_admit), no trailer; 3 pending: run fetch-gemini.sh.
 set -euo pipefail
 unset CDPATH
 
-[[ $# -eq 2 && -n "$1" ]] || { echo "usage: resume-gemini.sh <gemini-dir> <prompt-file>" >&2; exit 2; }
-GEMINI_DIR="$1"
-PROMPT_FILE="$2"
-[[ -f "$PROMPT_FILE" && -r "$PROMPT_FILE" ]] || { echo "ERROR: prompt file not found: $PROMPT_FILE" >&2; exit 2; }
 case "${BASH_SOURCE[0]}" in */*) GC_SKILL="${BASH_SOURCE[0]%/*}/.." ;; *) GC_SKILL=.. ;; esac
 GC_SKILL="$(cd "$GC_SKILL" && pwd -P)"
 # shellcheck source=SCRIPTDIR/consult-lib.sh
 . "$GC_SKILL/scripts/consult-lib.sh"
 gc_path
+gc_admit consult
+
+[[ $# -eq 2 && -n "$1" ]] || { echo "usage: resume-gemini.sh <gemini-dir> <prompt-file>" >&2; exit 2; }
+GEMINI_DIR="$1"
+PROMPT_FILE="$2"
+[[ -f "$PROMPT_FILE" && -r "$PROMPT_FILE" ]] || { echo "ERROR: prompt file not found: $PROMPT_FILE" >&2; exit 2; }
 # Before any turn file exists: the engine would refuse to send a secret, but the copy would stay behind.
 gc_open "$PROMPT_FILE"
 

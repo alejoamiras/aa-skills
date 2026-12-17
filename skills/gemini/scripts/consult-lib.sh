@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 # The consult scripts' shared steps, sourced by run-gemini.sh, resume-gemini.sh and fetch-gemini.sh once they set
-# GC_SKILL, the skill's physical dir, with builtins alone: the PATH filter, the secret check on a prompt, the auth the
-# agy engine resolves, the engine a turn runs on, the auth a consult dir records and the exit a turn's files give. Bash
-# 3.2 syntax: a key-mode consult runs on stock macOS too. The review leg's leg-lib.sh sources it for gc_effort alone.
+# GC_SKILL, the skill's physical dir, with builtins alone; the review leg's leg-lib.sh sources it for gc_effort and
+# gc_admit. Bash 3.2 syntax: a key-mode consult runs on stock macOS too.
 
 # Called before any external command: a relative PATH entry would let the caller's cwd supply what the scripts and the
 # engines' launchers run, and an empty PATH makes bash look commands up in the cwd. For the same reason the scripts name
@@ -14,6 +13,23 @@ gc_path() {
   for e in ${parts[@]+"${parts[@]}"}; do [[ $e == /* ]] && abs="${abs:+$abs:}$e"; done
   [[ -n $abs ]] || { echo "ERROR: PATH holds no absolute dir" >&2; exit 2; }
   PATH="$abs"
+}
+
+# Sources lib/consult.sh and admits the caller for kind $1 (consult_admit), or exits 2. Called before any argument check,
+# so a refused caller gets its refusal whatever it passed. lib/ is found from this file's physical dir with builtins:
+# the review leg sets no GC_SKILL. A scripts dir copied out of the clone would reach whatever
+# sits three levels up, so only a regular file of this user's is sourced.
+gc_admit() {
+  local l
+  case ${BASH_SOURCE[0]} in */*) l=${BASH_SOURCE[0]%/*} ;; *) l=. ;; esac
+  l=$(cd -P -- "$l/../../../lib" 2> /dev/null && pwd -P) || l=""
+  if [[ -z $l || ! -O $l || ! -f $l/consult.sh || -L $l/consult.sh || ! -r $l/consult.sh || ! -O $l/consult.sh ]]; then
+    echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
+    exit 2
+  fi
+  # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
+  . "$l/consult.sh" || exit 2
+  consult_admit "$1" || exit 2
 }
 
 # Exits 2 unless model $1 (empty: either engine's default, gemini-4-carbon) takes effort $2. Every model takes low,

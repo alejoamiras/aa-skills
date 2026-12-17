@@ -4,7 +4,8 @@
 # subscription turn is never pending.
 # Usage: fetch-gemini.sh <gemini-dir>
 # Stdout is only the trailer (GEMINI_DIR, RESPONSE_FILE, LOG_FILE, ENGINE), also printed on stderr before the engine starts.
-# Exit: 0 answered; 1 ended; 2 usage, configuration or no recorded outcome, no trailer; 3 still pending: run it again later.
+# Exit: 0 answered; 1 ended; 2 usage, configuration, no recorded outcome or a refused caller (lib/consult.sh's
+# consult_admit), no trailer; 3 still pending: run it again later.
 set -euo pipefail
 unset CDPATH
 case "${BASH_SOURCE[0]}" in */*) GC_SKILL="${BASH_SOURCE[0]%/*}/.." ;; *) GC_SKILL=.. ;; esac
@@ -12,6 +13,8 @@ GC_SKILL="$(cd "$GC_SKILL" && pwd -P)"
 # shellcheck source=SCRIPTDIR/consult-lib.sh
 . "$GC_SKILL/scripts/consult-lib.sh"
 gc_path
+# A pending key-mode turn starts the api engine to collect it, so the caller is admitted as for a submission.
+gc_admit consult
 
 [[ $# -eq 1 && -n "$1" ]] || { echo "usage: fetch-gemini.sh <gemini-dir>" >&2; exit 2; }
 GEMINI_DIR="$1"

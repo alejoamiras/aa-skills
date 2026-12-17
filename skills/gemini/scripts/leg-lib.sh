@@ -28,6 +28,14 @@ gl_unavailable() {
 }
 
 # --- usage checks (exit 2) ------------------------------------------------------------------------------------------
+# Admits the caller for kind gemini (lib/consult.sh's consult_admit), since agy runs with this user's power. The exported
+# mark covers what the leg runs outside the engine (git, the fingerprint, a repository's filters and hooks); gl_engine
+# marks the engine itself, whose launcher clears its environment.
+gl_admit() {
+  gc_admit gemini
+  export AGENT_CONSULT=1
+}
+
 # By identity, so a link or a hard link to the key file or the login is refused too.
 gl_key_file() {
   local h
@@ -397,11 +405,14 @@ gl_frame() { printf '%s\n%s\n\n%s' "${GL_MEMO}" "${GL_FRAME}" "${GL_BODY}"; }
 
 # Turn $2 in run dir $1, with conversation $3 after the first. The lock on fd 9 stays here: a command Gemini leaves
 # running would otherwise hold it past the call. GL_RC: the engine's exit; GL_ERR: its ERROR: line, if any. Its NOTE:
-# lines, a login link it left in place, go to stderr and change nothing else.
+# lines, a login link it left in place, go to stderr and change nothing else. The engine starts from a cleared
+# environment, below a bash whose own holds AGENT_CONSULT, which a command agy runs finds there; "; exit $?" keeps that
+# bash waiting as the engine's parent.
 gl_engine() {
   local out
-  out=$( (umask "${GL_UMASK}" && exec "${GL_ENV_BIN}" -i "${GL_ENV[@]}" "${GL_ENGINE}" run "$1" "${GL_TOP}" "${GL_MODEL}" "${GL_EFFORT}" \
-    "${GL_LIMIT}" "$2" "${GL_AUTH}" ${3:+"$3"}) < <(gl_frame) 2>&1 9<&-)
+  out=$( (umask "${GL_UMASK}" && exec "${GL_ENV_BIN}" -i AGENT_CONSULT=1 "${BASH}" -c '"$@"; exit $?' gl-engine "${GL_ENV_BIN}" -i \
+    "${GL_ENV[@]}" "${GL_ENGINE}" run "$1" "${GL_TOP}" "${GL_MODEL}" "${GL_EFFORT}" "${GL_LIMIT}" "$2" "${GL_AUTH}" ${3:+"$3"}) \
+    < <(gl_frame) 2>&1 9<&-)
   GL_RC=$?
   GL_ERR=$(grep -m 1 '^ERROR: ' <<< "${out}")
   grep '^NOTE: ' <<< "${out}" >&2 || :
