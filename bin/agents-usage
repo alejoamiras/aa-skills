@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# agents-usage — claude-usage, codex-usage and gemini-usage in one go: every subscription's headroom at a glance.
+#
+#   agents-usage           the three tables, each under its name
+#   agents-usage --exact   resets as a date and time in this machine's zone
+#
+# The three run one after another, straight to this terminal so each keeps its colours, from beside this file's real
+# path so they come from one checkout. One that fails shows its error under its name, and the next still runs. Exit 0
+# when all three answered, 1 when one did not, 2 on a usage error.
+
+set -uo pipefail
+
+case "$#:${1:-}" in
+  0:) exact="" ;;
+  1:--exact) exact=--exact ;;
+  1:-h | 1:--help) sed -n '2,/^$/p' "$0" | sed 's/^#\{1,\} \{0,1\}//;s/^#$//'; exit 0 ;;
+  *) printf 'usage: agents-usage [--exact]\n' >&2; exit 2 ;;
+esac
+
+# Unchecked, a failed readlink resolves to the dir above the link's.
+bin=$(f=${BASH_SOURCE[0]}
+  while [[ -L ${f} ]]; do l=$(readlink "${f}") || exit 1; [[ ${l} == /* ]] || l="$(dirname "${f}")/${l}"; f=${l}; done
+  dirname "${f}") || exit 1
+if [[ -t 1 ]]; then b=$'\033[1m' r=$'\033[0m'; else b='' r=''; fi
+rc=0
+for t in claude codex gemini; do
+  [[ ${t} == claude ]] || printf '\n'
+  printf '%s%s%s\n' "${b}" "${t}" "${r}"
+  "${bin}/${t}-usage" ${exact:+"${exact}"} || rc=1
+done
+exit "${rc}"

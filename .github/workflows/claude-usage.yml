@@ -24,6 +24,7 @@ jobs:
         with:
           filters: |
             relevant:
+              - 'bin/agents-usage'
               - 'bin/claude-usage'
               - 'bin/clu'
               - 'bin/codex-usage'
@@ -59,6 +60,7 @@ jobs:
       - run: bash tests/smoke-claude-usage.sh
       - run: bash tests/smoke-claude-sessions.sh
       - run: bash tests/smoke-codex-usage.sh
+      - run: bash tests/smoke-agents-usage.sh
 
   smoke-macos:
     needs: changes
@@ -74,6 +76,7 @@ jobs:
       - run: checks/stock-macos.sh jq -- bash tests/smoke-gemini-usage.sh
       - run: checks/stock-macos.sh jq -- bash tests/smoke-claude-sessions.sh
       - run: checks/stock-macos.sh jq -- bash tests/smoke-codex-usage.sh
+      - run: checks/stock-macos.sh -- bash tests/smoke-agents-usage.sh
 
   claude-usage-status:
     needs: [changes, smoke, smoke-macos]
