@@ -71,11 +71,9 @@ AW_LIB=$(f=${BASH_SOURCE[0]}
 # and replace refs or a graft file make an unmerged commit read as an ancestor of the trunk. Probes refresh no index.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_CONFIG
 export GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
-# Clean means content: with core.trustctime off, an edit that keeps size and mtime would read as unchanged.
-AW_N=${GIT_CONFIG_COUNT:-0}
-[[ $AW_N =~ ^[0-9]+$ ]] || AW_N=0
-export "GIT_CONFIG_KEY_$AW_N=core.trustctime" "GIT_CONFIG_VALUE_$AW_N=true" "GIT_CONFIG_KEY_$((AW_N + 1))=core.checkStat" \
-  "GIT_CONFIG_VALUE_$((AW_N + 1))=default" GIT_CONFIG_COUNT=$((AW_N + 2))
+# Clean means content: with core.trustctime off, an edit that keeps size and mtime would read as unchanged. Appended
+# to the `git -c` list, which outranks config files and GIT_CONFIG_COUNT, and whose last value wins.
+export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'core.trustctime=true' 'core.checkstat=default'"
 
 AGENTS_DIR="${AGENTS_DIR:-$HOME/.agents}"
 # `done` changes directory and may delete the one a relative path runs through.
@@ -502,7 +500,7 @@ cmd_done() {
     esac
   done
   if [ "$unreg" = 1 ]; then
-    [ "$merged$forget$drop" = 100 ] && [ -z "$arg$trunk_name" ] || die "--unregistered takes --merged alone (no <slug>, no --trunk)"
+    [ "$merged$forget$drop" = 100 ] && [ -z "$arg$trunk_name$confirm" ] || die "--unregistered takes --merged alone (no <slug>, no --trunk)"
     reap_all; return 0
   fi
   [ -n "$arg" ] || usage 1
@@ -657,8 +655,8 @@ done_candidates() {
     print "branch left alone (it moved or was recreated after this worktree wrote to it): " $2 }')"
   [ -z "$kept" ] || kept="$kept"$'\n'
   case "$rs$ws" in (*" $pin_branch "*) ;; (*) [ -z "$pin_branch" ] \
-    || kept="${kept}branch kept (this worktree made no commit on it): $pin_branch"$'\n' ;; esac   # (pattern): see AW_LIB
-  cands="$({ echo "$pin_branch"; printf '%s\n' "$walk" | awk '$1 == "W" { print $2 }'; echo "$own"; } \
+    || kept="${kept}branch kept (this worktree made no commit on it): $pin_branch"$'\n' ;; esac
+  cands="$({ printf '%s\n' "$pin_branch"; printf '%s\n' "$walk" | awk '$1 == "W" { print $2 }'; echo "$own"; } \
     | while read -r b; do
     [ -n "$b" ] || continue
     case "$seen" in (*" $b "*) continue ;; esac
@@ -670,7 +668,7 @@ done_candidates() {
   done)"
 }
 
-# Runs under the lock. Status flags are explicit because status.showUntrackedFiles / diff.ignoreSubmodules can hide work.
+# Runs under the lock.
 done_remove_merged() {
   local b tip kind h n why
   local -a doomed=()
@@ -728,6 +726,7 @@ done_delete_remotes() {
       echo "remote branch kept (its own PR is not merged): origin/$b"; continue
     fi
     trk="$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$b")" || trk=""
+    if aw_symtrk "$root" "$b"; then echo "remote branch kept (origin/$b here is a symbolic ref): origin/$b"; continue; fi
     if [ -n "$trk" ] && [ "$trk" != "$rtip" ] && ! aw_covered "$root" "$trk"; then
       echo "remote branch kept (origin/$b here holds commits no proof covers): origin/$b"; continue
     fi

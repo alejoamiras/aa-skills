@@ -14,6 +14,9 @@ chmod +x "$S/ghdrop/gh"
 export GHB PATH="$S/ghdrop:$PATH"
 did() { "$AW" 'done' "$1" --drop 2>/dev/null | sed -n 's/^confirm: .* --confirm \([0-9a-f]*\)$/\1/p'; }   # the preview's id
 gone() { [ ! -d "$1" ] && ! git -C "$MR" show-ref -q --verify "refs/heads/$2" && ! on_origin "$2"; }
+# Committed here and edited far below: an edit in the same second as the add would leave even its ctime unchanged.
+env -C "$MR" "$AW" new yk --no-start >/dev/null 2>&1 && echo k1 > "$(wt yk)/yk.txt" && touch -t 200001010000 "$(wt yk)/yk.txt"
+git -C "$(wt yk)" add yk.txt && "${GC[@]}" -C "$(wt yk)" commit -qm yk
 
 env -C "$MR" "$AW" new xw --no-start >/dev/null 2>&1 && work xw xw.txt && git -C "$(wt xw)" push -q origin worktree-xw
 git -C "$(wt xw)" checkout -q --detach && work xw xw-loose.txt && DWL=$(git -C "$(wt xw)" rev-parse HEAD)
@@ -67,7 +70,7 @@ for k in xg:GH_FORK=true xe:GH_OPEN_BASE=7 xd:GH_OPEN_FAIL=1; do
     env "$1" "$0" done "$2" --drop --confirm "$id" && git -C "$3" show-ref -q --verify "refs/heads/worktree-$2"' "$AW" "${k#*:}" "$s" "$GB"
 done
 env -C "$MR" "$AW" new xt --no-start >/dev/null 2>&1 && work xt xt.txt && git -C "$(wt xt)" push -q origin worktree-xt
-DTX=$(git -C "$MR" commit-tree -p worktree-xt -m stale "$(git -C "$MR" rev-parse 'worktree-xt^{tree}')")
+DTX=$("${GC[@]}" -C "$MR" commit-tree -p worktree-xt -m stale "$(git -C "$MR" rev-parse 'worktree-xt^{tree}')")
 git -C "$MR" update-ref refs/remotes/origin/worktree-xt "$DTX"
 DTI=$(did xt)
 t "drop: a tracking ref holding a commit the preview did not show keeps the remote" sh -c '"$0" done xt --drop --confirm "$1" &&
@@ -78,6 +81,27 @@ env -C "$MR" "$AW" new xs --no-start >/dev/null 2>&1 && git -C "$(wt xs)" checko
 DSI=$(did xs)
 t "drop: a checked-out branch this worktree made no commit on survives" sh -c '"$0" done xs --drop --confirm "$1" && [ ! -d "$2" ] &&
   git -C "$3" show-ref -q --verify refs/heads/xs-shared && git -C "$4" show-ref -q --verify refs/heads/xs-shared' "$AW" "$DSI" "$(wt xs)" "$MR" "$GB"
+env -C "$MR" "$AW" new ys --no-start >/dev/null 2>&1 && work ys ys.txt && git -C "$(wt ys)" push -q origin worktree-ys
+git -C "$MR" branch -q ys-keep worktree-ys && git -C "$MR" symbolic-ref refs/remotes/origin/worktree-ys refs/heads/ys-keep
+DYI=$(did ys)
+t "drop: a symbolic origin/<b> here keeps the remote and the branch it names" sh -c '"$0" done ys --drop --confirm "$1" &&
+  git -C "$2" show-ref -q --verify refs/heads/worktree-ys && git -C "$3" show-ref -q --verify refs/heads/ys-keep' "$AW" "$DYI" "$GB" "$MR"
+env -C "$MR" "$AW" new yq --no-start >/dev/null 2>&1 && work yq yq.txt && git -C "$(wt yq)" push -q origin worktree-yq
+git -C "$MR" merge -q --ff-only worktree-yq && git -C "$MR" push -q origin main
+git -C "$MR" branch -q yq-keep worktree-yq && git -C "$MR" symbolic-ref refs/remotes/origin/worktree-yq refs/heads/yq-keep
+YQT=$(git -C "$MR" rev-parse refs/remotes/origin/main) && git -C "$MR" branch -q yq-trunk "$YQT"
+git -C "$MR" symbolic-ref refs/remotes/origin/main refs/heads/yq-trunk
+refused "merged: a symbolic origin/<trunk> here refuses before any fetch" "symbolic ref" "$AW" 'done' yq --merged
+git -C "$MR" update-ref --no-deref refs/remotes/origin/main "$YQT" && git -C "$MR" branch -q -D yq-trunk
+t "merged: a symbolic origin/<b> here keeps the remote and the branch it names" sh -c '"$0" done yq --merged &&
+  git -C "$1" show-ref -q --verify refs/heads/worktree-yq && git -C "$2" show-ref -q --verify refs/heads/yq-keep' "$AW" "$GB" "$MR"
+env -C "$MR" "$AW" new yr --no-start >/dev/null 2>&1 && git -C "$(wt yr)" checkout -q -b yr-topic && work yr yr.txt
+git -C "$(wt yr)" checkout -q worktree-yr && git -C "$MR" branch -q -f yr-topic main
+t "drop: the preview names a branch this worktree wrote that moved since" sh -c '"$0" done yr --drop | grep -q "branch kept (it moved.*: yr-topic$"' "$AW"
+t "...and plain done names it kept" sh -c '"$0" done yr | grep -qx "branch kept: yr-topic"' "$AW"
+env -C "$MR" "$AW" new ye --no-start >/dev/null 2>&1 && git -C "$(wt ye)" update-ref refs/heads/-e main && git -C "$(wt ye)" symbolic-ref HEAD refs/heads/-e
+t "merged: a landed worktree on a branch named -e goes" "$AW" 'done' ye --merged
+git -C "$MR" update-ref -d refs/heads/-e
 refused "drop: an initialized submodule refuses" "submodule" "$AW" 'done' subm --drop
 for k in xn:inner xb:inner.git; do
   env -C "$MR" "$AW" new "${k%:*}" --no-start >/dev/null 2>&1
@@ -86,11 +110,15 @@ for k in xn:inner xb:inner.git; do
 done
 refused "done: --force is retired, naming --drop" "--drop" "$AW" 'done' xn --force
 
+echo k2 > "$(wt yk)/yk.txt" && touch -t 200001010000 "$(wt yk)/yk.txt"
+refused "done: a same-size edit that keeps the mtime refuses under an inherited git -c core.trustctime=false" "uncommitted" \
+  env "GIT_CONFIG_PARAMETERS='core.trustctime=false'" "$AW" 'done' yk
+
 # Plain done keeps every branch, and refuses to lose a commit only the worktree's reflog holds.
 env -C "$MR" "$AW" new xp --no-start >/dev/null 2>&1 && git -C "$(wt xp)" checkout -q --detach && work xp xp.txt && XPO=$(git -C "$(wt xp)" rev-parse HEAD)
 git -C "$(wt xp)" checkout -q worktree-xp
 refused "done: a detached commit only the reflog holds refuses" "would drop the last ref" "$AW" 'done' xp
-git -C "$(wt xp)" update-ref refs/worktree/keep "$(git -C "$MR" commit-tree -m private "$(git -C "$MR" rev-parse 'main^{tree}')")"
+git -C "$(wt xp)" update-ref refs/worktree/keep "$("${GC[@]}" -C "$MR" commit-tree -m private "$(git -C "$MR" rev-parse 'main^{tree}')")"
 git -C "$(wt xp)" branch -q xp-keep "$XPO"
 printf '%s %s %s\n' "$(git -C "$MR" rev-parse main)" "$(git -C "$MR" rev-parse main~1)" "$(git -C "$(wt xp)" rev-parse refs/worktree/keep)" > "$MR/.git/info/grafts"
 refused "done: a graft that fakes ancestry refuses plain done" "fake ancestry" "$AW" 'done' xp
@@ -115,6 +143,8 @@ landed agent-a 120 && landed agent-c 121 && landed agent-s 122 && landed agent-l
 landed agent-z 126 && echo "claude agent agent-z (pid 0 start 1)" > "$MR/.git/worktrees/agent-z/locked"
 AU=$(agent agent-u) && echo u > "$AU/u.txt" && git -C "$AU" add u.txt && "${GC[@]}" -C "$AU" commit -qm u
 git -C "$MR" worktree add -q --detach "$MR/.claude/worktrees/agent-x" main && git -C "$MR" branch -q worktree-agent-x main~1
+t "drop: a detached path with no row does not list worktree-<name>" sh -c 'o=$("$0" done "$1" --drop) && ! printf "%s" "$o" | grep -q worktree-agent-x' \
+  "$AW" "$MR/.claude/worktrees/agent-x"
 git -C "$MR" worktree add -q "$S/outside" -b outside-br main
 sh -c : & DEAD=$!; wait "$DEAD"
 sleep 300 & LIVE=$!
@@ -158,3 +188,6 @@ t "reap: clones.md is read from AGENTS_DIR only, paths forging a record or a clo
   sh -c '[ -d "$0" ] && [ -d "$1" ]' "$AH" "$S/outside"
 t "reap: registered worktrees are not touched" test -d "$(wt xc)"
 refused "reap: --trunk is refused" "--trunk" "$AW" 'done' --merged --unregistered --trunk main
+refused "reap: --confirm is not a reap flag" "--unregistered takes --merged alone" "$AW" 'done' --merged --unregistered --confirm "$(printf '%040d' 0)"
+mkdir -p "$S/noclones"
+t "reap: with no known clone, nothing is scanned" sh -c 'o=$(cd / && AGENTS_DIR="$0" "$1" done --merged --unregistered 2>&1) && [ -z "$o" ]' "$S/noclones" "$AW"

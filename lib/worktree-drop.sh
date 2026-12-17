@@ -24,7 +24,8 @@ done_target() {
   RESOLVED_ROW="" RESOLVED_SLUG=$n RESOLVED_REPO=$(basename "$WT_ROOT") RESOLVED_PATH=$a AW_UNREG=1
 }
 
-# The checks every removal runs under the lock on $path; done_quiet's argument spares the caller's ancestors (1).
+# The checks every removal runs under the lock on $path; done_quiet's argument spares the caller's ancestors (1). Status
+# flags are explicit because status.showUntrackedFiles and diff.ignoreSubmodules can hide work.
 done_clean() {
   local st
   st="$(git --no-optional-locks -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none)" \
@@ -60,7 +61,7 @@ done_remove_own() {
   git -C "$root" worktree remove "$path" \
     || die "git would not remove $path (reason above: changed since the check, locked, or it holds submodules). No branch was touched"
   echo "removed worktree: $path"
-  { echo "$expected_branch"; awk '$1 == "W" && $2 != b { print $2 }' b="$expected_branch" <<< "$AW_WALK"; } \
+  { echo "$expected_branch"; awk '($1 == "W" || $1 == "R") && $2 != b { print $2 }' b="$expected_branch" <<< "$AW_WALK"; } \
     | while read -r b; do echo "branch kept: $b"; done
 }
 
@@ -110,20 +111,20 @@ drop_local() {
   pin_branch=$(git -C "$path" branch --show-current)
   aw_grafted "$root" || die "refusing: $AW_WHY — remove it or tear $path down by hand. Nothing was removed"
   walk="$(done_walk "$path")" || die "refusing: can't read $path's reflog"
-  ws=" $(awk '$1 == "W" { printf "%s ", $2 }' <<< "$walk")" rs=" $(awk '$1 == "R" { printf "%s ", $2 }' <<< "$walk")"
-  { [ "$AW_UNREG" = 1 ] && [ "$own" != "$pin_branch" ]; } || ws="$ws$own "
-  list=$(printf '%s\n' "$pin_branch"; awk '$1 == "W" { print $2 }' <<< "$walk"; echo "$own")
+  [ "$AW_UNREG" = 0 ] || [ "$own" = "$pin_branch" ] || own=""
+  ws=" $(awk '$1 == "W" { printf "%s ", $2 }' <<< "$walk")$own " rs=" $(awk '$1 == "R" { printf "%s ", $2 }' <<< "$walk")"
+  list=$(printf '%s\n' "$pin_branch"; awk '$1 == "W" || $1 == "R" { print $2 }' <<< "$walk"; echo "$own")
   DROP_CANDS="" DROP_KEPT=""
   while read -r b; do
     [ -n "$b" ] || continue
-    case "$seen" in (*" $b "*) continue ;; esac   # (pattern): see AW_LIB
+    case "$seen" in (*" $b "*) continue ;; esac
     seen="$seen$b "
     tip=$(git -C "$root" rev-parse --verify --quiet "refs/heads/$b") || continue
     if [[ $rs == *" $b "* ]]; then DROP_KEPT="${DROP_KEPT}branch kept (it moved or was recreated after this worktree wrote to it): $b"$'\n'
     elif [ "$b" = "$AW_TRUNK" ] || [ "$b" = "$AW_DEFAULT" ]; then DROP_KEPT="${DROP_KEPT}branch kept (the trunk): $b"$'\n'
     elif [[ $ws != *" $b "* ]]; then DROP_KEPT="${DROP_KEPT}branch kept (this worktree made no commit on it): $b"$'\n'
     elif [ -z "$AW_DEFAULT" ] && [ "$b" != "$own" ]; then
-      DROP_KEPT="${DROP_KEPT}branch kept (origin's default branch is unknown, so only $own goes): $b"$'\n'
+      DROP_KEPT="${DROP_KEPT}branch kept (origin's default branch is unknown${own:+, so only $own goes}): $b"$'\n'
     else DROP_CANDS="$DROP_CANDS$b $tip"$'\n'; doomed+=("$b"); fi
   done <<< "$list"
   AW_ORPHANS="$(awk '$1 == "O" { print $2 }' <<< "$walk")" AW_DETACHED=""
@@ -158,9 +159,9 @@ drop_net() {
     [ -n "$b" ] || continue
     rtip=$(awk -v r="refs/heads/$b" '$2 == r { print $1 }' <<< "$heads")
     [ -n "$rtip" ] || continue
-    if [ "$fork" != false ]; then prs="open PRs unknown (origin may be a fork, whose PRs into its parent use its branches)"
-    elif ! h=$(drop_prs --head="$b") || ! bs=$(drop_prs --base="$b"); then prs="open PRs unknown (gh failed)"
-    elif [ -n "$h$bs" ]; then prs="open PR $h${bs:+ $bs}"
+    if [ "$fork" = true ]; then prs="open PRs unknown (origin is a fork, whose PRs into its parent use its branches)"
+    elif [ "$fork" != false ] || ! h=$(drop_prs --head="$b") || ! bs=$(drop_prs --base="$b"); then prs="open PRs unknown (gh failed)"
+    elif [ -n "$h$bs" ]; then prs="open PR${h:+ $h}${bs:+ $bs}"
     else prs=none; fi
     DROP_NET="$DROP_NET$b $rtip $prs"$'\n'
   done <<< "$DROP_CANDS"
@@ -179,6 +180,7 @@ drop_rem() {
     trk=$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$b") || trk=-
     if [ "$rtip" != "$tip" ]; then why="kept: its tip is not the local one"
     elif [ "$prs" != none ]; then why="kept: $prs"
+    elif aw_symtrk "$root" "$b"; then why="kept: origin/$b here is a symbolic ref"
     elif [ "$trk" != - ] && [ "$trk" != "$rtip" ] && ! git -C "$root" merge-base --is-ancestor "$trk" "$tip" 2>/dev/null \
         && ! aw_covered "$root" "$trk"; then why="kept: origin/$b here holds commits this preview does not show"
     else why=goes; fi
@@ -299,6 +301,7 @@ drop_remotes() {
     if [ "$now" != "$rtip" ]; then echo "remote branch kept (moved since the preview): origin/$b"
     elif [ "$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$b" || echo -)" != "$trk" ]; then
       echo "remote branch kept (origin/$b here moved since the preview): origin/$b"
+    elif aw_symtrk "$root" "$b"; then echo "remote branch kept (origin/$b here is a symbolic ref): origin/$b"
     elif aw_origin_same "$root" && GIT_TERMINAL_PROMPT=0 git -C "$root" push --quiet --no-recurse-submodules \
         --force-with-lease="refs/heads/$b:$rtip" origin ":refs/heads/$b" 2>/dev/null; then echo "deleted remote branch: origin/$b"
     else echo "remote branch kept (delete rejected — moved, protected, or no push access): origin/$b"; fi
@@ -422,7 +425,7 @@ reap_all() {
   here=$(pwd -P)
   clones=$(reap_clones)
   while IFS= read -r clone; do
-    [ "$clone" != - ] || continue
+    [ -n "$clone" ] && [ "$clone" != - ] || continue
     if ! out=$(reap_scan "$clone"); then echo "kept: every worktree of $clone (git can't list them with -z: git 2.36 or later)"; continue; fi
     while IFS=$'\t' read -r wt br kind lk; do
       [ -n "$wt" ] && [ "$kind" = native ] || continue
