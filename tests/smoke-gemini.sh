@@ -417,7 +417,8 @@ gm_below() { local p=$1 m=$2; shift 2; (cd "$S/caller" && env "$m=1" bash -c 'un
   printf abc > "$S/pend2/id.txt" && rm -f "$AGY/auth.called" "$AGY/calls" "$GM_CALLS" && echo answer > "$AGY/mode"; } ||
   { echo "FAIL  fixture setup: a second pending key turn"; exit 1; }
 n=$(gm_dirs) before=$(find "$DS" "$S/pend2" -printf '%P %y %m %s %T@\n' | sort)
-for c in "run:$RUN $P" "resume:$RES $DS $P" "fetch:$FET $S/pend2" "a missing prompt:$RUN $S/none.md"; do
+for c in "run:$RUN $P" "resume:$RES $DS $P" "fetch:$FET $S/pend2" "a missing prompt:$RUN $S/none.md" \
+  "a resume's missing prompt:$RES $DS $S/none.md"; do
   # shellcheck disable=SC2086 # the call's words
   gm_below "$S/ac" AGENT_CONSULT ${c#*:}; rc=$?
   gm_t "admission: below a consult, ${c%%:*} refuses before auth or any engine" gm_refused "$S/ac" "$rc" "a consult or review leg starts nothing" "$n"
