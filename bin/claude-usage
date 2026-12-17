@@ -291,9 +291,9 @@ parse_when() {
   return 1
 }
 
-# "Sep 19 at 6am" → epoch, for ordering by which window frees up first.
+# "Sep 19 at 6am" → epoch, read against the moment $2 (else now), for ordering by which window frees up first.
 to_epoch() {
-  local when="$1" norm now year out
+  local when="$1" now="${2:-$(date +%s)}" norm year out
   [[ -z ${when} || ${when} == "-" ]] && { printf '%s' "${NEVER}"; return; }
   # Older CLIs print "Sep 19 at 6am", newer ones "Sep 19, 6am"; date(1)
   # rejects the comma.
@@ -301,7 +301,7 @@ to_epoch() {
   # BSD date fills unspecified fields from the current clock, so a bare "6am"
   # would inherit this minute and seconds. Pin them.
   norm=$(sed -E -e 's/ ([0-9]{1,2})(am|pm)$/ \1:00\2/' -e 's/ ([0-9]{1,2}):([0-9]{2})(am|pm)$/ \1:\2:00\3/' <<< "${norm}")
-  now=$(date +%s); year=$(fmt_epoch "${now}" %Y)   # a second read could fall in the next year
+  year=$(fmt_epoch "${now}" %Y)   # from that moment: a second read could fall in the next year
   out=$(parse_when "${norm}" "${year}") || { printf '%s' "${NEVER}"; return; }
   # Reset strings carry no year, so a "Jan 2" read on Dec 30 parses as THIS
   # January — a year overdue, which would sort it first and recommend the wrong
@@ -929,16 +929,16 @@ session_epoch() {
   [[ -z ${when} || ${when} == "-" ]] && return 0
   if [[ ${when} =~ ^[0-9] ]]; then
     day=$(fmt_epoch "${anchor}" '%b %-d')
-    e=$(to_epoch "${day} ${when}")
+    e=$(to_epoch "${day} ${when}" "${anchor}")
     [[ ${e} == "${NEVER}" ]] && return 0
     e=$((10#${e}))
     if ((e <= anchor)); then
       # The next date from the anchor's noon: noon plus a day stays on the next date across a DST change.
-      t=$(to_epoch "$(fmt_epoch "$((10#$(to_epoch "${day} 12pm") + 86400))" '%b %-d') ${when}")
+      t=$(to_epoch "$(fmt_epoch "$((10#$(to_epoch "${day} 12pm" "${anchor}") + 86400))" '%b %-d') ${when}" "${anchor}")
       [[ ${t} != "${NEVER}" ]] && ((10#${t} <= anchor + SESSION_WINDOW)) && e=$((10#${t}))
     fi
   else
-    e=$(to_epoch "${when}")
+    e=$(to_epoch "${when}" "${anchor}")
     [[ ${e} == "${NEVER}" ]] && return 0
     e=$((10#${e}))
   fi
