@@ -705,12 +705,9 @@ else
   echo "skip  lib: a consult root carrying an ACL (neither setfacl nor chmod +a sets one here)"
 fi
 # The Gemini consult scripts and their admission, on the bash this job runs: stock 3.2 on macOS.
-for f in run-gemini.sh resume-gemini.sh fetch-gemini.sh consult-lib.sh; do
-  cs_t "gemini: $f parses" bash -n "$ROOT/skills/gemini/scripts/$f"
-done
-# cs_admit <kind> [name=value...]: consult-lib.sh's gc_admit under set -euo pipefail, as the scripts run it, unmarked
-# unless given; detached where fd_run exists, so no session or consult running this smoke lends it a mark. A refusal's
-# cause depends on the platform, so only its shape is pinned.
+for f in {run,resume,fetch}-gemini.sh consult-lib.sh; do cs_t "gemini: $f parses" bash -n "$ROOT/skills/gemini/scripts/$f"; done
+# cs_admit <kind> [name=value...]: gc_admit under set -euo pipefail, unmarked unless given, detached where fd_run exists
+# so no session running this smoke lends it a mark. A refusal's cause depends on the platform: only its shape is pinned.
 if [ "$(uname -s)" = Linux ] && command -v python3 > /dev/null && command -v setsid > /dev/null; then
   # shellcheck disable=SC2034 # read by the fixture
   FD_DIR="$S/fd"
@@ -732,10 +729,8 @@ cs_admit() {
 cs_admit_refused() { [ "$1" -eq 2 ] && [ ! -s "$S/adm.out" ] && [ "$(grep -c '' "$S/adm.err")" -eq 1 ] && grep -q '^ERROR: ' "$S/adm.err"; }
 cs_admit consult; rc=$?
 cs_t "gemini: gc_admit consult admits an unmarked caller" sh -c '[ "$0" -eq 0 ] && [ "$(cat "$1")" = admitted ] && [ ! -s "$2" ]' "$rc" "$S/adm.out" "$S/adm.err"
-cs_admit consult AGENT_CONSULT=1; rc=$?
-cs_t "gemini: gc_admit consult refuses a consult" cs_admit_refused "$rc"
-cs_admit gemini CREW_WORKER=1; rc=$?
-cs_t "gemini: gc_admit gemini refuses a crew worker with no director and no grant" cs_admit_refused "$rc"
+cs_admit consult AGENT_CONSULT=1; cs_t "gemini: gc_admit consult refuses a consult" cs_admit_refused "$?"
+cs_admit gemini CREW_WORKER=1; cs_t "gemini: gc_admit gemini refuses an ungranted crew worker" cs_admit_refused "$?"
 cs_admit bogus; rc=$?
 cs_t "gemini: gc_admit refuses an unknown kind" eval 'cs_admit_refused "$rc" && grep -q "unknown kind: bogus" "$S/adm.err"'
 n=$(cs_dirs)
