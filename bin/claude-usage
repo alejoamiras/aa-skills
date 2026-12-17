@@ -717,7 +717,7 @@ probe() {
   auth=$(run_claude "${dir}" auth status --json 2> /dev/null)
   if [[ ${auth} != *'"loggedIn": true'* ]]; then
     if [[ ${auth} == *'"loggedIn": false'* ]]; then
-      [[ ${dir} == "${MAIN_DIR}" ]] && return 0   # an empty slot is no account, so it gets no row
+      [[ ${dir} == "${MAIN_DIR}" ]] && return 0
       note="logged out — run: claude-usage add ${name} --login (or paste a setup-token)"
     fi
     printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t0\t-\t%s\t-\t-\t-\t%s\n' "${NEVER}" "${name}" "${obs}" "${note:-no usage data (auth check failed)}"
@@ -1188,8 +1188,9 @@ best_row() {
   rows=$(cat)
   while IFS=$'\t' read -r tier key name email plan sl sr wl wr pl pv active org obs sa wa pa note; do
     [[ -z ${name} ]] && continue
-    # Expiry is re-checked live: the snapshot can predate it.
+    # Expiry and the slot's login are re-checked live: the snapshot can predate either.
     [[ ${plan} == token && $(token_days_left "$(key_for "${name}")") == -* ]] && continue
+    [[ ${name} == main ]] && slot_out && continue
     case ${tier} in
       0) printf '%s\t%s\t%s\t%s\tok\t%s\n' "${name}" "${pv}" "${pl}" "${wr}" "${wa}"; return 0 ;;
       1) [[ ${plan} == token ]] && pl=token
@@ -1566,8 +1567,8 @@ cmd_resolve() {
   else
     key=$(resolve_key "${q}") || exit 1
   fi
-  # Live, not from the snapshot: the slot can be logged out since the last probe.
-  [[ ${key} == main ]] && slot_out && die "main: ~/.claude is not logged in"
+  # Named, the slot is checked live like best_row's picks: it can be logged out since the last probe.
+  [[ ${key} == main && ${q} != best && ${q} != other ]] && slot_out && die "main: ~/.claude is not logged in"
   printf '%s\n' "${key}"
   return "${rc}"
 }

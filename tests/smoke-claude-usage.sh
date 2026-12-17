@@ -261,8 +261,7 @@ t "stack: a skill gone from the slot is pruned" test ! -L "$Z/skills/beta"
 clu soon -p a 2> /dev/null
 t "resolve: a unique part of a name" grep -q "^dir=$Z .*argv=--dangerously-skip-permissions -p a\$" <(last)
 clu tok > /dev/null 2> "$S/amb.err"; rc=$?
-t "resolve: ambiguous lists the candidates and fails" sh -c '[ "$1" -ne 0 ] && grep -q "tok-one" "$2" && grep -q "tok-two" "$2"' _ "$rc" "$S/amb.err"
-tn "resolve: no match fails" clu nobody -p x
+t "resolve: ambiguous lists the candidates and fails, as no match does" sh -c '[ "$1" -ne 0 ] && grep -q "tok-one" "$2" && grep -q "tok-two" "$2" && ! clu nobody -p x' _ "$rc" "$S/amb.err"
 CLAUDE_USAGE_MODEL=sonnet clu -p "say ok" 2> /dev/null
 t "clu: a leading option means best + passthrough" grep -q "^dir=$Z .*argv=--dangerously-skip-permissions -p say ok\$" <(last)
 CLAUDE_USAGE_MODEL=sonnet clu -- hello 2> /dev/null
@@ -369,12 +368,14 @@ awk -F'\t' -v OFS='\t' -v r=$(( $(date +%s) + 86400 * 300 )) '{ $7 = r; print }'
 t "table: a reset beyond one window shows no time" grep -qE 'tk-free +│[^│]*│ +92% +│' <(CLAUDE_USAGE_TTL=99999 nr)
 echo team > "$HOME/.claude/plan"
 t "pairing: never by org on a team plan" grep -q '"account":"main","active":true' <(nr --json)
-rm -f "$HOME/.claude/plan"; touch "$HOME/.claude/loggedout"   # an empty slot: no row, never current or launched, refused by name
-nr > "$S/er.out"; nr --json >> "$S/er.out"; nr refresh; nr statusline >> "$S/er.out"; c=$(nr current); nr run -p x 2> /dev/null; l=$(last)
-{ nr run main; nr resolve =main; nr show main; } > "$S/er.err" 2>&1; rm "$HOME/.claude/loggedout"
+rm -f "$HOME/.claude/plan"
+# An empty slot: no row, never current, best or launched, refused by name, though the snapshot predates the logout.
+ER="$S/empty-root"; mkdir -p "$ER/solo"; ahead 2 > "$ER/solo/reset"; er() { env -u CLAUDE_USAGE_SKIP_MAIN CLAUDE_USAGE_MODEL=sonnet CLAUDE_ACCOUNTS_ROOT="$ER" XDG_CACHE_HOME="$S/cache-er" "$CU" "$@"; }
+er refresh; b=$(er best); touch "$HOME/.claude/loggedout"; b="$b|$(er best)"; er run -p x 2> /dev/null; l=$(last); { er run main; er resolve =main; er show main; } > "$S/er.err" 2>&1
+er > "$S/er.out"; er --json >> "$S/er.out"; er refresh; er statusline >> "$S/er.out"; c=$(er current); rm "$HOME/.claude/loggedout"
 t "empty slot: no main row or note; the legend says so, the status line names no account" sh -c '! grep -q main "$1" && grep -q "nothing logged into ~/.claude ·" "$1" && grep -q "^unknown acct" "$1"' _ "$S/er.out"
-t "empty slot: never current or picked; named, it is refused, nothing launched there" sh -c '[ "$1" = "?" ] && [ "${3#dir=$2/tk-free }" != "$3" ] &&
-  [ "$(grep -cx "main: ~/.claude is not logged in" "$4")" = 3 ] && [ "$(tail -1 "$5")" = "$3" ]' _ "$c" "$NR" "$l" "$S/er.err" "$CALLS"
+t "empty slot: never current or picked; named, it is refused, nothing launched there" sh -c 'case $6 in "main (idle"*"|solo ("*) ;; *) exit 1 ;; esac; [ "$1" = "?" ] &&
+  [ "${3#dir=$2/solo }" != "$3" ] && [ "$(grep -cx "main: ~/.claude is not logged in" "$4")" = 3 ] && [ "$(tail -1 "$5")" = "$3" ]' _ "$c" "$ER" "$l" "$S/er.err" "$CALLS" "$b"
 t "probe: no proxy, and no TLS key log reaches curl" sh -c 'grep -q -- "--noproxy \*" "$1" && ! grep -q "keylog=/" "$1"' _ "$NET/argv"
 { SSLKEYLOGFILE=/k XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" --json; printf '%s' "$TK_FREE" | XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" add tk-free;
   XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" show tk-free; XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" run tk-free -p x; } > "$S/xt.out" 2>&1 \
