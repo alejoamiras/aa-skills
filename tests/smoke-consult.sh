@@ -684,15 +684,15 @@ cs_prune() {
     [ -d "$S/prune-out" ] && [ -z "$(HOME="$S/none" bash -c '. "$0/lib/consult.sh" && consult_prune 30 1' "$ROOT")" ]
 }
 cs_t "lib: the prune lists, and with its flag removes, only a consult dir idle past the window: never one just inside it, another name or a link" cs_prune
-# cs_acl_add <dir>: adds an ACL entry that leaves the mode bits at 700 and puts ls's + mark after them (Linux or macOS).
-cs_acl_add() { setfacl -m "u:$(id -un):---" "$1" 2> /dev/null || chmod +a "$(id -un) deny delete" "$1" 2> /dev/null; }
+# cs_acl_add <dir>: adds an ACL entry that changes no mode bit and leaves the dir removable (Linux or macOS).
+cs_acl_add() { setfacl -m "u:$(id -un):---" "$1" 2> /dev/null || chmod +a "$(id -un) allow list" "$1" 2> /dev/null; }
 # cs_acl <name> <mark>: a root carrying an ACL, plus on macOS an extended attribute when mark is @, which ls then prints
-# in place of +, is refused, and nothing is made in it.
+# in place of +, is refused, and nothing is made in it. A Mac that sets com.apple.provenance on new dirs prints @ for both.
 cs_acl() {
   local h="$S/h-$1"
   mkdir -p "$h/.cache/consult" && chmod 700 "$h/.cache/consult" && cs_acl_add "$h/.cache/consult" || return 1
   if [ "$2" = @ ]; then xattr -w com.example.smoke 1 "$h/.cache/consult" || return 1; fi
-  case $(ls -ld "$h/.cache/consult") in "drwx------$2"*) ;; *) return 1 ;; esac
+  case $(ls -ld "$h/.cache/consult") in "drwx------$2"* | "drwx------@"*) ;; *) return 1 ;; esac
   HOME="$h" bash -c '. "$0/lib/consult.sh" && consult_dir codex' "$ROOT" > "$S/o" 2> "$S/e"
   [ $? -eq 2 ] && [ ! -s "$S/o" ] && grep -q '^ERROR: .*no ACL' "$S/e" && [ -z "$(ls -A "$h/.cache/consult")" ]
 }
