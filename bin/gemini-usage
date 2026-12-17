@@ -246,7 +246,7 @@ gu_gate() {
 }
 
 # A reset $1 as a cell reads it at $2: "idle" for a window not started, "reset" once it has passed (the percentage
-# predates it), else the time left or, on --exact, its wall time.
+# may predate it), else the time left or, on --exact, its wall time.
 gu_when() {
   if [[ $1 == - ]]; then printf idle
   elif (($1 <= $2)); then printf reset
