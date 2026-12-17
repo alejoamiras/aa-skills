@@ -231,7 +231,7 @@ gu_judge() {
   # Back once the last spent window resets.
   if ((wl == 0)) && ((GU_WR > GU_NOW)); then back=${GU_WR} which="the week is"; fi
   if ((sl == 0)) && ((GU_SR > GU_NOW && GU_SR > back)); then back=${GU_SR} which="the 5h window is"; fi
-  ((back)) && gu_stop 1 "${which} spent, back $(in_reset "${back}")"
+  ((back)) && gu_stop 1 "${which} spent, back in $(span "$((back - GU_NOW))")"
   ((wl < WEEK_FLOOR)) && gu_stop 1 "the week has ${wl}% left, under its ${WEEK_FLOOR}% floor"
   ((sl < SESSION_FLOOR)) && gu_stop 1 "the 5h window has ${sl}% left, under its ${SESSION_FLOOR}% floor"
   printf 'ok: week %s%% left, 5h %s%% left\n' "${wl}" "${sl}"
@@ -245,20 +245,20 @@ gu_gate() {
   gu_judge
 }
 
-# A reset as a cell reads it: "idle" for a window not started, "reset" once it has passed (the percentage predates
-# it), else the time left or, on --exact, its wall time.
+# A reset $1 as a cell reads it at $2: "idle" for a window not started, "reset" once it has passed (the percentage
+# may predate it), else the time left or, on --exact, its wall time.
 gu_when() {
   if [[ $1 == - ]]; then printf idle
-  elif (($1 <= $(date +%s))); then printf reset
+  elif (($1 <= $2)); then printf reset
   elif [[ ${TIMES} == exact ]]; then clock_when "$1"
-  else until_reset "$1"; fi
+  else span "$(($1 - $2))"; fi
 }
 
 # "87%  2h13m" plain, then painted, tab-separated; "-" alone with no reading.
 gu_cell() {
   local when
   [[ $1 == - ]] && { printf -- '-\t%s' "$(paint_left -)"; return; }
-  when=$(gu_when "$2")
+  when=$(gu_when "$2" "$3")
   printf '%4s  %s\t%*s%s  %s%s%s' "$1%" "${when}" "$((3 - ${#1}))" "" "$(paint_left "$1")" "${DIM}" "${when}" "${RST}"
 }
 
@@ -271,9 +271,9 @@ gu_table() {
   gu_read || gu_die 1 "no reading yet: ${GU_WHY:-run gemini-usage refresh}"
   now=$(date +%s)
   [[ ${GU_NOTE} != - ]] && notes+=("sub: $(gu_note_text "${GU_NOTE}")")
-  [[ ${GU_OBS} != - ]] && ((now - GU_OBS > TTL)) && notes+=("sub: numbers are $(until_reset $((2 * now - GU_OBS))) old")
-  IFS=$'\t' read -r wpl wpa < <(gu_cell "${GU_WL}" "${GU_WR}")
-  IFS=$'\t' read -r spl spa < <(gu_cell "${GU_SL}" "${GU_SR}")
+  [[ ${GU_OBS} != - ]] && ((now - GU_OBS > TTL)) && notes+=("sub: numbers are $(span "$((now - GU_OBS))") old")
+  IFS=$'\t' read -r wpl wpa < <(gu_cell "${GU_WL}" "${GU_WR}" "${now}")
+  IFS=$'\t' read -r spl spa < <(gu_cell "${GU_SL}" "${GU_SR}" "${now}")
   ((${#wpl} > w1)) && w1=${#wpl}
   ((${#spl} > w2)) && w2=${#spl}
 
@@ -326,8 +326,8 @@ gu_statusline() {
   elif [[ ${GU_WL} == - ]]; then
     out+=" ${RED}no reading${RST} ${DIM}(${GU_NOTE})${RST}"
   else
-    out+=" ${DIM}5h${RST} $(paint_left "${GU_SL}") ${DIM}$(gu_when "${GU_SR}") · wk${RST} $(paint_left "${GU_WL}")"
-    out+=" ${DIM}$(gu_when "${GU_WR}")${RST}"
+    out+=" ${DIM}5h${RST} $(paint_left "${GU_SL}") ${DIM}$(gu_when "${GU_SR}" "${now}") · wk${RST} $(paint_left "${GU_WL}")"
+    out+=" ${DIM}$(gu_when "${GU_WR}" "${now}")${RST}"
     # This old means the background refreshes are failing.
     ((now - GU_OBS > TTL * 6)) && out+=" ${DIM}(stale)${RST}"
   fi
