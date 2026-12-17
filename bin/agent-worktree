@@ -8,11 +8,13 @@
 #
 #   agent-worktree new <slug> [--plan <path>] [--start|--no-start] [--no-carry]
 #                                    (--no-carry: no .worktreeinclude files, for a writer's worktree)
-#   agent-worktree list
+#   agent-worktree list [--all]      (--all: also the linked worktrees of the known clones that no row names)
 #   agent-worktree resume <slug> [--pick]
 #   agent-worktree status <slug> <one-line status...>
-#   agent-worktree done <slug> [--force|--forget]   (--forget: drop the row only, touch no disk)
-#   agent-worktree done <slug> --merged [--trunk <branch>]   (post-merge teardown, squash-aware)
+#   agent-worktree done <slug|path> [--forget]   (a clean worktree; keeps every branch. --forget: drop the row only)
+#   agent-worktree done <slug|path> --drop [--confirm <id>]   (discard: a preview, then exactly what it listed)
+#   agent-worktree done <slug|path> --merged [--trunk <branch>]   (post-merge teardown, squash-aware)
+#   agent-worktree done --merged --unregistered   (reap: idle, merged worktrees no row names)
 #   agent-worktree register <slug> [--plan <path>] [--status <text>]   (run from inside the worktree)
 #
 # done --merged is the close-out after a PR (or a whole stack) has landed. A
@@ -27,6 +29,11 @@
 # hide edits, an operation in progress, commits that would lose their last ref, a
 # live process inside, or submodules. Needs git >= 2.31 and, for squash merges,
 # an authenticated gh.
+# --drop previews everything a forced removal discards (uncommitted work, ignored
+# paths, the branches it wrote, commits on no branch, remote branches with no open
+# PR) and prints a --confirm line; the confirm removes it only if nothing changed.
+# A path with no row (a Claude Code agent worktree) is taken as is; --unregistered
+# runs --merged on each such native worktree idle for an hour (git >= 2.36).
 #
 # <slug> may be qualified as <repo>/<slug> when the same slug exists in two
 # repos, or given as the absolute worktree path when even that is ambiguous;
@@ -58,6 +65,8 @@ AW_LIB=$(f=${BASH_SOURCE[0]}
   dirname "$f")/../lib/worktree.sh
 # shellcheck source=SCRIPTDIR/../lib/worktree.sh
 . "$AW_LIB" || exit 1
+# shellcheck source=SCRIPTDIR/../lib/worktree-drop.sh
+. "${AW_LIB%/*}/worktree-drop.sh" || exit 1
 # Every git call names its repository by path: an inherited GIT_DIR (a hook sets it) would aim the checks elsewhere,
 # and replace refs or a graft file make an unmerged commit read as an ancestor of the trunk. Probes refresh no index.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_CONFIG
@@ -185,8 +194,8 @@ field_of() { # field_of <row> <n>  (1=slug 2=repo 3=branch 4=plan 5=status 6=upd
   printf '%s' "$1" | awk -F'|' -v n="$(( $2 + 1 ))" '{ gsub(/^ +| +$/, "", $n); print $n }'
 }
 
-# resolve_row <slug | repo/slug | /abs/worktree/path> — dies on 0 or >1
-# matches; on success sets RESOLVED_ROW / RESOLVED_SLUG / RESOLVED_REPO /
+# resolve_row <slug | repo/slug | /abs/worktree/path> [soft] — dies on 0 (soft:
+# returns 1) or >1 matches; on success sets RESOLVED_ROW / RESOLVED_SLUG / RESOLVED_REPO /
 # RESOLVED_PATH (globals — callers must NOT invoke this in a $(...) subshell
 # or the results won't propagate). Row identity is the path.
 resolve_row() {
@@ -197,7 +206,7 @@ resolve_row() {
     *) want_slug="$arg"; validate_slug "$want_slug" ;;
   esac
   matches=""
-  [ -f "$MANIFEST" ] || die "no manifest yet ($MANIFEST)"
+  [ -f "$MANIFEST" ] || { [ -z "${2:-}" ] || return 1; die "no manifest yet ($MANIFEST)"; }
   while IFS= read -r row; do
     is_data_row "$row" || continue
     if [ -n "$want_path" ]; then
@@ -212,7 +221,7 @@ resolve_row() {
     matches="${matches}${row}"$'\n'
   done < "$MANIFEST"
   matches="${matches%$'\n'}"
-  [ -n "$matches" ] || die "unknown workspace '$arg' (agent-worktree list)"
+  [ -n "$matches" ] || { [ -z "${2:-}" ] || return 1; die "unknown workspace '$arg' (agent-worktree list)"; }
   if [ "$(printf '%s\n' "$matches" | wc -l)" -gt 1 ]; then
     {
       echo "agent-worktree: ambiguous '$arg' — qualify as <repo>/<slug>, or pass the exact path:"
@@ -447,6 +456,7 @@ cmd_list() {
   cat "$MANIFEST"
   echo ""
   echo "re-engage: agent-worktree resume <slug>   ·   close out: agent-worktree done <slug>"
+  [ "${1:-}" != --all ] || reap_list
 }
 
 cmd_resume() {
@@ -472,10 +482,13 @@ cmd_resume() {
 }
 
 cmd_done() {
-  local arg="" force="" forget=0 merged=0 trunk_name=""
+  local arg="" forget=0 merged=0 trunk_name="" drop=0 confirm="" unreg=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --force) force="--force"; shift ;;
+      --force) die "--force is retired: 'done <slug> --drop' previews what goes, and the --confirm command it prints removes exactly that" ;;
+      --drop) drop=1; shift ;;
+      --confirm) confirm="${2:-}"; [[ $confirm =~ $AW_OID ]] || die "--confirm needs the id a --drop preview printed"; shift 2 ;;
+      --unregistered) unreg=1; shift ;;
       --forget) forget=1; shift ;;
       --merged) merged=1; shift ;;
       --trunk) trunk_name="${2:-}"; [ -n "$trunk_name" ] || die "--trunk needs a branch name"; shift 2 ;;
@@ -483,13 +496,19 @@ cmd_done() {
       *) [ -n "$arg" ] && die "unexpected arg: $1"; arg="$1"; shift ;;
     esac
   done
+  if [ "$unreg" = 1 ]; then
+    [ "$merged$forget$drop" = 100 ] && [ -z "$arg$trunk_name" ] || die "--unregistered takes --merged alone (no <slug>, no --trunk)"
+    reap_all; return 0
+  fi
   [ -n "$arg" ] || usage 1
-  [ "$merged" = 1 ] && [ -n "$force" ] && die "--merged never forces: drop --force"
-  [ "$merged" = 1 ] && [ "$forget" = 1 ] && die "--merged and --forget are different jobs: pick one"
-  [ "$merged" = 0 ] && [ -n "$trunk_name" ] && die "--trunk only applies to --merged"
+  [ "$merged$forget$drop" = 000 ] || [ "$merged$forget$drop" = 100 ] || [ "$merged$forget$drop" = 010 ] || [ "$merged$forget$drop" = 001 ] \
+    || die "--merged, --drop and --forget are different jobs: pick one"
+  [ "$merged" = 1 ] || [ -z "$trunk_name" ] || die "--trunk only applies to --merged"
+  [ "$drop" = 1 ] || [ -z "$confirm" ] || die "--confirm only applies to --drop"
 
   # The done_* steps run in cmd_done's scope and set its locals.
   local fetched_root="" pin_head="" pin_branch="" proven="" kept="" cands="" gone=""
+  [ "$drop" = 0 ] || { done_drop; return 0; }
   if [ "$merged" = 1 ]; then
     done_prove_merged
   fi
@@ -500,15 +519,17 @@ cmd_done() {
   # worktree already removed by hand must still resolve, so the "already
   # gone" branch below drops its row instead of dying "unknown workspace".
   lock; ensure_manifest
-  local slug path root live_branch expected_branch deleted=""
-  resolve_row "$arg"
+  local slug path root live_branch expected_branch deleted="" unreg_was=$AW_UNREG
+  done_target "$arg"
+  [ "$merged" = 0 ] || [ "$AW_UNREG" = "$unreg_was" ] || die "refusing: the row for '$arg' changed while proving — rerun"
   prune_dead_rows
   slug="$RESOLVED_SLUG"
-  path="$(field_of "$RESOLVED_ROW" 7)"
+  path="$RESOLVED_PATH"
   expected_branch="worktree-$slug"
 
   # --forget: escape hatch for stale/poisoned rows — drop the row, touch no disk.
   if [ "$forget" = 1 ]; then
+    [ "$AW_UNREG" = 0 ] || die "refusing: no manifest row names $arg"
     rewrite_manifest '$8 == " " ENVIRON["AW_P"] " " { next } { print }' AW_P="$path"
     unlock
     echo "row forgotten (disk untouched): $RESOLVED_REPO/$slug → $path"
@@ -532,7 +553,7 @@ cmd_done() {
 
   rewrite_manifest '$8 == " " ENVIRON["AW_P"] " " { next } { print }' AW_P="$path"
   unlock
-  echo "manifest row removed: $RESOLVED_REPO/$RESOLVED_SLUG"
+  [ "$AW_UNREG" = 1 ] || echo "manifest row removed: $RESOLVED_REPO/$RESOLVED_SLUG"
 
   [ -n "$deleted" ] || return 0
   done_delete_remotes
@@ -542,7 +563,7 @@ cmd_done() {
 # pin HEAD, its branch and each tip; done_remove_merged re-reads those and the reflog under the lock.
 done_prove_merged() {
   local b tip del rwhy why="" head_ok="" todo="" anc=""
-  resolve_row "$arg"
+  done_target "$arg"
   [ -d "$RESOLVED_PATH" ] || return 0
   verify_layout "$RESOLVED_PATH" "$RESOLVED_SLUG"
   fetched_root="$WT_ROOT"
@@ -621,17 +642,18 @@ done_walk() {
 # proven only for HEAD's sake and for the heads that prove lower layers (0). Position alone nominates nothing: a
 # branch between HEAD and the trunk may be anyone's.
 done_candidates() {
-  local walk b tip rs ws seen=" "
+  local walk b tip rs ws seen=" " own="worktree-$RESOLVED_SLUG"
+  [ "$AW_UNREG" = 0 ] || [ "$own" = "$pin_branch" ] || own=""   # a path with no row: its own name only while checked out
   walk="$(done_walk "$RESOLVED_PATH")" || die "refusing: can't read $RESOLVED_PATH's reflog"
   gone="$(printf '%s\n' "$walk" | awk '$1 == "D" || $1 == "R" { print $2 }')"
   rs=" $(printf '%s\n' "$walk" | awk '$1 == "R" { printf "%s ", $2 }')"
-  ws=" $(printf '%s\n' "$walk" | awk '$1 == "W" { printf "%s ", $2 }')worktree-$RESOLVED_SLUG "
+  ws=" $(printf '%s\n' "$walk" | awk '$1 == "W" { printf "%s ", $2 }')$own "
   kept="$(printf '%s\n' "$walk" | awk '$1 == "R" {
     print "branch left alone (it moved or was recreated after this worktree wrote to it): " $2 }')"
   [ -z "$kept" ] || kept="$kept"$'\n'
   case "$rs$ws" in (*" $pin_branch "*) ;; (*) [ -z "$pin_branch" ] \
     || kept="${kept}branch kept (this worktree made no commit on it): $pin_branch"$'\n' ;; esac   # (pattern): see AW_LIB
-  cands="$({ echo "$pin_branch"; printf '%s\n' "$walk" | awk '$1 == "W" { print $2 }'; echo "worktree-$RESOLVED_SLUG"; } \
+  cands="$({ echo "$pin_branch"; printf '%s\n' "$walk" | awk '$1 == "W" { print $2 }'; echo "$own"; } \
     | while read -r b; do
     [ -n "$b" ] || continue
     case "$seen" in (*" $b "*) continue ;; esac
@@ -645,7 +667,7 @@ done_candidates() {
 
 # Runs under the lock. Status flags are explicit because status.showUntrackedFiles / diff.ignoreSubmodules can hide work.
 done_remove_merged() {
-  local b tip kind h n st lost pids busy walk why
+  local b tip kind h n why
   local -a doomed=()
   [ "$root" = "$fetched_root" ] || die "refusing: the row for '$arg' changed while proving — rerun"
   { [ "$(git -C "$path" rev-parse HEAD)" = "$pin_head" ] && [ "$live_branch" = "$pin_branch" ]; } \
@@ -656,18 +678,8 @@ done_remove_merged() {
       || die "refusing: $b moved while the merge was being proven — rerun. Nothing was removed"
     doomed+=("$b")
   done <<< "$proven"
-  st="$(git --no-optional-locks -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none)" \
-    || die "refusing: can't read the status of $path"
-  [ -z "$st" ] || die "refusing: $path has uncommitted or untracked files — commit or delete them and rerun (--merged never discards work)"
-  aw_hidden "$path" || die "refusing: index flags (assume-unchanged or skip-worktree) can hide edits in $path — clear them and rerun"
-  busy="$(aw_busy "$path")"; [ -z "$busy" ] || die "refusing: $path has a $busy in progress — finish or abort it, then rerun"
-  walk="$(done_walk "$path")" || die "refusing: can't read $path's reflog"
-  AW_ORPHANS="$(printf '%s\n' "$walk" | awk '$1 == "O" { print $2 }')"
-  AW_DETACHED=""; [ -n "$pin_branch" ] || AW_DETACHED="$pin_head"
-  lost="$(aw_lost "$root" "$path" ${doomed[@]+"${doomed[@]}"})" || die "refusing: can't tell whether removing $path loses commits"
-  [ -z "$lost" ] || die "refusing: removing $path would drop the last ref to $(printf '%s\n' "$lost" | grep -c .) commit(s) no proof covers, e.g. ${lost:0:9} — put them on a branch or push them, then rerun"
-  pids="$(aw_live "$path" 1)" || die "refusing: can't check for processes inside $path (no /proc, and lsof failed)"
-  [ -z "$pids" ] || die "refusing: process(es) $(echo $pids) run inside $path — stop them and rerun"
+  done_clean; done_quiet "$((1 - AW_UNREG))"; done_keeps ${doomed[@]+"${doomed[@]}"}
+  [ -z "${AW_REAPING:-}" ] || reap_gate
   # Unforced, so git refuses a worktree holding initialized submodules: their repositories, with any commit, stash or
   # reflog entry that exists nowhere else, would go with it.
   git -C "$root" worktree remove "$path" \
@@ -686,25 +698,6 @@ done_remove_merged() {
     fi
   done <<< "$proven"
   printf '%s' "$kept"
-}
-
-# Ownership check BEFORE any removal (--force included): we only tear down
-# worktrees on the branch this tool would have created.
-done_remove_own() {
-  [ "$live_branch" = "$expected_branch" ] \
-    || die "refusing: $path is on branch '${live_branch:-detached}', expected '$expected_branch' — not ours to remove; clean up manually"
-
-  git -C "$root" worktree remove ${force:+"$force"} "$path" \
-    || die "worktree has changes — commit/stash them or rerun with --force"
-  echo "removed worktree: $path"
-
-  if git -C "$root" show-ref --verify --quiet "refs/heads/$expected_branch"; then
-    if git -C "$root" branch -d "$expected_branch" 2>/dev/null; then
-      echo "deleted branch: $expected_branch"
-    else
-      echo "branch kept (not merged into $root's HEAD): $expected_branch — if its PR merged, delete it with: git -C \"$root\" branch -D $expected_branch"
-    fi
-  fi
 }
 
 # Remote counterparts go last and outside the lock (network). Tips come from origin itself, not from tracking refs

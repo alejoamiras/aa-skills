@@ -26,6 +26,7 @@ jobs:
             relevant:
               - 'bin/agent-worktree'
               - 'lib/worktree.sh'
+              - 'lib/worktree-drop.sh'
               - 'tests/smoke-agent-worktree.sh'
               - 'tests/**'
               - 'checks/**'

@@ -156,7 +156,7 @@ A finding becomes a change only once its path is written (initial conditions, ac
 - A run compares its findings only with runs on the trunk: one nobody landed is no baseline, so the next run reads its findings new again.
 - A harden run started by hand beside a program leaves out the machine's never-list but cannot know which account runs that program's orchestrator, so its fan-out may load it.
 - A dead lead with no final marker leaves its run `started` until a resume reports.
-- Each scheduled run's worktree stays until the owner lands or discards it, one more every week a schedule runs: nothing tears one down, `agent-worktree list` shows them, and a schedule counts only those of its last six runs.
+- Each scheduled run's worktree stays until the owner lands or discards it (`agent-worktree done <lane> --drop`, then the `--confirm` command it prints), one more every week a schedule runs: nothing tears one down, `agent-worktree list` shows them, and a schedule counts only those of its last six runs.
 - Two schedules of one focus due on the same UTC date share a lane: while the first's worktree stands, the second's run is recorded skipped, its reason naming that worktree.
 - A hand edit of `orchy.json` that lands between a schedule command's compare and its rename is lost.
 - `wt-new` installs the trunk's dependencies before a scheduled lead reads its brief, as for every lane, so the trunk's own install scripts run as the owner.

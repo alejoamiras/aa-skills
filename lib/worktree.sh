@@ -369,6 +369,6 @@ aw_lost() {
   stash=$(git -C "$root" log -g --format=%H refs/stash 2>/dev/null) || stash=""
   # --exclude applies only to the next --branches, so it must stay right before it.
   # shellcheck disable=SC2046,SC2086  # oids: one word each
-  git -C "$root" rev-list $list --not "$AW_TRUNK_SHA" $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) $stash \
+  git -C "$root" rev-list $list --not ${AW_TRUNK_SHA:+"$AW_TRUNK_SHA"} $(printf '%s' "${AW_HEADS:-}" | cut -s -d' ' -f2) $stash \
     ${ex[@]+"${ex[@]}"} --branches --remotes --tags
 }

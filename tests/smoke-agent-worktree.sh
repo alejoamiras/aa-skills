@@ -49,11 +49,11 @@ git add .gitignore .worktreeinclude && git -c commit.gpgsign=false -c user.email
 "$AW" new symlink-case --no-start > "$S/symlink.out" 2>&1
 t "carry: symlinked file NOT copied" test ! -e "$REPO/.claude/worktrees/symlink-case/.env.local"
 t "carry: regular .env still copied" test -f "$REPO/.claude/worktrees/symlink-case/.env"
-"$AW" 'done' symlink-case --force >/dev/null 2>&1
+"$AW" 'done' symlink-case >/dev/null 2>&1
 "$AW" new nocarry-case --no-start --no-carry > "$S/nocarry.out" 2>&1
 t "new --no-carry: exit 0, the worktree made and nothing carried" sh -c '[ "$0" -eq 0 ] && [ -f "$1/README.md" ] && [ ! -e "$1/.env" ] && ! grep -q "^carried:" "$2"' \
   "$?" "$REPO/.claude/worktrees/nocarry-case" "$S/nocarry.out"
-"$AW" 'done' nocarry-case --force >/dev/null 2>&1
+"$AW" 'done' nocarry-case >/dev/null 2>&1
 
 # --- unborn repo refused ---
 mkdir -p "$S/unborn" && git -C "$S/unborn" init -q -b main
@@ -125,11 +125,11 @@ git -C "$REPO" branch -D other-branch >/dev/null 2>&1
 
 env -C "$REPO" "$AW" new hijack-me --no-start >/dev/null 2>&1
 git -C "$REPO/.claude/worktrees/hijack-me" checkout -q -b hijacked
-tn "hijack: done refused on wrong live branch (even --force)" "$AW" 'done' hijack-me --force
+tn "hijack: done refused on wrong live branch" "$AW" 'done' hijack-me
 t "hijack: worktree untouched after refusal" test -d "$REPO/.claude/worktrees/hijack-me"
 git -C "$REPO/.claude/worktrees/hijack-me" checkout -q worktree-hijack-me
 git -C "$REPO" branch -D hijacked >/dev/null 2>&1
-t "hijack: done works back on our branch" "$AW" 'done' hijack-me --force
+t "hijack: done works back on our branch" "$AW" 'done' hijack-me
 
 # --- symlinked dir component in target not traversed ---
 mkrepo "$S/symrepo"
@@ -144,7 +144,7 @@ echo "config/sub/.env" >> .worktreeinclude
 t "symdir: outside dir NOT created by mkdir traversal" test ! -e "$S/outside-target/sub"
 t "symdir: target's tracked symlink intact" test -L "$S/symrepo/.claude/worktrees/sym-attack/config"
 t "symdir: skip reason logged" grep -q "symlinked dir component" "$S/sym.out"
-"$AW" 'done' sym-attack --force >/dev/null 2>&1
+"$AW" 'done' sym-attack >/dev/null 2>&1
 
 # --- resume (non-TTY → prints command) ---
 OUT="$("$AW" resume escrow-refund 2>&1)"
@@ -157,14 +157,15 @@ t "list: shows row" bash -c "\"$AW\" list | grep -q escrow-refund"
 "$AW" 'done' escrow-refund > "$S/done.out" 2>&1
 t "done: exit 0" test $? -eq 0
 t "done: worktree removed" test ! -d "$REPO/.claude/worktrees/escrow-refund"
-t "done: branch deleted" bash -c "! git -C \"$REPO\" show-ref --verify --quiet refs/heads/worktree-escrow-refund"
+t "done: branch kept (plain done deletes no branch)" git -C "$REPO" show-ref --verify --quiet refs/heads/worktree-escrow-refund
 t "done: row removed" bash -c "! grep -q '^| escrow-refund |' \"$AGENTS_DIR/workspaces.md\""
 
 # --- done refuses dirty ---
 env -C "$REPO" "$AW" new dirty-task --no-start >/dev/null 2>&1
 echo "wip" > "$REPO/.claude/worktrees/dirty-task/wip.txt"
-tn "done: dirty refused without --force" "$AW" 'done' dirty-task
-t "done: --force removes dirty" "$AW" 'done' dirty-task --force
+tn "done: dirty refused" "$AW" 'done' dirty-task
+t "done: --drop, then its --confirm, removes dirty work on a clone with no origin" sh -c 'id=$("$0" done dirty-task --drop | sed -n "s/.* --confirm //p") &&
+  "$0" done dirty-task --drop --confirm "$id" && [ ! -d "$1" ]' "$AW" "$REPO/.claude/worktrees/dirty-task"
 
 # --- done --merged: proven against origin's trunk; squash merges through GitHub ---
 # origin is git@github.com:o/r.git, served from a local bare repository by a fake ssh, so fetch, ls-remote and push
@@ -215,7 +216,7 @@ refused "merged: refused before the PR lands" "worktree-solo is not proven merge
 t "merged: refusal removed nothing" test -d "$(wt solo)"
 merge_pr 1 worktree-solo
 echo "transcript" > "$(wt solo)/.env"   # gitignored: disposable by design
-refused "merged: --force is rejected" "--merged never forces" "$AW" 'done' solo --merged --force
+refused "merged: --force is retired" "--force is retired" "$AW" 'done' solo --merged --force
 echo "wip" > "$(wt solo)/wip.txt"
 refused "merged: untracked work refused" "uncommitted or untracked files" "$AW" 'done' solo --merged
 rm "$(wt solo)/wip.txt"
@@ -659,6 +660,7 @@ git -C "$(wt subm)" "${FILE_OK[@]}" submodule --quiet update --init >/dev/null 2
 refused "submodule: a worktree holding one is not removed" "git would not remove" "$AW" 'done' subm --merged
 t "submodule: refusal removed nothing" test -d "$(wt subm)/vendor"
 t "submodule: branch and row survive the refusal" bash -c "git -C \"$MR\" show-ref --verify --quiet refs/heads/worktree-subm && grep -q '^| subm |' \"$AGENTS_DIR/workspaces.md\""
+. "${AW%/bin/*}/tests/fixtures/worktree-drop.sh" || { echo "FAIL  drop and reap cases: fixture missing"; FAIL=1; }
 
 # --- prune on list ---
 env -C "$REPO" "$AW" new gone-task --no-start >/dev/null 2>&1
