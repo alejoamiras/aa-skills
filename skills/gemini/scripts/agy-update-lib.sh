@@ -136,7 +136,7 @@ aup_manifest() {
     -D "${t}/h" -o - "${AUP_MANIFEST}${AUP_ARCH}.json" 2> /dev/null |
     aup_t head -c $((AUP_MANIFEST_CAP + 1)) > "${t}/m"
   rc=("${PIPESTATUS[@]}")
-  # 23: head closed the pipe at the cap; 63: --max-filesize. Either means the list is too big.
+  # 23: a write error, as when head closes the pipe at the cap; 63: over --max-filesize.
   [[ ${rc[0]} =~ ^(0|23|63)$ && ${rc[1]} == 0 ]] && m=$(aup_code "${t}/h") || return 1
   [[ ${m} == 200 ]] || { printf 'agy update: the release list answered HTTP %s\n' "${m}" >&2; return 1; }
   if [[ ${rc[0]} != 0 ]] || ! n=$(aup_size "${t}/m") || ((n > AUP_MANIFEST_CAP)); then

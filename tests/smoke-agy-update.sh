@@ -120,7 +120,8 @@ saup_ago() { echo $(($(date +%s) - $1)); }
 saup_fetches() { [ "$(cat "$C/curl.log" 2> /dev/null | wc -l)" -eq "$1" ]; }
 saup_asked() { grep -q 'Update now? \[y/N\]' "$S/err"; }
 saup_said() { grep -qF -- "$1" "$S/err" && [ "$(wc -l < "$S/err")" -eq 1 ]; }
-saup_quiet() { [ ! -s "$S/err" ]; }
+# A run that never started leaves no err, so it is not quiet.
+saup_quiet() { [ -e "$S/err" ] && [ ! -s "$S/err" ]; }
 saup_declined() { grep -Eq "^declined $1 [0-9]+$" "$STATE"; }
 saup_checked_since() { [ "$(sed -n 's/^checked //p' "$STATE")" -ge "$1" ]; }
 saup_no_temps() {
