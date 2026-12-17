@@ -49,15 +49,15 @@ OS="$(uname -s)"
 # Ownership compares physical paths: an earlier install may have run through a
 # symlinked alias of this clone.
 unlink_ours() {
-  local dst="$1" name="$2" target dir
+  local dst="$1" name="$2" parent="${3:-skills}" why="${4:-not for ${OS}}" target dir
   [ -L "${dst}" ] || return 0
   target="$(readlink "${dst}")"
   case "${target}" in /*) ;; *) target="$(dirname "${dst}")/${target}" ;; esac
   [ "$(basename "${target}")" = "${name}" ] || return 0
   dir="$(cd -P "$(dirname "${target}")" 2>/dev/null && pwd -P)" || return 0
-  [ "${dir}" = "${REPO_REAL}/skills" ] || return 0
+  [ "${dir}" = "${REPO_REAL}/${parent}" ] || return 0
   rm "${dst}"
-  echo "prune   ${dst} (not for ${OS})"
+  echo "prune   ${dst} (${why})"
 }
 
 # Same SKILL.md, two discovery roots: Claude Code reads ~/.claude/skills, Codex
@@ -159,6 +159,15 @@ if [ -f "${REPO_DIR}/claude/memo-guard.sh" ]; then
   link "${REPO_DIR}/claude/memo-guard.sh" "${CLAUDE_DIR}/memo-guard.sh"
 fi
 
+# MCP servers every account shares (private submodule): a skills-folder plugin, which Claude Code loads in
+# place from ~/.claude/skills and claude-usage links into each account. Codex has no such loader.
+if [ -f "${REPO_DIR}/claude/shared-mcp/.claude-plugin/plugin.json" ]; then
+  link "${REPO_DIR}/claude/shared-mcp" "${CLAUDE_DIR}/skills/shared-mcp"
+else
+  unlink_ours "${CLAUDE_DIR}/skills/shared-mcp" shared-mcp claude "claude/shared-mcp is gone"
+  echo "skip    shared-mcp (no claude/shared-mcp plugin)"
+fi
+
 # Managed settings keys (private submodule): overlay claude/settings.managed.json
 # onto ~/.claude/settings.json. Managed keys win; everything else (permission
 # rules, model, plugins) stays machine-local. Overlay, not sync: a key dropped
@@ -216,6 +225,14 @@ fi
 # Wire the versioned pre-commit hook (gitleaks secret scan).
 git -C "${REPO_DIR}" config core.hooksPath hooks
 echo "hooks   core.hooksPath = hooks"
+# aa-claude ships no hooks: the same scan guards its commits, by absolute path from its own checkout.
+if [ -e "${REPO_DIR}/claude/.git" ]; then
+  if git -C "${REPO_DIR}/claude" config core.hooksPath "${REPO_REAL}/hooks"; then
+    echo "hooks   claude: core.hooksPath = ${REPO_REAL}/hooks"
+  else
+    echo "warn    claude: could not set core.hooksPath" >&2
+  fi
+fi
 
 # Shared memory (private submodule) runs last, so its failure can't stop the rest.
 # `git pull --recurse-submodules` never initializes a submodule added upstream.

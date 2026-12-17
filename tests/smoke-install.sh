@@ -20,7 +20,7 @@ git -C "$R" init -q -b main
 printf '#!/bin/sh\n[ "$1" = -s ] && echo "$FAKE_OS" || exec /usr/bin/uname "$@"\n' > "$S/fake/uname"
 chmod +x "$S/fake/uname"
 
-install_as() { env HOME="$S/home" PATH="$S/fake:$PATH" FAKE_OS="$1" bash "$R/install.sh" > "$S/out.$1" 2>&1; }
+install_as() { env HOME="$S/home" PATH="$S/fake:$PATH" FAKE_OS="$1" bash "${3:-$R}/install.sh" > "$S/out.${2:-$1}" 2>&1; }
 linked() { [ "$(readlink "$S/home/$1/skills/$2")" = "$R/skills/$2" ]; }
 
 # An earlier install, run through a symlinked alias of the clone, linked linuxy into ~/.claude; ~/.agents holds
@@ -35,10 +35,26 @@ assert_install "darwin: a skill without platforms links into both roots" eval 'l
 assert_install "darwin: a Linux-only skill's earlier link into this clone, through an alias, is removed" test ! -L "$S/home/.claude/skills/linuxy"
 assert_install "darwin: a same-named link to somewhere else is left alone" test "$(readlink "$S/home/.agents/skills/linuxy")" = "$S/elsewhere"
 assert_install "darwin: the skip names the platforms" grep -qx 'skip    linuxy (Linux only)' "$S/out.Darwin"
+assert_install "darwin: no private plugin, so a skip and no link" eval 'grep -qx "skip    shared-mcp (no claude/shared-mcp plugin)" "$S/out.Darwin" && test ! -L "$S/home/.claude/skills/shared-mcp"'
 
 install_as Linux; rc=$?
 assert_install "linux: install succeeds" test "$rc" = 0
 assert_install "linux: the Linux-only skill links into both roots" eval 'linked .claude linuxy && linked .agents linuxy'
+
+# The private submodule, initialized, holding the shared MCP plugin; installed through the alias.
+mkdir -p "$R/claude/shared-mcp/.claude-plugin"
+git -C "$R/claude" init -q -b main
+echo '{"name":"shared-mcp"}' > "$R/claude/shared-mcp/.claude-plugin/plugin.json"
+install_as Linux plugin "$S/alias"; rc=$?
+assert_install "plugin: install succeeds" test "$rc" = 0
+assert_install "plugin: linked for Claude Code only" eval 'test "$(readlink "$S/home/.claude/skills/shared-mcp")" = "$S/alias/claude/shared-mcp" && test ! -e "$S/home/.agents/skills/shared-mcp"'
+assert_install "plugin: the submodule's commits get this repo's hooks, by physical path" test "$(git -C "$R/claude" config core.hooksPath)" = "$R/hooks"
+rm "$R/claude/shared-mcp/.claude-plugin/plugin.json"
+install_as Linux unplugged; rc=$?
+assert_install "unplugged: its link, made through the alias, is removed" eval 'test "$rc" = 0 && test ! -L "$S/home/.claude/skills/shared-mcp"'
+ln -s "$S/elsewhere/shared-mcp" "$S/home/.claude/skills/shared-mcp"
+install_as Linux foreign
+assert_install "unplugged: someone else's link of that name is left alone" test "$(readlink "$S/home/.claude/skills/shared-mcp")" = "$S/elsewhere/shared-mcp"
 
 echo ""
 if [ "$FAIL" = 0 ]; then echo "ALL SMOKE TESTS PASSED"; else sed 's/^/  | /' "$S"/out.*; echo "SMOKE FAILURES PRESENT"; exit 1; fi
