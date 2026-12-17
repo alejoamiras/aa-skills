@@ -1,7 +1,6 @@
 # shellcheck shell=bash disable=SC2154  # MR, GB, GHB, AW, GC, S and the helpers come from the smoke that sources this
-# Sourced by tests/smoke-agent-worktree.sh after its --merged fixture: --drop's preview and confirm, plain done's loss
-# check, the unregistered path form, the --unregistered reap and list --all.
-# The open-PR and fork questions get their own answers; every other gh call goes to the smoke's stub.
+# Sourced by tests/smoke-agent-worktree.sh after its --merged fixture. The open-PR and fork questions get their own
+# answers; every other gh call goes to the smoke's stub.
 mkdir -p "$S/ghdrop" && cat > "$S/ghdrop/gh" <<'STUB'
 #!/bin/sh
 case " $* " in
@@ -33,6 +32,7 @@ env -C "$MR" "$AW" new xc --no-start >/dev/null 2>&1 && work xc xc.txt
 git -C "$MR" config filter.hide.clean 'tr -d X' && echo aX > "$(wt xc)/xf.txt" && echo 'xf.txt filter=hide' > "$(wt xc)/.gitattributes"
 git -C "$(wt xc)" add xf.txt .gitattributes && "${GC[@]}" -C "$(wt xc)" commit -qm xf && git -C "$(wt xc)" push -q origin worktree-xc
 echo edit >> "$(wt xc)/README.md" && git -C "$MR" config core.autocrlf true
+echo 1 > "$(wt xc)/q" && echo 1 > "$(wt xc)/\"q\"" && ln -s t "$(wt xc)/sl"
 changed() { local id; id=$(did xc); eval "$2"; refused "drop: $1 after the preview, the confirm removes nothing" "changed since the preview" \
   env ${3:+"$3"} "$AW" 'done' xc --drop --confirm "$id"; }
 changed "a second edit to an edited file" 'echo more >> "$(wt xc)/README.md"'
@@ -41,20 +41,28 @@ changed "a new staged version, the working copy unchanged" 'cp "$(wt xc)/README.
 changed "a line-ending-only edit under core.autocrlf" 'printf "xc.txt\r\n" > "$(wt xc)/xc.txt"'
 changed "an executable bit on the edited file" 'chmod +x "$(wt xc)/README.md"'
 changed "a same-size edit a clean filter hides from status" 'echo Xa > "$(wt xc)/xf.txt" && touch -t 200001010000 "$(wt xc)/xf.txt"'
+changed "an edit to a file named with quotes" 'echo 2 > "$(wt xc)/\"q\""'
+changed "a newline added to a link target" 'ln -sfn "t
+" "$(wt xc)/sl"'
 changed "a new ignored top-level path" 'mkdir -p "$(wt xc)/node_modules" && : > "$(wt xc)/node_modules/x"'
 changed "a PR opened" : GH_OPEN_HEAD=9
 changed "a new commit" 'work xc xc2.txt'
 changed "origin repointed to another repository" 'git -C "$MR" remote set-url origin git@github.com:o/other.git'
 git -C "$MR" remote set-url origin git@github.com:o/r.git && git -C "$MR" config --unset core.autocrlf && git -C "$MR" config --unset filter.hide.clean
+t "drop: a session inside its worktree can preview its drop" env -C "$(wt xc)" "$AW" 'done' xc --drop
 t "...and the worktree is still there" test -e "$(wt xc)/.git"
 
 env -C "$MR" "$AW" new xo --no-start >/dev/null 2>&1 && work xo xo.txt && git -C "$(wt xo)" push -q origin worktree-xo
-t "drop: an open PR at the preview keeps the remote" sh -c 'GH_OPEN_HEAD=12 "$0" done xo --drop | grep -q "origin/worktree-xo.*open PR #12"' "$AW"
+t "drop: an open PR at the preview keeps the remote" sh -c 'o=$(GH_OPEN_HEAD=12 "$0" done xo --drop) && printf "%s" "$o" | grep -q "origin/worktree-xo.*open PR #12"' "$AW"
 DOI=$(GH_OPEN_HEAD=12 did xo)
 t "...the confirm deletes the local branch and keeps the remote" sh -c 'GH_OPEN_HEAD=12 "$0" done xo --drop --confirm "$1" &&
   ! git -C "$2" show-ref -q --verify refs/heads/worktree-xo && git -C "$3" show-ref -q --verify refs/heads/worktree-xo' "$AW" "$DOI" "$MR" "$GB"
 env -C "$MR" "$AW" new xg --no-start >/dev/null 2>&1 && work xg xg.txt && git -C "$(wt xg)" push -q origin worktree-xg
-t "drop: open PRs unknown when origin is a fork keeps the remote" sh -c 'GH_FORK=true "$0" done xg --drop | grep -q "origin/worktree-xg.*unknown"' "$AW"
+for k in xg:GH_FORK=true xe:GH_OPEN_BASE=7 xd:GH_OPEN_FAIL=1; do
+  s=${k%%:*}; env -C "$MR" "$AW" new "$s" --no-start >/dev/null 2>&1 && work "$s" "$s.txt" && git -C "$(wt "$s")" push -q origin "worktree-$s"
+  t "drop: with ${k#*:} the confirm keeps the remote" sh -c 'id=$(env "$1" "$0" done "$2" --drop | sed -n "s/.* --confirm //p") &&
+    env "$1" "$0" done "$2" --drop --confirm "$id" && git -C "$3" show-ref -q --verify "refs/heads/worktree-$2"' "$AW" "${k#*:}" "$s" "$GB"
+done
 env -C "$MR" "$AW" new xt --no-start >/dev/null 2>&1 && work xt xt.txt && git -C "$(wt xt)" push -q origin worktree-xt
 DTX=$(git -C "$MR" commit-tree -p worktree-xt -m stale "$(git -C "$MR" rev-parse 'worktree-xt^{tree}')")
 git -C "$MR" update-ref refs/remotes/origin/worktree-xt "$DTX"
@@ -94,6 +102,7 @@ agent() { git -C "${3:-$MR}" worktree add -q "${3:-$MR}/.claude/worktrees/$1" -b
 landed() { local p; p=$(agent "$1") && echo "$1" > "$p/$1.txt" && git -C "$p" add "$1.txt" && "${GC[@]}" -C "$p" commit -qm "$1" &&
   git -C "$p" push -q origin "worktree-$1" && merge_pr "$2" "worktree-$1"; }
 landed agent-a 120 && landed agent-c 121 && landed agent-s 122 && landed agent-l 123 && landed agent-m 124 && landed agent-f 125
+landed agent-z 126 && echo "claude agent agent-z (pid 0 start 1)" > "$MR/.git/worktrees/agent-z/locked"
 AU=$(agent agent-u) && echo u > "$AU/u.txt" && git -C "$AU" add u.txt && "${GC[@]}" -C "$AU" commit -qm u
 git -C "$MR" worktree add -q --detach "$MR/.claude/worktrees/agent-x" main && git -C "$MR" branch -q worktree-agent-x main~1
 git -C "$MR" worktree add -q "$S/outside" -b outside-br main
@@ -105,14 +114,17 @@ echo "claude agent agent-l (pid $LIVE start $LSTART)" > "$MR/.git/worktrees/agen
 git -C "$MR" worktree lock --reason "keep me" "$MR/.claude/worktrees/agent-m"
 git clone -q git@github.com:o/r.git "$S/c clone" && AK=$(agent agent-k origin/main "$S/c clone")
 git clone -q git@github.com:o/r.git "$S/h clone" && AH=$(agent agent-h origin/main "$S/h clone")
+git clone -q git@github.com:o/r.git "$S/k (copy)" && AY=$(agent agent-y origin/main "$S/k (copy)")
+git -C "$MR" worktree add -q "$MR/.claude/worktrees/agent-n"$'\n'"$AH"$'\tx\tnative\t\nz' -b worktree-agent-n main
 mkdir -p "$S/fakehome/.agents" && echo "- hclone → $S/h clone" > "$S/fakehome/.agents/clones.md"
-printf -- '- cclone → %s\n- ccopy → %s (copy)\n- nothing → %s/none (gone)\n' "$S/c clone" "$S/c clone" "$S" > "$AGENTS_DIR/clones.md"
+printf -- '- cclone → %s\n- ccopy → %s (copy)\n- kcopy → %s\n- nothing → %s/none (gone)\n' "$S/c clone" "$S/c clone" "$S/k (copy)" "$S" \
+  > "$AGENTS_DIR/clones.md"
 refused "reap: the floor is checked again under the lock" "active in the last 60 minutes" \
   env AW_REAPING=1 "$AW" 'done' "$MR/.claude/worktrees/agent-f" --merged
 "$AW" list --all 2>&1 | sed -n '/^unregistered worktrees/,$p' > "$S/la.out"
 t "list --all: unregistered worktrees, native or outside the layout, and no registered one" sh -c 'grep -q "agent-a .*native" "$0" &&
   grep -q "$1 .*outside layout" "$0" && grep -q "agent-k" "$0" && ! grep -qF "$2" "$0"' "$S/la.out" "$S/outside" "$(wt xc)"
-for a in agent-a agent-c agent-s agent-l agent-m agent-u agent-x; do age "$MR/.claude/worktrees/$a"; done; age "$AK"; age "$AH"
+for a in agent-a agent-c agent-s agent-l agent-m agent-u agent-x agent-z; do age "$MR/.claude/worktrees/$a"; done; age "$AK"; age "$AH"; age "$AY"
 (cd "$MR/.claude/worktrees/agent-c" && HOME="$S/fakehome" "$AW" 'done' --merged --unregistered) > "$S/reap.out" 2>&1
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 reaped() { grep -q "^removed: .*/$1\$" "$S/reap.out" && [ ! -d "$2" ]; }
@@ -122,11 +134,14 @@ t "reap: a stale Claude Code lock (dead pid) goes" reaped agent-s "$MR/.claude/w
 t "reap: one in a clones.md clone whose path holds a space goes" reaped agent-k "$AK"
 t "reap: a live Claude Code lock is kept" kept agent-l "live" "$MR/.claude/worktrees/agent-l"
 t "reap: a manual lock is kept" kept agent-m "keep me" "$MR/.claude/worktrees/agent-m"
+t "reap: a Claude Code lock naming pid 0 is kept" kept agent-z "locked" "$MR/.claude/worktrees/agent-z"
+t "reap: a clones.md path whose whole text is a directory holding ' (' goes" reaped agent-y "$AY"
 t "reap: unmerged commits are kept" kept agent-u "not proven merged" "$AU"
 t "reap: one used in the last hour is kept" kept agent-f "used in the last hour" "$MR/.claude/worktrees/agent-f"
 t "reap: the caller's working directory is kept" kept agent-c "working directory" "$MR/.claude/worktrees/agent-c"
 t "reap: a detached one goes, and a same-named branch it never wrote survives" sh -c 'grep -q "^removed: .*/agent-x$" "$0" &&
   git -C "$1" show-ref -q --verify refs/heads/worktree-agent-x' "$S/reap.out" "$MR"
-t "reap: clones.md is read from AGENTS_DIR only, and outside the layout nothing goes" sh -c '[ -d "$0" ] && [ -d "$1" ]' "$AH" "$S/outside"
+t "reap: clones.md is read from AGENTS_DIR only, a path forging a record names nothing, outside the layout nothing goes" \
+  sh -c '[ -d "$0" ] && [ -d "$1" ]' "$AH" "$S/outside"
 t "reap: registered worktrees are not touched" test -d "$(wt xc)"
 refused "reap: --trunk is refused" "--trunk" "$AW" 'done' --merged --unregistered --trunk main

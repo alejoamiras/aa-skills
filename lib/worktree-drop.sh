@@ -1,12 +1,11 @@
 # shellcheck shell=bash disable=SC2034,SC2154 # sourced by bin/agent-worktree: these done_* steps run in cmd_done's scope
-# agent-worktree's `done` beyond --merged: the target (a manifest row, or a linked worktree with none), the checks every
-# removal shares, --drop's preview and confirm, plain done, and the --unregistered reap with list --all. Bash 3.2 and BSD.
+# agent-worktree's `done` beyond the --merged proof. Bash 3.2 and BSD tools.
 
 AW_UNREG=0 AW_TRUNK="" AW_TRUNK_SHA="" AW_DEFAULT="" AW_HEADS=""
 AW_LOCK_RE='^claude (session|agent) [^ ]+ \(pid ([0-9]+) start ([0-9]+)\)$'
 
-# done_target <slug | repo/slug | path>: the manifest row, else, for an absolute path, a linked worktree in the native
-# layout of its clone that git lists (AW_UNREG=1). The path is checked as given, before anything resolves it.
+# done_target <slug | repo/slug | path>: the manifest row; else an absolute path, checked as given, must be a linked
+# worktree in its clone's native layout that git lists (AW_UNREG=1).
 done_target() {
   local a="$1" n p l
   AW_UNREG=0
@@ -50,7 +49,6 @@ done_keeps() {
   [ -z "$lost" ] || die "refusing: removing $path would drop the last ref to $(grep -c . <<< "$lost") commit(s) no proof covers, e.g. ${lost:0:9} — put them on a branch or push them, then rerun"
 }
 
-# Plain done removes a clean worktree on the branch it was made for and keeps every branch.
 done_remove_own() {
   local b
   [ "$live_branch" = "$expected_branch" ] \
@@ -71,6 +69,7 @@ done_drop() {
   local path root id unreg tgt
   done_target "$arg"; path=$RESOLVED_PATH unreg=$AW_UNREG
   verify_layout "$path" "$RESOLVED_SLUG"; root=$WT_ROOT fetched_root=$WT_ROOT
+  cd "$root" || die "refusing: can't enter $root. Nothing was removed"   # out of the worktree, as the liveness check needs
   drop_origin; drop_local; drop_net
   if [ -z "$confirm" ]; then
     drop_rem; drop_checks
@@ -85,7 +84,6 @@ done_drop() {
   drop_local; drop_rem; drop_checks
   id=$(drop_id) || die "refusing: can't read all of $path. Nothing was removed"
   [ "$id" = "$confirm" ] || die "refusing: $path changed since the preview (or the id is not its preview's) — run --drop again. Nothing was removed"
-  cd "$root" || die "refusing: can't enter $root. Nothing was removed"
   git -C "$root" worktree remove --force "$path" || die "git would not remove $path (reason above). No branch was touched"
   echo "removed worktree: $path"
   drop_branches
@@ -95,18 +93,16 @@ done_drop() {
   drop_remotes
 }
 
-# drop_origin: origin and its default branch when readable; a drop on a clone without them stays local.
+# A drop on a clone whose origin or trunk can't be read stays local.
 drop_origin() {
   AW_REPO="" AW_REMOTE_OK=0 AW_REMOTE_WHY="origin has no URL" AW_FETCH_URL="" AW_PUSH_URL="" DROP_TRUNK_WHY="origin has no URL"
   git -C "$root" remote get-url origin >/dev/null 2>&1 || return 0
   aw_origin "$root"
-  aw_trunk "$root" "" || { DROP_TRUNK_WHY=$AW_WHY AW_TRUNK="" AW_TRUNK_SHA="" AW_DEFAULT="" AW_REMOTE_OK=0 AW_REMOTE_WHY=$AW_WHY; }
+  aw_trunk "$root" "" || { DROP_TRUNK_WHY=$AW_WHY AW_TRUNK_SHA="" AW_REMOTE_OK=0 AW_REMOTE_WHY=$AW_WHY; }   # names kept: never candidates
 }
 
-# drop_local: what a drop removes, read now. DROP_CANDS ("<branch> <tip>"): the branches this worktree wrote and
-# still holds at its last write, and worktree-<slug> (for a path with no row, only when HEAD is on it), never the
-# trunk or the default branch, and only worktree-<slug> when the default branch is unknown. DROP_KEPT says why each
-# other branch stays; DROP_LOST lists the commits that only the worktree holds; DROP_IGN the ignored paths that go too.
+# DROP_CANDS ("<branch> <tip>"): the branches this worktree wrote, at its last write there, and worktree-<slug> (with no
+# row, only while checked out); never the trunk or the default branch, and nothing else while the default is unknown.
 drop_local() {
   local walk b tip own="worktree-$RESOLVED_SLUG" ws rs list seen=" "
   local -a doomed=()
@@ -191,17 +187,20 @@ drop_rem() {
 # A forced removal skips git's own refusals, so drop makes them: initialized submodules (their repositories), and
 # nested repositories, which status shows as `?? <dir>/`, or file by file when bare.
 drop_checks() {
-  local e p d g
+  local e p d g ok
   done_quiet "$((1 - AW_UNREG))"
   g=$(git -C "$path" rev-parse --absolute-git-dir) || die "refusing: can't read $path's git dir"
   [ ! -e "$g/modules" ] || die "refusing: $path holds initialized submodules, whose repositories a forced removal deletes — remove it by hand. Nothing was removed"
-  git -C "$path" ls-files -s -z >/dev/null && git --no-optional-locks -C "$path" status --porcelain=v1 -z \
-    --untracked-files=all --ignore-submodules=none --no-renames >/dev/null || die "refusing: can't read the index or status of $path"
+  ok=0
   while IFS= read -r -d '' e; do
+    [ "$e" != $'\001' ] || { ok=1; continue; }
     [[ $e != 160000\ * ]] || [ ! -e "$path/${e#*$'\t'}/.git" ] \
       || die "refusing: $path holds initialized submodules, whose repositories a forced removal deletes — remove it by hand. Nothing was removed"
-  done < <(git -C "$path" ls-files -s -z)
+  done < <(git -C "$path" ls-files -s -z && printf '\001\0')
+  [ "$ok" = 1 ] || die "refusing: can't read the index of $path. Nothing was removed"
+  ok=0
   while IFS= read -r -d '' e; do
+    [ "$e" != $'\001' ] || { ok=1; continue; }
     [[ $e == '?? '* ]] || continue
     p=${e:3}
     [[ $p != */ ]] || die "refusing: $path holds a nested repository ($p) — move it out or delete it, then rerun. Nothing was removed"
@@ -212,14 +211,17 @@ drop_checks() {
         die "refusing: $path holds a nested repository ($d/) — move it out or delete it, then rerun. Nothing was removed"
       fi
     done
-  done < <(git --no-optional-locks -C "$path" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none --no-renames)
+  done < <(git --no-optional-locks -C "$path" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none --no-renames \
+    && printf '\001\0')
+  [ "$ok" = 1 ] || die "refusing: can't read the status of $path. Nothing was removed"
 }
 
 # drop_id: a hash over everything the preview shows and everything a forced removal discards.
 drop_id() { drop_stream | git hash-object --stdin; }
 drop_stream() {
-  printf 'agent-worktree drop 1\nrepo %s %s\npath %s\nhead %s %s\n' "$AW_REPO" "$AW_PUSH_URL" "$(cd -P -- "$path" && pwd -P)" \
-    "$pin_head" "$pin_branch"
+  local phys
+  phys=$(cd -P -- "$path" && pwd -P) || return 1
+  printf 'agent-worktree drop 1\nrepo %s %s\npath %s\nhead %s %s\n' "$AW_REPO" "$AW_PUSH_URL" "$phys" "$pin_head" "$pin_branch"
   printf 'branches\n%skept\n%sremotes\n%snet\n%slost\n%s\nindex\n' "$DROP_CANDS" "$DROP_KEPT" "$DROP_REM" "$DROP_NET" "$DROP_LOST"
   git -C "$path" ls-files -s -z || return 1
   printf '\nstatus\n'
@@ -229,8 +231,8 @@ drop_stream() {
   printf '\nfiles\n'
   drop_paths | drop_records
 }
-# Tracked files whose stat differs from the index (diff-files does not refresh, so it lists what status settles by
-# content, a line-ending-only edit included) and every path status lists: the only bytes that can differ from git's.
+# Tracked files whose stat differs from the index (diff-files does not refresh: it lists what status settles by content)
+# and every path status lists.
 drop_paths() {
   local e
   git -C "$path" diff-files --name-only -z || return 1
@@ -243,12 +245,12 @@ drop_records() {
   local -a reg=()
   while IFS= read -r -d '' p; do
     [[ $p != *$'\n'* ]] || return 1
-    if [ -L "$path/$p" ]; then l=$(readlink "$path/$p") || return 1; printf 'l %s\0%s\0' "$p" "$l"
+    if [ -L "$path/$p" ]; then l=$(readlink "$path/$p" && echo .) || return 1; printf 'l %s\0%s\0' "$p" "${l%.}"
     elif [ -f "$path/$p" ]; then x=-; [ ! -x "$path/$p" ] || x=x; printf 'f%s %s\0' "$x" "$p"; reg+=("$p")
     elif [ -e "$path/$p" ]; then printf 'o %s\0' "$p"
     else printf -- '- %s\0' "$p"; fi
   done
-  [ ${#reg[@]} = 0 ] || printf '%s\n' "${reg[@]}" | git -C "$path" hash-object --no-filters --stdin-paths
+  [ ${#reg[@]} = 0 ] || printf './%s\n' "${reg[@]}" | git -C "$path" hash-object --no-filters --stdin-paths   # a leading " would unquote
 }
 
 drop_preview() {
@@ -269,7 +271,7 @@ drop_preview() {
   while read -r b rtip trk why; do [ -z "$b" ] || echo "  remote origin/$b at ${rtip:0:9}: $why"; done <<< "$DROP_REM"
 }
 
-# After the forced removal: each pinned branch still at its pinned tip goes. DROP_GONE lists them for drop_remotes.
+# DROP_GONE: the branches deleted, whose remotes alone may go.
 drop_branches() {
   local b tip
   DROP_GONE=""
@@ -293,6 +295,8 @@ drop_remotes() {
     grep -qxF -- "$b" <<< "$DROP_GONE" || { echo "remote branch kept (its local branch was kept): origin/$b"; continue; }
     now=$(awk -v r="refs/heads/$b" '$2 == r { print $1 }' <<< "$heads")
     if [ "$now" != "$rtip" ]; then echo "remote branch kept (moved since the preview): origin/$b"
+    elif [ "$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$b" || echo -)" != "$trk" ]; then
+      echo "remote branch kept (origin/$b here moved since the preview): origin/$b"
     elif aw_origin_same "$root" && GIT_TERMINAL_PROMPT=0 git -C "$root" push --quiet --no-recurse-submodules \
         --force-with-lease="refs/heads/$b:$rtip" origin ":refs/heads/$b" 2>/dev/null; then echo "deleted remote branch: origin/$b"
     else echo "remote branch kept (delete rejected — moved, protected, or no push access): origin/$b"; fi
@@ -334,9 +338,9 @@ reap_clones() {
 # clone that no manifest row names, from git's own list (`-z`: git 2.36).
 reap_scan() {
   local root="$1" l wt="" br="" lk="" n=0 p
-  git -C "$root" worktree list --porcelain -z >/dev/null 2>&1 || return 1
   while IFS= read -r -d '' l; do
     case "$l" in
+      $'\001') return 0 ;;
       "worktree "*) wt=${l#worktree } br=- lk="" ;;
       "branch refs/heads/"*) br=${l#branch refs/heads/} ;;
       locked) lk="(no reason given)" ;;
@@ -345,12 +349,14 @@ reap_scan() {
         n=$((n + 1))
         [ "$n" -gt 1 ] && [ -d "$wt" ] || continue
         p=$(cd -P -- "$wt" && pwd -P) || continue
+        [[ $wt$p != *[$'\t\n']* ]] || continue   # one would let the path forge another record, which names what goes
         ! reap_registered "$p" || continue
         if [[ $p == "$root"/.claude/worktrees/* ]] && [[ ${p#"$root"/.claude/worktrees/} =~ $AW_NAME ]]; then
           printf '%s\t%s\tnative\t%s\n' "$p" "$br" "$(printf '%s' "$lk" | tr '\n\t' '  ')"
         else printf '%s\t%s\toutside layout\t\n' "$p" "$br"; fi ;;
     esac
-  done < <(git -C "$root" worktree list --porcelain -z)
+  done < <(git -C "$root" worktree list --porcelain -z 2>/dev/null && printf '\001\0')
+  return 1
 }
 reap_registered() {
   local row f
@@ -382,6 +388,7 @@ reap_lock() {
   local pid st out cur rc
   [[ $1 =~ $AW_LOCK_RE ]] || { echo manual; return; }
   pid=${BASH_REMATCH[2]} st=${BASH_REMATCH[3]}
+  [[ $pid =~ ^[1-9][0-9]{0,6}$ ]] && [ "$pid" -le 4194304 ] || { echo manual; return; }   # ps reads a bad pid as absent
   out=$(ps -p "$pid" -o pid= 2>/dev/null) && rc=0 || rc=$?
   if [ "$rc" = 1 ] && [ -z "$out" ]; then echo stale; return; fi
   cur=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | awk '{ print $20 }') || cur=""
@@ -400,7 +407,7 @@ reap_gate() {
   git -C "$root" worktree unlock "$path" || die "refusing: can't unlock $path"
 }
 
-# done --merged --unregistered: each idle native worktree with no row, proven and removed by its own `done --merged`.
+# Each target runs as its own `done --merged` process: fresh pins and proof heads, and a refusal stays with its item.
 reap_all() {
   local here clones clone wt br kind lk why out res n
   here=$(pwd -P)
@@ -425,7 +432,6 @@ reap_all() {
   [ "$n" = 0 ] || echo "clones.md: $n row(s) name no clone root"
 }
 
-# list --all: the manifest, then every linked worktree of the known clones that no row names.
 reap_list() {
   local clone wt br kind lk
   echo ""
