@@ -149,8 +149,8 @@ CLAUDE_CMD=(claude)
 if [[ -n "$ACCOUNT_KEY" ]]; then
   if command -v claude-usage > /dev/null 2>&1; then
     # Exact, or the account is gone: a near-miss name would resume elsewhere.
-    if [[ "$(claude-usage resolve "=$ACCOUNT_KEY" 2> /dev/null)" != "$ACCOUNT_KEY" ]]; then
-      echo "ERROR: recorded account no longer exists: $ACCOUNT_KEY (see: claude-usage list)" >&2
+    if [[ "$(claude-usage resolve "=$ACCOUNT_KEY")" != "$ACCOUNT_KEY" ]]; then
+      echo "ERROR: cannot resume on the recorded account $ACCOUNT_KEY (claude-usage says why above)" >&2
       exit 2
     fi
     CLAUDE_CMD=(claude-usage run "=$ACCOUNT_KEY")

@@ -33,6 +33,7 @@ acct=$(basename "${CLAUDE_CONFIG_DIR:-main}")
 plan=$(cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plan" 2>/dev/null || echo max)
 org=$(cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/org" 2>/dev/null || echo "org-$acct")
 [[ $1 == --version ]] && { echo "9.9.9 (Claude Code)"; exit 0; }
+[[ $1 == auth && -f ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/loggedout ]] && { printf '{\n  "loggedIn": false\n}\n'; exit 1; }
 [[ $1 == auth ]] && { printf '{\n  "loggedIn": true,\n  "email": "%s@x",\n  "orgId": "%s",\n  "subscriptionType": "%s"\n}\n' "$acct" "$org" "$plan"; exit 0; }
 if [[ " $* " == *" /usage "* ]]; then
   echo "$acct" >> "$CALLS.usage"
@@ -139,9 +140,8 @@ LR="$S/lh-root"; mkacct "$LR/lh" "Apr 4, 1:45am" Australia/Lord_Howe
 pinned "$LR" 1806624000 > "$S/lh.json"    # 2027-04-02 00:00 UTC; Lord Howe falls back half an hour on Apr 4
 TR="$S/troll-root"; mkacct "$TR/troll" "Oct 25, 1:30am" Antarctica/Troll
 pinned "$TR" 1792800000 > "$S/troll.json" # 2026-10-24 00:00 UTC; Troll falls back two hours on Oct 25
-t "epochs: a reset in the hour a DST change repeats has none" test "$(epochs "$S/dst.json" ny)" = "null null null"
-t "epochs: nor in the half hour Lord Howe repeats" test "$(epochs "$S/lh.json" lh)" = "null null null"
-t "epochs: nor in the two hours Troll repeats" test "$(epochs "$S/troll.json" troll)" = "null null null"
+t "epochs: a reset in the hour, half hour (Lord Howe) or two hours (Troll) a DST change repeats has none" test \
+  "$(epochs "$S/dst.json" ny) $(epochs "$S/lh.json" lh) $(epochs "$S/troll.json" troll)" = "null null null null null null null null null"
 t "epochs: a weekly reset within a week reads; one beyond has none" sh -c 'test "$1" = "null 1793869200 1793869200" && test "$2" = "null null null"' \
   _ "$(epochs "$S/dst.json" near)" "$(epochs "$S/dst.json" far)"
 pinned "$DR" 1793507400 table > "$S/dst.table"
@@ -162,8 +162,7 @@ t "table --exact: the CLI's date, its comma dropped" sh -c '"$1" --exact > "$2" 
 # --json --cached serves the snapshot: no /usage probe, no background refresh even when stale, exit 1 with nothing cached
 u=$(wc -l < "$CALLS.usage"); CLAUDE_USAGE_TTL=0 "$CU" --json --cached > "$S/cached.json"; sleep 1
 t "cached json: snapshot rows, never a probe or a refresh" sh -c 'test "$(wc -l < "$1")" -eq "$2" && grep -q "\"account\":\"aaa-late\"" "$3"' _ "$CALLS.usage" "$u" "$S/cached.json"
-tn "cached json: no snapshot is an error" env XDG_CACHE_HOME="$S/cache-none" "$CU" --json --cached
-t "cached json: no snapshot probes nothing either" test "$(wc -l < "$CALLS.usage")" -eq "$u"
+t "cached json: no snapshot is an error that probes nothing" sh -c '! env XDG_CACHE_HOME="$1" "$2" --json --cached && test "$(wc -l < "$3")" -eq "$4"' _ "$S/cache-none" "$CU" "$CALLS.usage" "$u"
 TZ=Asia/Tokyo "$CU" --json --cached > "$S/cached-tokyo.json"
 t "cached json: the same epochs in any zone" same_epochs "$S/cached.json" "$S/cached-tokyo.json" fresh zzz-soon aaa-late
 # A PATH that finds every command $PATH finds but $1, as a user service sees it: dropping whole dirs
@@ -222,21 +221,17 @@ tn "add: lockfile-shaped name refused" "$CU" add evil.lock
 TOK="sk-ant-oat01-Zq9_canaryTOKEN-$(printf 'a1B2%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)"
 TA="$CLAUDE_ACCOUNTS_ROOT/tok-one"
 printf 'Your OAuth token (valid for 1 year):\n\n  %s\n\nStore it securely.\n' "$TOK" | "$CU" add tok-one > "$S/add.out" 2>&1
-t "add: setup-token output on stdin is saved" grep -qx "$TOK" "$TA/oauth-token"
-t "add: token file is 0600" test "$(ls -l "$TA/oauth-token" | cut -c1-10)" = "-rw-------"
+t "add: setup-token output on stdin is saved, 0600" sh -c 'grep -qx "$1" "$2" && test "$(ls -l "$2" | cut -c1-10)" = "-rw-------"' _ "$TOK" "$TA/oauth-token"
 t "add: one success line with the expiry month" grep -q '^✓ tok-one saved (token, expires ~[0-9]\{4\}-[0-9]\{2\})$' "$S/add.out"
-"$CU" add tok-arg "$TOK" > "$S/arg.out" 2>&1; rc=$?
-t "add: a token passed as an argument is refused" test "$rc" -ne 0 -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-arg"
-echo "not a token" | "$CU" add tok-junk > "$S/junk.out" 2>&1; rc=$?
-t "add: junk on stdin is refused and creates nothing" test "$rc" -ne 0 -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-junk"
+"$CU" add tok-arg "$TOK" > "$S/arg.out" 2>&1; rc=$?; echo "not a token" | "$CU" add tok-junk > "$S/junk.out" 2>&1; rc2=$?
+t "add: a token as an argument, or junk on stdin, is refused and creates nothing" test "$rc" -ne 0 -a "$rc2" -ne 0 -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-arg" -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-junk"
 printf '%s' "$TOK" | "$CU" add tok-two > /dev/null 2>&1
 
 "$CU" refresh
 { cat "$S/add.out" "$S/arg.out" "$S/junk.out"; "$CU" list; "$CU" --json; "$CU"; "$CU" statusline; "$CU" best; "$CU" show tok-one; } > "$S/all.out" 2>&1
 tn "token: never printed by add/list/json/table/statusline/best/show" grep -q canaryTOKEN "$S/all.out"
-t "token: list marks it with days left" grep -q 'tok-one .*(token, 36[45]d left)' <("$CU" list)
-t "token: table shows its expiry" grep -q 'token 36[45]d' <("$CU")
-t "token: json carries days left" grep -q '"account":"tok-one".*"plan":"token".*"token_days_left":36[45]' <("$CU" --json)
+t "token: list, table and json carry its days left" sh -c 'grep -q "tok-one .*(token, 36[45]d left)" "$1" && grep -q "token 36[45]d" "$2" &&
+  grep -q "\"account\":\"tok-one\".*\"plan\":\"token\".*\"token_days_left\":36[45]" "$3"' _ <("$CU" list) <("$CU") <("$CU" --json)
 
 # --- run: credentials, env precedence, stack ----------------------------------
 CLAUDE_CODE_OAUTH_TOKEN=stray ANTHROPIC_API_KEY=stray CLAUDE_CODE_USE_BEDROCK=1 "$CU" run tok-one -p hi 2> "$S/run.err"
@@ -266,8 +261,7 @@ t "stack: a skill gone from the slot is pruned" test ! -L "$Z/skills/beta"
 clu soon -p a 2> /dev/null
 t "resolve: a unique part of a name" grep -q "^dir=$Z .*argv=--dangerously-skip-permissions -p a\$" <(last)
 clu tok > /dev/null 2> "$S/amb.err"; rc=$?
-t "resolve: ambiguous lists the candidates and fails" sh -c '[ "$1" -ne 0 ] && grep -q "tok-one" "$2" && grep -q "tok-two" "$2"' _ "$rc" "$S/amb.err"
-tn "resolve: no match fails" clu nobody -p x
+t "resolve: ambiguous lists the candidates and fails, as no match does" sh -c '[ "$1" -ne 0 ] && grep -q "tok-one" "$2" && grep -q "tok-two" "$2" && ! clu nobody -p x' _ "$rc" "$S/amb.err"
 CLAUDE_USAGE_MODEL=sonnet clu -p "say ok" 2> /dev/null
 t "clu: a leading option means best + passthrough" grep -q "^dir=$Z .*argv=--dangerously-skip-permissions -p say ok\$" <(last)
 CLAUDE_USAGE_MODEL=sonnet clu -- hello 2> /dev/null
@@ -326,8 +320,7 @@ echo $(( $(date +%s) - 366 * 86400 )) > "$T2/oauth-token.added"
 "$CU" rename tp tp2 > /dev/null   # keep tok-two the only token left once tp2 expires too
 echo $(( $(date +%s) - 366 * 86400 )) > "$TA/oauth-token.added"
 "$CU" refresh
-t "expiry: an expired token is marked" grep -q 'token EXPIRED' <("$CU")
-t "expiry: statusline says expired" grep -q '⚠ tok-two token expired' <("$CU" statusline)
+t "expiry: the table marks an expired token, the statusline says so" sh -c 'grep -q "token EXPIRED" "$1" && grep -q "⚠ tok-two token expired" "$2"' _ <("$CU") <("$CU" statusline)
 t "expiry: best skips expired tokens" sh -c '! "$1" best | grep -q "token account"' _ "$CU"
 tn "expiry: run refuses an expired token" "$CU" run tok-two -p x
 
@@ -376,6 +369,13 @@ t "table: a reset beyond one window shows no time" grep -qE 'tk-free +│[^│]*
 echo team > "$HOME/.claude/plan"
 t "pairing: never by org on a team plan" grep -q '"account":"main","active":true' <(nr --json)
 rm -f "$HOME/.claude/plan"
+# The second best and the run read a snapshot taken before the logout.
+ER="$S/empty-root"; mkdir -p "$ER/solo"; ahead 2 > "$ER/solo/reset"; er() { env -u CLAUDE_USAGE_SKIP_MAIN CLAUDE_USAGE_MODEL=sonnet CLAUDE_ACCOUNTS_ROOT="$ER" XDG_CACHE_HOME="$S/cache-er" "$CU" "$@"; }
+er refresh; b=$(er best); touch "$HOME/.claude/loggedout"; b="$b|$(er best)"; er run -p x 2> /dev/null; l=$(last); { er run main; er resolve =main; er show main; } > "$S/er.err" 2>&1
+er > "$S/er.out"; er --json >> "$S/er.out"; er refresh; er statusline >> "$S/er.out"; c=$(er current); rm "$HOME/.claude/loggedout"
+t "empty slot: no main row or note; the legend says so, the status line names no account" sh -c '! grep -q main "$1" && grep -q "nothing logged into ~/.claude ·" "$1" && grep -q "^unknown acct" "$1"' _ "$S/er.out"
+t "empty slot: never current or picked; named, it is refused, nothing launched there" sh -c 'case $6 in "main (idle"*"|solo ("*) ;; *) exit 1 ;; esac; [ "$1" = "?" ] &&
+  [ "${3#dir=$2/solo }" != "$3" ] && [ "$(grep -cx "main: ~/.claude is not logged in" "$4")" = 3 ] && [ "$(tail -1 "$5")" = "$3" ]' _ "$c" "$ER" "$l" "$S/er.err" "$CALLS" "$b"
 t "probe: no proxy, and no TLS key log reaches curl" sh -c 'grep -q -- "--noproxy \*" "$1" && ! grep -q "keylog=/" "$1"' _ "$NET/argv"
 { SSLKEYLOGFILE=/k XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" --json; printf '%s' "$TK_FREE" | XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" add tk-free;
   XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" show tk-free; XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" run tk-free -p x; } > "$S/xt.out" 2>&1 \

@@ -205,6 +205,11 @@ rm -f "$A/spent" "$B/spent" "$C/spent"
 touch "$C/loggedout"; "$CU" refresh; rm -f "$CALLS"
 cls_t "dead credential: a decoded logout stops with exit 1" sh -c '"$1" resume-last "$2" 2> "$3"; test $? = 1 && grep -q "charlie: logged out" "$3"' _ "$CU" "$SP" "$S/lo.err"
 rm -f "$C/loggedout"
+MS="$S/w/slot"; mkdir -p "$MS"; cls_tx "$HOME/.claude" "$MS" "$(cls_id 53)" interactive 5; cls_ms() { env -u CLAUDE_USAGE_SKIP_MAIN XDG_CACHE_HOME="$S/cache-ms" "$CU" "$@"; }
+cls_ms refresh; touch "$HOME/.claude/loggedout"; rm -f "$CALLS"; cls_ms resume-last "$MS" 2> "$S/ms.err"; rc=$?   # routing reads a snapshot from before the logout
+cls_t "empty slot: a slot session stops with exit 1 and the command for a roster account" sh -c 'test "$1" = 1 && grep -q "main: ~/.claude is not logged in" "$2" &&
+  grep -q "clu =alpha --resume $4\|clu =bravo --resume $4" "$2" && test ! -e "$3"' _ "$rc" "$S/ms.err" "$CALLS" "$(cls_id 53)"
+rm -f "$HOME/.claude/loggedout"
 mkdir -p "$CLAUDE_ACCOUNTS_ROOT/tokold"; TK="$CLAUDE_ACCOUNTS_ROOT/tokold"
 printf 'fixture-not-a-token' > "$TK/oauth-token"; chmod 600 "$TK/oauth-token"; echo $((NOW - 400 * 86400)) > "$TK/oauth-token.added"
 cls_tx "$TK" "$SP" "$(cls_id 52)" interactive 1
