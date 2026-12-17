@@ -961,7 +961,7 @@ session_when() {
   [[ -z ${e} ]] && return 0
   ((e <= now)) && { printf 'reset'; return 0; }
   ((e > now + SESSION_WINDOW)) && return 0
-  if relative "$2"; then until_reset "${e}"; else clock_when "${e}"; fi
+  if relative "$2"; then span "$((e - now))"; else clock_when "${e}"; fi
 }
 
 # A weekly reset as its table cell shows it, from its text and its epoch: the time left ("reset" once
