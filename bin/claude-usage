@@ -949,15 +949,15 @@ session_epoch() {
 # time that a DST fall-back repeats does not have. Its text, as the CLI spelled it, is shown then.
 relative() { [[ ${TIMES} == relative && $1 =~ ^[0-9]+$ ]]; }
 
-# A 5h reset as its table cell shows it, from its text and its epoch: the time left, else its wall
-# time (alone when it falls today, with the day otherwise); "reset" once it has passed (the reading
-# predates it, so its percentage is stale); nothing when it is unreadable or beyond one window ahead,
-# which also rejects to_epoch's year rollover of an old reading. The wall time assumes the CLI prints
-# this machine's timezone, as WEEK does.
+# A 5h reset as its table cell shows it, from its epoch, else its text: the time left, else its wall time
+# in this machine's zone (alone when it falls today, with the day otherwise); "reset" once it has passed
+# (the reading predates it, so its percentage is stale); nothing when it is unreadable or beyond one
+# window ahead, which also rejects to_epoch's year rollover of an old reading. Text is read in this
+# machine's zone, right only when the CLI printed there; the epoch was read in the zone it named.
 session_when() {
   local e now
   now=$(date +%s)
-  if relative "$2"; then e=$2; else e=$(session_epoch "$1" "${now}"); fi
+  if [[ $2 =~ ^[0-9]+$ ]]; then e=$2; else e=$(session_epoch "$1" "${now}"); fi
   [[ -z ${e} ]] && return 0
   ((e <= now)) && { printf 'reset'; return 0; }
   ((e > now + SESSION_WINDOW)) && return 0
