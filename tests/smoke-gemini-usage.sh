@@ -149,8 +149,10 @@ gus_t "PATH: a relative entry first supplies neither the interpreter nor a tool"
 gus_run d1 gus_darwin "$GU"
 gus_run d2 gus_darwin "$GU" gate
 gus_run d3 gus_darwin "$GU" refresh
-gus_t "off Linux: the table and refresh exit 1, the gate exits 3 with a stop line, and none probes" sh -c '[ "$(cat "$1.rc")$(cat "$3.rc")" = 11 ] &&
-  grep -q "Linux only" "$1.err" && [ "$(cat "$2.rc")" = 3 ] && grep -Eqx "stop: .*Linux only" "$2.out" && [ "$0" = 0 ]' "$(gus_calls)" "$S/d1" "$S/d2" "$S/d3"
+gus_run d4 gus_darwin "$GU" best
+gus_t "off Linux: the table, refresh and best exit 1, the gate exits 3 with a stop line, and none probes" sh -c '
+  [ "$(cat "$1.rc")$(cat "$3.rc")$(cat "$4.rc")" = 111 ] && grep -q "Linux only" "$1.err" && grep -q "Linux only" "$4.err" &&
+  [ "$(cat "$2.rc")" = 3 ] && grep -Eqx "stop: .*Linux only" "$2.out" && [ "$0" = 0 ]' "$(gus_calls)" "$S/d1" "$S/d2" "$S/d3" "$S/d4"
 
 [ "$(uname -s)" = Linux ] || { echo "skip  the cases that probe run on Linux only"; exit "$FAIL"; }
 for c in python3 pgrep; do command -v "$c" > /dev/null || { echo "skip  $c not installed"; exit "$FAIL"; }; done
@@ -199,6 +201,13 @@ gus_t "gate: a spent window stops, exit 1, back when it resets" gus_is g3 1 "sto
 gus_snap 50 +259000 0 - -60 - > "$SNAP"
 gus_run g4 "$GU" gate
 gus_t "gate: a window not started counts as full" gus_is g4 0 "ok: week 50% left, 5h 100% left"
+gus_snap 87 +259000 99 +7980 -60 - > "$SNAP"
+gus_run b1 "$GU" best
+gus_snap 87 +259000 0 +7980 -60 - > "$SNAP"
+gus_run b2 "$GU" best
+gus_t "best: sub with the gate's verdict as the why, exit 0 even on a stop, no probe" sh -c '[ "$0" = 0 ] &&
+  grep -qx "sub (week 87% left, 5h 99% left)" "$1.out" && grep -Eqx "sub \(the 5h window is spent, back in 2h1[23]m\)" "$2.out" &&
+  [ "$(cat "$1.rc")$(cat "$2.rc")" = 00 ]' "$(gus_calls)" "$S/b1" "$S/b2"
 gus_run g5 "$GU" gate now
 gus_t "gate: an argument is a usage error, exit 2" sh -c '[ "$(cat "$1.rc")" = 2 ] && grep -q "usage: gemini-usage gate" "$1.err"' _ "$S/g5"
 gus_snap 87 +259000 99 +7980 -60 - > "$SNAP" && chmod 775 "${SNAP%/*}"
@@ -209,6 +218,9 @@ gus_t "gate: a cache dir group can write is refused before its row is read: exit
 gus_fresh
 gus_answer "note login" 3
 gus_run g6 "$GU" gate
+gus_run b3 "$GU" best
+gus_t "best: no usable reading exits 1 with the reason on stderr" sh -c '[ "$(cat "$1.rc")" = 1 ] && [ ! -s "$1.out" ] &&
+  grep -qx "gemini-usage: no usable reading: not signed in — run: gemini-usage login" "$1.err"' _ "$S/b3"
 gus_run t5 "$GU"
 gus_t "gate: no login exits 3 naming gemini-usage login" gus_is g6 3 "stop: no usable quota reading: not signed in — run: gemini-usage login"
 gus_t "table: no login shows as a note on a row with no reading" sh -c 'grep -q "sub: not signed in — run: gemini-usage login" "$1.out" &&

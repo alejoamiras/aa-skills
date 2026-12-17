@@ -18,7 +18,9 @@
 #   gemini-usage statusline      compact cached segment for statusline.sh; a snapshot over 10 minutes old is
 #                                refreshed in the background, never inline
 #   gemini-usage refresh         probe now into the snapshot
-#   gemini-usage gate            whether the review leg may start a Gemini call: "ok: …" exit 0; "stop: …" exit 1
+#   gemini-usage best            which account to use and why, as in claude-usage and codex-usage: always sub, with
+#                                the gate's verdict as the why; exit 1 when no usable reading can be had
+#   gemini-usage gate           whether the review leg may start a Gemini call: "ok: …" exit 0; "stop: …" exit 1
 #                                when a window is spent or under its floor (week 10%, 5h 10%); "stop: …" exit 3
 #                                when no usable reading can be had; exit 2 on a usage error
 #   gemini-usage login           sign in (worker-gemini.sh signin): your own terminal only, never under an agent
@@ -245,6 +247,16 @@ gu_gate() {
   gu_judge
 }
 
+# gu_judge exits on a stop, so it runs in a subshell here.
+gu_best() {
+  local v
+  gu_linux
+  gu_cache || gu_die 1 "${GU_WHY}"
+  gu_fresh || gu_die 1 "no usable reading: ${GU_WHY}"
+  v=$(gu_judge)
+  printf 'sub (%s)\n' "${v#*: }"
+}
+
 # A reset $1 as a cell reads it at $2: "idle" for a window not started, "reset" once it has passed (the percentage
 # may predate it), else the time left or, on --exact, its wall time.
 gu_when() {
@@ -378,6 +390,7 @@ case "${1:-table}" in
   --json) if [[ ${2:-} == --cached ]]; then gu_json cached; else gu_json; fi ;;
   statusline) gu_statusline ;;
   refresh) gu_refresh ;;
+  best) gu_best ;;
   gate) shift; gu_gate "$@" ;;
   login) shift; gu_login "$@" ;;
   -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^#\{1,\} \{0,1\}//;s/^#$//' ;;
