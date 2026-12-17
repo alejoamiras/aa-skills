@@ -63,8 +63,5 @@
     "enabled": true,
     "title": "App Backlog Decisions",
     "product": "the app"
-  },
-  "teardown": {
-    "hand_remove": false
   }
 }

@@ -278,11 +278,10 @@ mkpr "$SHA"; "$ORCHY" arm-merge 9 "$SHA" lane-9 r9.md "" 4 >/dev/null || fail "a
 o=$("$ORCHY" arm-merge 9 "$SHA" lane-9 r9.md 2>&1 || true); grep -q 'already armed' <<<"$o" || fail "arm-merge armed twice: $o"
 for i in $(seq 1 30); do grep -q 'MERGED deadbeef\|archived plan' "$ORCHY_HOME/watch/merge-9.out" 2>/dev/null && break; sleep 1; done
 grep -q '#9 MERGED deadbeef' "$ORCHY_HOME/watch/merge-9.out" || fail "the armed watcher did not merge: $(cat "$ORCHY_HOME/watch/merge-9.out")"
-# teardown: refuses a lane with a live lead, then (hand removal off) relays the refusal, then (on) removes only a HEAD that is a merged PR's head
+# teardown: refuses a lane with a live lead, and relays agent-worktree's refusal
 o=$("$ORCHY" teardown x 2>&1 || true); grep -q 'lead of this lane is alive' <<<"$o" || fail "teardown ignored a live lead: $o"
 "$ORCHY" wt-new y >/dev/null || fail "wt-new"
 if "$ORCHY" wt-new y >/dev/null 2>&1; then fail "wt-new accepted an existing slug"; fi
-HY=$(git -C .claude/worktrees/y rev-parse HEAD)
 # a lead running in the lane's worktree blocks teardown whatever its key; lane x's live leads do not
 # the stand-in is a script named claude, blocked on a fifo so it has no child to outlive it
 mkdir -p "$T/fake"; mkfifo "$T/fake/fifo"; printf '#!/usr/bin/env bash\nread -rt 60 <> "%s/fake/fifo"\n' "$T" > "$T/fake/claude"; chmod +x "$T/fake/claude"
@@ -291,19 +290,13 @@ echo "$zp $(awk '{print $22}' /proc/$zp/stat) acct-z 2026-01-01T00:00:00Z light"
 o=$("$ORCHY" snapshot 2>&1); grep -q '^alive y-shots-p1 ' <<<"$o" || fail "the stand-in lead is not live: $o"
 o=$(MOCK_AW_REFUSE=1 "$ORCHY" teardown y 2>&1 || true); grep -q 'lead of this lane is alive' <<<"$o" || fail "teardown ignored a live lead in the lane's worktree: $o"
 kill "$zp"; wait "$zp" 2>/dev/null || true; rm "$ORCHY_HOME/leads/y-shots-p1.started"
-o=$(MOCK_AW_REFUSE=1 "$ORCHY" teardown y 2>&1 || true); grep -q 'hand removal is off' <<<"$o" || fail "teardown hand-removed with the switch off: $o"
-jq '.teardown.hand_remove=true' "$ORCHY_HOME/orchy.json" > "$tmp" && mv "$tmp" "$ORCHY_HOME/orchy.json"
-jq -n --arg h 4444444444444444444444444444444444444444 '[{number:5,headRefOid:$h,baseRefName:"dev"}]' > "$MOCK_DIR/merged.json"
-o=$(MOCK_AW_REFUSE=1 "$ORCHY" teardown y 2>&1 || true); grep -q 'not the head of a PR merged' <<<"$o" || fail "teardown removed a worktree whose HEAD is not a merged PR head: $o"
-[ -d .claude/worktrees/y ] || fail "worktree y was removed"
-jq -n --arg h "$HY" '[{number:5,headRefOid:$h,baseRefName:"dev"}]' > "$MOCK_DIR/merged.json"
-# a removal that fails keeps the lane's hold; each success path ends it, and no other hold
+# a refusal is relayed and keeps the worktree and the lane's hold; a success ends that hold and no other
 "$ORCHY" hold add lane:y trunk >/dev/null || fail "hold add lane:y"; "$ORCHY" hold add lane:z trunk >/dev/null || fail "hold add lane:z"
-git worktree lock .claude/worktrees/y; o=$(MOCK_AW_REFUSE=1 "$ORCHY" teardown y 2>&1 || true); git worktree unlock .claude/worktrees/y
-grep -q 'hand removal failed' <<<"$o" && [ -d .claude/worktrees/y ] && "$ORCHY" hold list | grep -q '^lane:y ' || fail "a failed hand removal: $o"
-o=$(MOCK_AW_REFUSE=1 "$ORCHY" teardown y 2>&1); grep -q 'hand-removed' <<<"$o" || fail "teardown did not remove an exact merged head: $o"
-[ ! -d .claude/worktrees/y ] || fail "worktree y still there"
-"$ORCHY" hold list --json | jq -e '[.holds[].ref] == ["lane:z"]' >/dev/null || fail "the hand removal's holds: $("$ORCHY" hold list)"
+o=$(MOCK_AW_REFUSE=1 "$ORCHY" teardown y 2>&1 || true)
+grep -q 'relay the refusal' <<<"$o" && [ -d .claude/worktrees/y ] && "$ORCHY" hold list | grep -q '^lane:y ' || fail "a refused teardown: $o"
+"$ORCHY" teardown y >/dev/null || fail "teardown y"
+"$ORCHY" hold list --json | jq -e '[.holds[].ref] == ["lane:z"]' >/dev/null || fail "the teardown's holds: $("$ORCHY" hold list)"
+git worktree remove --force .claude/worktrees/y; git branch -q -D worktree-y
 "$ORCHY" hold add lane:y trunk >/dev/null; "$ORCHY" teardown y >/dev/null || fail "teardown of a lane with no worktree"
 "$ORCHY" wt-new y2 >/dev/null || fail "wt-new y2"; "$ORCHY" hold add lane:y2 trunk >/dev/null; "$ORCHY" teardown y2 >/dev/null || fail "teardown y2"
 "$ORCHY" hold list --json | jq -e '[.holds[].ref] == ["lane:z"]' >/dev/null || fail "teardown's holds: $("$ORCHY" hold list)"
