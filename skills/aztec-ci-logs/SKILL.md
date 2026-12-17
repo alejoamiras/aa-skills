@@ -40,7 +40,7 @@ else echo "direct port failed: use the MCP route"; fi
 - The server serves one read at a time, for everyone. Never read two logs in parallel; on "Another log read is in progress" wait and retry, and on "The live log changed during this read" retry the same offset.
 - "Access denied." means the sign-in was not an Aztec Google Workspace account. "Log not found." means no log has that id.
 - When you can start a subagent that has this tool, hand it the paging on a cheap model and ask for the failing command, the first error and the quoted lines. Otherwise page in order yourself and stop as soon as the diagnosis is supported.
-- Server missing: it is added once per account with `claude mcp add --transport http --scope user aztec-ci https://ci.aztec-labs.com/mcp`, or `codex mcp add aztec-ci --url https://ci.aztec-labs.com/mcp`. Server asking to authenticate: stop and ask the user to sign in, `/mcp` → `aztec-ci` in Claude Code, `codex mcp login aztec-ci` in Codex.
+- Server missing: on a machine with this repository's private `claude/shared-mcp` plugin, add it there once for every account (see the README's `claude-usage mcp`); otherwise add it once per account with `claude mcp add --transport http --scope user aztec-ci https://ci.aztec-labs.com/mcp`, or `codex mcp add aztec-ci --url https://ci.aztec-labs.com/mcp`. As a plugin server it shows in `/mcp` as `plugin:shared-mcp:aztec-ci`. Server asking to authenticate: stop and ask the user to sign in, `/mcp` → `aztec-ci` in Claude Code, `codex mcp login aztec-ci` in Codex.
 
 ## Rules
 

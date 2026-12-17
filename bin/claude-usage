@@ -60,10 +60,10 @@
 #   claude-usage add <name> --login [email]  one-time browser login instead
 #   claude-usage show <name>     full /usage text, incl. what's burning the quota
 #   claude-usage prune [--delete]
-#                                list consult dirs (~/.cache/consult) idle for
-#                                30 days, and Claude session dirs idle for 14
-#                                that no live session registers; --delete
+#                                list consult dirs (~/.cache/consult) idle for 30 days, and Claude
+#                                session dirs idle for 14 that no live session registers; --delete
 #                                removes them. Nothing else ever deletes them
+#   claude-usage mcp [check|prune]  one MCP server set for every account (claude-usage mcp --help)
 #   claude-usage list            configured accounts
 #   claude-usage remove <name>   forget an account (logs it out first)
 #   claude-usage rename <a> <b>  relabel a roster account, credentials untouched
@@ -97,10 +97,9 @@
 # is stale; the status line's background refresh reuses cached readings.
 # CLAUDE_USAGE_PROBE_MODEL overrides the model; CLAUDE_USAGE_TOKEN_PROBE=0 turns it off.
 #
-# Accepted limits: the no-coreutils watchdog bounds the probe but not any
-# grandchild it leaves behind; refreshers can overlap when a late stale-lock
-# reclaim displaces a fresh holder (wasted work only — the snapshot swap is
-# atomic); concurrent `rename` calls are last-writer-wins.
+# Accepted limits: the no-coreutils watchdog bounds the probe but not any grandchild it leaves
+# behind; refreshers can overlap when a late stale-lock reclaim displaces a fresh holder (wasted
+# work only — the snapshot swap is atomic); concurrent `rename` calls are last-writer-wins.
 
 set -uo pipefail
 unset CDPATH   # `cd x && pwd -P` must print one path, not cd's CDPATH echo too
@@ -198,8 +197,8 @@ UNKNOWN='?'   # rejected by valid_name, so no real account can collide with it
 # Code keeps beside a config dir; one can outlive the session that took it.
 valid_name() { [[ $1 =~ ^[A-Za-z0-9._-]+$ && $1 != .* && $1 != *.lock ]]; }
 
-# Cached JSON, prune and last never invoke the CLI (user services may lack it on PATH); resume-last checks for it.
-[[ ${1:-} == prune || ${1:-} == last || ${1:-} == resume-last || (${1:-} == --json && ${2:-} == --cached) ]] || command -v claude > /dev/null || die "claude CLI not on PATH"
+# Cached JSON, prune, mcp and last never invoke the CLI (user services may lack it on PATH); resume-last checks for it.
+[[ ${1:-} == prune || ${1:-} == mcp || ${1:-} == last || ${1:-} == resume-last || (${1:-} == --json && ${2:-} == --cached) ]] || command -v claude > /dev/null || die "claude CLI not on PATH"
 
 # Every account dir, as "<name>\t<config-dir>".
 account_rows() {
@@ -1717,8 +1716,8 @@ config_lock() {
 }
 config_unlock() { [[ -n ${CFG_LOCK} ]] && rm -f "${CFG_LOCK}/holder" && rmdir "${CFG_LOCK}"; CFG_LOCK=""; }
 
-# Applies a jq filter to an account's .claude.json under the mutex.
-# 0 = applied or nothing to change; 1 = malformed file; 2 = busy or locked.
+# Applies a jq filter to an account's .claude.json under the mutex, through pipes: bash spills a large
+# here-string to a temp file. 0 = applied or nothing to change; 1 = malformed file; 2 = busy or locked.
 config_update() {
   local key="$1" filter="$2" home cfg cur new tmp mode rc=0 f
   shift 2
@@ -1730,14 +1729,14 @@ config_update() {
   else
     cur='{}'
   fi
-  new=$(jq -c "$@" "${filter}" <<< "${cur}") || { config_unlock; return 1; }
+  new=$(printf '%s' "${cur}" | jq -c "$@" "${filter}" 2> /dev/null) || { config_unlock; return 1; }
   if [[ ${new} != "${cur}" ]]; then
     if account_busy "${home}"; then
       printf 'claude-usage: %s has a live session; not editing %s while it runs\n' "${key}" "${cfg}" >&2
       rc=2
     else
       mode=$(stat -c %a "${cfg}" 2> /dev/null || stat -f %Lp "${cfg}" 2> /dev/null || echo 600)
-      if ! { tmp=$(mktemp "${cfg}.XXXXXX") && jq . <<< "${new}" > "${tmp}" && chmod "${mode}" "${tmp}" && mv "${tmp}" "${cfg}"; }; then
+      if ! { tmp=$(mktemp "${cfg}.XXXXXX") && printf '%s\n' "${new}" | jq . > "${tmp}" && chmod "${mode}" "${tmp}" && mv "${tmp}" "${cfg}"; }; then
         rm -f "${tmp}"
         rc=1
       fi
@@ -1973,6 +1972,7 @@ case "${1:-table}" in
   show)       shift; cmd_show "$@" ;;
   prune)      shift; cmd_prune "$@" ;;
   last | resume-last) . "${USAGE_LIB%/*}/sessions.sh" && ses_main claude "$@" ;;
+  mcp)        shift; . "${USAGE_LIB%/*}/mcp.sh" && mcp_main "$@" ;;
   -h|--help)  sed -n '2,/^$/p' "$0" | sed 's/^#\{1,\} \{0,1\}//;s/^#$//' ;;
   *)          die "unknown command: $1 (try --help)" ;;
 esac
