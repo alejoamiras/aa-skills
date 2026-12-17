@@ -952,8 +952,8 @@ relative() { [[ ${TIMES} == relative && $1 =~ ^[0-9]+$ ]]; }
 # A 5h reset as its table cell shows it, from its epoch, else its text: the time left, else its wall time
 # in this machine's zone (alone when it falls today, with the day otherwise); "reset" once it has passed
 # (the reading predates it, so its percentage is stale); nothing when it is unreadable or beyond one
-# window ahead, which also rejects to_epoch's year rollover of an old reading. Text is read in this
-# machine's zone, right only when the CLI printed there; the epoch was read in the zone it named.
+# window ahead, which also rejects to_epoch's year rollover of an old reading. The probe's epoch keeps
+# its instant in any display zone; text is re-read in this machine's zone, right only if the CLI's.
 session_when() {
   local e now
   now=$(date +%s)
