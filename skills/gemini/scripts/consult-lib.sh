@@ -1,9 +1,7 @@
 # shellcheck shell=bash
 # The consult scripts' shared steps, sourced by run-gemini.sh, resume-gemini.sh and fetch-gemini.sh once they set
-# GC_SKILL, the skill's physical dir, with builtins alone: the PATH filter, the caller's admission, the secret check on
-# a prompt, the auth the agy engine resolves, the engine a turn runs on, the auth a consult dir records and the exit a
-# turn's files give. Bash 3.2 syntax: a key-mode consult runs on stock macOS too. The review leg's leg-lib.sh sources it
-# for gc_effort and gc_admit.
+# GC_SKILL, the skill's physical dir, with builtins alone; the review leg's leg-lib.sh sources it for gc_effort and
+# gc_admit. Bash 3.2 syntax: a key-mode consult runs on stock macOS too.
 
 # Called before any external command: a relative PATH entry would let the caller's cwd supply what the scripts and the
 # engines' launchers run, and an empty PATH makes bash look commands up in the cwd. For the same reason the scripts name
@@ -17,8 +15,9 @@ gc_path() {
   PATH="$abs"
 }
 
-# Sources lib/consult.sh and admits the caller for kind $1 (consult_admit), or exits 2. lib/ is found from this file's
-# physical dir with builtins: the review leg sets no GC_SKILL. A scripts dir copied out of the clone would reach whatever
+# Sources lib/consult.sh and admits the caller for kind $1 (consult_admit), or exits 2. Called before any argument check,
+# so a refused caller gets its refusal whatever it passed. lib/ is found from this file's physical dir with builtins:
+# the review leg sets no GC_SKILL. A scripts dir copied out of the clone would reach whatever
 # sits three levels up, so only a regular file of this user's is sourced.
 gc_admit() {
   local l

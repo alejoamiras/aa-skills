@@ -5,8 +5,9 @@
 #         picks the stub's behaviour (by default one answer); every staged call runs with HOME set to it. With sub: the
 #         auth subscription and a fake login (AGY_LOGIN) of mode 600 in its subscription home, and no key or settings;
 #   tree  the leg's scripts, lib/agy-repo.sh, lib/models.*, lib/consult.sh, lib/director.sh and the launcher, beside
-#         an engines/agy.ts that runs the repo's real run, consult, auth, usage and signin with that home. The real engine takes its home from the passwd entry, never
-#         from HOME, so calling the repo's own scripts with a stub HOME would still start the real agy with the real key.
+#         an engines/agy.ts that runs the repo's real run, consult, auth, usage and signin with that home. The real
+#         engine takes its home from the passwd entry, never from HOME, so calling the repo's own scripts with a stub
+#         HOME would still start the real agy with the real key.
 #         Its bin/gemini-usage is a stand-in quota gate: home/gate holds its exit status on the first line and its stdout
 #         after it (by default ok), and each call appends "gemini-usage <args> cwd=<dir> env=<names>" to home/gate.log.
 # Sets AGY_HOME, AGY_RUN and AGY_RESUME; fails, with nothing set, if any step fails. The stub records each spawn as

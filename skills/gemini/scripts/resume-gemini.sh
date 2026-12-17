@@ -13,7 +13,6 @@ GC_SKILL="$(cd "$GC_SKILL" && pwd -P)"
 # shellcheck source=SCRIPTDIR/consult-lib.sh
 . "$GC_SKILL/scripts/consult-lib.sh"
 gc_path
-# First: a refused caller gets its refusal, whatever its arguments.
 gc_admit consult
 
 [[ $# -eq 2 && -n "$1" ]] || { echo "usage: resume-gemini.sh <gemini-dir> <prompt-file>" >&2; exit 2; }

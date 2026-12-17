@@ -30,7 +30,7 @@ consult_mark() {
 # command comes from the caller's PATH, which may hold a reviewed repository's dirs: the director's readlink runs on
 # /usr/bin:/bin.
 consult_admit() {
-  local d kind=${1:-consult} path rc=0
+  local d kind=${1:-consult} path had rc=0
   CONSULT_GEMINI=0
   case $kind in consult | gemini) ;; *) echo "ERROR: consult_admit: unknown kind: $kind" >&2; return 2 ;; esac
   case ${BASH_SOURCE[0]} in */*) d=${BASH_SOURCE[0]%/*} ;; *) d=. ;; esac
@@ -46,16 +46,18 @@ consult_admit() {
   case $DIRECTOR_MARK in
     AGENT_CONSULT) echo "ERROR: a consult or review leg starts nothing (AGENT_CONSULT)" >&2; return 2 ;;
     AGENT_WRITER) echo "ERROR: a writer starts nothing (AGENT_WRITER)" >&2; return 2 ;;
+    # A walk cut off at its depth limit leaves the ancestors above it, which may hold a mark, unread.
+    "$DIRECTOR_TOO_DEEP") echo "ERROR: the command's ancestry cannot be read ($DIRECTOR_TOO_DEEP)" >&2; return 2 ;;
   esac
   if [[ $kind == consult ]]; then
     director_marked GEMINI_WORKER && [[ $DIRECTOR_MARK == GEMINI_WORKER ]] || return 0
   else
     director_marked CREW_WORKER GEMINI_WORKER && [[ $DIRECTOR_MARK == CREW_WORKER || $DIRECTOR_MARK == GEMINI_WORKER ]] || return 0
   fi
-  path=$PATH
+  had=${PATH+1} path=${PATH-}
   PATH=/usr/bin:/bin
   director_may_start "$kind" || rc=$?
-  PATH=$path
+  if [[ -n $had ]]; then PATH=$path; else unset PATH; fi
   ((rc == 0)) || { echo "ERROR: $DIRECTOR_WHY" >&2; return 2; }
   # Looked up on its own: a Gemini worker carries CREW_WORKER too, which the lookup above may have named.
   director_marked GEMINI_WORKER && [[ $DIRECTOR_MARK == GEMINI_WORKER ]] || return 0

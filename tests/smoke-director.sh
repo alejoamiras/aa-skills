@@ -274,6 +274,11 @@ drs_case "Codex's sandbox marker in an ancestor counts after unset" "sandboxed=C
 printf 'if [ "$1" -gt 0 ]; then n=$1; shift; sh "%s" $((n - 1)) "$@"; else shift; exec "$@"; fi\n' "${S}/deep.sh" > "${S}/deep.sh"
 drs_case "more than 128 ancestors: none" "none: more than 128 ancestors" claude "${S}/r" --dangerously-skip-permissions -- \
   sh "${S}/deep.sh" 130 "${P[@]}"
+# consult_admit: exit code, stderr lines, first stderr line. A mark may sit above the depth limit, never above the top.
+A=(bash -c '. "$0"; consult_admit 2> "$1"; echo "rc=$? $(grep -c "" "$1") $(head -n 1 "$1")"' "${ROOT}/lib/consult.sh" "${S}/adm.err")
+drs_rule "admission: a walk cut off at the depth limit refuses, with no mark found" \
+  "rc=2 1 ERROR: the command's ancestry cannot be read (more than 128 ancestors)" plain "${S}/r" -- sh "${S}/deep.sh" 130 "${A[@]}"
+drs_rule "admission: ...and one that reaches the top admits" "rc=0 0 " plain "${S}/r" -- sh "${S}/deep.sh" 100 "${A[@]}"
 drs_case "a failed walk prints no rung above one it saw" "-1" plain "${S}/r" -- sh "${S}/deep.sh" 130 \
   "${FD_DIR}/claude" -c "${FD_CODE}" --permission-mode plan -- bash -c '. "$0"; director_rank; echo "rc=$?"' "${ROOT}/lib/director.sh"
 # The kernel builds status again at every seek, and a busy process's State line changes width between reads.

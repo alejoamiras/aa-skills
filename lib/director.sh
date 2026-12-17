@@ -175,9 +175,10 @@ director_env() {
 
 # Linux only. Calls $1 with each ancestor's pid, from the parent up to pid 1, with DW_ENV holding that ancestor's
 # initial environment (empty for another user's, walked through unread). One of this user's whose environment cannot
-# be read (it made itself non-dumpable) is passed over uncalled, so it hides no mark above it. The callback must not
-# start another walk. Returns 1 when the callback returns non-zero; else 0 at the top, or 2 when the walk cannot finish
-# or passed one over, with DW_WHY naming the first one passed over or the failure that ended the walk.
+# be opened is passed over uncalled, so it hides no mark above it. The callback must not start another walk. Returns 1
+# when the callback returns non-zero; else 0 at the top, or 2 when the walk cannot finish or passed one over, with
+# DW_WHY naming the first one passed over or the failure that ended the walk (DIRECTOR_TOO_DEEP at the depth limit).
+DIRECTOR_TOO_DEEP="more than 128 ancestors"
 director_walk_env() {
   local dw_p dw_n dw_u
   DW_WHY=""
@@ -185,7 +186,7 @@ director_walk_env() {
   dw_p=${DS_PPID}
   for ((dw_n = 0; ; dw_n++)); do
     ((dw_p > 0)) || { [[ -z ${DW_WHY} ]] && return 0; return 2; }
-    ((dw_n < 128)) || { DW_WHY="more than 128 ancestors"; return 2; }
+    ((dw_n < 128)) || { DW_WHY=${DIRECTOR_TOO_DEEP}; return 2; }
     director_uid "${dw_p}"
     dw_u=$?
     ((dw_u < 2)) || { DW_WHY="ancestor ${dw_p}, which vanished"; return 2; }
