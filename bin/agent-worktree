@@ -540,7 +540,7 @@ cmd_done() {
 # The proofs need the network, too slow for the manifest lock (its waiters give up after ~10s), so they run first and
 # pin HEAD, its branch and each tip; done_remove_merged re-reads those and the reflog under the lock.
 done_prove_merged() {
-  local b tip del rwhy why="" head_ok="" todo=""
+  local b tip del rwhy why="" head_ok="" todo="" anc=""
   resolve_row "$arg"
   [ -d "$RESOLVED_PATH" ] || return 0
   verify_layout "$RESOLVED_PATH" "$RESOLVED_SLUG"
@@ -561,16 +561,20 @@ done_prove_merged() {
   while read -r b tip del; do
     [ -n "$b" ] || continue
     aw_proof "$fetched_root" "$b" "$tip"
-    if [ -n "$AW_KIND" ]; then done_proven "$b" "$tip" "$del"; else todo="$todo$b $tip $del $AW_WHY"$'\n'; fi
+    if [ -z "$AW_KIND" ]; then todo="$todo$b $tip $del $AW_WHY"$'\n'; continue; fi
+    done_proven "$b" "$tip" "$del"
+    [ "$AW_KIND" != ancestry ] || anc="$anc$b"$'\n'
   done <<< "$cands"
-  # Then each tip inside any head proven above, whichever branch came first: a lower layer inside its upper's PR.
+  # Every merged PR head of a name this worktree wrote can hold a lower layer, whatever proved that name or left it:
+  # an upper on the trunk since, or deleted, or recreated. The deleted and recreated ones also cover commits.
+  [ -z "$todo" ] || while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$anc"
+  while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$gone"
+  # Then each tip inside any of those heads: a lower layer inside its upper's PR, whichever came first.
   while read -r b tip del rwhy; do
     [ -n "$b" ] || continue
     if aw_via "$fetched_root" "$tip"; then done_proven "$b" "$tip" "$del"
     else kept="${kept}branch kept ($rwhy): $b"$'\n'; [ "$b" != "$pin_branch" ] || why=$rwhy; fi
   done <<< "$todo"
-  # A deleted or recreated name's merged PRs cover its commits, after the candidates: they must prove none of them.
-  while read -r b; do [ -z "$b" ] || aw_proof "$fetched_root" "$b" ""; done <<< "$gone"
   [ -z "$why" ] || die "refusing: $pin_branch is not proven merged: $why. Nothing was removed"
   if [ -n "$pin_branch" ]; then
     [ -n "$head_ok" ] || die "refusing: $pin_branch could not be read while its merge was being proven — rerun. Nothing was removed"
@@ -589,7 +593,7 @@ done_proven() {
 # done_walk <worktree>: aw_walk's records, settled. `W` stays only while it is the branch's tip, else `R`. A commit
 # HEAD only moved to inside the tip of the branch it left (V) was that branch's to keep or drop, and one inside a
 # rebased branch's old tip (G) was rewritten, not lost, unless HEAD made it detached and no branch was started on it
-# there (`made`): no branch reflog names it. aw_walk prints every G first, so this one pass knows them all.
+# there (`made`): no branch reflog names it. aw_walk prints every G before any O or V, so one pass knows them all.
 done_walk() {
   local walk kind b oid tip g gs=""
   walk="$(aw_walk "$1" "$pin_branch" "worktree-$RESOLVED_SLUG")" || return 1
@@ -598,7 +602,9 @@ done_walk() {
       G) gs="$gs $b" ;;
       D) echo "D $b" ;;
       O | V)
-        [ "$kind" = O ] || ! git -C "$fetched_root" merge-base --is-ancestor "$b" "$oid" 2>/dev/null || continue
+        if [ "$kind" = V ]; then
+          for g in $oid; do git -C "$fetched_root" merge-base --is-ancestor "$b" "$g" 2>/dev/null && continue 2; done
+        fi
         if [ "$oid" != made ]; then
           for g in $gs; do git -C "$fetched_root" merge-base --is-ancestor "$b" "$g" 2>/dev/null && continue 2; done
         fi
@@ -703,8 +709,9 @@ done_remove_own() {
 }
 
 # Remote counterparts go last and outside the lock (network). Tips come from origin itself, not from tracking refs
-# that may be stale. The lease pins only origin's value, so a concurrent push wins; the push also drops
-# refs/remotes/origin/<b> here (the mapping aw_origin required), which must hold nothing the proofs do not cover.
+# that may be stale. A branch proven inside another branch's PR keeps its remote. The lease pins only origin's value,
+# so a concurrent push wins; the push also drops refs/remotes/origin/<b> here (the mapping aw_origin required), which
+# must hold nothing the proofs do not cover.
 done_delete_remotes() {
   local remote_heads b kind h n rtip trk
   [ "$AW_REMOTE_OK" = 1 ] || { echo "remote branches left alone: $AW_REMOTE_WHY"; return 0; }

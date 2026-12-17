@@ -616,74 +616,7 @@ for n in 76 77; do
   git -C "$(wt ru)" push -q origin :ru-low && git -C "$(wt ru)" checkout -q worktree-ru && git -C "$(wt ru)" branch -q -D ru-low
 done
 t "a branch name reused by two merged PRs, both deleted: done exit 0" "$AW" 'done' ru --merged
-both_have() { git -C "$MR" show-ref --verify --quiet "refs/heads/$1" && on_origin "$1"; }
-env -C "$MR" "$AW" new ps --no-start >/dev/null 2>&1 && git -C "$MR" checkout -q -b ps-alice && echo a > "$MR/ps-alice.txt"
-git -C "$MR" add ps-alice.txt && "${GC[@]}" -C "$MR" commit -qm alice && git -C "$MR" checkout -q main && git -C "$MR" push -q origin ps-alice
-git -C "$(wt ps)" merge -q --ff-only ps-alice && git -C "$(wt ps)" branch -q -c worktree-ps ps-keep && work ps ps.txt
-git -C "$(wt ps)" push -q origin worktree-ps && merge_pr 79 ps-alice && merge_pr 80 worktree-ps
-t "branches between HEAD and the trunk that this worktree did not write: done exit 0" "$AW" 'done' ps --merged
-t "...a clone's branch merged in survives here and on origin" both_have ps-alice
-t "...and a copy of worktree-<slug> survives" has_branch ps-keep
-env -C "$MR" "$AW" new cr --no-start >/dev/null 2>&1 && git -C "$MR" branch -q cr-release main && git -C "$MR" push -q origin cr-release
-git -C "$(wt cr)" checkout -q cr-release
-t "a shared branch checked out with no commit here: done exit 0" "$AW" 'done' cr --merged
-t "...it survives here and on origin" both_have cr-release
-env -C "$MR" "$AW" new rp --no-start >/dev/null 2>&1 && git -C "$(wt rp)" checkout -q -b rp-topic && work rp rp.txt && git -C "$(wt rp)" push -q origin rp-topic
-git -C "$(wt rp)" checkout -q worktree-rp && git -C "$MR" branch -q -f rp-topic main && git -C "$MR" push -q -f origin rp-topic
-git -C "$(wt rp)" checkout -q rp-topic
-t "a written branch repointed since and checked out again: done exit 0" "$AW" 'done' rp --merged
-t "...it survives here and on origin" both_have rp-topic
-env -C "$MR" "$AW" new fx --no-start >/dev/null 2>&1 && git -C "$(wt fx)" checkout -q --detach && work fx fx.txt && echo more >> "$(wt fx)/fx.txt"
-"${GC[@]}" -C "$(wt fx)" commit -qam "fixup! fx.txt" && git -C "$(wt fx)" switch -q -c fx-feat
-GIT_SEQUENCE_EDITOR=true "${GC[@]}" -C "$(wt fx)" rebase -q -i --autosquash main && git -C "$(wt fx)" push -q origin fx-feat
-merge_pr 81 fx-feat && git -C "$(wt fx)" switch -q worktree-fx
-t "a detached commit and its fixup, a branch started on them, autosquashed and merged: done exit 0" "$AW" 'done' fx --merged
-env -C "$MR" "$AW" new ry --no-start >/dev/null 2>&1 && git -C "$MR" checkout -q -b ry-source && for f in ry-one ry-two; do
-  echo "$f" > "$MR/$f.txt" && git -C "$MR" add "$f.txt" && "${GC[@]}" -C "$MR" commit -qm "$f"; done
-git -C "$MR" checkout -q main && bump ry && git -C "$(wt ry)" switch -q --detach ry-source && "${GC[@]}" -C "$(wt ry)" rebase -q --merge main
-RY=$(git -C "$(wt ry)" rev-parse HEAD) && git -C "$(wt ry)" switch -q --detach HEAD^ && git -C "$(wt ry)" switch -q -c ry-replay "$RY"
-bump ry && "${GC[@]}" -C "$(wt ry)" rebase -q --merge main && git -C "$MR" merge -q --ff-only ry-replay && git -C "$MR" push -q origin main
-git -C "$(wt ry)" switch -q --detach main
-refused "a detached rebase's interior commit, its tip branched and rebased again, refuses" "would drop the last ref" "$AW" 'done' ry --merged
-env -C "$MR" "$AW" new rq --no-start >/dev/null 2>&1 && work rq rq1.txt && git -C "$(wt rq)" branch -q rq-keep && bump rq
-"${GC[@]}" -C "$(wt rq)" rebase -q main && git -C "$MR" merge -q --ff-only worktree-rq && git -C "$MR" push -q origin main
-git -C "$(wt rq)" checkout -q -b rq-done main && git -C "$MR" branch -q -D worktree-rq && git -C "$MR" branch -q --no-track worktree-rq main
-git -C "$MR" push -q origin worktree-rq
-t "worktree-<slug> rebased and landed, then recreated: done exit 0" "$AW" 'done' rq --merged
-t "...the recreated branch survives here and on origin" both_have worktree-rq
-env -C "$MR" "$AW" new rh --no-start >/dev/null 2>&1 && work rh rh1.txt && work rh rh2.txt && bump rh && "${GC[@]}" -C "$(wt rh)" rebase -q --merge main
-git -C "$(wt rh)" switch -q --detach && git -C "$(wt rh)" reset -q --hard HEAD^ && git -C "$(wt rh)" switch -q worktree-rh && git -C "$(wt rh)" reset -q --hard main
-t "a detached reset inside a rebased branch, then a branch reset: done exit 0" "$AW" 'done' rh --merged
-env -C "$MR" "$AW" new tp --no-start >/dev/null 2>&1 && git -C "$(wt tp)" switch -q -c tp-topic && work tp tp.txt && git -C "$(wt tp)" push -q -u origin tp-topic
-merge_pr 82 tp-topic && git -C "$(wt tp)" push -q origin :tp-topic && git -C "$(wt tp)" switch -q worktree-tp && git -C "$(wt tp)" branch -q -D tp-topic
-git -C "$(wt tp)" branch -q tp-topic main
-t "a merged branch deleted, then its name recreated: done exit 0" "$AW" 'done' tp --merged
-env -C "$MR" "$AW" new ia --no-start >/dev/null 2>&1 && work ia ia1.txt && bump ia && "${GC[@]}" -C "$(wt ia)" rebase -q main
-git -C "$(wt ia)" push -q origin worktree-ia && merge_pr 83 worktree-ia && git -C "$(wt ia)" checkout -q -b ia-arc2 main && work ia ia2.txt
-git -C "$(wt ia)" push -q origin ia-arc2 && merge_pr 84 ia-arc2 && git -C "$(wt ia)" branch -q -D worktree-ia
-t "the first arc rebased on worktree-<slug>, merged and deleted, a second merged: done exit 0" "$AW" 'done' ia --merged
-env -C "$MR" "$AW" new hv --no-start >/dev/null 2>&1 && work hv hv1.txt && git -C "$(wt hv)" checkout -q -b hv-feat && work hv hv2.txt
-git -C "$(wt hv)" push -q origin hv-feat && merge_pr 85 hv-feat && git -C "$(wt hv)" checkout -q worktree-hv
-t "HEAD inside the head of a branch's merged PR proven after it: done exit 0" "$AW" 'done' hv --merged
-env -C "$MR" "$AW" new hc --no-start >/dev/null 2>&1 && git -C "$(wt hc)" branch -q -c worktree-hc hc-copy && git -C "$(wt hc)" checkout -q hc-copy
-work hc hc.txt && git -C "$(wt hc)" push -q origin hc-copy && merge_pr 86 hc-copy
-git -C "$(wt hc)" checkout -q worktree-hc && git -C "$(wt hc)" merge -q --ff-only hc-copy
-t "worktree-<slug> fast-forwarded to a merged copy: done exit 0" "$AW" 'done' hc --merged
-env -C "$MR" "$AW" new pm --no-start >/dev/null 2>&1 && git -C "$MR" checkout -q -b pm-base && echo b > "$MR/pm-base.txt"
-git -C "$MR" add pm-base.txt && "${GC[@]}" -C "$MR" commit -qm pm-base && PM=$(git -C "$MR" rev-parse HEAD) && git -C "$MR" checkout -q main && bump pm
-git -C "$(wt pm)" checkout -q -b pm-side "$PM" && "${GC[@]}" -C "$(wt pm)" pull -q --no-rebase --no-edit "file://$GB" main
-git -C "$(wt pm)" push -q origin pm-side && merge_pr 87 pm-side && git -C "$(wt pm)" checkout -q worktree-pm
-t "a branch whose one commit here is a merge pulled from a URL: done exit 0" "$AW" 'done' pm --merged
-tn "...it goes, as this worktree's" has_branch pm-side
-env -C "$MR" "$AW" new ni --no-start >/dev/null 2>&1 && work ni ni.txt && GIT_SEQUENCE_EDITOR=true "${GC[@]}" -C "$(wt ni)" rebase -q -i main
-git -C "$(wt ni)" push -q origin worktree-ni && merge_pr 88 worktree-ni
-t "an interactive rebase that changed nothing: done exit 0" "$AW" 'done' ni --merged
-tn "...worktree-<slug> still goes" has_branch worktree-ni
-env -C "$MR" "$AW" new lr --no-start >/dev/null 2>&1 && git -C "$(wt lr)" checkout -q -b lr-topic && work lr lr.txt && git -C "$(wt lr)" checkout -q worktree-lr
-git -C "$MR" branch -q -f lr-topic main && work lr lr2.txt
-LR=$("$AW" 'done' lr --merged 2>&1) && echo "FAIL  ...lr unexpectedly succeeded"
-t "a refusal reports no branch as left alone" bash -c 'case "$1" in *"left alone"*) exit 1 ;; *"not proven merged"*) exit 0 ;; *) exit 1 ;; esac' _ "$LR"
-t "--help prints the whole header" bash -c '"$1" --help | grep -q "an authenticated gh"' _ "$AW"
+. "${AW%/bin/*}/tests/fixtures/worktree-ownership.sh" || { echo "FAIL  ownership cases: fixture missing"; FAIL=1; }
 env -C "$MR" "$AW" new ub --no-start >/dev/null 2>&1 && git -C "$(wt ub)" checkout -q --orphan ub-unborn
 refused "an unborn branch refuses" "has no commit" "$AW" 'done' ub --merged
 if git init -q --ref-format=reftable "$S/rft" 2>/dev/null; then

@@ -96,7 +96,7 @@ aw_walk_fns() {
     function prove() { gl[++ng] = cand; if (!(cn in has) && !(cn in dn)) { dn[cn] = 1; print "D " cn }; ck = 0 }
     function makes(m) { return m !~ /^cherry-pick: fast-forward$/ && (m ~ /^(commit( \([a-z-]+\))?|cherry-pick|revert|am): / \
       || m ~ /^(merge|pull)( .*)?: Merge made by /) }
-    function picks(m) { return m ~ /^[a-z -]*\((pick|reword|edit|squash|fixup|continue)\): / }
+    function picks(m) { return m ~ /^(rebase|pull)( [^(]*)? \((pick|reword|edit|squash|fixup|continue)\): / }
     function after(l) { return substr(l, index(l, " ") + 1, index(l, "\t") - index(l, " ") - 1) }   # new, ident, time
     # A write to the checked-out branch is logged as the same row in the HEAD reflog and the branch reflog, so that
     # twin (tw) names the branch; a row in two reflogs names none. Rows a branch inherited from a copy (branch -c)
@@ -115,7 +115,7 @@ aw_walk_fns() {
           m = substr(l, RSTART, RLENGTH); sub(/^.*\(finish\): refs\/heads\//, "", m); sub(/ onto $/, "", m)
           k = m "\t" after(l); ffw[k] = substr(l, RSTART + RLENGTH, length(f[2])) == f[2]   # fast-forward: no commit
         }
-        if (f[1] != f[2]) lastk[b] = k
+        if (f[1] != f[2] || index(l, "\tBranch: renamed ")) lastk[b] = k   # a rename is a move too
         if (i >= cp) { note(l, b); if (k != l) note(k, b) }
       }
     }'
@@ -124,8 +124,8 @@ aw_walk_fns() {
 # aw_walk <worktree> <checked-out branch, or empty when detached> <branch the worktree was created on>: reads the
 # worktree's HEAD reflog and prints `W <branch> <oid>` for each branch it made a commit on (oid: its last write there,
 # of any kind), `O <oid>` for a commit HEAD held detached, or on a branch deleted or recreated since, that no branch's
-# reflog names (`O <oid> made` when HEAD made it detached and no branch was started on it there), `V <oid> <tip>` for
-# one of those HEAD only moved to, detached from a branch then at <tip>, `G <tip>` for the old tip of a rebase run on
+# reflog names (`O <oid> made` when HEAD made it detached and no branch was started on it there), `V <oid> <tip>...`
+# for one of those HEAD only moved to, detached each time from a branch then at <tip>, `G <tip>` for the old tip of a rebase run on
 # its own branch, `R <branch>` for a branch to leave alone (recreated, or moved since the worktree's last write) and
 # `D <branch>` for a deleted one it wrote to. Every G precedes every O and V. Fails on a reftable repository.
 aw_walk() {
@@ -159,14 +159,14 @@ aw_walk() {
         inrb = 1; fin = msg ~ / \(finish\): /; cur = b; sure = 0; ck = 0
       } else if (inrb && msg ~ / \(start\): checkout /) {
         # A rebase that moved b logs a twin in b, so b lacking it was recreated or deleted since (a no-op logs none).
-        inrb = 0; if (uf != "" && old != ufn) left(uf); uf = ""
+        inrb = 0; if (uf != "") { if (old != ufn) left(uf); else sure = 1 }; uf = ""   # a no-op leaves HEAD on uf
         if (fin && old != new) { ck = 1; cand = old; cn = cur }
       } else if (inrb && msg !~ /^checkout: moving from /) {
       } else if (msg ~ /^checkout: moving from /) {
         inrb = 0; uf = ""; rest = substr(msg, 23); from = substr(rest, 1, index(rest, " to ") - 1)
         if (ck && substr(rest, index(rest, " to ") + 4) == cn) prove(); else ck = 0
         if (cur == "") { orphan(new); pv[++np] = new; ad = "" }
-        if (cur == "" && !hex(from)) { for (i = 1; i <= np; i++) if (!(pv[i] in vis)) vis[pv[i]] = old; np = 0 }
+        if (cur == "" && !hex(from)) { for (i = 1; i <= np; i++) vis[pv[i]] = vis[pv[i]] " " old; np = 0 }
         if (!hex(from)) { cur = from; sure = 1 } else { orphan(old); if (cur != "") { np = 0; ad = old == new ? old : "" }; cur = "" }
       } else if (msg ~ /^rebase[^:(]*: checkout /) {
         if (cur == "") orphan(new)
@@ -182,11 +182,13 @@ aw_walk() {
       } else if (($0 in tw) || ((cur in has) && !(cur in logged))) {
         # HEAD was on some branch: one of two that logged the same row, or one that keeps no reflog. Nothing to check.
       } else {
-        if (ck && (cn in logged)) ck = 0
-        if (cur != "") { if (sure) left(cur) }
-        else if (!makes(msg) && !picks(msg)) { pv[++np] = new; ad = "" }
-        else if (new == ad) ad = old
-        else { dm[new] = 1; ad = "" }
+        if (cur != "" && sure) left(cur)
+        if (ck && (cn in logged) && !(cn in r)) ck = 0   # cn kept this row unless it was recreated since
+        if (cur == "") {
+          if (!makes(msg) && !picks(msg)) { pv[++np] = new; ad = "" }
+          else if (new == ad) ad = old
+          else { dm[new] = 1; ad = "" }
+        }
         if (msg ~ /^commit \(amend\)/) sup[old] = 1
         else if (msg ~ /^reset:/) orphan(old)
         orphan(new)
@@ -195,7 +197,7 @@ aw_walk() {
     END {
       for (i = 1; i <= nw; i++) if (wb[i] in own) print (wk[wb[i]] == lastk[wb[i]] ? "W " : "R ") wb[i] " " last[wb[i]]
       for (i = 1; i <= ng; i++) print "G " gl[i]
-      for (i = 1; i <= no; i++) print (ord[i] in dm ? "O " ord[i] " made" : ord[i] in vis ? "V " ord[i] " " vis[ord[i]] : "O " ord[i])
+      for (i = 1; i <= no; i++) print (ord[i] in dm ? "O " ord[i] " made" : ord[i] in vis ? "V " ord[i] vis[ord[i]] : "O " ord[i])
     }'
 }
 
