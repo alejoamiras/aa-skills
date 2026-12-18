@@ -221,7 +221,7 @@ is_token() { [[ $1 != main && -f ${ACCOUNTS_ROOT}/$1/${TOKEN_FILE} ]]; }
 # "?" when the add date is missing or unreadable (never treated as expired).
 token_days_left() {
   local added="" secs
-  { IFS= read -r added || [[ -n ${added} ]]; } < "${ACCOUNTS_ROOT}/$1/${TOKEN_DATE}" 2> /dev/null
+  { IFS= read -r added || [[ -n ${added} ]]; } 2> /dev/null < "${ACCOUNTS_ROOT}/$1/${TOKEN_DATE}"
   [[ ${added} =~ ^[0-9]+$ ]] || { printf '?'; return; }
   secs=$((added + TOKEN_TTL - $(date +%s)))
   if ((secs > 0)); then printf '%s' "$((secs / 86400))"; else printf '%s' "$((-1 - (-secs) / 86400))"; fi
@@ -229,7 +229,7 @@ token_days_left() {
 
 token_expiry() {
   local added=""
-  { IFS= read -r added || [[ -n ${added} ]]; } < "${ACCOUNTS_ROOT}/$1/${TOKEN_DATE}" 2> /dev/null
+  { IFS= read -r added || [[ -n ${added} ]]; } 2> /dev/null < "${ACCOUNTS_ROOT}/$1/${TOKEN_DATE}"
   [[ ${added} =~ ^[0-9]+$ ]] || { printf 'unknown'; return; }
   fmt_epoch "$((added + TOKEN_TTL))" "$2"
 }
@@ -904,7 +904,7 @@ finalize() { mark_active | rank_rows | cut -f2-; }
 # Every account, probed now (tokens per TOKEN_MODE), finalized.
 gather() {
   local rows lt tt
-  mkdir -p "${CACHE_DIR}"
+  mkdir -p "${CACHE_DIR}" || return 1
   lt=$(mktemp); tt=$(mktemp)
   gather_logins > "${lt}" &
   token_rows "${TOKEN_MODE}" > "${tt}" &

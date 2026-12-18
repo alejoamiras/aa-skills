@@ -225,11 +225,11 @@ t "add: setup-token output on stdin is saved, 0600" sh -c 'grep -qx "$1" "$2" &&
 t "add: one success line with the expiry month" grep -q '^✓ tok-one saved (token, expires ~[0-9]\{4\}-[0-9]\{2\})$' "$S/add.out"
 "$CU" add tok-arg "$TOK" > "$S/arg.out" 2>&1; rc=$?; echo "not a token" | "$CU" add tok-junk > "$S/junk.out" 2>&1; rc2=$?
 t "add: a token as an argument, or junk on stdin, is refused and creates nothing" test "$rc" -ne 0 -a "$rc2" -ne 0 -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-arg" -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-junk"
-printf '%s' "$TOK" | "$CU" add tok-two > /dev/null 2>&1
+printf '%s' "$TOK" | "$CU" add tok-two > /dev/null 2>&1; rm "$CLAUDE_ACCOUNTS_ROOT/tok-two/oauth-token.added"   # added before add dates
 
 "$CU" refresh
 { cat "$S/add.out" "$S/arg.out" "$S/junk.out"; "$CU" list; "$CU" --json; "$CU"; "$CU" statusline; "$CU" best; "$CU" show tok-one; } > "$S/all.out" 2>&1
-tn "token: never printed by add/list/json/table/statusline/best/show" grep -q canaryTOKEN "$S/all.out"
+tn "token: never printed by add/list/json/table/statusline/best/show, nor a shell error for a missing add date" grep -qE "canaryTOKEN|No such file" "$S/all.out"
 t "token: list, table and json carry its days left" sh -c 'grep -q "tok-one .*(token, 36[45]d left)" "$1" && grep -q "token 36[45]d" "$2" &&
   grep -q "\"account\":\"tok-one\".*\"plan\":\"token\".*\"token_days_left\":36[45]" "$3"' _ <("$CU" list) <("$CU") <("$CU" --json)
 
