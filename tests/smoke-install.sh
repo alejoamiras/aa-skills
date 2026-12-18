@@ -60,7 +60,7 @@ assert_install "unplugged: its link, made through the alias, is removed" eval 't
 ln -s "$S/elsewhere/shared-mcp" "$S/home/.claude/skills/shared-mcp"
 install_as Linux foreign
 assert_install "unplugged: someone else's link of that name is left alone" test "$(readlink "$S/home/.claude/skills/shared-mcp")" = "$S/elsewhere/shared-mcp"
-assert_install "same second: each run's backups stay out of the clone and of someone else's skill" eval 'test -z "$(find "$R/skills" "$S/elsewhere" -type l)"'
+assert_install "same second: each run's backups stay out of the clone and of someone else's skill" eval 'links="$(find "$R/skills" "$S/elsewhere" -type l)" && test -z "$links"'
 
 echo ""
 if [ "$FAIL" = 0 ]; then echo "ALL SMOKE TESTS PASSED"; else sed 's/^/  | /' "$S"/out.*; echo "SMOKE FAILURES PRESENT"; exit 1; fi

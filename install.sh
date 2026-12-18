@@ -18,9 +18,8 @@ BACKUP_DIR=""
 
 mkdir -p "${CLAUDE_DIR}/skills" "${AGENTS_DIR}/skills"
 
-# Each run gets its own backup dir, made on first use: two runs in one second
-# would share a dir named by the second alone, and mv onto an earlier backup
-# moves into whatever it links to, replaces it, or aborts.
+# One dir per run: two runs in one second share a name by the second alone,
+# and mv onto an earlier backup follows, overwrites or refuses it.
 backup_dir() {
   [ -n "${BACKUP_DIR}" ] && return
   mkdir -p "${CLAUDE_DIR}/backups"
