@@ -13,10 +13,11 @@ Use the `claude` CLI to get a second opinion from a different model family. Clau
 
 ## How invocation works (read this first)
 
-This skill ships with two helper scripts under `~/.agents/skills/claude/scripts/` (also linked at `~/.claude/skills/claude/scripts/`):
+This skill ships with three helper scripts under `~/.agents/skills/claude/scripts/` (also linked at `~/.claude/skills/claude/scripts/`):
 
 - `run-claude.sh` — starts a fresh headless Claude session
 - `resume-claude.sh` — appends a follow-up to an existing session
+- `writer-claude.sh` — runs a Claude Code writer that edits one linked worktree for the session that starts it (see "Writing code in a worktree" below)
 
 **Why scripts and not raw `claude -p` calls?** Each shell command runs in a fresh shell — environment variables and shell state do **not** persist between calls. A multi-step pattern like "mktemp a dir, run claude, parse the JSON, resume later" is impossible to do safely across separate calls without a global file, and fixed-path files caused cross-contamination between concurrent sessions in the codex skill's history. The scripts do the whole flow in a single process; the per-invocation temp dir lives only inside it. They print a structured trailer that you read into your transcript, which is the only "memory" that survives across shell calls.
 

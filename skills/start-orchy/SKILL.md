@@ -99,7 +99,7 @@ Default when unsure: a lane. Withdrawing a laned ask first steers or stops its l
 |---|---|
 | An unsigned page | sign on `page:N`, `blocks` the lanes it decides |
 | An ask held on a question that is neither owner-level nor its wording | pick on `ask:askN` when there are options, else reply |
-| A PR a watcher hands back (`MISSING REQUIRED CHECK`, `NOT MERGED`, `state unreadable`, a `REFUSED` for a fork, an app's PR or a head that is not the lane's branch, or a `TIMEOUT` whose log carries `MISSING`) | done on `pr:N`, its steps what to fix; closed when the PR merges or closes or its watcher is re-armed |
+| A PR a watcher hands back (`MISSING REQUIRED CHECK`, `NOT MERGED`, `state unreadable`, a `REFUSED` for a fork, an app's PR, a head that is not the lane's branch or an authority no longer live, or a `TIMEOUT` whose log carries `MISSING`) | done on `pr:N`, its steps what to fix; closed when the PR merges or closes or its watcher is re-armed |
 | A choice about a PR (a test path) | pick, the PR in `blocks` |
 | A lane parked after a second `ARC_FAILED` | pick on `lane:<slug>`: retry with a named change, narrow the scope, park |
 | One release `STEP:` | done on `pr:N` for a merge, else `other:<lane>` |

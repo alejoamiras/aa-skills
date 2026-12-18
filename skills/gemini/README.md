@@ -16,7 +16,7 @@ Stdout ends with a `GEMINI_DIR` / `RESPONSE_FILE` / `LOG_FILE` / `ENGINE` traile
 
 ## Key file (key mode)
 
-The key lives in `~/.config/gemini/.env`, mode 600, outside every repo: one line, `GEMINI_API_KEY=<value>`, the value only letters, digits and `. _ -` (JSON, percent and form encoding leave such a key as it is, so an echo stays a literal match for the log redactor). It is the second named key-file exception in AGENTS.md. Only `engines/api.ts` and, for a key-mode worker or review leg, `engines/agy.ts` read it, and only while `~/.agents/gemini-auth` says `key`; `engines/agy-run.ts`, which runs the leg's call, never does. A consult's reader is started by `engines/api`, a launcher that runs Bun from an empty dir with only `PATH` and `XDG_CONFIG_HOME`, so no inherited `BUN_OPTIONS`, debug variable, `.env` or `bunfig.toml` reaches the process that holds the key. A consult's key leaves only in the `x-goog-api-key` header, to a fixed Google origin, with redirects refused; a worker's path is under [Where the key and the login go](#where-the-key-and-the-login-go). Agents never read the file; their preflight is `ls -l`.
+The key lives in `~/.config/gemini/.env`, mode 600, outside every repo: one line, `GEMINI_API_KEY=<value>`, the value only letters, digits and `. _ -` (JSON, percent and form encoding leave such a key as it is, so an echo stays a literal match for the log redactor). It is one of the named key-file exceptions in AGENTS.md. Only `engines/api.ts` and, for a key-mode worker or review leg, `engines/agy.ts` read it, and only while `~/.agents/gemini-auth` says `key`; `engines/agy-run.ts`, which runs the leg's call, never does. A consult's reader is started by `engines/api`, a launcher that runs Bun from an empty dir with only `PATH` and `XDG_CONFIG_HOME`, so no inherited `BUN_OPTIONS`, debug variable, `.env` or `bunfig.toml` reaches the process that holds the key. A consult's key leaves only in the `x-goog-api-key` header, to a fixed Google origin, with redirects refused; a worker's path is under [Where the key and the login go](#where-the-key-and-the-login-go). Agents never read the file; their preflight is `ls -l`.
 
 ## Owner setup
 
@@ -51,6 +51,22 @@ Either way, a real `bun` binary must be on `PATH`. The launchers start Bun with 
 In key mode, prompts and answers stay stored at Google for the retention period: 55 days by default on a paid project, or 7, 14 or 28 days if the owner chose that. A failed turn is left out of later follow-ups but stays stored, no command deletes it, and AI Studio's logs keep their own copy. On the subscription, what Google keeps follows its terms for that plan and the account's data-use choice, not these settings.
 
 Invocation, cost and the hard rules live in [`SKILL.md`](SKILL.md).
+
+## Prices (key mode)
+
+The one dated copy of Gemini's prices in these skills; on the subscription a call spends quota, never money. Google's models and pricing pages, as read on 2026-11-23. Price is paid Standard per million tokens, input / output.
+
+| ID | Price |
+|---|---|
+| `gemini-4-carbon` | \$4 / \$20 from 2026-12-01 |
+| `gemini-4-argon` | same as Carbon |
+| `gemini-4-neon` | \$3 / \$15 |
+| `gemini-4-hydrogen` | \$1.50 / \$7.50 |
+| `gemini-3.8-flash` | \$0.75 / \$3.75 through 2026-12-31, \$1.50 / \$7.50 from 2027-01-01 |
+
+- An abandoned run costs at most 65,536 output tokens plus its input: on Carbon about \$1.31 from 2026-12-01.
+- A repository-reading call on Neon costs about \$3-4: an estimate that assumes cached reads bill at 10% of input, and about three times that if they bill as input.
+- A `harden` run on `auth: key` at `max` and `ultra`, for ten clusters: about \$35-120 at `max` and \$70-200 at `ultra`, growing with the cluster count.
 
 ## Live worker (Linux)
 
