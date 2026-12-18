@@ -126,16 +126,18 @@ GEMINI_WORKER=1 drs_case "agy with --permission-mode bypassPermissions alone: ru
 GEMINI_WORKER=1 drs_case "agy without checks below a gated claude proves only rung 0" "kind=agy rank=0 above=0" claude "${S}/r" -- "${AGY[@]}" --dangerously-skip-permissions -- "${P[@]}"
 drs_case "an agy started by name is no harness" "none: no Claude Code or Codex session above this command" agy "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 drs_case "a numeric comm whose executable is not agy is no harness" "none: no Claude Code or Codex session above this command" plainfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
-drs_case "a background session, its comm the version and its argv[0] claude: rung 3" "kind=claude rank=3 above=3" claudebg "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
-# As Claude Code's daemon (named claude) runs one: below a pty host of the same form. The session, not the daemon above
-# every background session, is the director, and the daemon's and pty host's argv bound its rung.
-BG=(bash -c 'exec -a claude "$0" "$@"' "${FD_DIR}/v/claude/versions/2.1.999" -c "${FD_CODE}")
-fd_run claude "${S}/r" daemon run -- "${BG[@]}" bg-pty-host -- "${BG[@]}" --dangerously-skip-permissions -- bash -c \
+# Claude Code starts a spare with --bg-spare <socket> and hands it a session over that socket: its argv proves rung 0.
+drs_case "a background session, its comm the version and its argv[0] its title: rung 0" "kind=claude rank=0 above=3" claudebg "${S}/r" --bg-spare "${S}/c.sock" -- "${P[@]}"
+# As Claude Code's daemon (named claude) runs one: below a pty host of the same form. The session, not the pty host or
+# the daemon above every background session, is the director, and their argv bound its rung.
+BG=(bash -c 'exec -a "claude bg-$1" "$0" "${@:2}"' "${FD_DIR}/v/claude/versions/2.1.999")
+fd_run claude "${S}/r" daemon run -- "${BG[@]}" pty-host -c "${FD_CODE}" --bg-pty-host "${S}/c.sock" 200 50 -- \
+  "${BG[@]}" spare -c "${FD_CODE}" --dangerously-skip-permissions -- bash -c \
   '. "$0"; director_find && [[ ${DIRECTOR_PID} == "${PPID}" ]] && echo "kind=${DIRECTOR_KIND} rank=${DIRECTOR_RANK} above=${DIRECTOR_ABOVE}"; exit $?' \
   "${ROOT}/lib/director.sh"
 drs_t "a background session below its pty host and the daemon is the director, bound by their rung" test "$(cat "${S}/r.out")" = "kind=claude rank=0 above=0"
 fd_run plainbg "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
-drs_t "argv[0] claude on another executable fails the walk" \
+drs_t "a title claude bg-spare on another executable fails the walk" \
   test "$(sed -n 1p "${S}/r.out")" = "none: ancestor $(cat "${S}/r.pid") is named claude, but its executable is not that CLI's"
 mkdir -p "${S}/lnk" && ln -s "$(command -v python3)" "${S}/lnk/agy"
 drs_case "a symlink named agy to an interpreter, exec'd from a descriptor, is no harness" "none: no Claude Code or Codex session above this command" plain "${S}/r" -- \
