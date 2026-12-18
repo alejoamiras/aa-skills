@@ -579,7 +579,7 @@ ses_codex_scan() { ses_codex_scan_all | ses_codex_dedupe; }
 
 ses_codex_offer() {
   local name how
-  IFS=$'\t' read -r name _ _ _ _ how < <(best_row < "${SNAPSHOT}" 2> /dev/null)
+  IFS=$'\t' read -r name _ _ _ _ how < <(best_row live < "${SNAPSHOT}" 2> /dev/null)
   if [[ ${how:-} == ok && ${name} != "$1" ]]; then
     ses_say "Codex sessions do not move between accounts; ${name} has headroom for a new one: CODEX_HOME=\$(codex-usage home ${name}) codex"
   fi
@@ -637,6 +637,7 @@ ses_codex_open() {
   [[ -n ${pick} ]] || ses_none "${rows}"
   IFS=$'\t' read -r e iso label key id kind run folder last home tag rest <<< "${pick}"
   (($(snapshot_age) > TTL)) && ses_refresh
+  if [[ ${key} == main ]] && slot_out; then ses_say "main: ~/.codex is not logged in"; ses_codex_offer ""; exit 1; fi
   row=$(awk -F'\t' -v n="${label}" -v slot="$([[ ${key} == main ]] && printf 1)" '
     slot && $12 == 1 { a = $0 } $2 == n { r = $0 } END { print (a != "" ? a : r) }' "${SNAPSHOT}" 2> /dev/null)
   IFS=$'\t' read -r _ _ _ _ _ _ _ _ _ _ _ _ note <<< "${row}"

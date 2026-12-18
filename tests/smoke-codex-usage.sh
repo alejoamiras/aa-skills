@@ -24,13 +24,15 @@ cat > "$S/bin/codex" <<'STUB'
 h=${CODEX_HOME:-$HOME/.codex}
 if [[ $1 == app-server ]]; then
   echo "$h" >> "$CALLS.rpc"
+  [[ -f $h/noreply ]] && exit 0
   while IFS= read -r l; do
     case $l in
       *'"id":2,'*)
-        if [[ -f $h/apikey ]]; then a='{"type":"apiKey"}'; else a="{\"type\":\"chatgpt\",\"email\":\"${h##*/}@x\",\"planType\":\"plus\"}"; fi
+        if [[ -f $h/apikey ]]; then a='{"type":"apiKey"}'; elif [[ -f $h/loggedout ]]; then a=null; else a="{\"type\":\"chatgpt\",\"email\":\"${h##*/}@x\",\"planType\":\"plus\"}"; fi
         printf '{"jsonrpc":"2.0","id":2,"result":{"account":%s}}\n' "$a" ;;
       *'"id":3,'*)
         [[ -f $h/nolimits ]] && continue
+        [[ -f $h/loggedout ]] && { echo '{"jsonrpc":"2.0","id":3,"error":{"code":-32600,"message":"authentication required"}}'; continue; }
         u=20; [[ -f $h/spent ]] && u=100
         ok=true; [[ -f $h/blocked ]] && ok=false
         c=0; [[ -f $h/credits ]] && c=500
@@ -153,5 +155,30 @@ for bad in "-C /x" "--cd=/x" "--remote x" "--last" "x"; do
   cx_t "refuse: -- $bad exits 2" sh -c '"$1" resume-last "$2" -- $3 2>/dev/null; test $? = 2' _ "$CX" "$P" "$bad"
 done
 cx_t "refuse: nothing found exits 1" sh -c '"$1" resume-last "$2" 2>/dev/null; test $? = 1' _ "$CX" "$S/w/none"
+
+# --- an empty slot: no row, never picked or launched, refused by name ----------------------------------------------
+E="$S/w/empty"; mkdir -p "$E"; cx_roll "$M" "$E" "$(cx_id 31)" '"cli"' 0
+touch "$W/spent" "$PL/spent" "$M/spent" "$M/credits"; "$CX" refresh; b=$("$CX" best); touch "$M/loggedout"; rm -f "$CALLS" "$CALLS.rpc"   # the slot alone answers, on credits
+CODEX_ACCOUNT=best "$CX" statusline > /dev/null; CODEX_ACCOUNT=best "$CX" list > /dev/null; [ -e "$CALLS.rpc" ] && b="probed|$b"
+b="$b|$("$CX" best)|$("$CX" home best)"; "$CX" resume-last "$E" 2> "$S/es.err"; rc=$?   # all read the snapshot from before
+cx_t "empty slot: a snapshot from before the logout never picks it, nor reopens a session there; checked once, never by the status line" sh -c '
+  case $1 in "main ("*"|work (nothing usable"*"|$2" | "main ("*"|play (nothing usable"*"|$3") ;; *) exit 1 ;; esac
+  test "$4" = 1 && grep -q "main: ~/.codex is not logged in" "$5" && ! grep -q "main has headroom" "$5" && test ! -e "$6" && test "$(grep -cx "$7" "$6.rpc")" = 3' \
+  _ "$b" "$W" "$PL" "$rc" "$S/es.err" "$CALLS" "$M"
+{ "$CX"; "$CX" --json; "$CX" refresh; "$CX" statusline; "$CX" list; } > "$S/e.out" 2>&1; { "$CX" home main; "$CX" show main; } > "$S/en.err" 2>&1
+cx_t "empty slot: no row or note; the legend says so; the status line and list name no account" sh -c '! grep -q "main[:\"]\|│ *▶\|active in" "$1" &&
+  grep -q "nothing logged into ~/.codex ·" "$1" && grep -q "^codex unknown acct" "$1"' _ "$S/e.out"
+cx_t "empty slot: named, it is refused" test "$(grep -cx "main: ~/.codex is not logged in" "$S/en.err")" = 2
+rm "$M/loggedout"; "$CX" refresh; awk -F'\t' -v OFS='\t' -v s=$(($(date +%s) - 1200)) '$2 != "main" { $11 = s } 1' "$SNAP" > "$SNAP.x" && mv "$SNAP.x" "$SNAP"
+touch "$M/loggedout" "$W/noreply" "$PL/noreply"; "$CX" refresh; rm "$W/noreply" "$PL/noreply"   # the roster keeps readings older than the slot's
+cx_t "empty slot: a logout replaces the slot's row even when every other row is an older one kept" sh -c '"$1" --json --cached > "$2" &&
+  ! grep -q "\"main\"" "$2" && grep -q "\"account\":\"work\"" "$2"' _ "$CX" "$S/ek.json"
+ne() { env CODEX_ACCOUNTS_ROOT="$S/none" XDG_CACHE_HOME="$S/cache-e" "$CX" "$@"; }
+rm "$M/loggedout"; ne refresh; b=$(ne --json --cached); touch "$M/loggedout"; ne refresh; b="$b|$(ne --json --cached)"; ne > "$S/ne.out" 2>&1; rm "$M/loggedout"
+cx_t "empty slot alone: the refresh replaces its old row with none; the table says why it is empty" sh -c 'case $(printf %s "$1" | tr -d "[:space:]") in "["*\"main\"*"]|[]") ;; *) exit 1 ;; esac
+  grep -q "nothing logged into ~/.codex" "$2"' _ "$b" "$S/ne.out"
+touch "$M/noreply"
+cx_t "a slot that does not answer keeps its row and note, and resolves by name" sh -c '"$1" | grep -q "main: no answer from codex app-server" && test "$("$1" home main)" = "$2"' _ "$CX" "$M"
+rm -f "$M/noreply" "$M/spent" "$M/credits" "$W/spent" "$PL/spent"
 
 exit "$FAIL"
