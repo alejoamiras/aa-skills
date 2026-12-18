@@ -1,6 +1,6 @@
 ---
 name: blueprint
-description: Plan protocol for non-trivial work, as `/blueprint light|mid|deep|mega-deep` (mid if unsure). Trigger phrases include "ultraplan", "ultrathink plan", "deep plan", "give me a plan", "blueprint this", "plan this carefully", "plan properly", "use the plan protocol", "full ceremony". Auto-fire (unasked) on cross-package BEHAVIORAL changes, infra / IaC with rollout or privilege impact, schema or protocol changes, UI-flow redesign, external-system integration, auth or permissions changes, billing logic, data migrations or backfills, concurrency or cache invalidation, or public API changes.
+description: 'Plan protocol for non-trivial work, as `/blueprint light|mid|deep|mega-deep` (mid if unsure). Trigger phrases: "ultraplan", "ultrathink plan", "deep plan", "give me a plan", "blueprint this", "plan this carefully", "plan properly", "use the plan protocol", "full ceremony". Auto-fire (unasked) on cross-package BEHAVIORAL changes, infra / IaC with rollout or privilege impact, schema or protocol changes, UI-flow redesign, external-system integration, auth or permissions changes, billing logic, data migrations or backfills, concurrency or cache invalidation, or public API changes.'
 ---
 
 # Blueprint
