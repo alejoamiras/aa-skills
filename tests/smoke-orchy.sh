@@ -99,7 +99,7 @@ for k in x-d1 x-d2 x-c1 x-c2 x-c3; do cp "$ORCHY_HOME/prompts/x-plan.md" "$ORCHY
 "$ORCHY" launch x-d1 x acct-d >/dev/null || fail "a home's retired cap still applied"
 o=$("$ORCHY" launch x-d2 x acct-d 2>&1 || true); grep -q 'across programs (cap 2)' <<<"$o" || fail "the policy's cap did not hold across programs: $o"
 # concurrent launches never pass the cap together
-ps=(); for k in x-c1 x-c2 x-c3; do ( "$ORCHY" launch "$k" x acct-c > "$T/$k.out" 2>&1 ) & ps+=($!); done; wait "${ps[@]}" || true
+ps=(); for k in x-c1 x-c2 x-c3; do ( "$ORCHY" launch "$k" x acct-c > "$T/$k.out" 2>&1 ) & ps+=($!); done; wait "${ps[@]}" || true; tc=$(date +%s)
 [ "$(cat "$T"/x-c?.out | grep -c ' on acct-c pid ')" = 2 ] || fail "concurrent launches broke the cap: $(cat "$T"/x-c?.out)"
 # a home outside the capacity root, a dot-named or symlinked home, or a writable root, is refused
 mkdir -p "$T/cap/.hid/prompts"; cp "$ORCHY_HOME/orchy.json" "$ORCHY_HOME/local.json" "$T/cap/.hid/"; cp "$ORCHY_HOME/prompts/x-plan.md" "$T/cap/.hid/prompts/z.md"
@@ -112,7 +112,7 @@ chmod 775 "$T"; o=$("$ORCHY" launch z x acct-e 2>&1 || true); chmod 700 "$T"; gr
 # stop ends the lead and the session-leader grandchild a group kill would miss
 read -r sp _ < "$ORCHY_HOME/leads/x-b1.started"; gc=$(cat "$MOCK_DIR/gc.$sp"); [ -d "/proc/$gc" ] || fail "mock grandchild $gc not running"
 "$ORCHY" stop x-b1 | grep -q 'stopped' || fail "stop"; sleep 0.5; [ ! -d "/proc/$sp" ] && [ ! -d "/proc/$gc" ] || fail "stop left $sp or grandchild $gc alive"
-MOCK_LEAD_SECS=120 MOCK_SESSION=00000000-0000-4000-8000-000000000002 "$ORCHY" launch x-b1 x acct-b >/dev/null || fail "relaunch after stop"
+MOCK_SESSION=00000000-0000-4000-8000-000000000002 "$ORCHY" launch x-b1 x acct-b >/dev/null || fail "relaunch after stop"
 [ "$("$ORCHY" session-id x-b1)" = 00000000-0000-4000-8000-000000000002 ] || fail "session-id is not the latest run's"
 [ "$(grep -c orchy_invocation "$ORCHY_HOME/leads/x-b1.log")" = 2 ] || fail "the relaunch did not append to the log"
 # say + inbox-hook: one delivery per note, to the lead's thread only, whole lines, cursor moved only after the write
@@ -139,7 +139,7 @@ o=$("$ORCHY" say x-b1 "use acct-a" 2>&1 || true); grep -q 'banned text' <<<"$o" 
 o=$("$ORCHY" say x-b1 "$(head -c 3100 /dev/zero | tr '\0' x)" 2>&1 || true); grep -q 'at most 3 KiB' <<<"$o" || fail "say queued an oversized note: $o"
 # health: quiet time from the log, progress age, the newest process in the tree, STALLED? past leads.stall_after_min
 touch -d '30 minutes ago' "$ORCHY_HOME/leads/x-b1.log"; touch "$ORCHY_HOME/reports/x-b1.progress"
-o=$("$ORCHY" snapshot 2>/dev/null | grep '^alive x-b1 '); grep -qE 'STALLED\? quiet 30m progress 0m sleep' <<<"$o" || fail "lead health line: $o"
+o=$("$ORCHY" snapshot 2>/dev/null | grep '^alive x-b1 '); grep -qE 'STALLED\? quiet 30m progress 0m (sleep|bash)' <<<"$o" || fail "lead health line: $o"
 o=$("$ORCHY" snapshot 2>/dev/null | grep '^alive x-c1 \|^alive x-c2 \|^alive x-c3 ' | head -1); grep -q 'STALLED' <<<"$o" && fail "a fresh lead was flagged: $o"
 # scan reads a PR's content from the compare at its head: diff-<sha>.txt and cmp-<sha>.json (files, commits)
 cmpfix() { local s=$1 m=$2; shift 2
@@ -347,6 +347,10 @@ if "$ORCHY" lock >/dev/null 2>&1; then fail "lock did not refuse a live holder";
 # a takeover file left by a killed contender never blocks the next one
 touch "$ORCHY_HOME/orchestrator.lock.takeover"
 kill $hp; wait $hp 2>/dev/null || true; "$ORCHY" lock | grep -q '^locked' || fail "lock did not replace a stale holder"; "$ORCHY" unlock >/dev/null; "$ORCHY" lock >/dev/null || fail "relock"
+# a lead lives until stopped, however slowly the host ran the steps since its launch: 25 s on, the cap counts it and the snapshot lists it
+cp "$ORCHY_HOME/prompts/x-plan.md" "$T/cap/home 2/prompts/y-a2.md"; while [ $(($(date +%s) - tc)) -le 25 ]; do sleep 1; done
+o=$(ORCHY_HOME="$T/cap/home 2" "$ORCHY" launch y-a2 x acct-a 2>&1 || true); grep -q 'across programs (cap 2)' <<<"$o" || fail "the cap lost leads launched 25 s ago: $o"
+[ "$("$ORCHY" snapshot 2>/dev/null | grep -c '^alive x-c[123] ')" = 2 ] || fail "the snapshot lost leads launched 25 s ago"
 for f in "$T"/cap/*/leads/*.started; do read -r p _ < "$f"; kill "$p" 2>/dev/null || true; done; for f in "$MOCK_DIR"/gc.*; do kill "$(cat "$f")" 2>/dev/null || true; done
 # triage mode refuses worktrees, leads and merges in one guard
 cp "$ORCHY_HOME/orchy.json" "$T/orchy.bak"; jq '.mode="triage"' "$T/orchy.bak" > "$ORCHY_HOME/orchy.json"
@@ -366,7 +370,7 @@ o=$("$ORCHY" launch x-closeout x acct-e 2>&1 || true); grep -q 'close-out PR q-c
 jq -n '[{headRefName:"x-closeout"}]' > "$MOCK_DIR/open.json"; "$ORCHY" launch x-closeout x acct-e >/dev/null || fail "a lane's own open close-out PR blocked its close-out lead"
 o=$("$ORCHY" launch x2-closeout x acct-f 2>&1 || true); grep -q 'close-out lead x-closeout is alive' <<<"$o" || fail "two close-out leads ran at once: $o"
 grep -q -- '--state open --limit 1000' "$MOCK_DIR/gh.log" || fail "the close-out PR check reads gh's default 30 PRs"
-rm -f "$MOCK_DIR/open.json"
+rm -f "$MOCK_DIR/open.json"; "$ORCHY" stop x-closeout >/dev/null
 # receipt: a session counts its last (running-total) result once; a killed run adds deduped, unpriced usage; only closed issues count
 HR="$T/cap/rcpt"; mkdir -p "$HR"; cp "$ORCHY_HOME/orchy.json" "$ORCHY_HOME/local.json" "$HR/"; cp -r "$HERE/tests/mocks/orchy/receipt/." "$HR/"
 find "$HR/leads" "$HR/reports" "$HR/watch" -type f -exec touch -d 2026-10-24T03:00:00Z {} +
@@ -615,8 +619,8 @@ A note "$gq" "answered: ready" >/dev/null && A lane "$gq" x "a repo change" >/de
 o=$(lt "$gq: Beta: the onboarding fixes"); grep -q '^x-lt launched on acct-a' <<<"$o" || fail "launch with a ready goal's line: $o"; "$ORCHY" stop x-lt >/dev/null
 o=$(lt "Context: on the home page because my landlord asked twice"); grep -q 'copies the owner' <<<"$o" || fail "launch with a copied sentence: $o"
 printf 'Lane x for acct-a\n' > "$ORCHY_HOME/briefs/x.md"; o=$(lt "$l: Show a greeting on the home page"); grep -q 'banned text' <<<"$o" || fail "launch with a banned lane brief: $o"; rm "$ORCHY_HOME/briefs/x.md"
-o=$(lt "$l: Show a greeting on the home page"); grep -qE 'refused: (the|.* is not laned|.*copies)|SENSITIVE|LEAK' <<<"$o" && fail "launch refused a clean ask line: $o"
-printf 'You are a subagent.\n' > "$ORCHY_HOME/prompts/x-say.md"; MOCK_LEAD_SECS=30 "$ORCHY" launch --force-cap x-say x acct-b >/dev/null || fail "launch x-say"
+o=$(lt "$l: Show a greeting on the home page"); grep -qE 'refused: (the|.* is not laned|.*copies)|SENSITIVE|LEAK' <<<"$o" && fail "launch refused a clean ask line: $o"; "$ORCHY" stop x-lt >/dev/null
+printf 'You are a subagent.\n' > "$ORCHY_HOME/prompts/x-say.md"; "$ORCHY" launch --force-cap x-say x acct-b >/dev/null || fail "launch x-say"
 o=$("$ORCHY" say x-say "remember: home page because my landlord asked twice" 2>&1 || true); grep -q 'copies the owner' <<<"$o" || fail "say queued a copied sentence: $o"
 o=$("$ORCHY" say x-say "$(cat "$T/p3")" 2>&1 || true); grep -q 'SECRET' <<<"$o" || fail "say queued a secret: $o"
 o=$("$ORCHY" say x-say "$l: Show a greeting" 2>&1 || true); grep -q 'not its stored public wording' <<<"$o" || fail "say queued a reworded ask: $o"
@@ -668,11 +672,11 @@ n=$(en); "$ORCHY" unlock >/dev/null; one "$n" '.kind == "seat.unlock"' unlock
 "$ORCHY" lock >/dev/null
 printf 'work\nARC_FAILED: gate red\nretry\nARC_FAILED: gate red again\n' > "$ORCHY_HOME/reports/x-ev.md"; printf 'You are a subagent.\n' > "$ORCHY_HOME/prompts/x-ev.md"
 sha=$(printf 'ARC_FAILED: gate red again' | sha256sum | cut -d' ' -f1)
-n=$(en); MOCK_LEAD_SECS=30 "$ORCHY" launch --force-cap x-ev x acct-b >/dev/null || fail "launch x-ev"
+n=$(en); "$ORCHY" launch --force-cap x-ev x acct-b >/dev/null || fail "launch x-ev"
 one "$n" ".kind == \"lead.launch\" and .key == \"x-ev\" and .lane == \"x\" and .prior == \"ARC_FAILED\" and .prior_failed_lines == 2 and .prior_failed_sha == \"$sha\"" "a relaunch over a failed report"
 "$ORCHY" state | jq -e '.leads[] | select(.key == "x-ev") | .alive and .lane == "x" and .weight == "heavy" and (.newest.cmd | type) == "string" and (.quiet_s | type) == "number" and .stalled == false' >/dev/null || fail "state of a live lead: $("$ORCHY" state | jq -c '.leads')"
 n=$(en); "$ORCHY" stop x-ev >/dev/null; one "$n" '.kind == "lead.stop" and .key == "x-ev"' stop
-n=$(en); MOCK_LEAD_SECS=30 "$ORCHY" resume --force-cap x-ev x acct-b 00000000-0000-4000-8000-000000000009 >/dev/null || fail "resume x-ev"
+n=$(en); "$ORCHY" resume --force-cap x-ev x acct-b 00000000-0000-4000-8000-000000000009 >/dev/null || fail "resume x-ev"
 one "$n" '.kind == "lead.resume" and .key == "x-ev" and .prior_failed_lines == 2' resume; "$ORCHY" stop x-ev >/dev/null; "$ORCHY" unlock >/dev/null
 # a lead stopped by a usage limit is LIMITED until its reset, and only the account it hit waits for that
 "$ORCHY" lock >/dev/null; printf 'You are a subagent.\n' > "$ORCHY_HOME/prompts/x-lim.md"; rs=$(( ($(date +%s) / 3600 + 2) * 3600 ))
@@ -699,7 +703,7 @@ rm "$E"; mkfifo "$E"; timeout 10 "$ORCHY" lock >/dev/null || fail "an event wait
 # the headroom that expires soonest first, and a renamed account launches by its key
 HA="$T/cap/acct"; CA="$T/cu-a"; PA="$T/acct-policy.json"; mkdir -p "$HA/prompts" .claude/worktrees/acc; cp "$ORCHY_HOME/orchy.json" "$HA/"
 jq '.accounts = {use: ["p-bravo"], never: ["p-mike"]}' "$K/examples/local.example.json" > "$HA/local.json"
-AC() { MOCK_LEAD_SECS=${MOCK_LEAD_SECS:-120} ORCHY_HOME="$HA" MOCK_CU="$CA" ORCHY_ACCOUNTS="$PA" "$ORCHY" "$@"; }
+AC() { ORCHY_HOME="$HA" MOCK_CU="$CA" ORCHY_ACCOUNTS="$PA" "$ORCHY" "$@"; }
 roster "$CA" p-echo p-alpha p-bravo p-charlie p-delta p-echo p-fox p-golf p-hotel p-india p-juliet p-kilo p-lima-new=p-lima p-mike p-oscar p-zulu
 cu_rows() { { row p-alpha 60 20; row p-bravo 60 100; row p-charlie 20 5; row p-delta 90 100; row p-echo 90 100; row p-fox 25 150
   row p-golf 90 100 80 10800; row p-hotel 90 -1; row p-india 84 null; row p-juliet 90 100 80 60 "logged out"; row p-kilo 90 100 0
@@ -765,9 +769,9 @@ for f in "$HA"/leads/*.started; do read -r p _ < "$f"; kill "$p" 2>/dev/null || 
 for k in r0 r1 r2; do printf 'You are a subagent.\n' > "$HA/prompts/acc-$k.md"; done
 HB="$T/cap/acct2"; mkdir -p "$HB/prompts"; cp "$HA/orchy.json" "$HA/local.json" "$HB/"; cp "$HA/prompts/acc-r2.md" "$HB/prompts/"
 ORCHY_HOME="$HB" "$ORCHY" lock >/dev/null || fail "lock the racing home"
-MOCK_LEAD_SECS=30 AC launch acc-r0 acc p-alpha >/dev/null || fail "first heavy lead on p-alpha"
-: > "$T/race.log"; ( MOCK_LEAD_SECS=30 AC launch acc-r1 acc auto >> "$T/race.log" 2>&1 ) & r1=$!
-( MOCK_LEAD_SECS=30 ORCHY_HOME="$HB" MOCK_CU="$CA" ORCHY_ACCOUNTS="$PA" "$ORCHY" launch acc-r2 acc auto >> "$T/race.log" 2>&1 ) & r2=$!; wait "$r1" "$r2" || true
+AC launch acc-r0 acc p-alpha >/dev/null || fail "first heavy lead on p-alpha"
+: > "$T/race.log"; ( AC launch acc-r1 acc auto >> "$T/race.log" 2>&1 ) & r1=$!
+( ORCHY_HOME="$HB" MOCK_CU="$CA" ORCHY_ACCOUNTS="$PA" "$ORCHY" launch acc-r2 acc auto >> "$T/race.log" 2>&1 ) & r2=$!; wait "$r1" "$r2" || true
 [ "$(grep -oE ' on p-[a-z]+ ' "$T/race.log" | sort | tr -d ' ' | paste -sd, -)" = "onp-alpha,onp-bravo" ] || fail "two programs racing for the last slot: $(cat "$T/race.log")"
 # a launch that waited on the spawn lock checks the seat again inside it
 fake_claude 600 & s2=$!; sess="$sess $s2"; exec {sl}>"$T/cap/.spawn.lock"; flock "$sl"
