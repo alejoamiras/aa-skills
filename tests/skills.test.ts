@@ -4,21 +4,26 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
 
-// Claude Code and Codex read the same SKILL.md, and each tolerates some invalid front matter in its own way (an
-// unquoted ": " in a description, for one); only strict YAML reads the same in every loader.
+// Each harness recovers some invalid front matter its own way (an unquoted ": ", for one), and Codex skips a skill
+// whose front matter has a duplicate key (which Bun.YAML takes silently), a blank description or a name over 64 chars.
 test("every skill's front matter is strict YAML with a string name and description", async () => {
   const files = [...new Glob("skills/*/SKILL.md").scanSync(ROOT)].sort();
   expect(files.length).toBeGreaterThan(0);
   const bad: string[] = [];
   for (const file of files) {
-    const fm = /^---\n([\s\S]*?)\n---\n/.exec(await Bun.file(join(ROOT, file)).text())?.[1];
+    const fm = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(await Bun.file(join(ROOT, file)).text())?.[1];
     if (fm === undefined) {
       bad.push(`${file}: no front matter between --- lines`);
       continue;
     }
+    const keys = fm.split(/\r?\n/).flatMap((l) => /^([\w-]+):(?:\s|$)/.exec(l)?.[1] ?? []);
+    const dup = keys.filter((k, i) => keys.indexOf(k) !== i);
+    if (dup.length) bad.push(`${file}: duplicate key ${dup.join(", ")}`);
     try {
       const meta = Bun.YAML.parse(fm) as Record<string, unknown> | null;
-      if (typeof meta?.name !== "string" || typeof meta.description !== "string") bad.push(`${file}: name and description must be strings`);
+      const { name, description } = meta ?? {};
+      if (typeof name !== "string" || !name.trim() || name.length > 64) bad.push(`${file}: name must be a string of 1 to 64 characters`);
+      if (typeof description !== "string" || !description.trim()) bad.push(`${file}: description must be a non-blank string`);
     } catch (e) {
       bad.push(`${file}: ${(e as Error).message}`);
     }
