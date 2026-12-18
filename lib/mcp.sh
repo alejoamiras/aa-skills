@@ -267,7 +267,8 @@ mcp_validate() {
   ((rc == 0)) || mcp_fail "claude plugin validate rejects $1 (run it yourself to see why)"
 }
 
-# The test and mcp_quiet run inside config_update, under its lock, so an entry edited since the listing stays.
+# The test and mcp_quiet run inside config_update, under its lock, so an entry edited since the listing stays
+# and a duplicate added to the shared set since mcp_load_shared blocks the write.
 # Prune holds the usage refresh lock, which a refresh that runs Claude on every account also takes, across
 # the write; a holder past its stale age can still lose it.
 mcp_delete() {

@@ -167,8 +167,8 @@ mc_ok "secret lines name server and field only" eval 'test "$(grep -c "^secret" 
 mc_ok "candidate: no link lines, nothing leaked" eval '! grep -q "not linked" "$S/out" && mc_no_mark'
 
 # Shared entries on one endpoint, every account holding identical copies: Claude Code loads only the first.
-mc_reset; "$REALJQ" --arg x "$MARK" '.mcpServers += {"dup-a": {"type": "http", "url": ("http://127.0.0.1/dup/" + $x), "headersHelper": "cat a"},
-  "dup-b": {"type": "http", "url": ("http://127.0.0.1/dup/" + $x), "headersHelper": "cat b"}, "dup-c": {"type": "sse", "url": ("HTTP://127.0.0.1:80/dup/" + $x + "/?#f")},
+mc_reset; "$REALJQ" --arg x "$MARK" '.mcpServers += {"dup-a": {"type": "http", "url": ("http://127.0.0.1/dup/" + $x), "headersHelper": ("cat a" + $x)},
+  "dup-b": {"type": "http", "url": ("http://127.0.0.1/dup/" + $x), "headersHelper": ("cat b" + $x)}, "dup-c": {"type": "sse", "url": ("HTTP://127.0.0.1:80/dup/" + $x + "/?#f")},
   "dup-d": {"command": "run-dup"}, "dup-e": {"command": "run-dup", "args": [], "env": {}}}' "$P/.mcp.json" > "$S/tmp.json" && mv "$S/tmp.json" "$P/.mcp.json"
 for h in "$HOME/.claude.json" "$A/a1/.claude.json" "$A/k-b/.claude.json"; do mc_cfg "$h"; done; before=$(mc_sum "$A/a1/.claude.json")
 mc_rc 2 "shared servers on one endpoint: check <dir> refuses" "$CU" mcp check "$P"
