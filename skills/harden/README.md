@@ -54,7 +54,7 @@ Effort scales **agent intelligence and depth, never phase composition** — all 
 
 | Effort | Map | Per-cluster agents | Gemini, when on | Cross-rebuttal | Coordinator | Verification |
 |---|---|---|---|---|---|---|
-| `low` | Haiku | Claude Haiku + Codex (minimal) | +1 pass | — | Sonnet | top 3 |
+| `low` | Haiku | Claude Haiku + Codex (low) | +1 pass | — | Sonnet | top 3 |
 | `medium` | Sonnet | Claude Sonnet + Codex (medium) | +1 pass | — | Sonnet | top 5 |
 | `high` ← default | Sonnet | Claude Sonnet + Codex (xhigh) | +1 pass | light | Fable | top 10 |
 | `max` | Fable | Claude Fable + Codex (xhigh) | +1 pass | full | Codex xhigh | all Medium+ |

@@ -561,7 +561,7 @@ cs_t "defaults: kimi resume exports the table's kimi.consult effort" sh -c '[ "$
 # cannot give a value stops the call before any CLI runs, codex --version included.
 { mkdir -p "$S/mt/skills" "$S/mt/lib" && cp -R "$ROOT/skills/codex" "$ROOT/skills/claude" "$S/mt/skills/" &&
   cp "$ROOT/lib/consult.sh" "$ROOT/lib/director.sh" "$ROOT/lib/models.sh" "$S/mt/lib/" &&
-  jq '.defaults.codex.consult = {model: "gpt-9.9-sentinel", effort: "minimal"}' "$ROOT/lib/models.json" > "$S/mt/lib/models.json"; } ||
+  jq '.defaults.codex.consult = {model: "gpt-9.9-sentinel", effort: "medium"}' "$ROOT/lib/models.json" > "$S/mt/lib/models.json"; } ||
   { echo "FAIL  fixture setup: the table's tree"; exit 1; }
 MT="$S/mt/skills"
 # cs_nothing <line>: exit 2, that one stderr line, no stdout, no CLI call, and no dir made under TMPDIR since cs_tmp
@@ -569,7 +569,7 @@ cs_tmp() { TMPN=$(ls -A "$S/tmp" | wc -l); }
 cs_nothing() { [ "$(cat "$S/rc")" = 2 ] && [ ! -s "$S/o" ] && [ "$(wc -l < "$S/e")" -eq 1 ] && grep -qxF -- "$1" "$S/e" && [ -z "$(ls -A "$S/calls")" ] &&
   [ "$(ls -A "$S/tmp" | wc -l)" -eq "$TMPN" ]; }
 cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
-cs_t "table: a call that names nothing sends the table's model and effort" cs_codex gpt-9.9-sentinel minimal
+cs_t "table: a call that names nothing sends the table's model and effort" cs_codex gpt-9.9-sentinel medium
 mv "$S/bin/jq" "$S/jq.off" || { echo "FAIL  fixture setup: hide jq"; exit 1; }
 cs_tmp; cs_def "$MT/codex/scripts/run-codex.sh" "$P" "$S/plain"
 cs_t "table: with no jq, a call that needs a default names the fix and starts nothing" cs_nothing \
