@@ -36,7 +36,7 @@ oc_prepare() {
   [ -f "$H/briefs/_codex.md" ] || { echo "refused: no briefs/_codex.md: render templates/codex-lead.md there before a Codex lead" >&2; exit 1; }
   declare -gA OC_HOME=()
   for c in $cands; do
-    h=$(codex-usage home "$c" 2>/dev/null) && [ -d "$h" ] && [ ! -L "$h" ] || { echo "refused: codex-usage has no home for $c" >&2; exit 1; }
+    h=$(codex-usage home "$c") && [ -d "$h" ] && [ ! -L "$h" ] || { echo "refused: codex-usage has no home for $c" >&2; exit 1; }
     OC_HOME[$c]=$h
   done
   OC_NOTE=0; [ -z "$sb" ] || [ "$OC_PM" != auto ] || OC_NOTE=1

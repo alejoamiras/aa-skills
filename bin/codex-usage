@@ -416,7 +416,7 @@ table() {
     c_pl+=("$(credits_plain "${cr}" "${un}")"); c_pa+=("$(paint_credits "${cr}" "${un}")")
   done <<< "${rows}"
 
-  ((${#n_c[@]})) || die "no accounts to show: nothing logged into ~/.codex — run: codex login, or codex-usage add <name>"
+  ((${#n_c[@]})) || die_no_rows "codex login"
 
   local i
   for ((i = 0; i < ${#n_c[@]}; i++)); do

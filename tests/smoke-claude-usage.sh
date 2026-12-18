@@ -225,11 +225,11 @@ t "add: setup-token output on stdin is saved, 0600" sh -c 'grep -qx "$1" "$2" &&
 t "add: one success line with the expiry month" grep -q '^✓ tok-one saved (token, expires ~[0-9]\{4\}-[0-9]\{2\})$' "$S/add.out"
 "$CU" add tok-arg "$TOK" > "$S/arg.out" 2>&1; rc=$?; echo "not a token" | "$CU" add tok-junk > "$S/junk.out" 2>&1; rc2=$?
 t "add: a token as an argument, or junk on stdin, is refused and creates nothing" test "$rc" -ne 0 -a "$rc2" -ne 0 -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-arg" -a ! -e "$CLAUDE_ACCOUNTS_ROOT/tok-junk"
-printf '%s' "$TOK" | "$CU" add tok-two > /dev/null 2>&1
+printf '%s' "$TOK" | "$CU" add tok-two > /dev/null 2>&1; rm "$CLAUDE_ACCOUNTS_ROOT/tok-two/oauth-token.added"   # added before add dates
 
 "$CU" refresh
-{ cat "$S/add.out" "$S/arg.out" "$S/junk.out"; "$CU" list; "$CU" --json; "$CU"; "$CU" statusline; "$CU" best; "$CU" show tok-one; } > "$S/all.out" 2>&1
-tn "token: never printed by add/list/json/table/statusline/best/show" grep -q canaryTOKEN "$S/all.out"
+{ cat "$S/add.out" "$S/arg.out" "$S/junk.out"; "$CU" list; "$CU" --json; "$CU"; "$CU" statusline; "$CU" best; "$CU" show tok-two; } > "$S/all.out" 2>&1
+tn "token: never printed by add/list/json/table/statusline/best/show, nor a shell error for a missing add date" grep -qE "canaryTOKEN|No such file" "$S/all.out"
 t "token: list, table and json carry its days left" sh -c 'grep -q "tok-one .*(token, 36[45]d left)" "$1" && grep -q "token 36[45]d" "$2" &&
   grep -q "\"account\":\"tok-one\".*\"plan\":\"token\".*\"token_days_left\":36[45]" "$3"' _ <("$CU" list) <("$CU") <("$CU" --json)
 
@@ -371,11 +371,11 @@ t "pairing: never by org on a team plan" grep -q '"account":"main","active":true
 rm -f "$HOME/.claude/plan"
 # The second best and the run read a snapshot taken before the logout.
 ER="$S/empty-root"; mkdir -p "$ER/solo"; ahead 2 > "$ER/solo/reset"; er() { env -u CLAUDE_USAGE_SKIP_MAIN CLAUDE_USAGE_MODEL=sonnet CLAUDE_ACCOUNTS_ROOT="$ER" XDG_CACHE_HOME="$S/cache-er" "$CU" "$@"; }
-er refresh; b=$(er best); touch "$HOME/.claude/loggedout"; b="$b|$(er best)"; er run -p x 2> /dev/null; l=$(last); { er run main; er resolve =main; er show main; } > "$S/er.err" 2>&1
-er > "$S/er.out"; er --json >> "$S/er.out"; er refresh; er statusline >> "$S/er.out"; c=$(er current); rm "$HOME/.claude/loggedout"
-t "empty slot: no main row or note; the legend says so, the status line names no account" sh -c '! grep -q main "$1" && grep -q "nothing logged into ~/.claude ·" "$1" && grep -q "^unknown acct" "$1"' _ "$S/er.out"
-t "empty slot: never current or picked; named, it is refused, nothing launched there" sh -c 'case $6 in "main (idle"*"|solo ("*) ;; *) exit 1 ;; esac; [ "$1" = "?" ] &&
-  [ "${3#dir=$2/solo }" != "$3" ] && [ "$(grep -cx "main: ~/.claude is not logged in" "$4")" = 3 ] && [ "$(tail -1 "$5")" = "$3" ]' _ "$c" "$ER" "$l" "$S/er.err" "$CALLS" "$b"
+er refresh; b=$(er best); touch "$HOME/.claude/loggedout"; b="$b|$(er best)"; er run -p x 2> /dev/null; l=$(last); { er run main; er resolve =main; er show main; CLAUDE_ACCOUNT=main "$RUNC" "$ER/solo/reset" "$S" low; } > "$S/er.err" 2>&1
+er > "$S/er.out"; er --json >> "$S/er.out"; er refresh; er statusline >> "$S/er.out"; c=$(er current); env -u CLAUDE_USAGE_SKIP_MAIN CLAUDE_ACCOUNTS_ROOT="$S/none" XDG_CACHE_HOME="$S/cache-en" "$CU" >> "$S/er.out" 2>&1; rm "$HOME/.claude/loggedout"
+t "empty slot: no main row or note; the legend says so, the status line names no account; alone, the table says why it is empty" sh -c '! grep -q main "$1" && grep -q "nothing logged into ~/.claude ·" "$1" && grep -q "^unknown acct" "$1" && grep -q "^no accounts to show: nothing logged into ~/.claude" "$1"' _ "$S/er.out"
+t "empty slot: never current or picked; named, it is refused, a consult on it says why, nothing launched there" sh -c 'case $6 in "main (idle"*"|solo ("*) ;; *) exit 1 ;; esac; [ "$1" = "?" ] &&
+  [ "${3#dir=$2/solo }" != "$3" ] && [ "$(grep -cx "main: ~/.claude is not logged in" "$4")" = 4 ] && [ "$(tail -1 "$5")" = "$3" ]' _ "$c" "$ER" "$l" "$S/er.err" "$CALLS" "$b"
 t "probe: no proxy, and no TLS key log reaches curl" sh -c 'grep -q -- "--noproxy \*" "$1" && ! grep -q "keylog=/" "$1"' _ "$NET/argv"
 { SSLKEYLOGFILE=/k XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" --json; printf '%s' "$TK_FREE" | XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" add tk-free;
   XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" show tk-free; XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" run tk-free -p x; } > "$S/xt.out" 2>&1 \

@@ -174,9 +174,12 @@ touch "$M/loggedout" "$W/noreply" "$PL/noreply"; "$CX" refresh; rm "$W/noreply" 
 cx_t "empty slot: a logout replaces the slot's row even when every other row is an older one kept" sh -c '"$1" --json --cached > "$2" &&
   ! grep -q "\"main\"" "$2" && grep -q "\"account\":\"work\"" "$2"' _ "$CX" "$S/ek.json"
 ne() { env CODEX_ACCOUNTS_ROOT="$S/none" XDG_CACHE_HOME="$S/cache-e" "$CX" "$@"; }
-rm "$M/loggedout"; ne refresh; b=$(ne --json --cached); touch "$M/loggedout"; ne refresh; b="$b|$(ne --json --cached)"; ne > "$S/ne.out" 2>&1; rm "$M/loggedout"
+rm "$M/loggedout"; ne refresh; b=$(ne --json --cached); touch "$M/loggedout"; ne refresh; b="$b|$(ne --json --cached)"; ne > "$S/ne.out" 2>&1
+echo x > "$S/prompt"; rm -f "$CALLS"; CODEX_ACCOUNT=main CODEX_ACCOUNTS_ROOT="$S/none" XDG_CACHE_HOME="$S/cache-e" "$ROOT/skills/codex/scripts/run-codex.sh" "$S/prompt" "$P" low > /dev/null 2> "$S/nc.err"; rc=$?; rm "$M/loggedout"
 cx_t "empty slot alone: the refresh replaces its old row with none; the table says why it is empty" sh -c 'case $(printf %s "$1" | tr -d "[:space:]") in "["*\"main\"*"]|[]") ;; *) exit 1 ;; esac
   grep -q "nothing logged into ~/.codex" "$2"' _ "$b" "$S/ne.out"
+cx_t "empty slot alone: a consult on main says why it cannot run there, and starts nothing" sh -c 'test "$1" = 2 &&
+  grep -qx "main: ~/.codex is not logged in" "$2" && ! grep -q "argv=exec" "$3"' _ "$rc" "$S/nc.err" "$CALLS"
 touch "$M/noreply"
 cx_t "a slot that does not answer keeps its row and note, and resolves by name" sh -c '"$1" | grep -q "main: no answer from codex app-server" && test "$("$1" home main)" = "$2"' _ "$CX" "$M"
 rm -f "$M/noreply" "$M/spent" "$M/credits" "$W/spent" "$PL/spent"
