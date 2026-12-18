@@ -905,7 +905,7 @@ finalize() { mark_active | rank_rows | cut -f2-; }
 gather() {
   local rows lt tt
   mkdir -p "${CACHE_DIR}" || return 1
-  lt=$(mktemp); tt=$(mktemp)
+  lt=$(mktemp) && tt=$(mktemp) || { rm -f "${lt}"; return 1; }
   gather_logins > "${lt}" &
   token_rows "${TOKEN_MODE}" > "${tt}" &
   wait

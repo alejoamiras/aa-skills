@@ -53,7 +53,7 @@ slot_out() {
   ((SLOT_OUT))
 }
 
-# Exits 1 when no account has a row to show; $1 is the command that logs into the slot. Every account but a logged-out
+# Exits 1 when the probes left no row to show; $1 is the command that logs into the slot. Every account but a logged-out
 # slot probes to a row, so with an account to probe, the slot is why.
 die_no_rows() {
   [[ -n $(account_rows) ]] || die "no accounts found. Add one: ${TOOL} add <name>"

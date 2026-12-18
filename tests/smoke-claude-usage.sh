@@ -228,7 +228,7 @@ t "add: a token as an argument, or junk on stdin, is refused and creates nothing
 printf '%s' "$TOK" | "$CU" add tok-two > /dev/null 2>&1; rm "$CLAUDE_ACCOUNTS_ROOT/tok-two/oauth-token.added"   # added before add dates
 
 "$CU" refresh
-{ cat "$S/add.out" "$S/arg.out" "$S/junk.out"; "$CU" list; "$CU" --json; "$CU"; "$CU" statusline; "$CU" best; "$CU" show tok-one; } > "$S/all.out" 2>&1
+{ cat "$S/add.out" "$S/arg.out" "$S/junk.out"; "$CU" list; "$CU" --json; "$CU"; "$CU" statusline; "$CU" best; "$CU" show tok-two; } > "$S/all.out" 2>&1
 tn "token: never printed by add/list/json/table/statusline/best/show, nor a shell error for a missing add date" grep -qE "canaryTOKEN|No such file" "$S/all.out"
 t "token: list, table and json carry its days left" sh -c 'grep -q "tok-one .*(token, 36[45]d left)" "$1" && grep -q "token 36[45]d" "$2" &&
   grep -q "\"account\":\"tok-one\".*\"plan\":\"token\".*\"token_days_left\":36[45]" "$3"' _ <("$CU" list) <("$CU") <("$CU" --json)
