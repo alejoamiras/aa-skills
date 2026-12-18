@@ -1,6 +1,6 @@
 # Bootstrap and resume
 
-The orchestrator reads this on the first `/start-orchy` in a repo and on every resume, once any owner ask is captured (SKILL.md, Rules), before any other step. Phase 0 is here; Phase 1 to Phase 4 and the section names in parentheses (Answers, Capacity, What waits on the owner is a request) are SKILL.md's.
+The orchestrator reads this on the first `/start-orchy` in a repo and on every resume. On a resume, an owner ask that came with it is captured before anything else (SKILL.md, Rules); on a first run `ask add` needs `orchy.json`, so the ask is captured as soon as step 2 writes it (from scratch: `references/from-scratch.md` step 3), and until then the owner's words stay in this session. Phase 0 is here; Phase 1 to Phase 4 and the section names in parentheses (Answers, Capacity, What waits on the owner is a request) are SKILL.md's.
 
 ## Phase 0: bootstrap (the first run in a repo; ≤ 5 questions)
 

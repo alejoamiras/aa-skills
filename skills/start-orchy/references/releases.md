@@ -66,7 +66,7 @@ For each `ACT:`: `scan <pr> <sha> --base <base>` for a merge (the base the act m
 
 **Versions.** A leg whose version breaks the version rule ends `LEAD_BLOCKED: version <v> waits for the owner`: `ask note askN "waiting: version <v>"`, and the owner's reply is a fresh `ask go`.
 
-**The sync.** The back-sync (base the trunk, head `release.sync.head`) merges under the go where the trunk allows its method. Where `sync.blocked_by` names a rule (linear history on the trunk, a required review), it is the owner's `STEP:`, a Done request on `pr:N`.
+**The sync.** The back-sync (base the trunk, head `release.sync.head`) merges under the go where the trunk allows its method. Where `sync.blocked_by` names a rule (linear history on the trunk, a required review), it is the owner's `STEP:`, a Done request on `pr:N` that each tick refreshes with the PR's checks.
 
 ## Hotfixes
 
