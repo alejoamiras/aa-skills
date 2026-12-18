@@ -81,7 +81,7 @@ Each rule was paid for once. The orchestrator reads this file before its first t
 - **Answers queue while no seat is held, and none expires by age**: the revision decides staleness at take time, and the next seat takes them at resume. A take cannot commit across a seat move: the takeover lock holds the seat from the recheck to the commit.
 - **The boundary, as it is.** The answers and requests folders are 700 beside the ledger, files 600, symlinked or foreign-owned ones refused, and only the seat holder takes. Two guards stop a lead from answering by accident or on a naive injected instruction: the common brief's line never to run `orchy.sh` or connect to the viewer's socket, and the refusal of every writer whose ancestry holds a live lead. Neither stops a determined process running as the owner, which can detach from its lead or write the inbox directly, as it can write the ask ledger or type into the orchestrator's pane; once the viewer sends answers, so can any program that reaches its port. That is why no answer carries the owner's authority.
 
-## Proportion (the one authoritative statement lives in the common brief)
+## Proportion (blueprint's Required: Proportion is the one authoritative statement; the common brief carries the leads' copy)
 
 A finding becomes a change only once its path is written (initial conditions, actions, order, the invariant broken, the consequence) and the consequence matters. A finding that needs unsupported conditions is a closed `known-limit` issue with its reopening condition. A review round fixes bugs, adds tests and makes local changes; a fix that adds persistent state, a lifecycle, a protocol, a recovery policy or a public contract stops for approval. Later rounds verify; they do not reopen.
 

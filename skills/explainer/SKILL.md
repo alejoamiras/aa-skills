@@ -133,7 +133,7 @@ The driver launches the job as a **background worker** right after it publishes 
 
 ## The key: one of the named exceptions to the secrets rule
 
-The owner chose a plaintext key file for this one key (AGENTS.md → Defaults): `~/.config/elevenlabs/.env`, mode 600, outside every repo, holding `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID`. The key must be restricted to Text to Speech, with a monthly character quota. The `gemini` skill's API key is the only other exception; no other key joins either by analogy.
+The owner chose a plaintext key file for this one key (AGENTS.md → Defaults): `~/.config/elevenlabs/.env`, mode 600, outside every repo, holding `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID`. The key must be restricted to Text to Speech, with a monthly character quota. AGENTS.md → Defaults names the others, the `gemini` skill's API key among them; no other key joins them by analogy.
 
 - Only `scripts/tts.ts` reads the key, and only when launched by `scripts/narrate.sh`. The launcher strips the environment and gives Bun an empty home and working directory, so no Bun preload, bunfig or `.env` loads beside it. The key never sits in an argv or an inherited environment.
 - `tts.ts` parses the file (never sources it), reads only those two names, and refuses a file other users can read.

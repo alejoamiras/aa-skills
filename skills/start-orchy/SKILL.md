@@ -1,6 +1,6 @@
 ---
 name: start-orchy
-description: Runs a repository as an always-on program from the repo's root folder, and is the place the owner asks for anything about it. Every ask (a question, a change, "file it") is kept in a private local ledger, restated without private detail, and answered, run as a lane or filed; the open issues are triaged into lanes too. Spawns headless lead sessions on the owner's other claude-usage accounts (one git worktree per lane), merges converged PRs on a standing policy, turns every product decision into a signed decision page with pictures, watches PRs, issues and the trunk every two minutes, and idles when nothing is left, never inventing work. In an empty folder it first creates the repository (private by default) and proves its CI gate. The first run in a repo bootstraps the config with at most five questions; every later run resumes from the machine-local state. Use ONLY when the owner asks for it ("start orchy", "/start-orchy", "resume orchy"). Claude Code driver only; never from inside a lead or a crew worker.
+description: Runs a repository as an always-on program from its root folder, and is where the owner asks for anything about it. Every ask (a question, a change, "file it") is ledgered privately, restated without private detail, and answered, laned or filed; open issues are triaged into lanes; headless leads on other claude-usage accounts; converged PRs merged on a standing policy; idles when nothing is left, never inventing work. Use ONLY when the owner asks for it ("start orchy", "/start-orchy", "resume orchy"). Claude Code driver only; never from inside a lead or a crew worker.
 ---
 
 # start-orchy
@@ -99,7 +99,7 @@ Default when unsure: a lane. Withdrawing a laned ask first steers or stops its l
 |---|---|
 | An unsigned page | sign on `page:N`, `blocks` the lanes it decides |
 | An ask held on a question that is neither owner-level nor its wording | pick on `ask:askN` when there are options, else reply |
-| A PR a watcher hands back (`MISSING REQUIRED CHECK`, `NOT MERGED`, `state unreadable`, a `REFUSED` for a fork, an app's PR or a head that is not the lane's branch, or a `TIMEOUT` whose log carries `MISSING`) | done on `pr:N`, its steps what to fix; closed when the PR merges or closes or its watcher is re-armed |
+| A PR a watcher hands back (`MISSING REQUIRED CHECK`, `NOT MERGED`, `state unreadable`, a `REFUSED` for a fork, an app's PR, a head that is not the lane's branch or an authority no longer live, or a `TIMEOUT` whose log carries `MISSING`) | done on `pr:N`, its steps what to fix; closed when the PR merges or closes or its watcher is re-armed |
 | A choice about a PR (a test path) | pick, the PR in `blocks` |
 | A lane parked after a second `ARC_FAILED` | pick on `lane:<slug>`: retry with a named change, narrow the scope, park |
 | One release `STEP:` | done on `pr:N` for a merge, else `other:<lane>` |

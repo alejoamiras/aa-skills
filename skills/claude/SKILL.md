@@ -1,6 +1,6 @@
 ---
 name: claude
-description: Invokes the Claude Code CLI headlessly to get a second opinion from the Anthropic model family (Fable / Opus) on a plan, design, analysis, or piece of code. This is the foreign-reviewer leg for sessions driven by Codex (or any non-Claude harness) — the mirror of the `codex` skill. Use ONLY when the user explicitly asks to involve Claude ("ask claude", "have claude review", "get claude's take") or when a protocol you are running (blueprint, harden) calls for the foreign reviewer and the driver is not Claude Code. Does not invoke proactively. Inside Claude Code itself, use the Agent tool for reviews — a Claude asking Claude is not a cross-model review. The one Claude Code use is load sharing: offloading read-only or web-research worker tasks to ANOTHER `claude-usage` roster account when the user asks or this session's account is low on quota (`CLAUDE_ACCOUNT=other`, `CLAUDE_CONSULT_ROLE=worker`). Writing code goes only through `writer-claude.sh`, a separate edit-only session in one linked worktree, started when the owner asks for one or a lane brief names it.
+description: Headless Claude Code CLI, an Anthropic-family second opinion for sessions driven by Codex (or any non-Claude harness). Use ONLY when the user explicitly asks to involve Claude ("ask claude", "have claude review", "get claude's take") or a protocol you run (blueprint, harden, start-orchy, explainer, commercial) calls for the foreign reviewer and the driver is not Claude Code. Does not invoke proactively. Inside Claude Code, review with the Agent tool; its one use there is offloading read-only or web-research work to ANOTHER roster account (the user's ask or this session's low quota). Code is written only through `writer-claude.sh`, an edit-only session in one linked worktree, started only when the owner asks for one or a lane brief names it.
 ---
 
 # Ask Claude for Review
@@ -13,10 +13,11 @@ Use the `claude` CLI to get a second opinion from a different model family. Clau
 
 ## How invocation works (read this first)
 
-This skill ships with two helper scripts under `~/.agents/skills/claude/scripts/` (also linked at `~/.claude/skills/claude/scripts/`):
+This skill ships with three helper scripts under `~/.agents/skills/claude/scripts/` (also linked at `~/.claude/skills/claude/scripts/`):
 
 - `run-claude.sh` — starts a fresh headless Claude session
 - `resume-claude.sh` — appends a follow-up to an existing session
+- `writer-claude.sh` — runs a Claude Code writer that edits one linked worktree for the session that starts it (see "Writing code in a worktree" below)
 
 **Why scripts and not raw `claude -p` calls?** Each shell command runs in a fresh shell — environment variables and shell state do **not** persist between calls. A multi-step pattern like "mktemp a dir, run claude, parse the JSON, resume later" is impossible to do safely across separate calls without a global file, and fixed-path files caused cross-contamination between concurrent sessions in the codex skill's history. The scripts do the whole flow in a single process; the per-invocation temp dir lives only inside it. They print a structured trailer that you read into your transcript, which is the only "memory" that survives across shell calls.
 
@@ -103,7 +104,7 @@ Claude starts with zero context from this conversation — and, under `--safe-mo
 
 ## Writing code in a worktree (writer)
 
-`writer-claude.sh` runs a Claude Code session that edits one linked worktree for the session that starts it (its director); a turn is one `claude -p` run resuming the same session. Same commands, exits, turn lines and lead rules as `writer-codex.sh` in the `codex` skill ("Writing code in a worktree"): read the whole diff before running anything from the tree, no git on `gitconfig=changed|unknown`, no commit on `head=moved`, your git on its tree under the signing allowlist with no hooks.
+`writer-claude.sh` runs a Claude Code session that edits one linked worktree for the session that starts it (its director); a turn is one `claude -p` run resuming the same session. Same commands, exits, turn lines and lead rules as `writer-codex.sh` in the `codex` skill (its `references/writer.md`): read the whole diff before running anything from the tree, no git on `gitconfig=changed|unknown`, no commit on `head=moved`, your git on its tree under the signing allowlist with no hooks.
 
 ```bash
 ~/.claude/skills/claude/scripts/writer-claude.sh start <worktree> <prompt-file> [--name <slug>] [--model <m>] [--effort <e>] [--timeout <min>]

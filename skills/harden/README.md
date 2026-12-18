@@ -50,7 +50,7 @@ The design decisions that matter:
 
 ## What each effort level differentiates
 
-Effort scales **agent intelligence and depth, never phase composition** — all phases run at every level.
+Effort scales **agent intelligence and depth**; it changes phase composition only at Phase 2.5 (cross-rebuttal, `high` and above), and Phase 6 (filing) runs only when filing is `ask`.
 
 | Effort | Map | Per-cluster agents | Gemini, when on | Cross-rebuttal | Coordinator | Verification |
 |---|---|---|---|---|---|---|
@@ -62,7 +62,7 @@ Effort scales **agent intelligence and depth, never phase composition** — all 
 
 The coordinator deliberately switches family at `max`+: the map phase becomes Claude-heavy there, so a Codex judge at the reduce stage catches what Anthropic-family models share as blind spots.
 
-> **Models:** the top-tier slot the table calls Fable runs on the model you pick at Phase 0 — **Opus 5.5** or **Fable 5.1** (slower and more expensive), the default being `protocol.claude_leg.model` in `lib/models.json`. Sonnet and Haiku are aliases that track the newest of each. The Codex legs run on the model you pick at Phase 0 too — **GPT-6.2 Sol** (OpenAI's everyday tier) or **GPT-6.3 Astra** (strongest; OpenAI's 2026-12-14 estimate of its local messages per five hours on Plus, 18–150, is close to Sol's 17–180, at four times Sol's credits per token), the default being `protocol.codex_leg.model`.
+> **Models:** the top-tier slot the table calls Fable runs on the model you pick at Phase 0 — **Opus 5.5** or **Fable 5.1** (slower and more expensive), the default being `protocol.claude_leg.model` in `lib/models.json`. Sonnet and Haiku are aliases that track the newest of each. The Codex legs run on the model you pick at Phase 0 too — **GPT-6.2 Sol** (OpenAI's everyday tier) or **GPT-6.3 Astra** (strongest, at a higher credit cost; OpenAI's dated estimates are in the codex skill's `references/models.md`), the default being `protocol.codex_leg.model`.
 
 ## Severity, per focus
 
