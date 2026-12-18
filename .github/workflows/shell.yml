@@ -60,6 +60,7 @@ jobs:
       - run: bun test tests/budget.test.ts
       - run: bun test tests/wired.test.ts
       - run: bun test tests/models.test.ts
+      - run: bun test tests/skills.test.ts
       # A pull_request checkout is the merge commit, whose first parent is the base branch's head.
       - if: github.event_name == 'pull_request'
         run: bun checks/budget.ts --base HEAD^1
