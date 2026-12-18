@@ -1,6 +1,6 @@
 ---
 name: start-orchy
-description: Runs a repository as an always-on program from its root folder, and is where the owner asks for anything about it. Every ask (a question, a change, "file it") is ledgered privately, restated without private detail, and answered, laned or filed; open issues are triaged into lanes; headless leads on other claude-usage accounts; converged PRs merged on a standing policy; idles when nothing is left, never inventing work. Use ONLY when the owner asks ("start orchy", "/start-orchy", "resume orchy"). Claude Code driver only; never from inside a lead or a crew worker.
+description: Runs a repository as an always-on program from its root folder, and is where the owner asks for anything about it. Every ask (a question, a change, "file it") is ledgered privately, restated without private detail, and answered, laned or filed; open issues are triaged into lanes; headless leads on other claude-usage accounts; converged PRs merged on a standing policy; idles when nothing is left, never inventing work. Use ONLY when the owner asks for it ("start orchy", "/start-orchy", "resume orchy"). Claude Code driver only; never from inside a lead or a crew worker.
 ---
 
 # start-orchy

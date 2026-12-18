@@ -1,6 +1,6 @@
 ---
 name: claude
-description: Headless Claude Code CLI, an Anthropic-family second opinion for sessions driven by Codex (or any non-Claude harness). Use ONLY when the user explicitly asks to involve Claude ("ask claude", "have claude review", "get claude's take") or a protocol you run (blueprint, harden) calls for the foreign reviewer and the driver is not Claude Code. Does not invoke proactively. Inside Claude Code, review with the Agent tool; its one use there is offloading read-only or web-research work to ANOTHER roster account (user's ask or low quota). Code is written only through `writer-claude.sh`, an edit-only session in one linked worktree, started only when the owner asks for one or a lane brief names it.
+description: Headless Claude Code CLI, an Anthropic-family second opinion for sessions driven by Codex (or any non-Claude harness). Use ONLY when the user explicitly asks to involve Claude ("ask claude", "have claude review", "get claude's take") or a protocol you run (blueprint, harden) calls for the foreign reviewer and the driver is not Claude Code. Does not invoke proactively. Inside Claude Code, review with the Agent tool; its one use there is offloading read-only or web-research work to ANOTHER roster account (the user's ask or this session's low quota). Code is written only through `writer-claude.sh`, an edit-only session in one linked worktree, started only when the owner asks for one or a lane brief names it.
 ---
 
 # Ask Claude for Review
