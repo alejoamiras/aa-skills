@@ -18,7 +18,9 @@ echo '# linuxy' > "$R/skills/linuxy/SKILL.md"
 printf 'Linux\n' > "$R/skills/linuxy/platforms"
 git -C "$R" init -q -b main
 printf '#!/bin/sh\n[ "$1" = -s ] && echo "$FAKE_OS" || exec /usr/bin/uname "$@"\n' > "$S/fake/uname"
-chmod +x "$S/fake/uname"
+# Every install reads the same second, as back-to-back runs often do.
+printf '#!/bin/sh\necho 20000101-000000\n' > "$S/fake/date"
+chmod +x "$S/fake/uname" "$S/fake/date"
 
 install_as() { env HOME="$S/home" PATH="$S/fake:$PATH" FAKE_OS="$1" bash "${3:-$R}/install.sh" > "$S/out.${2:-$1}" 2>&1; }
 linked() { [ "$(readlink "$S/home/$1/skills/$2")" = "$R/skills/$2" ]; }
@@ -58,6 +60,7 @@ assert_install "unplugged: its link, made through the alias, is removed" eval 't
 ln -s "$S/elsewhere/shared-mcp" "$S/home/.claude/skills/shared-mcp"
 install_as Linux foreign
 assert_install "unplugged: someone else's link of that name is left alone" test "$(readlink "$S/home/.claude/skills/shared-mcp")" = "$S/elsewhere/shared-mcp"
+assert_install "same second: each run's backups stay out of the clone and of someone else's skill" eval 'test -z "$(find "$R/skills" "$S/elsewhere" -type l)"'
 
 echo ""
 if [ "$FAIL" = 0 ]; then echo "ALL SMOKE TESTS PASSED"; else sed 's/^/  | /' "$S"/out.*; echo "SMOKE FAILURES PRESENT"; exit 1; fi
