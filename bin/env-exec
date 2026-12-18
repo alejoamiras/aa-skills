@@ -476,7 +476,7 @@ cmd_wait() {
     fi
     sleep 2
   done
-  keyed_sanitize < "$d/run/log" 2> /dev/null || true
+  keyed_sanitize 2> /dev/null < "$d/run/log" || true
   printf 'env-exec: %s %s\n' "$1" "$st" >&2
   exit "$(keyed_code "$st")"
 }

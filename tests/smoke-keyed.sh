@@ -200,6 +200,11 @@ rpid=$!
 sleep 0.7 && kill "$rpid" 2> /dev/null
 out=$("$BIN/env-exec" wait "$ID" 2> /dev/null)
 t "ssh loss after launch: the run still finishes and wait sees it" bash -c "[ $? -eq 0 ] && grep -q late-line <<< \"\$1\"" _ "$out"
+ID=$(req nolog ./probe.sh)
+mkdir "$HOME/.agents/keyed/$ID/run" && printf 'failed cd -\n' > "$HOME/.agents/keyed/$ID/run/status"
+"$BIN/env-exec" wait "$ID" > "$S/nolog.out" 2> "$S/nolog.err"
+t "wait: a run that failed before its log exits 125 with its state line alone" sh -c '[ "$0" -eq 125 ] && [ ! -s "$1" ] &&
+  [ "$(cat "$2")" = "env-exec: $3 failed cd -" ]' "$?" "$S/nolog.out" "$S/nolog.err" "$ID"
 
 # --- create: generated and imported values reach op on stdin only ---
 ID=$(req create ./probe.sh)

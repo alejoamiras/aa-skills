@@ -580,7 +580,7 @@ tn "reserve: only the owner may extend it" pp hold pd L1 $$ "$LIVE"
 t "reserve: the owner extends it" pp hold pd L1 "$LIVE" $$
 t "reserve: ...with the new process's line" grep -q "^$$ " "$PR/pd/.launching/L1"
 tn "reserve: only the owner may release it" pp release pd L1 $$
-t "reserve: the owner releases it" sh -c '"$@" && [ ! -e "$0" ]' "$PR/pd/.launching/L1" env CLAUDE_ACCOUNTS_ROOT="$PR" XDG_CACHE_HOME="$S/cache-pp" "$CU" release pd L1 "$LIVE"
+t "reserve: the owner releases it; again, exit 1 with one line" sh -c '"$@" && [ ! -e "$0" ] || exit 1; e=$("$@" 2>&1 > /dev/null); [ $? -eq 1 ] && [ "$e" = "claude-usage: launch L1 is not held by pid ${e##* }" ]' "$PR/pd/.launching/L1" env CLAUDE_ACCOUNTS_ROOT="$PR" XDG_CACHE_HOME="$S/cache-pp" "$CU" release pd L1 "$LIVE"
 LK="$PR/pd/.claude-usage-config.lock"; mkdir "$LK"; printf '%s %s\n' "$LIVE" "$(pstart "$LIVE")" > "$LK/holder"
 pp prepare pd "$S/trusted/sub" --hold L2 "$LIVE" > /dev/null 2>&1; rc=$?
 t "lock: a live holder makes prepare give up with exit 2" test "$rc" -eq 2
@@ -592,7 +592,7 @@ t "lock: a dead holder is never stolen, by either of two callers" sh -c 'grep -q
 t "lock: the printed recovery clears it and prepare then succeeds" sh -c 'eval "$(sed -n "s/^  //p" "$0")" && "$@"' "$S/lk1" env CLAUDE_ACCOUNTS_ROOT="$PR" XDG_CACHE_HOME="$S/cache-pp" "$CU" prepare pd "$S/trusted/sub"
 mkdir "$LK"
 pp prepare pd "$S/trusted/sub" > "$S/lk3" 2>&1; rc=$?
-t "lock: a lock with no holder record gets the same recovery, never a steal" sh -c '[ "$0" -eq 2 ] && grep -q "no holder record" "$1" && [ -d "$2" ]' "$rc" "$S/lk3" "$LK"
+t "lock: a lock with no holder record gets the same recovery, never a steal, no shell error" sh -c '[ "$0" -eq 2 ] && grep -q "no holder record" "$1" && ! grep -q "/holder: " "$1" && [ -d "$2" ]' "$rc" "$S/lk3" "$LK"
 t "lock: ...which clears it" sh -c 'eval "$(sed -n "s/^  //p" "$0")" && "$@"' "$S/lk3" env CLAUDE_ACCOUNTS_ROOT="$PR" XDG_CACHE_HOME="$S/cache-pp" "$CU" prepare pd "$S/trusted/sub"
 kill "$LIVE" 2> /dev/null
 

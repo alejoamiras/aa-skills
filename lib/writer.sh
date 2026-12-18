@@ -184,11 +184,11 @@ wr_item() {
 # The .git file and the git dir's commondir still lead to the recorded git dir and clone.
 wr_pointers() {
   local g c
-  IFS= read -r g < "${WR_WT}/.git" 2> /dev/null && [[ ${g} == "gitdir: "* ]] || return 1
+  IFS= read -r g 2> /dev/null < "${WR_WT}/.git" && [[ ${g} == "gitdir: "* ]] || return 1
   g=${g#gitdir: }
   [[ ${g} == /* ]] || g="${WR_WT}/${g}"
   g=$(cd -P -- "${g}" 2> /dev/null && pwd -P) && [[ -n ${g} && ${g} == "$(cd -P -- "${WR_GITDIR}" && pwd -P)" ]] || return 1
-  IFS= read -r c < "${WR_GITDIR}/commondir" 2> /dev/null || return 1
+  IFS= read -r c 2> /dev/null < "${WR_GITDIR}/commondir" || return 1
   [[ ${c} == /* ]] || c="${WR_GITDIR}/${c}"
   c=$(cd -P -- "${c}" 2> /dev/null && pwd -P) && [[ -n ${c} && ${c} == "$(cd -P -- "${WR_COMMON}" && pwd -P)" ]]
 }

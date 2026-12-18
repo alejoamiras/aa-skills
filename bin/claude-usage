@@ -1641,7 +1641,7 @@ link_stack() {
 proc_start() {
   local s f
   if [[ -r /proc/$1/stat ]]; then
-    s=$(< "/proc/$1/stat") 2> /dev/null || return 0
+    { s=$(< "/proc/$1/stat"); } 2> /dev/null || return 0  # ungrouped, bash undoes the 2> before $(<) runs
     # Skip "pid (comm) ": comm may itself contain spaces and parentheses.
     read -r -a f <<< "${s##*) }"
     printf '%s' "${f[19]:-}"
@@ -1690,7 +1690,7 @@ CFG_LOCK=""
 config_lock() {
   local lock="$1/.claude-usage-config.lock" i=0 hp hs
   while ! claim_dir "${lock}" 2> /dev/null; do
-    read -r hp hs < "${lock}/holder" 2> /dev/null || hp=""
+    read -r hp hs 2> /dev/null < "${lock}/holder" || hp=""
     if [[ -n ${hp} ]] && ! alive_as "${hp}" "${hs}"; then
       printf 'claude-usage: %s is held by pid %s, which is no longer running.\n' "${lock}" "${hp}" >&2
       printf 'If no claude-usage command is running for this account, clear it:\n  rm -f %q && rmdir %q\n' "${lock}/holder" "${lock}" >&2
@@ -1820,7 +1820,7 @@ cmd_reserve() {
   case "${q}" in =*) key=$(literal_key "${q#=}") ;; *) key=$(resolve_key "${q}") ;; esac || exit 1
   home=$(account_home "${key}"); f="${home}/.launching/${id}"
   config_lock "${home}" || exit 2
-  read -r hp hs < "${f}" 2> /dev/null || hp=""
+  read -r hp hs 2> /dev/null < "${f}" || hp=""
   if [[ ${hp} != "${owner}" ]] || ! alive_as "${hp}" "${hs}"; then
     printf 'claude-usage: launch %s is not held by pid %s\n' "${id}" "${owner}" >&2
     rc=1

@@ -180,6 +180,12 @@ cx_t "empty slot alone: the refresh replaces its old row with none; the table sa
   grep -q "nothing logged into ~/.codex" "$2"' _ "$b" "$S/ne.out"
 cx_t "empty slot alone: a consult on main says why it cannot run there, and starts nothing" sh -c 'test "$1" = 2 &&
   grep -qx "main: ~/.codex is not logged in" "$2" && ! grep -q "argv=exec" "$3"' _ "$rc" "$S/nc.err" "$CALLS"
+# Another refresher holds the lock until the wait for it starts sleeping, so no snapshot is ever written.
+NL="$S/cache-nl/codex-usage/$(printf '%s' "$S/none" | cksum | cut -d' ' -f1)/refresh.lock"; mkdir -p "$NL" "$S/nlbin"
+printf '#!/bin/sh\nrmdir "%s" 2> /dev/null\nexec /bin/sleep "$@"\n' "$NL" > "$S/nlbin/sleep" && chmod +x "$S/nlbin/sleep"
+touch "$M/loggedout"; PATH="$S/nlbin:$PATH" CODEX_ACCOUNTS_ROOT="$S/none" XDG_CACHE_HOME="$S/cache-nl" "$CX" resume-last "$E" > /dev/null 2> "$S/nl.err"; rc=$?; rm "$M/loggedout"
+cx_t "empty slot, its refresh held by another: no snapshot to offer from, and no shell error" sh -c 'test "$1" = 1 && test ! -e "$3/snapshot.tsv" &&
+  grep -q "main: ~/.codex is not logged in" "$2" && ! grep -q "snapshot" "$2"' _ "$rc" "$S/nl.err" "${NL%/*}"
 touch "$M/noreply"
 cx_t "a slot that does not answer keeps its row and note, and resolves by name" sh -c '"$1" | grep -q "main: no answer from codex app-server" && test "$("$1" home main)" = "$2"' _ "$CX" "$M"
 rm -f "$M/noreply" "$M/spent" "$M/credits" "$W/spent" "$PL/spent"

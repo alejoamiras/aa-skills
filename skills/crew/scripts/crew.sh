@@ -69,7 +69,7 @@ T() {
 proc_start() {
   local s f
   if [[ -r /proc/$1/stat ]]; then
-    s=$(< "/proc/$1/stat") 2> /dev/null || return 0
+    { s=$(< "/proc/$1/stat"); } 2> /dev/null || return 0  # ungrouped, bash undoes the 2> before $(<) runs
     read -r -a f <<< "${s##*) }"
     printf '%s' "${f[19]:-}"
   else
