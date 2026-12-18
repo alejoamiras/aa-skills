@@ -1,7 +1,7 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { calendarDate } from "../skills/start-orchy/scripts/orchy/calendar.ts";
 import { fromDateIso8601, holds } from "../skills/start-orchy/scripts/orchy/holds.ts";
 import { render } from "../skills/start-orchy/scripts/orchy/render.ts";
@@ -93,6 +93,41 @@ describe("runbook", () => {
     const sh = `. "$1/orchy/plumbing.sh"; a=x; b=/y; c=; abs_path a; abs_path b; abs_path c; printf '%s|' "$a" "$b" "$c"`;
     const r = Bun.spawnSync(["bash", "-c", sh, "_", SCRIPTS], { cwd: T, env: { ...process.env, PWD: "/proc/self/cwd" } });
     expect(r.stdout.toString()).toBe(`${realpathSync(T)}/x|/y||`);
+  });
+});
+
+describe.skipIf(!existsSync("/proc/self/cmdline"))("session_pid", () => {
+  // A background session as Claude Code's daemon runs it: a version file under claude/versions/ exec'd by its path with
+  // argv[0] claude, so its comm is the version. A bash copy stands in for it; an extra shell keeps it off $PPID.
+  const bg = join(T, "bg/claude/versions/2.1.999");
+  const probe = join(T, "session-pid.sh");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "CLAUDE_PID"));
+  const asBg = (script: string, ...args: string[]) => Bun.spawn(["bash", "-c", 'exec -a claude "$0" -c "$@"', bg, script, ...args], { env, stdout: "pipe" });
+  const named = async (pid: number) => {
+    for (let i = 0; i < 100 && !readFileSync(`/proc/${pid}/comm`, "utf8").startsWith("2.1.999"); i++) await Bun.sleep(20);
+    expect([readFileSync(`/proc/${pid}/comm`, "utf8"), readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0")[0]]).toEqual(["2.1.999\n", "claude"]);
+  };
+  beforeAll(() => {
+    mkdirSync(dirname(bg), { recursive: true });
+    copyFileSync(realpathSync(Bun.which("bash") ?? "/bin/bash"), bg);
+    chmodSync(bg, 0o755);
+    writeFileSync(probe, '. "$1/orchy/plumbing.sh"; session_pid\n');
+  });
+  test("is the nearest ancestor whose argv[0] is claude when its comm is not, which CLAUDE_PID names", async () => {
+    const p = asBg('export CLAUDE_PID=$$; sleep 0.5; bash -c \'bash "$0" "$1"; exit $?\' "$0" "$1"; exit $?', probe, SCRIPTS);
+    await named(p.pid);
+    expect(await new Response(p.stdout).text()).toBe(`${p.pid}\n`);
+  });
+  test("is not such a process when only CLAUDE_PID names it", async () => {
+    const p = asBg("sleep 30; exit $?");
+    try {
+      await named(p.pid);
+      const r = Bun.spawnSync(["bash", probe, SCRIPTS], { env: { ...env, CLAUDE_PID: String(p.pid) } });
+      expect(r.stdout.toString()).toMatch(/^[0-9]+\n$/);
+      expect(r.stdout.toString()).not.toBe(`${p.pid}\n`);
+    } finally {
+      p.kill();
+    }
   });
 });
 

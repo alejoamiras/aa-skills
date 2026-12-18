@@ -41,15 +41,16 @@ director_skips_checks() {
 #   DIRECTOR_RANK  the lowest rung any harness ancestor's argv proves, so a looser one started below a tighter one
 #                  proves only the tighter rung
 #   DIRECTOR_ABOVE  the lowest rung of the harness ancestors above the nearest (3 when there are none)
-# A harness is a process whose comm says claude or codex, or a node or bun running Claude Code, and whose executable is
-# that CLI's (director_exe); or this user's agy as the Gemini engine starts it: exec'd from /proc/self/fd/<n>, so its
+# A harness is a process whose comm says claude or codex, or this user's whose argv[0] says claude (a background session
+# runs Claude Code's version file by its path, so its comm is the version), or a node or bun running Claude Code, and
+# whose executable is that CLI's (director_exe); or this user's agy as the Gemini engine starts it: exec'd from /proc/self/fd/<n>, so its
 # comm is all digits and only its executable says agy, with GEMINI_WORKER in its environment. Such an agy without the
 # marker, or whose executable or environment cannot be read, fails the walk; an agy run by its name is no harness.
 # Another user's processes are walked through but never read past their stat. Returns 1,
 # with DIRECTOR_WHY, when there is none, or when the walk cannot finish: an ancestor that vanishes or cannot be read,
 # one that calls itself a harness without being one (another user's included), or more than 128 of them.
 director_find() {
-  local p n kind r u x e
+  local p n kind r u x e a
   DIRECTOR_KIND="" DIRECTOR_PID="" DIRECTOR_START="" DIRECTOR_THREAD="" DIRECTOR_RANK=0 DIRECTOR_ABOVE=3 DIRECTOR_WHY=""
   [[ -r /proc/$$/stat ]] || { DIRECTOR_WHY="the director is read from /proc, so this runs on Linux only"; return 1; }
   director_stat self || { DIRECTOR_WHY="this process cannot be read"; return 1; }
@@ -73,7 +74,13 @@ director_find() {
           esac
         fi
         ;;
-      *[!0-9]* | '') ;;
+      *[!0-9]* | '')
+        if ((u == 0)); then
+          a=""
+          IFS= read -r -d '' a 2> /dev/null < "/proc/${p}/cmdline"
+          [[ ${a##*/} == claude ]] && kind=claude
+        fi
+        ;;
       *)
         if ((u == 0)); then
           x=$(readlink "/proc/${p}/exe" 2> /dev/null) ||
@@ -91,7 +98,7 @@ director_find() {
     ((u == 0)) || [[ -z ${kind} ]] || { DIRECTOR_WHY="ancestor ${p} is another user's ${kind}"; return 1; }
     if [[ -n ${kind} ]]; then
       director_exe "${kind}" "${p}" || {
-        DIRECTOR_WHY="ancestor ${p} is named ${DS_COMM}, but its executable is not that CLI's"
+        DIRECTOR_WHY="ancestor ${p} is named ${kind}, but its executable is not that CLI's"
         return 1
       }
       r=$(director_argv_rank "${kind}" "${p}" "${DN_INDEX}") || {

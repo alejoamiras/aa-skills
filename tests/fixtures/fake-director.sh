@@ -22,7 +22,7 @@ while os.environ.get("FD_DETACH") and fd_below(int(os.environ["FD_DETACH"])) and
     time.sleep(0.01)
 '
 # The fake: a copy of python3 named claude or codex, so its comm and executable pass director_exe (one named plain is
-# no harness). It runs the command after "--" with CLAUDE_PID (claude) or CODEX_THREAD_ID (codex) set to itself,
+# no harness), or one at claude/versions/<version>, which counts as claude. It runs the command after "--" with CLAUDE_PID (claude) or CODEX_THREAD_ID (codex) set to itself,
 # records the exit code in $FD_RC, and with FD_LINGER then stays alive as a live director. Its own options sit before
 # "--", where lib/director.sh reads them. With FD_QUEUE naming a dir it then serves, for up to 900 s or until that dir
 # holds a file named quit, the commands fd_as queues there, each as its own child.
@@ -31,7 +31,8 @@ import subprocess, sys
 a = sys.argv[1:]
 cmd = a[a.index("--") + 1:]
 env = {k: v for k, v in os.environ.items() if not k.startswith("FD_")}
-kind = os.path.basename(os.readlink("/proc/self/exe"))
+exe = os.readlink("/proc/self/exe")
+kind = "claude" if "/claude/versions/" in exe else os.path.basename(exe)
 if kind == "claude":
     env["CLAUDE_PID"] = str(os.getpid())
 elif kind == "codex":
@@ -62,20 +63,23 @@ sys.exit(rc)
 fd_init() {
   local py
   py=$(command -v python3) || return 1
-  mkdir -p "${FD_DIR:?}" && cp -L "${py}" "${FD_DIR}/claude" && cp -L "${py}" "${FD_DIR}/codex" && cp -L "${py}" "${FD_DIR}/plain" &&
-    cp -L "${py}" "${FD_DIR}/agy"
+  mkdir -p "${FD_DIR:?}/v/claude/versions" && cp -L "${py}" "${FD_DIR}/claude" && cp -L "${py}" "${FD_DIR}/codex" &&
+    cp -L "${py}" "${FD_DIR}/plain" && cp -L "${py}" "${FD_DIR}/agy" && cp -L "${py}" "${FD_DIR}/v/claude/versions/2.1.999"
 }
 
 # The argv that starts fake $1: agyfd and plainfd exec the copy named agy or plain from /proc/self/fd/9, as the Gemini
-# engine execs agy, so its comm is "9" and only its executable names it.
+# engine execs agy, so its comm is "9" and only its executable names it. claudebg execs the version file with argv[0]
+# claude, as Claude Code's daemon starts a background session, so its comm is the version; plainbg so execs plain.
 fd_cmd() {
   case $1 in
     agyfd | plainfd) FD_CMD=(bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/${1%fd}") ;;
+    claudebg) FD_CMD=(bash -c 'exec -a claude "$0" "$@"' "${FD_DIR}/v/claude/versions/2.1.999") ;;
+    plainbg) FD_CMD=(bash -c 'exec -a claude "$0" "$@"' "${FD_DIR}/plain") ;;
     *) FD_CMD=("${FD_DIR}/$1") ;;
   esac
 }
 
-# fd_run <claude|codex|plain|agy|agyfd|plainfd> <prefix> [<its options>...] -- <command>...: runs the command under a detached fake. Its stdout
+# fd_run <claude|codex|plain|agy|agyfd|plainfd|claudebg|plainbg> <prefix> [<its options>...] -- <command>...: runs the command under a detached fake. Its stdout
 # and stderr land in <prefix>.out and <prefix>.err and the fake's pid in <prefix>.pid; returns the command's exit code,
 # or 124 when it has not finished within FD_WAIT seconds (default 60).
 fd_run() {
