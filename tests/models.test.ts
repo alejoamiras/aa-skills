@@ -89,11 +89,11 @@ test("each script default is read through the table, with no default value besid
 // prove only that the call is written there; whether it drives the decision is the review's to check.
 const PROTOCOL_READERS: [string, string[]][] = [
   ["protocol.claude_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/explainer/SKILL.md"]],
-  ["protocol.codex_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/SKILL.md", "skills/explainer/SKILL.md"]],
-  ["protocol.gemini_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/SKILL.md"]],
+  ["protocol.codex_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/references/bootstrap.md", "skills/explainer/SKILL.md"]],
+  ["protocol.gemini_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/references/bootstrap.md", "skills/gemini/references/leg.md"]],
   ["protocol.recon.model", ["skills/blueprint/SKILL.md", "skills/start-orchy/templates/common-brief.md"]],
   ["protocol.recon_check.model", ["skills/blueprint/SKILL.md"]],
-  ["orchy.lead.model", ["skills/start-orchy/SKILL.md"]],
+  ["orchy.lead.model", ["skills/start-orchy/references/bootstrap.md"]],
 ];
 
 test("every default in the table has a reader, so the table holds nothing that nobody reads", () => {

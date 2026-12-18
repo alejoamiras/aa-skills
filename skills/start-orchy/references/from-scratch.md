@@ -1,6 +1,6 @@
 # From scratch: an empty folder becomes a repository
 
-`/start-orchy` in an empty folder runs this procedure, in the owner's session, by the orchestrator itself (never a lead). It hands over to Phase 0 step 2 with a repository on GitHub, a green gate on `main`, and what to build captured as `ask1`. Every step stops on failure and names the step and the reason; nothing here retries a create or a push. A run interrupted once step 3 has captured the ask is not resumed: step 3 refuses a home or ledger that already exists for the name, the guard refuses a folder with scaffold files, and the owner finishes by hand, removes that home and ledger, or picks another name.
+`/start-orchy` in an empty folder runs this procedure, in the owner's session, by the orchestrator itself (never a lead). It hands over to Phase 0 step 2 (`references/bootstrap.md`) with a repository on GitHub, a green gate on `main`, and what to build captured as `ask1`. Every step stops on failure and names the step and the reason; nothing here retries a create or a push. A run interrupted once step 3 has captured the ask is not resumed: step 3 refuses a home or ledger that already exists for the name, the guard refuses a folder with scaffold files, and the owner finishes by hand, removes that home and ledger, or picks another name.
 
 ## 1. Guard
 
