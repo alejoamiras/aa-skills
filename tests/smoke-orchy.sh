@@ -31,7 +31,9 @@ git init -q --bare "$T/origin.git"; git init -q -b dev "$T/repo"; git -C "$T/rep
 cd "$T/repo"
 [ "$("$ORCHY" home)" = "$T/cap/home" ] || fail "home"
 if "$ORCHY" config .trunk >/dev/null 2>&1; then fail "config before bootstrap must refuse"; fi
-mkdir -p "$ORCHY_HOME"; jq '.install="true"' "$K/examples/orchy.example.json" > "$ORCHY_HOME/orchy.json"; cp "$K/examples/local.example.json" "$ORCHY_HOME/local.json"
+# an older local.json: its load_max of 0 would hold every launch below if anything gated on the host load
+mkdir -p "$ORCHY_HOME"; jq '.install="true"' "$K/examples/orchy.example.json" > "$ORCHY_HOME/orchy.json"; jq '.load_max = 0' "$K/examples/local.example.json" > "$ORCHY_HOME/local.json"
+grep -nE 'load1|nproc|the load allows' "$K/SKILL.md" "$K/templates/"*.md "$K/references/"*.md && fail "the playbook gates on the host load"
 [ "$("$ORCHY" config .trunk)" = dev ] || fail "config .trunk"
 # the loader sources its named parts only: a stray file beside them never runs
 cp -r "$K/scripts" "$T/scripts-copy"; printf 'echo STRAY-SOURCED; exit 9\n' > "$T/scripts-copy/orchy/zzz.sh"
@@ -748,7 +750,7 @@ echo '{"never": ["p-delta", "p-lima-new"]}' > "$PA"; for n in p-lima p-lima-new;
   o=$(AC launch --light acc-a8 acc "$n" 2>&1 || true); grep -q 'on a never-list' <<<"$o" || fail "a never entry by label let $n launch: $o"; done
 echo '{"schema": "orchy.accounts/1", "never": ["p-delta"]}' > "$PA"
 # the policy file: missing is the defaults; malformed, foreign-shaped or symlinked refuses every reader
-ORCHY_HOME="$HA" ORCHY_ACCOUNTS="$T/none.json" "$ORCHY" state | jq -e '.caps == {week_floor_pct: 25, heavy: 2, light: 3, load_max: 144}' >/dev/null || fail "state without a policy file"
+ORCHY_HOME="$HA" ORCHY_ACCOUNTS="$T/none.json" "$ORCHY" state | jq -e '.caps == {week_floor_pct: 25, heavy: 2, light: 3, load_max: null}' >/dev/null || fail "state without a policy file"
 B() { ORCHY_HOME="$HA" MOCK_CU="$CA" ORCHY_ACCOUNTS="$T/bad.json" "$ORCHY" "$@"; }
 for m in '{"heavy_floor_pct": 101}' '[]' '{"x": 1}' '{"never": ["a b"]}' '{"schema": "orchy.accounts/2"}' '{"light_per_account": 1.5}' '{}{}' '' '{"never": false}' '{"never": ["p-delta\n"]}' '{"heavy_per_account": null}'; do
   printf '%s' "$m" > "$T/bad.json"; o=$(B accounts 2>&1) && fail "accounts read a malformed policy: $m"; grep -q 'not orchy.accounts/1' <<<"$o" || fail "accounts on $m: $o"; done

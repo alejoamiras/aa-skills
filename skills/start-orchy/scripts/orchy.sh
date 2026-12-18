@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # orchy: the backlog-program orchestrator's shell half. One entry point, subcommands below; each concern's code is a file
 # in orchy/ beside this one, found through the script's real path, so a symlinked skill dir and a worktree both work.
-# State lives in $ORCHY_HOME (default ~/.cache/orchy/<owner>-<repo>): orchy.json (policy), local.json (ban, load_max),
+# State lives in $ORCHY_HOME (default ~/.cache/orchy/<owner>-<repo>): orchy.json (policy), local.json (ban, session url),
 # briefs, prompts, reports, leads, watch, wt, page. Nothing in the repo. Which accounts leads run on is one machine-wide
 # policy for every program: ~/.agents/orchy/accounts.json (ORCHY_ACCOUNTS).
 set -u
@@ -9,7 +9,7 @@ usage() { sed -n '/^# Subcommands/,/^# End/p' "$0" | sed 's/^# \{0,1\}//'; exit 
 # Subcommands
 #   home                         print ORCHY_HOME
 #   config <jq-expr>             read $ORCHY_HOME/orchy.json ('.trunk', '.merge.required_checks[]')
-#   local <jq-expr>              read $ORCHY_HOME/local.json (prompt_ban, load_max, session_url)
+#   local <jq-expr>              read $ORCHY_HOME/local.json (prompt_ban, session_url)
 #   lock | unlock                claim this repo's orchestrator seat (refuses while another session holds it)
 #   render [--keep K,...] <template> K=V ...   substitute <K> tokens to stdout; exit 1 on a token left over that --keep does not name
 #   check-text <file>...         refuse a file carrying a banned string (local.json prompt_ban, and every claude-usage roster name)
@@ -72,7 +72,7 @@ usage() { sed -n '/^# Subcommands/,/^# End/p' "$0" | sed 's/^# \{0,1\}//'; exit 
 #                                a Codex lead at its next `inbox` checkpoint
 #   inbox <key>                  a Codex lead's unread notes as ORCHY-STEER: lines; only a process below that key's own lead
 #   session-id <key>             the session id of a lead's latest run
-#   snapshot                     the tick's facts: reports, leads, watchers, PRs, worktrees, load, headroom
+#   snapshot                     the tick's facts: reports, leads, watchers, PRs, worktrees, headroom
 #   summary set <line> [<line>] | show   the one or two plain lines a viewer shows (summary.json, orchy.summary/1); set
 #                                rewrites them only when they change, so since says since when; show prints them with their age
 #   state [--json]               a poller's view as orchy.state/1 JSON: local facts only, no gh, usage or network call, nothing written
