@@ -911,7 +911,7 @@ gather() {
   wait
   rows=$(cat "${lt}" "${tt}")
   rm -f "${lt}" "${tt}"
-  [[ -n ${rows//$'\n'/} ]] || die "no accounts found. Add one: claude-usage add <name>"
+  [[ -n ${rows//$'\n'/} ]] || die_no_rows "claude auth login"
   finalize <<< "${rows}"
 }
 

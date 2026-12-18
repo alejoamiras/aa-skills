@@ -213,7 +213,8 @@ consult_codex_floor() {
 
 # Exports CODEX_HOME as codex-usage roster account $1's home ("best": the one with headroom); an empty $1 leaves the
 # environment alone. A fallback pick (nothing usable, this one frees up first) still runs, with a warning: the caller
-# asked for whatever is best and the alternative is no run at all.
+# asked for whatever is best and the alternative is no run at all. codex-usage's stderr is the caller's: only it says
+# why a name does not resolve.
 consult_codex_home() {
   local h rc=0
   [[ -n ${1:-} ]] || return 0
@@ -221,7 +222,7 @@ consult_codex_home() {
     echo "ERROR: CODEX_ACCOUNT=$1 needs codex-usage on PATH" >&2
     exit 2
   fi
-  h=$(codex-usage home "$1" 2> /dev/null) || rc=$?
+  h=$(codex-usage home "$1") || rc=$?
   if ((rc != 0)) && [[ -z $h || ! -d $h ]]; then
     echo "ERROR: cannot resolve CODEX_ACCOUNT=$1 (try: codex-usage list)" >&2
     exit 2
@@ -240,8 +241,8 @@ consult_claude_account() {
   ACCOUNT_KEY=""
   CLAUDE_CMD=(claude)
   if command -v claude-usage > /dev/null 2>&1; then
-    # The model decides which bucket binds: Fable work needs Fable headroom.
-    ACCOUNT_KEY=$(CLAUDE_USAGE_MODEL="$2" claude-usage resolve "$1" 2> /dev/null) || rc=$?
+    # The model decides which bucket binds: Fable work needs Fable headroom. Its stderr says why a name does not resolve.
+    ACCOUNT_KEY=$(CLAUDE_USAGE_MODEL="$2" claude-usage resolve "$1") || rc=$?
     if [[ -z $ACCOUNT_KEY && $1 != best ]]; then
       # "other" lands here too: falling back to the caller's own account would defeat it.
       echo "ERROR: cannot resolve CLAUDE_ACCOUNT=$1 (try: claude-usage list)" >&2

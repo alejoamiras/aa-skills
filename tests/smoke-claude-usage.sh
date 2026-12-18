@@ -371,11 +371,11 @@ t "pairing: never by org on a team plan" grep -q '"account":"main","active":true
 rm -f "$HOME/.claude/plan"
 # The second best and the run read a snapshot taken before the logout.
 ER="$S/empty-root"; mkdir -p "$ER/solo"; ahead 2 > "$ER/solo/reset"; er() { env -u CLAUDE_USAGE_SKIP_MAIN CLAUDE_USAGE_MODEL=sonnet CLAUDE_ACCOUNTS_ROOT="$ER" XDG_CACHE_HOME="$S/cache-er" "$CU" "$@"; }
-er refresh; b=$(er best); touch "$HOME/.claude/loggedout"; b="$b|$(er best)"; er run -p x 2> /dev/null; l=$(last); { er run main; er resolve =main; er show main; } > "$S/er.err" 2>&1
-er > "$S/er.out"; er --json >> "$S/er.out"; er refresh; er statusline >> "$S/er.out"; c=$(er current); rm "$HOME/.claude/loggedout"
-t "empty slot: no main row or note; the legend says so, the status line names no account" sh -c '! grep -q main "$1" && grep -q "nothing logged into ~/.claude ·" "$1" && grep -q "^unknown acct" "$1"' _ "$S/er.out"
-t "empty slot: never current or picked; named, it is refused, nothing launched there" sh -c 'case $6 in "main (idle"*"|solo ("*) ;; *) exit 1 ;; esac; [ "$1" = "?" ] &&
-  [ "${3#dir=$2/solo }" != "$3" ] && [ "$(grep -cx "main: ~/.claude is not logged in" "$4")" = 3 ] && [ "$(tail -1 "$5")" = "$3" ]' _ "$c" "$ER" "$l" "$S/er.err" "$CALLS" "$b"
+er refresh; b=$(er best); touch "$HOME/.claude/loggedout"; b="$b|$(er best)"; er run -p x 2> /dev/null; l=$(last); { er run main; er resolve =main; er show main; CLAUDE_ACCOUNT=main "$RUNC" "$ER/solo/reset" "$S" low; } > "$S/er.err" 2>&1
+er > "$S/er.out"; er --json >> "$S/er.out"; er refresh; er statusline >> "$S/er.out"; c=$(er current); env -u CLAUDE_USAGE_SKIP_MAIN CLAUDE_ACCOUNTS_ROOT="$S/none" XDG_CACHE_HOME="$S/cache-en" "$CU" >> "$S/er.out" 2>&1; rm "$HOME/.claude/loggedout"
+t "empty slot: no main row or note; the legend says so, the status line names no account; alone, the table says why it is empty" sh -c '! grep -q main "$1" && grep -q "nothing logged into ~/.claude ·" "$1" && grep -q "^unknown acct" "$1" && grep -q "^no accounts to show: nothing logged into ~/.claude" "$1"' _ "$S/er.out"
+t "empty slot: never current or picked; named, it is refused, a consult on it says why, nothing launched there" sh -c 'case $6 in "main (idle"*"|solo ("*) ;; *) exit 1 ;; esac; [ "$1" = "?" ] &&
+  [ "${3#dir=$2/solo }" != "$3" ] && [ "$(grep -cx "main: ~/.claude is not logged in" "$4")" = 4 ] && [ "$(tail -1 "$5")" = "$3" ]' _ "$c" "$ER" "$l" "$S/er.err" "$CALLS" "$b"
 t "probe: no proxy, and no TLS key log reaches curl" sh -c 'grep -q -- "--noproxy \*" "$1" && ! grep -q "keylog=/" "$1"' _ "$NET/argv"
 { SSLKEYLOGFILE=/k XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" --json; printf '%s' "$TK_FREE" | XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" add tk-free;
   XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" show tk-free; XDG_CACHE_HOME="$S/cache-x" bash -x "$CU_BIN" run tk-free -p x; } > "$S/xt.out" 2>&1 \

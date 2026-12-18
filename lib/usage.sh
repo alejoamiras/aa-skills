@@ -2,8 +2,8 @@
 # Helpers bin/claude-usage, bin/codex-usage and bin/gemini-usage share; each sources this file, so it must run on
 # bash 3.2 (stock macOS). The sourcing tool sets TOOL, MAIN_DIR, ACCOUNTS_ROOT, LABELS_FILE, CACHE_DIR, LOCK_DIR,
 # NEVER, RESERVED (selector words no account may be named), RESERVED_IN (where they select) and SNAPSHOTS
-# (the cache files a rename voids), and defines die and valid_name; slot_out also calls claude-usage's run_claude or
-# codex-usage's rpc_probe and JQ_PARSE.
+# (the cache files a rename voids), and defines die, valid_name and account_rows; slot_out also calls claude-usage's
+# run_claude or codex-usage's rpc_probe and JQ_PARSE.
 
 # shellcheck disable=SC2034 # the tools read these
 if [[ -t 1 ]]; then
@@ -51,6 +51,13 @@ slot_out() {
     esac && SLOT_OUT=1 || SLOT_OUT=0
   fi
   ((SLOT_OUT))
+}
+
+# Exits 1 when no account has a row to show; $1 is the command that logs into the slot. Every account but a logged-out
+# slot probes to a row, so with an account to probe, the slot is why.
+die_no_rows() {
+  [[ -n $(account_rows) ]] || die "no accounts found. Add one: ${TOOL} add <name>"
+  die "no accounts to show: nothing logged into ~/${MAIN_DIR##*/} — run: $1, or ${TOOL} add <name>"
 }
 
 resolve_dir() {
