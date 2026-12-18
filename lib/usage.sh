@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Helpers bin/claude-usage and bin/codex-usage share; each sources this file, so it must run on bash 3.2
-# (stock macOS). The sourcing tool sets TOOL, MAIN_DIR, ACCOUNTS_ROOT, LABELS_FILE, CACHE_DIR, LOCK_DIR,
+# Helpers bin/claude-usage, bin/codex-usage and bin/gemini-usage share; each sources this file, so it must run on
+# bash 3.2 (stock macOS). The sourcing tool sets TOOL, MAIN_DIR, ACCOUNTS_ROOT, LABELS_FILE, CACHE_DIR, LOCK_DIR,
 # NEVER, RESERVED (selector words no account may be named), RESERVED_IN (where they select) and SNAPSHOTS
 # (the cache files a rename voids), and defines die and valid_name; slot_out also calls claude-usage's run_claude or
 # codex-usage's rpc_probe and JQ_PARSE.
@@ -39,13 +39,18 @@ key_for() {
   printf '%s' "${want}"
 }
 
-# True only on a definite logged-out answer from the slot: a check that fails or times out proves nothing.
+# True only on a definite logged-out answer from the slot: a check that fails or times out proves nothing. Asked once
+# per process, so a second check that times out cannot undo the first's answer.
+SLOT_OUT=""
 slot_out() {
-  case ${TOOL} in
-    claude-usage) [[ $(run_claude "${MAIN_DIR}" auth status --json 2> /dev/null) == *'"loggedIn": false'* ]] ;;
-    codex-usage) [[ $(rpc_probe "${MAIN_DIR}" | jq -r -s "${JQ_PARSE}" 2> /dev/null | cut -f9) == loggedout ]] ;;
-    *) return 1 ;;
-  esac
+  if [[ -z ${SLOT_OUT} ]]; then
+    case ${TOOL} in
+      claude-usage) [[ $(run_claude "${MAIN_DIR}" auth status --json 2> /dev/null) == *'"loggedIn": false'* ]] ;;
+      codex-usage) [[ $(rpc_probe "${MAIN_DIR}" | jq -r -s "${JQ_PARSE}" 2> /dev/null | cut -f9) == loggedout ]] ;;
+      *) false ;;
+    esac && SLOT_OUT=1 || SLOT_OUT=0
+  fi
+  ((SLOT_OUT))
 }
 
 resolve_dir() {

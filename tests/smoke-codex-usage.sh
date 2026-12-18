@@ -158,19 +158,25 @@ cx_t "refuse: nothing found exits 1" sh -c '"$1" resume-last "$2" 2>/dev/null; t
 
 # --- an empty slot: no row, never picked or launched, refused by name ----------------------------------------------
 E="$S/w/empty"; mkdir -p "$E"; cx_roll "$M" "$E" "$(cx_id 31)" '"cli"' 0
-touch "$W/spent" "$PL/spent"; "$CX" refresh; b=$("$CX" best); touch "$M/loggedout"; rm -f "$CALLS"   # the slot alone has headroom
-b="$b|$("$CX" best)|$("$CX" home best)"; "$CX" resume-last "$E" 2> "$S/es.err"; rc=$?   # all three read the snapshot from before
-cx_t "empty slot: a snapshot from before the logout never picks it, nor reopens a session there" sh -c 'case $1 in "main ("*"|"*) ;; *) exit 1 ;; esac
-  case $1 in *"|main ("* | *"|$2") exit 1 ;; esac; test "$3" = 1 && grep -q "main: ~/.codex is not logged in" "$4" && test ! -e "$5"' _ "$b" "$M" "$rc" "$S/es.err" "$CALLS"
+touch "$W/spent" "$PL/spent"; "$CX" refresh; b=$("$CX" best); touch "$M/loggedout"; rm -f "$CALLS" "$CALLS.rpc"   # the slot alone has headroom
+CODEX_ACCOUNT=best "$CX" statusline > /dev/null; CODEX_ACCOUNT=best "$CX" list > /dev/null; [ -e "$CALLS.rpc" ] && b="probed|$b"
+b="$b|$("$CX" best)|$("$CX" home best)"; "$CX" resume-last "$E" 2> "$S/es.err"; rc=$?   # all read the snapshot from before
+cx_t "empty slot: a snapshot from before the logout never picks it, nor reopens a session there; the status line never checks" sh -c '
+  case $1 in "main ("*"|work (nothing usable"*"|$2" | "main ("*"|play (nothing usable"*"|$3") ;; *) exit 1 ;; esac
+  test "$4" = 1 && grep -q "main: ~/.codex is not logged in" "$5" && test ! -e "$6"' _ "$b" "$W" "$PL" "$rc" "$S/es.err" "$CALLS"
 { "$CX"; "$CX" --json; "$CX" refresh; "$CX" statusline; "$CX" list; } > "$S/e.out" 2>&1; { "$CX" home main; "$CX" show main; } > "$S/en.err" 2>&1
 cx_t "empty slot: no row or note; the legend says so; the status line and list name no account" sh -c '! grep -q "main[:\"]\|│ *▶\|active in" "$1" &&
   grep -q "nothing logged into ~/.codex ·" "$1" && grep -q "^codex unknown acct" "$1"' _ "$S/e.out"
 cx_t "empty slot: named, it is refused" test "$(grep -cx "main: ~/.codex is not logged in" "$S/en.err")" = 2
+rm "$M/loggedout"; "$CX" refresh; awk -F'\t' -v OFS='\t' -v s=$(($(date +%s) - 1200)) '$2 != "main" { $11 = s } 1' "$SNAP" > "$SNAP.x" && mv "$SNAP.x" "$SNAP"
+touch "$M/loggedout" "$W/noreply" "$PL/noreply"; "$CX" refresh; rm "$W/noreply" "$PL/noreply"   # the roster keeps readings older than the slot's
+cx_t "empty slot: a logout replaces the slot's row even when every other row is an older one kept" sh -c '"$1" --json --cached > "$2" &&
+  ! grep -q "\"main\"" "$2" && grep -q "\"account\":\"work\"" "$2"' _ "$CX" "$S/ek.json"
 ne() { env CODEX_ACCOUNTS_ROOT="$S/none" XDG_CACHE_HOME="$S/cache-e" "$CX" "$@"; }
 rm "$M/loggedout"; ne refresh; b=$(ne --json --cached); touch "$M/loggedout"; ne refresh; b="$b|$(ne --json --cached)"; rm "$M/loggedout"
 cx_t "empty slot alone: the refresh replaces its old row with none" sh -c 'case $(printf %s "$1" | tr -d "[:space:]") in "["*\"main\"*"]|[]") ;; *) exit 1 ;; esac' _ "$b"
 touch "$M/noreply"
-cx_t "a slot that does not answer keeps its row and note" sh -c '"$1" | grep -q "main: no answer from codex app-server"' _ "$CX"
+cx_t "a slot that does not answer keeps its row and note, and resolves by name" sh -c '"$1" | grep -q "main: no answer from codex app-server" && test "$("$1" home main)" = "$2"' _ "$CX" "$M"
 rm -f "$M/noreply" "$W/spent" "$PL/spent"
 
 exit "$FAIL"
