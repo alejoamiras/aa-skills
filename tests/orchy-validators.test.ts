@@ -97,15 +97,16 @@ describe("runbook", () => {
 });
 
 describe.skipIf(!existsSync("/proc/self/cmdline"))("session_pid", () => {
-  // A background session as Claude Code's daemon runs it: a version file under claude/versions/ exec'd by its path with
-  // argv[0] claude, so its comm is the version. A bash copy stands in for it; an extra shell keeps it off $PPID.
+  // Background processes as Claude Code's daemon runs them: a version file under claude/versions/ exec'd by its path, so
+  // the comm is the version, then retitled, so argv[0] is "claude bg-spare" (the session) or "claude bg-pty-host" (its
+  // pty host above). A bash copy stands in for both; an extra shell keeps the session off $PPID.
   const bg = join(T, "bg/claude/versions/2.1.999");
   const probe = join(T, "session-pid.sh");
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "CLAUDE_PID"));
-  const asBg = (script: string, ...args: string[]) => Bun.spawn(["bash", "-c", 'exec -a claude "$0" -c "$@"', bg, script, ...args], { env, stdout: "pipe" });
-  const named = async (pid: number) => {
+  const bgArgv = (title: string, script: string, ...args: string[]) => ["bash", "-c", 'exec -a "$0" "$1" -c "${@:2}"', title, bg, script, ...args];
+  const named = async (pid: number, title: string) => {
     for (let i = 0; i < 100 && !readFileSync(`/proc/${pid}/comm`, "utf8").startsWith("2.1.999"); i++) await Bun.sleep(20);
-    expect([readFileSync(`/proc/${pid}/comm`, "utf8"), readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0")[0]]).toEqual(["2.1.999\n", "claude"]);
+    expect([readFileSync(`/proc/${pid}/comm`, "utf8"), readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0")[0]]).toEqual(["2.1.999\n", title]);
   };
   beforeAll(() => {
     mkdirSync(dirname(bg), { recursive: true });
@@ -113,15 +114,19 @@ describe.skipIf(!existsSync("/proc/self/cmdline"))("session_pid", () => {
     chmodSync(bg, 0o755);
     writeFileSync(probe, '. "$1/orchy/plumbing.sh"; session_pid\n');
   });
-  test("is the nearest ancestor whose argv[0] is claude when its comm is not, which CLAUDE_PID names", async () => {
-    const p = asBg('export CLAUDE_PID=$$; sleep 0.5; bash -c \'bash "$0" "$1"; exit $?\' "$0" "$1"; exit $?', probe, SCRIPTS);
-    await named(p.pid);
-    expect(await new Response(p.stdout).text()).toBe(`${p.pid}\n`);
+  test("is the nearest retitled background session, not its pty host, when CLAUDE_PID names it by a comm that is not claude", async () => {
+    const ident = 'IFS= read -r -d "" a < /proc/$$/cmdline; echo "$$ $(cat /proc/$$/comm) $a"; ';
+    const session = `${ident}export CLAUDE_PID=$$; bash -c 'bash "$0" "$1"; exit $?' "$0" "$1"; exit $?`;
+    const p = Bun.spawn(bgArgv("claude bg-pty-host", `${ident}"$0" "$@"; exit $?`, ...bgArgv("claude bg-spare", session, probe, SCRIPTS)), { env, stdout: "pipe" });
+    const [host, bgSession, got] = (await new Response(p.stdout).text()).split("\n");
+    const pid = bgSession.split(" ")[0];
+    expect([host, bgSession, got]).toEqual([`${p.pid} 2.1.999 claude bg-pty-host`, `${pid} 2.1.999 claude bg-spare`, pid]);
+    expect(pid).not.toBe(String(p.pid));
   });
   test("is not such a process when only CLAUDE_PID names it", async () => {
-    const p = asBg("sleep 30; exit $?");
+    const p = Bun.spawn(bgArgv("claude bg-spare", "sleep 30; exit $?"), { env, stdout: "pipe" });
     try {
-      await named(p.pid);
+      await named(p.pid, "claude bg-spare");
       const r = Bun.spawnSync(["bash", probe, SCRIPTS], { env: { ...env, CLAUDE_PID: String(p.pid) } });
       expect(r.stdout.toString()).toMatch(/^[0-9]+\n$/);
       expect(r.stdout.toString()).not.toBe(`${p.pid}\n`);
