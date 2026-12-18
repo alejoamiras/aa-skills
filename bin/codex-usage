@@ -416,7 +416,7 @@ table() {
     c_pl+=("$(credits_plain "${cr}" "${un}")"); c_pa+=("$(paint_credits "${cr}" "${un}")")
   done <<< "${rows}"
 
-  ((${#n_c[@]})) || die "no accounts to show"
+  ((${#n_c[@]})) || die "no accounts to show: nothing logged into ~/.codex — run: codex login, or codex-usage add <name>"
 
   local i
   for ((i = 0; i < ${#n_c[@]}; i++)); do
@@ -500,8 +500,8 @@ cmd_refresh() {
   # Through ENVIRON, not -v: macOS awk rejects a newline inside a -v value.
   fresh=$(NAMES="${names}" awk -F '\t' 'BEGIN { n = split(ENVIRON["NAMES"], a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 } keep[$2] { print }' <<< "${fresh}")
   [[ -n ${fresh} ]] || return 0
-  # mark_active leaves nothing only for a logged-out slot alone, which is published as such.
-  retain_cached <<< "${fresh}" | mark_active > "${tmp}" || { rm -f "${tmp}"; return 0; }
+  # No rows is published only for a logged-out slot that is the whole roster.
+  retain_cached <<< "${fresh}" | mark_active > "${tmp}" && [[ -s ${tmp} || ${names} == main ]] || { rm -f "${tmp}"; return 0; }
   # When nothing answered the merge still records identities, but the file
   # keeps its old mtime so it ages into "(stale)" instead of looking fresh.
   if ! grep -qvE $'\t(no answer from codex app-server|rpc error: )' <<< "${fresh}" && [[ -f ${SNAPSHOT} ]]; then
