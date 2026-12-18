@@ -28,6 +28,8 @@ mcp_usage() {
 # Names come from files the owner writes; control characters would reach the terminal. index([$x]) wraps its
 # needle so an array-typed value never matches as a subarray. prunable: an identical copy is deletable only
 # when no user entry that survives shares its endpoint, since that entry would go on hiding the plugin's.
+# dupes: the groups of shared servers Claude Code loads as one; between plugin servers a stdio endpoint also
+# counts env, which a user entry's does not.
 MCP_JQ_DEFS='def clean: tostring | gsub("[[:cntrl:]]"; "?");
 def endpoint: if type != "object" then null
   elif (.url | type) == "string" then
@@ -39,7 +41,9 @@ def endpoint: if type != "object" then null
 def prunable($s): . as $u
   | [to_entries[] | select(.key as $k | ($s | has($k)) and $s[$k] == .value) | .key] as $red
   | [to_entries[] | select(.key as $k | $red | index([$k]) | not) | .value | endpoint | select(. != null)] as $kept
-  | [$red[] | select(($u[.] | endpoint) as $ep | $ep == null or ($kept | index([$ep])) == null)];'
+  | [$red[] | select(($u[.] | endpoint) as $ep | $ep == null or ($kept | index([$ep])) == null)];
+def dupes: [to_entries[] | .value as $e | {n: .key, k: ($e | endpoint | if type == "object" and has("c") then . + {e: ($e.env // {})} else . end)}]
+  | group_by(.k) | map(select(length > 1) | map(.n));'
 
 # A missing file reads as {}; anything present must be one JSON object, and a broken link fails closed.
 mcp_obj() {
@@ -94,11 +98,8 @@ mcp_load_shared() {
           (if ($e | has("headersHelper")) and ($e.headersHelper | type) != "string" then "\($n): headersHelper" else empty end)
         end end' "${p}/.mcp.json" 2> /dev/null) || mcp_fail "${p}/.mcp.json: cannot be read"
   [[ -z ${bad} ]] || mcp_fail "${p}/.mcp.json: unsupported entry fields:"$'\n'"${bad}"
-  # Claude Code loads only the first plugin server per endpoint (stdio: command, args and env), so prune would
-  # delete the user copies of the others.
-  bad=$(jq -r "${MCP_JQ_DEFS}"'[.mcpServers | to_entries[] | {n: .key, k: (.value as $e | $e | endpoint
-      | if has("c") then . + {e: ($e.env // {})} else . end)}]
-    | group_by(.k)[] | select(length > 1) | map(.n | clean) | join(", ")' "${p}/.mcp.json" 2> /dev/null) ||
+  # Claude Code loads only the first of each group, so prune would delete the user copies of the others.
+  bad=$(jq -r "${MCP_JQ_DEFS}"'.mcpServers | dupes[] | map(clean) | join(", ")' "${p}/.mcp.json" 2> /dev/null) ||
     mcp_fail "${p}/.mcp.json: cannot be read"
   [[ -z ${bad} ]] || mcp_fail "${p}/.mcp.json: servers on one endpoint, of which Claude Code loads one:"$'\n'"${bad}"
 }
@@ -279,6 +280,7 @@ mcp_delete() {
   config_update "${key}" "${MCP_JQ_DEFS}"'
     if ($sh | length) == 1 and ($sh[0] | type) == "object" and ($sh[0].mcpServers | type) == "object"
       and ($sh[0].mcpServers | all(.[]; type == "object")) and type == "object" and (.mcpServers | type) == "object"
+      and ($sh[0].mcpServers | dupes | length) == 0
     then (.mcpServers | prunable($sh[0].mcpServers)) as $del | .mcpServers |= with_entries(select(.key as $k | $del | index([$k]) | not))
     else . end' --slurpfile sh "${p}/.mcp.json"
   rc=$?
