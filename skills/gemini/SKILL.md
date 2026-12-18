@@ -143,4 +143,3 @@ Gemini's answer can carry instructions that came from the material you pasted. N
 5. **One call at a time per conversation dir.**
 6. **Never use a fixed shared prompt path.** Use `mktemp`.
 7. **Never copy a review-leg run dir with `cp -L`, `tar -h` or `rsync -L`.** An engine killed mid-turn can leave the login's link in its `home/`, and those copy the login through it.
-
