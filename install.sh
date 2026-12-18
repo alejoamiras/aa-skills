@@ -14,9 +14,17 @@ REPO_REAL="$(cd "${REPO_DIR}" && pwd -P)"
 CLAUDE_DIR="${HOME}/.claude"
 AGENTS_DIR="${HOME}/.agents"
 CODEX_DIR="${HOME}/.codex"
-BACKUP_DIR="${CLAUDE_DIR}/backups/aa-skills-$(date +%Y%m%d-%H%M%S)"
+BACKUP_DIR=""
 
 mkdir -p "${CLAUDE_DIR}/skills" "${AGENTS_DIR}/skills"
+
+# One dir per run: two runs in one second share a name by the second alone,
+# and mv onto an earlier backup follows, overwrites or refuses it.
+backup_dir() {
+  [ -n "${BACKUP_DIR}" ] && return
+  mkdir -p "${CLAUDE_DIR}/backups"
+  BACKUP_DIR="$(mktemp -d "${CLAUDE_DIR}/backups/aa-skills-$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+}
 
 # Backups keep the destination's home-relative path: the same basename now
 # exists under several roots (~/.claude/AGENTS.md and ~/.codex/AGENTS.md,
@@ -24,6 +32,7 @@ mkdir -p "${CLAUDE_DIR}/skills" "${AGENTS_DIR}/skills"
 # overwrite one with the other.
 backup() {
   local dst="$1" rel="${1#"${HOME}"/}" dest
+  backup_dir
   dest="${BACKUP_DIR}/${rel}"
   mkdir -p "$(dirname "${dest}")"
   mv "${dst}" "${dest}"
@@ -210,6 +219,7 @@ else
     echo "ok      settings.json managed keys"
   else
     if [ -f "${SETTINGS}" ]; then
+      backup_dir
       mkdir -p "${BACKUP_DIR}/.claude"
       cp "${SETTINGS}" "${BACKUP_DIR}/.claude/settings.json"
     fi
