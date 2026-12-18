@@ -33,7 +33,7 @@ def endpoint: if type != "object" then null
   elif (.url | type) == "string" then
     (.url | capture("^(?<s>[^:/?#]+)://(?<i>[^/?#@]*@)?(?<h>\\[[^]]*\\]|[^:/?#]*)(?::(?<p>[0-9]+))?(?<r>[^?#]*)(?<q>\\?[^#]*)?") // null) as $m
     | if $m == null then {u: .url} else ($m.s | ascii_downcase) as $s
-      | {u: "\($s)://\($m.i // "")\($m.h | ascii_downcase)\(if $m.p == null or ({https: "443", wss: "443", http: "80", ws: "80"}[$s] == $m.p) then "" else ":" + $m.p end)\($m.r | sub("/+$"; ""))\($m.q // "")"} end
+      | {u: "\($s)://\($m.i // "")\($m.h | ascii_downcase)\(if $m.p == null or ({https: "443", wss: "443", http: "80", ws: "80"}[$s] == $m.p) then "" else ":" + $m.p end)\($m.r | sub("/+$"; ""))\($m.q // "" | if . == "?" then "" else . end)"} end
   elif (.command | type) == "string" then {c: ([.command] + (.args | if type == "array" then . else [] end))}
   else null end;
 def prunable($s): . as $u
@@ -94,6 +94,13 @@ mcp_load_shared() {
           (if ($e | has("headersHelper")) and ($e.headersHelper | type) != "string" then "\($n): headersHelper" else empty end)
         end end' "${p}/.mcp.json" 2> /dev/null) || mcp_fail "${p}/.mcp.json: cannot be read"
   [[ -z ${bad} ]] || mcp_fail "${p}/.mcp.json: unsupported entry fields:"$'\n'"${bad}"
+  # Claude Code loads only the first plugin server per endpoint (stdio: command, args and env), so prune would
+  # delete the user copies of the others.
+  bad=$(jq -r "${MCP_JQ_DEFS}"'[.mcpServers | to_entries[] | {n: .key, k: (.value as $e | $e | endpoint
+      | if has("c") then . + {e: ($e.env // {})} else . end)}]
+    | group_by(.k)[] | select(length > 1) | map(.n | clean) | join(", ")' "${p}/.mcp.json" 2> /dev/null) ||
+    mcp_fail "${p}/.mcp.json: cannot be read"
+  [[ -z ${bad} ]] || mcp_fail "${p}/.mcp.json: servers on one endpoint, of which Claude Code loads one:"$'\n'"${bad}"
 }
 
 # A shared entry must hold no literal secret: env and header values are ${NAME} references (a header may

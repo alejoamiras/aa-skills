@@ -165,6 +165,16 @@ mc_rc 1 "candidate lint" "$CU" mcp check "$S/cand"
 mc_ok "secret lines name server and field only" eval 'test "$(grep -c "^secret" "$S/out")" = 6 && mc_has "secret   u6: url scheme (https or wss)" && mc_has "secret   e1: env K" && mc_has "secret   h1: header X" && mc_has "secret   u1: url query" && mc_has "secret   u2: url userinfo" && mc_has "secret   u3: url scheme (https or wss)"'
 mc_ok "candidate: no link lines, nothing leaked" eval '! grep -q "not linked" "$S/out" && mc_no_mark'
 
+# Shared entries on one endpoint, every account holding identical copies: Claude Code loads only the first.
+mc_reset; "$REALJQ" --arg x "$MARK" '.mcpServers += {"dup-a": {"type": "http", "url": "http://127.0.0.1/dup", "headersHelper": ("cat " + $x)},
+  "dup-b": {"type": "http", "url": "http://127.0.0.1/dup", "headersHelper": ("cat " + $x + "2")}, "dup-c": {"type": "sse", "url": "HTTP://127.0.0.1:80/dup/?#f"}}' \
+  "$P/.mcp.json" > "$S/tmp.json" && mv "$S/tmp.json" "$P/.mcp.json"
+for h in "$HOME/.claude.json" "$A/a1/.claude.json" "$A/k-b/.claude.json"; do mc_cfg "$h"; done; before=$(mc_sum "$A/a1/.claude.json")
+mc_rc 2 "shared servers on one endpoint: check <dir> refuses" "$CU" mcp check "$P"
+mc_ok "it names them, prints nothing on stdout, leaks no value" eval 'grep -qF "dup-a, dup-b, dup-c" "$S/err" && test ! -s "$S/out" && mc_no_mark'
+mc_rc 2 "prune --delete refuses them too" "$CU" mcp prune --delete a1
+mc_ok "no copy deleted" test "$(mc_sum "$A/a1/.claude.json")" = "$before"
+
 mc_schema() {
   mc_reset; local label="$1" file="$2" edit="$3"
   "$REALJQ" --arg x "$MARK" "$edit" "$file" > "$S/tmp.json" && mv "$S/tmp.json" "$file"
