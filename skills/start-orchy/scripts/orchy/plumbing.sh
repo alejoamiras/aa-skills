@@ -32,7 +32,7 @@ marker_rx() { local k=${1%.md} d; d="LEAD_DONE ${k%-*} ${k##*-}"   # marker_rx <
   if [[ "$1" == "$k.md" && "$k" =~ .-[^-]+$ ]] && name_ok "$k"; then printf '%s|%s' "$2" "${d//./\\.}"; else printf '%s' "$2"; fi; }
 ref_ok() { [[ "$1" =~ ^[A-Za-z0-9._/-]{1,100}$ && "$1" != *..* && "$1" != [-/]* ]]; }   # branch, ref and tag names, safe in an API path as written
 # named_claude <pid>: it calls itself claude, by comm or by argv[0]'s first word. A background session runs Claude Code's
-# version file by its path, so its comm is the version (2.1.339), and retitles itself: argv[0] "claude bg-spare".
+# version file by its path, so its comm is the version, and retitles itself: argv[0] "claude bg-spare".
 named_claude() {
   local a=""
   [ "$(ps -o comm= -p "$1" 2>/dev/null)" = claude ] && return 0

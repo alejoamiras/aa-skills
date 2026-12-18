@@ -68,9 +68,8 @@ fd_init() {
 }
 
 # The argv that starts fake $1: agyfd and plainfd exec the copy named agy or plain from /proc/self/fd/9, as the Gemini
-# engine execs agy, so its comm is "9" and only its executable names it. claudebg execs the version file with argv[0]
-# "claude bg-spare", the title of a background session Claude Code's daemon started, so its comm is the version;
-# plainbg so execs plain.
+# engine execs agy, so its comm is "9" and only its executable names it. claudebg execs the version file titled as a
+# background session, so its comm is the version; plainbg so execs plain.
 fd_cmd() {
   case $1 in
     agyfd | plainfd) FD_CMD=(bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${FD_DIR}/${1%fd}") ;;

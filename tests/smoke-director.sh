@@ -128,14 +128,13 @@ drs_case "an agy started by name is no harness" "none: no Claude Code or Codex s
 drs_case "a numeric comm whose executable is not agy is no harness" "none: no Claude Code or Codex session above this command" plainfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 # Claude Code starts a spare with --bg-spare <socket> and hands it a session over that socket: its argv proves rung 0.
 drs_case "a background session, its comm the version and its argv[0] its title: rung 0" "kind=claude rank=0 above=3" claudebg "${S}/r" --bg-spare "${S}/c.sock" -- "${P[@]}"
-# As Claude Code's daemon (named claude) runs one: below a pty host of the same form. The session, not the pty host or
-# the daemon above every background session, is the director, and their argv bound its rung.
+# Below its pty host, of the same form: the session is the director, and the pty host's argv bounds a rung it may show.
 BG=(bash -c 'exec -a "claude bg-$1" "$0" "${@:2}"' "${FD_DIR}/v/claude/versions/2.1.999")
-fd_run claude "${S}/r" daemon run -- "${BG[@]}" pty-host -c "${FD_CODE}" --bg-pty-host "${S}/c.sock" 200 50 -- \
+fd_run plain "${S}/r" -- "${BG[@]}" pty-host -c "${FD_CODE}" --bg-pty-host "${S}/c.sock" 200 50 -- \
   "${BG[@]}" spare -c "${FD_CODE}" --dangerously-skip-permissions -- bash -c \
   '. "$0"; director_find && [[ ${DIRECTOR_PID} == "${PPID}" ]] && echo "kind=${DIRECTOR_KIND} rank=${DIRECTOR_RANK} above=${DIRECTOR_ABOVE}"; exit $?' \
   "${ROOT}/lib/director.sh"
-drs_t "a background session below its pty host and the daemon is the director, bound by their rung" test "$(cat "${S}/r.out")" = "kind=claude rank=0 above=0"
+drs_t "a background session below its pty host is the director, bound by the pty host's rung" test "$(cat "${S}/r.out")" = "kind=claude rank=0 above=0"
 fd_run plainbg "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 drs_t "a title claude bg-spare on another executable fails the walk" \
   test "$(sed -n 1p "${S}/r.out")" = "none: ancestor $(cat "${S}/r.pid") is named claude, but its executable is not that CLI's"

@@ -115,12 +115,12 @@ describe.skipIf(!existsSync("/proc/self/cmdline"))("session_pid", () => {
     writeFileSync(probe, '. "$1/orchy/plumbing.sh"; session_pid\n');
   });
   test("is the nearest retitled background session, not its pty host, when CLAUDE_PID names it by a comm that is not claude", async () => {
-    const session = 'echo $$; export CLAUDE_PID=$$; sleep 0.5; bash -c \'bash "$0" "$1"; exit $?\' "$0" "$1"; exit $?';
-    const p = Bun.spawn(bgArgv("claude bg-pty-host", '"$0" "$@"; exit $?', ...bgArgv("claude bg-spare", session, probe, SCRIPTS)), { env, stdout: "pipe" });
-    await named(p.pid, "claude bg-pty-host");
-    const [pid, got] = (await new Response(p.stdout).text()).split("\n");
-    expect([got, pid]).toEqual([pid, expect.stringMatching(/^[0-9]+$/)]);
-    expect(pid).not.toBe(String(p.pid));
+    const ident = 'IFS= read -r -d "" a < /proc/$$/cmdline; echo "$$ $(cat /proc/$$/comm) $a"; ';
+    const session = `${ident}export CLAUDE_PID=$$; bash -c 'bash "$0" "$1"; exit $?' "$0" "$1"; exit $?`;
+    const p = Bun.spawn(bgArgv("claude bg-pty-host", `${ident}"$0" "$@"; exit $?`, ...bgArgv("claude bg-spare", session, probe, SCRIPTS)), { env, stdout: "pipe" });
+    const [host, bgSession, got] = (await new Response(p.stdout).text()).split("\n");
+    const pid = bgSession.split(" ")[0];
+    expect([host, bgSession, got]).toEqual([`${p.pid} 2.1.999 claude bg-pty-host`, `${pid} 2.1.999 claude bg-spare`, pid]);
   });
   test("is not such a process when only CLAUDE_PID names it", async () => {
     const p = Bun.spawn(bgArgv("claude bg-spare", "sleep 30; exit $?"), { env, stdout: "pipe" });
