@@ -121,6 +121,7 @@ describe.skipIf(!existsSync("/proc/self/cmdline"))("session_pid", () => {
     const [host, bgSession, got] = (await new Response(p.stdout).text()).split("\n");
     const pid = bgSession.split(" ")[0];
     expect([host, bgSession, got]).toEqual([`${p.pid} 2.1.999 claude bg-pty-host`, `${pid} 2.1.999 claude bg-spare`, pid]);
+    expect(pid).not.toBe(String(p.pid));
   });
   test("is not such a process when only CLAUDE_PID names it", async () => {
     const p = Bun.spawn(bgArgv("claude bg-spare", "sleep 30; exit $?"), { env, stdout: "pipe" });

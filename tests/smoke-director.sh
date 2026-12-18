@@ -128,7 +128,8 @@ drs_case "an agy started by name is no harness" "none: no Claude Code or Codex s
 drs_case "a numeric comm whose executable is not agy is no harness" "none: no Claude Code or Codex session above this command" plainfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 # Claude Code starts a spare with --bg-spare <socket> and hands it a session over that socket: its argv proves rung 0.
 drs_case "a background session, its comm the version and its argv[0] its title: rung 0" "kind=claude rank=0 above=3" claudebg "${S}/r" --bg-spare "${S}/c.sock" -- "${P[@]}"
-# Below its pty host, of the same form: the session is the director, and the pty host's argv bounds a rung it may show.
+# Below its pty host, of the same form: the session is the director; its synthetic skip flag makes the pty host's rung
+# bound observable.
 BG=(bash -c 'exec -a "claude bg-$1" "$0" "${@:2}"' "${FD_DIR}/v/claude/versions/2.1.999")
 fd_run plain "${S}/r" -- "${BG[@]}" pty-host -c "${FD_CODE}" --bg-pty-host "${S}/c.sock" 200 50 -- \
   "${BG[@]}" spare -c "${FD_CODE}" --dangerously-skip-permissions -- bash -c \
