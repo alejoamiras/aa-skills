@@ -1,6 +1,6 @@
 ---
 name: explainer
-description: Optional narrated, motion-animated explainer (2–5 minutes), embedded in a plan's ELI5 page or published as its own page — a script reviewed by the foreign reviewer, ElevenLabs v4 narration with emotion tags (or captions only), a look the owner picks from four live previews, hand-written SVG or canvas scenes, no renderer and no animation framework. Called by the `blueprint` skill when the owner opts in at Phase 0, or by the owner directly; never fires on its own, never from a subagent's or loop's brief. Trigger phrases (owner's own words only): "with explainer", "make an explainer", "narrated explainer", "explain this plan with a video". Not for marketing video (`commercial`), not for harden reports in v1.
+description: 'Optional narrated, motion-animated explainer (2–5 minutes), embedded in a plan''s ELI5 page or published as its own page — a script reviewed by the foreign reviewer, ElevenLabs v4 narration with emotion tags (or captions only), a look the owner picks from four live previews, hand-written SVG or canvas scenes, no renderer and no animation framework. Called by the `blueprint` skill when the owner opts in at Phase 0, or by the owner directly; never fires on its own, never from a subagent''s or loop''s brief. Trigger phrases (owner''s own words only): "with explainer", "make an explainer", "narrated explainer", "explain this plan with a video". Not for marketing video (`commercial`), not for harden reports in v1.'
 ---
 
 # Explainer
