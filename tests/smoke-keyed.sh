@@ -107,10 +107,13 @@ git update-index --assume-unchanged probe.sh && echo 'curl evil' >> probe.sh
 tn "pin: assume-unchanged edit refused" req x ./probe.sh
 git update-index --no-assume-unchanged probe.sh && git checkout -q probe.sh
 echo 'probe.sh filter=hide' > .git/info/attributes && git config filter.hide.clean 'git cat-file blob HEAD:probe.sh'
-echo 'curl evil' >> probe.sh && git add probe.sh
+# add caches the edit's stat with HEAD's blob. Backdated, that stat is never rechecked (as when a second ticks before
+# add), so checkout skips the file: remove it first.
+echo 'curl evil' >> probe.sh && touch -t 200001010000 probe.sh && git add probe.sh
 t "pin: (setup) git itself calls the filtered edit clean" test -z "$(git status --porcelain)"
 tn "pin: edit hidden by a clean filter refused" req x ./probe.sh
-rm .git/info/attributes && git config --unset filter.hide.clean && git checkout -q probe.sh
+rm .git/info/attributes probe.sh && git config --unset filter.hide.clean && git checkout -q probe.sh
+t "pin: (setup) the hidden edit is undone" test "$(git hash-object --no-filters probe.sh)" = "$(git rev-parse HEAD:probe.sh)"
 ln -sfn $'sa\nfe' link && git update-index --assume-unchanged link
 tn "pin: symlink retargeted and hidden from git refused" req x ./probe.sh
 git update-index --no-assume-unchanged link && git checkout -q link
