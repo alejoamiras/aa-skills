@@ -49,7 +49,7 @@ The program's entropy is in the mass around the code, not the code: review round
 ## Phase 0 answers (every lane)
 
 - Tier: the one your spawn prompt names (`light` when it names none). If the lane is larger than its tier, split it into arcs inside this one plan.
-- Front matter: `driver: claude-code`, `claude_model: <LEAD_MODEL>`, `codex_model: <CODEX_MODEL>`, `gemini_model: <GEMINI_MODEL>` (use it as given; never replace it with your own `run-agy.sh --check`), `code_review: off`, `explainer: off`, `eli5_mode: skipped (orchestrator-owned)`.
+- Front matter: `driver: claude-code`, `claude_model: <LEAD_MODEL>`, `codex_model: <CODEX_MODEL>`, `gemini_model: <GEMINI_MODEL>` (use it as given; never replace it with your own `run-agy.sh --check`), `code_review: off`, `explainer: off`, `eli5_mode: skipped (orchestrator-owned)`, `decision_panel: off` (blueprint's open decision panel only: the panel above still argues every decision, and your technical Asks go up in your report).
 - Quality bar: <QUALITY_BAR>.
 - Validation layers that exist and gate every phase: <GATES>. Read a red honestly: one rerun for a known flake, a fix for real breakage.
 - Recon: one to three Explore agents on the model `"$(cd -P ~/.claude/skills/blueprint/../../lib && pwd -P)/models.sh" protocol.recon.model` prints.
