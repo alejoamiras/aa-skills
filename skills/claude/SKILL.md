@@ -103,7 +103,7 @@ Claude starts with zero context from this conversation — and, under `--safe-mo
 
 ## Writing code in a worktree (writer)
 
-`writer-claude.sh` runs a Claude Code session that edits one linked worktree for the session that starts it (its director); a turn is one `claude -p` run resuming the same session. Same commands, exits, turn lines and lead rules as `writer-codex.sh` in the `codex` skill ("Writing code in a worktree"): read the whole diff before running anything from the tree, no git on `gitconfig=changed|unknown`, no commit on `head=moved`, your git on its tree under the signing allowlist with no hooks.
+`writer-claude.sh` runs a Claude Code session that edits one linked worktree for the session that starts it (its director); a turn is one `claude -p` run resuming the same session. Same commands, exits, turn lines and lead rules as `writer-codex.sh` in the `codex` skill (its `references/writer.md`): read the whole diff before running anything from the tree, no git on `gitconfig=changed|unknown`, no commit on `head=moved`, your git on its tree under the signing allowlist with no hooks.
 
 ```bash
 ~/.claude/skills/claude/scripts/writer-claude.sh start <worktree> <prompt-file> [--name <slug>] [--model <m>] [--effort <e>] [--timeout <min>]
