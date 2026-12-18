@@ -1,6 +1,6 @@
 ---
 name: my-stack
-description: "Use when scaffolding a new repository, configuring dev tooling, setting up CI/CD, or working on owned repositories. Covers bun 1.4+ native-first, biome, husky, commitlint, lint-staged, shellcheck, actionlint, sort-package-json, playwright, vitest, monorepos, npm trusted publisher, OIDC, branch and release shapes, React + Vite, optional Effect 4 (indexers, relayers, pollers, time logic), supply-chain hardening, parallel-safe E2E, Cloudflare Workers with static assets by default (not Pages), OpenTofu only for real cloud infra, keyed runs (1Password via env-exec/op-remote, never a .env with values)."
+description: "Use when scaffolding a new repository, configuring dev tooling, setting up CI/CD, or working on owned repositories. Covers bun 1.4+ native-first, biome, husky, commitlint, lint-staged, shellcheck, actionlint, sort-package-json, playwright, vitest, monorepos, npm trusted publisher, OIDC, branch and release shapes, React + Vite, optional Effect 4 (indexers, relayers, pollers, time logic), supply-chain hardening, parallel-safe E2E, Cloudflare Workers with static assets by default (not Pages), OpenTofu only for real cloud infra, keyed runs (a command that needs real secrets gets them from 1Password via env-exec/op-remote, never from a .env with values)."
 ---
 
 # My Preferred Development Stack
