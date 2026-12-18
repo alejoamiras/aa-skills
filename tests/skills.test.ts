@@ -16,13 +16,14 @@ test("every skill's front matter is strict YAML with a string name and descripti
       bad.push(`${file}: no front matter between --- lines`);
       continue;
     }
-    const keys = fm.split(/\r?\n/).flatMap((l) => /^([\w-]+):(?:\s|$)/.exec(l)?.[1] ?? []);
+    // Top-level block-style keys only, the form every SKILL.md here uses.
+    const keys = fm.split(/\r?\n/).flatMap((l) => /^(["']?)([\w-]+)\1[ \t]*:(?:\s|$)/.exec(l)?.[2] ?? []);
     const dup = keys.filter((k, i) => keys.indexOf(k) !== i);
     if (dup.length) bad.push(`${file}: duplicate key ${dup.join(", ")}`);
     try {
       const meta = Bun.YAML.parse(fm) as Record<string, unknown> | null;
       const { name, description } = meta ?? {};
-      if (typeof name !== "string" || !name.trim() || name.length > 64) bad.push(`${file}: name must be a string of 1 to 64 characters`);
+      if (typeof name !== "string" || !name.trim() || [...name].length > 64) bad.push(`${file}: name must be a string of 1 to 64 characters`);
       if (typeof description !== "string" || !description.trim()) bad.push(`${file}: description must be a non-blank string`);
     } catch (e) {
       bad.push(`${file}: ${(e as Error).message}`);
