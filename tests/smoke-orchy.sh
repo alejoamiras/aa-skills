@@ -33,7 +33,7 @@ cd "$T/repo"
 if "$ORCHY" config .trunk >/dev/null 2>&1; then fail "config before bootstrap must refuse"; fi
 # an older local.json: its load_max of 0 would hold every launch below if anything gated on the host load
 mkdir -p "$ORCHY_HOME"; jq '.install="true"' "$K/examples/orchy.example.json" > "$ORCHY_HOME/orchy.json"; jq '.load_max = 0' "$K/examples/local.example.json" > "$ORCHY_HOME/local.json"
-grep -nE 'load1|nproc|the load allows' "$K/SKILL.md" "$K/templates/"*.md "$K/references/"*.md && fail "the playbook gates on the host load"
+rc=0; grep -nE 'load1|nproc|the load allows' "$K/SKILL.md" "$K/templates/"*.md "$K/references/"*.md || rc=$?; [ "$rc" = 1 ] || fail "the playbook reads the host load"
 [ "$("$ORCHY" config .trunk)" = dev ] || fail "config .trunk"
 # the loader sources its named parts only: a stray file beside them never runs
 cp -r "$K/scripts" "$T/scripts-copy"; printf 'echo STRAY-SOURCED; exit 9\n' > "$T/scripts-copy/orchy/zzz.sh"
@@ -393,7 +393,7 @@ G="$HERE/tests/mocks/orchy"
 ORCHY_HOME="$HR" "$ORCHY" receipt --json --offline > "$T/r.json" || fail "receipt --json --offline"
 diff <(jq -S . "$G/receipt.v1.json") <(jq -S . "$T/r.json") || fail "receipt JSON drifted from tests/mocks/orchy/receipt.v1.json"
 ORCHY_HOME="$HR" "$ORCHY" state > "$T/s.json" || fail "state"
-diff <(jq -S . "$G/state.v1.json") <(jq -S 'del(.at, .load1, .nproc)' "$T/s.json") || fail "state JSON drifted from tests/mocks/orchy/state.v1.json"
+jq -e 'has("load1") and has("nproc")' "$T/s.json" >/dev/null && diff <(jq -S . "$G/state.v1.json") <(jq -S 'del(.at, .load1, .nproc)' "$T/s.json") || fail "state JSON drifted from tests/mocks/orchy/state.v1.json"
 o=$(ORCHY_HOME="$HR" "$ORCHY" receipt --offline r); grep -qF 'issues closed ? (offline);' <<<"$o" || fail "offline receipt text: $o"
 grep -q 'owner took' <"$T/r.json" && fail "receipt JSON carries the owner record"
 HD="$T/cap/rcpt-d"; cp -r "$HR" "$HD"; echo "10:09Z DISARMED" >> "$HD/watch/merge-21.out"
