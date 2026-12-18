@@ -136,7 +136,7 @@ o=$(SCH start sec2); [ "$o" = "skipped sec2: the worktree $ls already stands" ] 
 SCH add q quality medium Tue 10:00 Europe/London >/dev/null; SCH add b bugs low Wed 11:00 America/New_York --skip-filed >/dev/null; ss_back q; ss_back b
 # a link to a directory, planted at each name q's prompt and never file may take, is replaced by the file and receives nothing
 mkdir -p "$T/trap"; m=$(date +%s); lq=$(ss_lane q); for d in 0 60; do for x in md never.json; do ln -s "$T/trap" "$H/prompts/$lq-$(date -u -d "@$((m + d))" +%Y%m%d%H%M).$x"; done; done
-o=$(MOCK_LEAD_SECS=60 SCH start q); [[ $o =~ ^started\ q:\ ($lq-[0-9]{12})\ on\ atlas$ ]] || ss_fail "start q: $o"; kq=${BASH_REMATCH[1]}
+o=$(MOCK_LEAD_SECS=3600 SCH start q); [[ $o =~ ^started\ q:\ ($lq-[0-9]{12})\ on\ atlas$ ]] || ss_fail "start q: $o"; kq=${BASH_REMATCH[1]}
 [ -z "$(find "$T/trap" -mindepth 1)" ] && [ -f "$H/prompts/$kq.md" ] && [ ! -L "$H/prompts/$kq.md" ] && [ -f "$H/prompts/$kq.never.json" ] && [ ! -L "$H/prompts/$kq.never.json" ] \
   || ss_fail "a planted prompt link was followed"
 [ "$(SCH start b)" = "skipped b: every account that may take a heavy lead already runs 1 (the cap)" ] || ss_fail "the second due run: $(ss_rec b)"
