@@ -18,8 +18,8 @@
 # what a plain `codex` uses, and that changes whenever you log out and back in
 # as someone else. Named accounts under the accounts root are the roster —
 # each keeps its own login, so its identity never drifts. The table matches
-# the slot to the roster by email and marks that account ACTIVE; a slot login
-# nobody in the roster matches is listed as "main" until you `add` it.
+# the slot to the roster by email and marks that account ACTIVE; a slot login nobody in
+# the roster matches is listed as "main" until you `add` it, and an empty slot not at all.
 #
 #   codex-usage                 table for every account; a reset reads as the
 #                               time left (1d6h, 2h13m, 49m)
@@ -282,11 +282,8 @@ probe() {
       printf '%s\t%s\t%s\t%s\t-\t-\t-\t-\t-\tfalse\t%s\t0\tno answer from codex app-server (limits timed out)\n' "${NEVER}" "${name}" "${email:--}" "${plan:--}" "${now}"
       return ;;
     loggedout)
-      if [[ ${dir} == "${MAIN_DIR}" ]]; then
-        printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\tfalse\t%s\t0\tlogged out — run: codex login\n' "${NEVER}" "${name}" "${now}"
-      else
-        printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\tfalse\t%s\t0\tlogged out — run: codex-usage add %s\n' "${NEVER}" "${name}" "${now}" "${name}"
-      fi
+      [[ ${dir} == "${MAIN_DIR}" ]] && return 0
+      printf '%s\t%s\t-\t-\t-\t-\t-\t-\t-\tfalse\t%s\t0\tlogged out — run: codex-usage add %s\n' "${NEVER}" "${name}" "${now}" "${name}"
       return ;;
     blocked)
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t0\tusage not allowed on this account right now\n' \
@@ -399,7 +396,7 @@ table() {
 
   local -a n_c=() p_c=() w_pl=() w_pa=() r_pl=() r_pa=() c_pl=() c_pa=() notes=()
   local h0="ACCOUNT" h1="PLAN" h2="WEEK" h3="5H" h4="CREDITS"
-  local w0=${#h0} w1=${#h1} w2=${#h2} w3=${#h3} w4=${#h4} pl pa
+  local w0=${#h0} w1=${#h1} w2=${#h2} w3=${#h3} w4=${#h4} pl pa slot="nothing logged into ~/.codex"
 
   local now; now=$(date +%s)
   while IFS=$'\t' read -r key name email plan wl wr rl rr cr un seen active note; do
@@ -408,7 +405,7 @@ table() {
     # A live table never retains; this fires only when reading a snapshot.
     [[ ${seen} =~ ^[0-9]+$ ]] && ((now - seen > TTL)) && notes+=("${name}: numbers are $(elapsed "${seen}") old — the probe has been failing")
     if [[ ${active} == 1 ]]; then
-      n_c+=("▶ ${name}")
+      n_c+=("▶ ${name}"); slot="▶ = active in ~/.codex"
       [[ ${name} == main ]] && notes+=("main: this login is not in the roster yet — codex-usage add <name> gives it a name")
     else
       n_c+=("  ${name}")
@@ -448,11 +445,11 @@ table() {
   hrule "└" "┴" "┘" "${w0}" "${w1}" "${w2}" "${w3}" "${w4}"
 
   if [[ -n ${GRN} ]]; then
-    printf '%s  ▶ = active in ~/.codex · limits = %% LEFT   %sgreen >50%s %s· %syellow ≤50%s %s· %sred ≤15%s%s · credits %sred <%s%s %s· %syellow <%s%s\n' \
-      "${DIM}" "${GRN}" "${RST}${DIM}" "${DIM}" "${YEL}" "${RST}${DIM}" "${DIM}" "${RED}" "${RST}" "${DIM}" \
+    printf '%s  %s · limits = %% LEFT   %sgreen >50%s %s· %syellow ≤50%s %s· %sred ≤15%s%s · credits %sred <%s%s %s· %syellow <%s%s\n' \
+      "${DIM}" "${slot}" "${GRN}" "${RST}${DIM}" "${DIM}" "${YEL}" "${RST}${DIM}" "${DIM}" "${RED}" "${RST}" "${DIM}" \
       "${RED}" "${CRED_LOW}" "${RST}${DIM}" "${DIM}" "${YEL}" "${CRED_MID}" "${RST}"
   else
-    printf '  ▶ = active in ~/.codex · limits = %% LEFT\n'
+    printf '  %s · limits = %% LEFT\n' "${slot}"
   fi
   local n
   ((${#notes[@]})) || return 0
@@ -496,14 +493,14 @@ cmd_refresh() {
 # A transport failure (no answer, RPC error) says nothing about the account;
 # its previous row is kept so one flaky probe cannot erase real numbers.
   local tmp="${SNAPSHOT}.$$" fresh names
-  fresh=$(gather_raw 2> /dev/null) && [[ -n ${fresh} ]] || return 0
+  fresh=$(gather_raw 2> /dev/null) || return 0
   # An account removed or renamed while the probe ran must not be republished
   # from the rows captured before it went; the roster as it is NOW decides.
   names=$(account_rows | cut -f1)
   # Through ENVIRON, not -v: macOS awk rejects a newline inside a -v value.
   fresh=$(NAMES="${names}" awk -F '\t' 'BEGIN { n = split(ENVIRON["NAMES"], a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 } keep[$2] { print }' <<< "${fresh}")
-  [[ -n ${fresh} ]] || return 0
-  retain_cached <<< "${fresh}" | mark_active > "${tmp}" && [[ -s ${tmp} ]] || { rm -f "${tmp}"; return 0; }
+  # Empty is an answer too: the only account was a logged-out slot, or every account went.
+  retain_cached <<< "${fresh}" | mark_active > "${tmp}" || { rm -f "${tmp}"; return 0; }
   # When nothing answered the merge still records identities, but the file
   # keeps its old mtime so it ages into "(stale)" instead of looking fresh.
   if ! grep -qvE $'\t(no answer from codex app-server|rpc error: )' <<< "${fresh}" && [[ -f ${SNAPSHOT} ]]; then
@@ -514,7 +511,7 @@ cmd_refresh() {
   # freshness check (our newest observation vs the file's) closes it to a
   # microsecond window, and the next refresh corrects that within one TTL.
   [[ $(cat "${LOCK_DIR}/pid" 2> /dev/null) == "$$" ]] || { rm -f "${tmp}"; return 0; }
-  if [[ -f ${SNAPSHOT} ]] && (( $(newest_seen "${tmp}") < $(newest_seen "${SNAPSHOT}") )); then
+  if [[ -s ${tmp} && -f ${SNAPSHOT} ]] && (( $(newest_seen "${tmp}") < $(newest_seen "${SNAPSHOT}") )); then
     rm -f "${tmp}"; return 0
   fi
   mv -f "${tmp}" "${SNAPSHOT}"   # atomic swap: readers never see a half-written file
@@ -576,7 +573,7 @@ cached_rows() {
 # Which account this shell's consults run on, in run-codex.sh's order of
 # precedence: CODEX_ACCOUNT (a name, or "best" = whatever best_row picks from
 # the snapshot) beats CODEX_HOME, which beats the slot, whose name is whatever
-# the snapshot matched it to.
+# the snapshot matched it to; a slot with no row (logged out?) cannot be told.
 current_account() {
   local d="${CODEX_HOME:-}" key name email plan wl wr rl rr cr un seen active note
   if [[ -n ${CODEX_ACCOUNT:-} && ${CODEX_ACCOUNT} != main ]]; then
@@ -601,7 +598,7 @@ current_account() {
         [[ ${active} == 1 ]] && { printf '%s' "${name}"; return; }
       done < "${SNAPSHOT}"
     fi
-    printf 'main'; return
+    printf '%s' "${UNKNOWN}"; return
   fi
   # Immediate child only: $ACCOUNTS_ROOT/b/a is not the account "a".
   if [[ -n ${ACCOUNTS_ROOT} && $(dirname "${d}") == "${ACCOUNTS_ROOT}" ]]; then
@@ -637,6 +634,7 @@ eligibility() {   # <wl> <rl> <cr> <un>
 
 usable() { (($(eligibility "$@") < 2)); }
 
+# "live" re-checks a slot pick live, as the snapshot can predate its logout; the status line never probes.
 best_row() {
   local key name email plan wl wr rl rr cr un seen active note rows
   rows=$(cat)
@@ -646,6 +644,7 @@ best_row() {
     [[ -z ${name} || -n ${note} ]] && continue
     [[ ${seen} =~ ^[0-9]+$ ]] && ((seen < limit)) && continue
     usable "${wl}" "${rl}" "${cr}" "${un}" || continue
+    [[ ${name} == main && -n ${1:-} ]] && slot_out && continue
     printf '%s\t%s\t%s\t%s\t%s\tok\n' "${name}" "${wl}" "${wr}" "${cr}" "${un}"
     return 0
   done <<< "${rows}"
@@ -661,6 +660,7 @@ best_row() {
     if spent "${rl}"; then [[ ${rr} =~ ^[0-9]+$ ]] && ((rr > free_at)) && free_at="${rr}"; [[ ${rr} =~ ^[0-9]+$ ]] || free_at="${NEVER}"; fi
     ((free_at > 0)) || free_at="${NEVER}"
     ((free_at < best_at)) || continue
+    [[ ${name} == main && -n ${1:-} ]] && slot_out && continue
     best_at="${free_at}"
     best=$(printf '%s\t%s\t%s\t%s\t%s\tfallback' "${name}" "${wl}" "${free_at}" "${cr}" "${un}")
   done <<< "${rows}"
@@ -671,7 +671,7 @@ best_row() {
 cmd_best() {
   local name wl wr cr un how rows
   rows=$(cached_rows) || die "no snapshot yet — run: codex-usage refresh"
-  IFS=$'\t' read -r name wl wr cr un how < <(best_row <<< "${rows}") ||
+  IFS=$'\t' read -r name wl wr cr un how < <(best_row live <<< "${rows}") ||
     die "no usable account (all logged out?) — run: codex-usage"
   if [[ ${how} == fallback ]]; then
     printf '%s (nothing usable right now; frees up first, %s)\n' "${name}" "$(reset_phrase "${wr}")"
@@ -688,19 +688,20 @@ cmd_best() {
 # best) codex …`. "best" resolves through the snapshot; a fallback pick (nothing
 # usable) still prints but exits 1, so scripts can tell "best" from "least bad".
 cmd_home() {
-  local name="${1:-}" wl wr cr un how rows
+  local name="${1:-}" dir wl wr cr un how rows
   [[ -n ${name} ]] || die "usage: codex-usage home <name|best>"
   if [[ ${name} == best ]]; then
     rows=$(cached_rows) || die "no snapshot yet — run: codex-usage refresh"
-    IFS=$'\t' read -r name wl wr cr un how < <(best_row <<< "${rows}") ||
+    IFS=$'\t' read -r name wl wr cr un how < <(best_row live <<< "${rows}") ||
       die "no usable account — run: codex-usage"
     resolve_dir "${name}" || exit 1
     printf '\n'
     [[ ${how} == ok ]]
     return
   fi
-  resolve_dir "${name}" || exit 1
-  printf '\n'
+  dir=$(resolve_dir "${name}") || exit 1
+  [[ ${dir} == "${MAIN_DIR}" ]] && slot_out && die "main: ~/.codex is not logged in"
+  printf '%s\n' "${dir}"
 }
 
 # One compact status-line segment. Reads cache only — never probes inline.
@@ -720,11 +721,9 @@ cmd_statusline() {
   done <<< "${rows}"
 
   out="${DIM}codex${RST}"
-  # With only the slot in play the name is noise; with a roster it says which
-  # account consults run on.
-  if ((n > 1)); then
-    if [[ ${cur} == "${UNKNOWN}" ]]; then out="${out} ${DIM}unknown acct${RST}"; else out="${out} ${cur}"; fi
-  fi
+  # With one account in play its name is noise, an unknown one never; with a
+  # roster it says which account consults run on.
+  if [[ ${cur} == "${UNKNOWN}" ]]; then out="${out} ${DIM}unknown acct${RST}"; elif ((n > 1)); then out="${out} ${cur}"; fi
   if [[ -n ${cur_note} ]]; then
     out="${out} ${RED}${cur_note%% —*}${RST}"
   else
@@ -868,6 +867,7 @@ cmd_show() {
   local name="${1:-}" dir out
   [[ -n ${name} ]] || die "usage: codex-usage show <name>"
   dir=$(resolve_dir "${name}") || exit 1
+  [[ ${dir} == "${MAIN_DIR}" ]] && slot_out && die "main: ~/.codex is not logged in"
   out=$(rpc_probe "${dir}")
   [[ -n ${out} ]] || die "no answer from codex app-server"
   jq -s '{account: (map(select(.id == 2)) | first | .result.account), limits: (map(select(.id == 3)) | first | (.result // .error))}' <<< "${out}"

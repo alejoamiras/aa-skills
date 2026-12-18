@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # What `claude-usage run` does to the environment and argv before it execs claude, and `claude-usage prune`. Sourced by
 # bin/claude-usage after lib/usage.sh and lib/consult.sh; it uses that script's ACCOUNTS_ROOT, MAIN_DIR, SESSION_ID_RE,
-# session_homes, proc_start, newest_of, home_label, run_claude and die. Bash 3.2 syntax: claude-usage runs on stock macOS too.
+# session_homes, proc_start, newest_of, home_label and die. Bash 3.2 syntax: claude-usage runs on stock macOS too.
 
 # --resume <id> and --continue only see the sessions of the account claude runs
 # on. Copies the newest copy of the session into <home> unless <home> already
@@ -66,9 +66,6 @@ carry_session() {
 DURABLE_FLOOR_KIB=$((10 * 1024 * 1024))
 
 claude_tmp_root() { printf '%s' "${HOME%/}/.cache/claude-tmp"; }
-
-# True only on a definite "loggedIn": false from ~/.claude: a check that fails or times out proves nothing.
-slot_out() { [[ $(run_claude "${MAIN_DIR}" auth status --json 2> /dev/null) == *'"loggedIn": false'* ]]; }
 
 # True when ACCOUNTS_ROOT is the default roster, ~/.claude-accounts, compared physically when it exists.
 claude_default_roster() {
