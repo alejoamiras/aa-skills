@@ -72,7 +72,7 @@ fd_init || { echo "FAIL  fake directors could not be made"; exit 1; }
 # drs_case <label> <expected line> <fd_run args...>: the command exits 0 and the probe's first line, its pid left out,
 # equals the expected one. A director names its pid: the fake's own when it is of the fake's kind, another otherwise.
 drs_case() {
-  local label=$1 want=$2 got rc pid same ok=1
+  local label=$1 want=$2 got rc pid same k ok=1
   shift 2
   fd_run "$@"
   rc=$?
@@ -82,7 +82,8 @@ drs_case() {
   # Of the fake's own kind exactly when it is the fake itself.
   if [[ ${want} == kind=* ]]; then
     [[ -n ${pid} ]] || ok=0
-    [[ ${pid% *} == "${1%fd}" ]] && same=1 || same=0
+    k=${1%fd}
+    [[ ${pid% *} == "${k%bg}" ]] && same=1 || same=0
     [[ ${pid#* } == "$(cat "${S}/r.pid")" ]] && ((same)) || { ((!same)) && [[ ${pid#* } != "$(cat "${S}/r.pid")" ]]; } || ok=0
   fi
   if ((ok)); then
@@ -125,6 +126,17 @@ GEMINI_WORKER=1 drs_case "agy with --permission-mode bypassPermissions alone: ru
 GEMINI_WORKER=1 drs_case "agy without checks below a gated claude proves only rung 0" "kind=agy rank=0 above=0" claude "${S}/r" -- "${AGY[@]}" --dangerously-skip-permissions -- "${P[@]}"
 drs_case "an agy started by name is no harness" "none: no Claude Code or Codex session above this command" agy "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
 drs_case "a numeric comm whose executable is not agy is no harness" "none: no Claude Code or Codex session above this command" plainfd "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+drs_case "a background session, its comm the version and its argv[0] claude: rung 3" "kind=claude rank=3 above=3" claudebg "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+# As Claude Code's daemon (named claude) runs one: below a pty host of the same form. The session, not the daemon above
+# every background session, is the director, and the daemon's and pty host's argv bound its rung.
+BG=(bash -c 'exec -a claude "$0" "$@"' "${FD_DIR}/v/claude/versions/2.1.999" -c "${FD_CODE}")
+fd_run claude "${S}/r" daemon run -- "${BG[@]}" bg-pty-host -- "${BG[@]}" --dangerously-skip-permissions -- bash -c \
+  '. "$0"; director_find && [[ ${DIRECTOR_PID} == "${PPID}" ]] && echo "kind=${DIRECTOR_KIND} rank=${DIRECTOR_RANK} above=${DIRECTOR_ABOVE}"; exit $?' \
+  "${ROOT}/lib/director.sh"
+drs_t "a background session below its pty host and the daemon is the director, bound by their rung" test "$(cat "${S}/r.out")" = "kind=claude rank=0 above=0"
+fd_run plainbg "${S}/r" --dangerously-skip-permissions -- "${P[@]}"
+drs_t "argv[0] claude on another executable fails the walk" \
+  test "$(sed -n 1p "${S}/r.out")" = "none: ancestor $(cat "${S}/r.pid") is named claude, but its executable is not that CLI's"
 mkdir -p "${S}/lnk" && ln -s "$(command -v python3)" "${S}/lnk/agy"
 drs_case "a symlink named agy to an interpreter, exec'd from a descriptor, is no harness" "none: no Claude Code or Codex session above this command" plain "${S}/r" -- \
   bash -c 'exec 9< "$0" && exec /proc/self/fd/9 "$@"' "${S}/lnk/agy" -c "${FD_CODE}" --dangerously-skip-permissions -- "${P[@]}"
