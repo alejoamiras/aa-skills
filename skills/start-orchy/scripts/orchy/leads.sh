@@ -96,7 +96,6 @@ orchy_launch() { # orchy_launch launch|resume <arg>...
 }
 launch_spawn() {
   d="$WT_ROOT/$w"; [ -d "$d" ] || { echo "orchy: no worktree $d" >&2; exit 3; }
-  l1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo "?")
   mkdir -p "$H/scratch/$w"; L="$H/leads/$k.log"
   dirs=(--add-dir "$H/reports" --add-dir "$H/scratch/$w")
   [ -f "$H/page/shots-plan/$k.json" ] && { mkdir -p "$H/page/shots"; dirs+=(--add-dir "$H/page/shots"); }
@@ -170,7 +169,7 @@ launch_spawn() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do alive "$pid" && [ "$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')" = "$pid" ] && break; sleep 0.2; done
   pg=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' '); record "${pg:-?}"
   exec 9>&-
-  echo "$k ${cmd%e}ed on $a pid $pid pgid ${pg:-?} ($weight, $([ "$harness" = codex ] && echo "codex ")$pm, load1 $l1)"
+  echo "$k ${cmd%e}ed on $a pid $pid pgid ${pg:-?} ($weight, $([ "$harness" = codex ] && echo "codex ")$pm)"
   ev "lead.$cmd" key="$k" lane="$w" weight="$weight" prior:="$prior" prior_failed_lines:="$pfl" prior_failed_sha:="$pfs"
 }
 orchy_stop() {

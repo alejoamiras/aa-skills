@@ -4,7 +4,7 @@
   "caps": {
     "heavy": 2,
     "light": 3,
-    "load_max": 144,
+    "load_max": null,
     "week_floor_pct": 25
   },
   "errors": [],

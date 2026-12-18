@@ -2,7 +2,7 @@
 # What the orchestrator and pollers read: the tick's snapshot, the poller's state and the event wait.
 orchy_snapshot() {
   need gh
-  echo "== $(utc_now) load1 $(cut -d' ' -f1 /proc/loadavg 2>/dev/null) nproc $(nproc 2>/dev/null)"
+  echo "== $(utc_now)"
   echo "-- reports (newest first)"; ls -t "$H"/reports/*.md 2>/dev/null | head -12 | while read -r f; do printf '%s %s %s\n' "$(date -u -r "$f" +%m-%dT%H:%MZ)" "$(basename "$f")" "$(grep -xE "$(marker_rx "$(basename "$f")" 'LEAD_DONE|LEAD_BLOCKED:.*|ARC_FAILED:.*|SHOTS_READY.*|SHOTS_BLOCKED:.*')" "$f" | tail -1 | cut -c1-80)"; done
   echo "-- progress"; for f in "$H"/reports/*.progress; do [ -f "$f" ] && printf '%s: %s\n' "$(basename "$f" .progress)" "$(tail -c 200 "$f" | tr '\n' ' ')"; done
   echo "-- leads"
@@ -114,9 +114,10 @@ orchy_state() {
       /^worktree / { if (p != "") out(); p = substr($0, 10); b = ""; h = "" } /^HEAD / { h = $2 } /^branch / { b = substr($2, 12) } END { if (p != "") out() }' <<<"$wl" |
       jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {slug: .[0], branch: (if .[1] == "" then null else .[1] end), head: .[2]})')
   else errs+=(worktrees); fi
-  caps=null; lj='{}'; if pol=$(policy 2>/dev/null) && { [ ! -f "$LOCAL" ] || lj=$(cat "$LOCAL"); }; then
-    caps=$(jq -c --argjson p "$pol" '{week_floor_pct: $p.heavy_floor_pct, heavy: $p.heavy_per_account, light: $p.light_per_account,
-      load_max: (.load_max | if type == "number" then . else null end)}' <<<"$lj" 2>/dev/null) || { caps=null; errs+=(caps); }
+  # caps.load_max, load1 and nproc gate nothing; they stay because readers decode orchy.state/1 with every key required.
+  caps=null; if pol=$(policy 2>/dev/null); then
+    caps=$(jq -nc --argjson p "$pol" '{week_floor_pct: $p.heavy_floor_pct, heavy: $p.heavy_per_account, light: $p.light_per_account,
+      load_max: null}' 2>/dev/null) || { caps=null; errs+=(caps); }
   else errs+=(caps); fi
   j() { printf '%s' "${1:-null}"; }   # each source travels as a file: a large array would overflow one argv string
   jq -nc --arg repo "$REPO" --arg at "$(utc_now)" --slurpfile leads <(j "$leads") --slurpfile rep <(j "$rep") --slurpfile watchers <(j "$watchers") \

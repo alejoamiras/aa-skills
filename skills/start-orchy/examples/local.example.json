@@ -1,8 +1,6 @@
 {
-  "load_max": 144,
   "session_url": "https://claude.ai/code/session_<id of the orchestrator session>",
   "artifact_url": "",
   "measurement_refs": "-measure-",
-  "prompt_ban": "\\b(acct-a|acct-b|acct-c|acct-main)\\b|CLAUDE_ACCOUNT=[a-z]|CODEX_ACCOUNT=[a-z]|claude\\.ai/artifact/",
-  "load_max_note": "three quarters of nproc, derived at bootstrap"
+  "prompt_ban": "\\b(acct-a|acct-b|acct-c|acct-main)\\b|CLAUDE_ACCOUNT=[a-z]|CODEX_ACCOUNT=[a-z]|claude\\.ai/artifact/"
 }
