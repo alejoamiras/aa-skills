@@ -579,7 +579,7 @@ ses_codex_scan() { ses_codex_scan_all | ses_codex_dedupe; }
 
 ses_codex_offer() {
   local name how
-  IFS=$'\t' read -r name _ _ _ _ how < <(best_row live < "${SNAPSHOT}" 2> /dev/null)
+  IFS=$'\t' read -r name _ _ _ _ how < <(best_row live 2> /dev/null < "${SNAPSHOT}")
   if [[ ${how:-} == ok && ${name} != "$1" ]]; then
     ses_say "Codex sessions do not move between accounts; ${name} has headroom for a new one: CODEX_HOME=\$(codex-usage home ${name}) codex"
   fi

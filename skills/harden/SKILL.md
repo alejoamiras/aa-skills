@@ -121,7 +121,7 @@ Cluster the repo into bounded units. Do NOT run agents on raw files at random. T
 For each cluster, spawn THREE agents in parallel (always, regardless of effort level; two while Gemini is off or unavailable):
 
 - **Claude agent** (model per effort level, see Effort knob below).
-- **Codex agent** via `/codex` at matching codex effort level (read-only sandbox). At `low` effort, codex runs at minimal effort but still runs. Codex is never skipped: keeping cross-model coverage constant across all tiers is non-negotiable (different model families catch different blind spots).
+- **Codex agent** via `/codex` at matching codex effort level (read-only sandbox). At `low` effort, codex runs at `low` effort but still runs. Codex is never skipped: keeping cross-model coverage constant across all tiers is non-negotiable (different model families catch different blind spots).
 - **Gemini agent** via the `gemini` skill's review leg, unless `gemini_model` is `off`. It runs as many passes as Codex: one per cluster, two independent ones at `ultra`, each its own call in a new session, always at `high`. Give it the same prompt file, made with `mktemp`, as the cluster's Codex pass, and name the cluster's files and the repo-map file in it: Gemini reads them in place, as Codex does. The script opens every turn with the memo line and a read-only reviewer frame, so the file holds only the request. Run each call in the background (on a Codex driver, as the blueprint skill's `references/harness.md` long-waits row says), since one can take 40 minutes:
 
   ```bash
@@ -626,7 +626,7 @@ The effort knob scales agent intelligence and depth, NOT phase composition. All 
 
 | Effort | Phase 1 model | Phase 2 agents per cluster | Phase 2 Gemini, when on (`high`) | Phase 2.5 cross-rebuttal | Phase 3 coordinator | Phase 4 verifier depth | Wall-clock (rough, 10 clusters) |
 |--------|---------------|----------------------------|----------------------------------|--------------------------|---------------------|-------------------------|----------------------------------|
-| `low` | Haiku | 2: Claude Haiku + Codex (minimal effort) | +1 pass | NO | Sonnet | top 3 (severity-bucket prioritized) | ~10-15 min |
+| `low` | Haiku | 2: Claude Haiku + Codex (low effort) | +1 pass | NO | Sonnet | top 3 (severity-bucket prioritized) | ~10-15 min |
 | `medium` | Sonnet | 2: Claude Sonnet + Codex (medium effort) | +1 pass | NO | Sonnet | top 5 (severity-bucket prioritized) | ~25-35 min |
 | `high` (default) | Sonnet | 2: Claude Sonnet + Codex (xhigh) | +1 pass | YES (light pass) | Fable | top 10 (severity-bucket prioritized) | ~50-70 min |
 | `max` | Fable | 2: Claude Fable + Codex (xhigh) | +1 pass | YES (full rebuttal) | Codex xhigh ¹ | all Medium+ (severity-bucket prioritized) | ~80-100 min |

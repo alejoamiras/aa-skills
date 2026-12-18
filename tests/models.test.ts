@@ -11,7 +11,7 @@ const table = JSON.parse(readFileSync(join(ROOT, "lib/models.json"), "utf8"));
 const MODEL = /^[a-z0-9][a-z0-9.-]*$/;
 // The efforts each family's CLI takes; orchy and protocol entries hold a model only.
 const EFFORTS: Record<string, string[]> = {
-  codex: ["minimal", "low", "medium", "high", "xhigh"],
+  codex: ["low", "medium", "high", "xhigh", "max"],
   claude: ["low", "medium", "high", "xhigh", "max"],
   kimi: ["off", "low", "high", "max"],
   gemini: ["low", "medium", "high"],

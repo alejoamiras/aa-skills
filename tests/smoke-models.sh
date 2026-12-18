@@ -51,6 +51,8 @@ sm_lib nl '.defaults.codex.consult.model = "gpt-6.2-astra\nrm"'
 sm_t "a model with a newline" sm_refused "$T/nl" "is not a model name" codex.consult.model
 sm_lib eff '.defaults.codex.consult.effort = "ultra"'
 sm_t "an effort outside the list" sm_refused "$T/eff" "is not an effort" codex.consult.effort
+sm_lib min '.defaults.codex.consult.effort = "minimal"'
+sm_t "minimal, which no Codex model takes" sm_refused "$T/min" "is not an effort" codex.consult.effort
 
 # --- the table's place
 sm_lib link && mv "$T/link/lib/models.json" "$T/link/real.json" && ln -s "$T/link/real.json" "$T/link/lib/models.json"

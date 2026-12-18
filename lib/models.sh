@@ -35,7 +35,7 @@ f="$d/models.json"
 prog='
 def bad(m): error("lib/models.json " + m);
 def model_ok: type == "string" and test("\\A[a-z0-9][a-z0-9.-]*\\z");
-def efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+def efforts: ["off", "low", "medium", "high", "xhigh", "max"];
 try (
   if length != 1 then bad("holds \(length) JSON documents, not one") else .[0] end
   | if type == "object" and .version == 1 then . else bad("is not a version 1 table") end
