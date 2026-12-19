@@ -2,7 +2,7 @@
 
 Retrofit a repo so **many agents can run its local services and tests concurrently on one machine** without clashing — the recurring pain when several worktrees each start anvil, the Aztec sandbox, a PXE, or a dev server and assume they own the box.
 
-> This README explains the idea. The procedure the agent follows is in [`SKILL.md`](SKILL.md); the canonical code templates live in the [`my-stack`](../my-stack/) skill.
+> This README explains the idea. The procedure the agent follows is in [`SKILL.md`](SKILL.md); the canonical code templates live in the [`my-stack`](../my-stack/) skill's [`references/run-isolation.md`](../my-stack/references/run-isolation.md).
 
 ## The principle
 

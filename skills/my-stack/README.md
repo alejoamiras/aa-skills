@@ -11,4 +11,4 @@ Includes the supply-chain hardening defaults (7-day npm minimum release age via 
 
 It also names the two branch and release shapes (one branch that ships, or a trunk promoted into a release branch) with their rulesets, and ships [`templates/release-skill.md`](templates/release-skill.md), a repository's release skill whose `## Release profile` block start-orchy reads.
 
-Templates and the full scaffolding sequence live in [`SKILL.md`](SKILL.md).
+[`SKILL.md`](SKILL.md) holds the stack choices and an index of the topics. The full scaffolding sequence, run isolation, CI/CD, the release shapes and keyed runs are in [`references/`](references/), with their file templates inline; [`templates/`](templates/) holds the two standalone files, the port-registry client and the release skill.

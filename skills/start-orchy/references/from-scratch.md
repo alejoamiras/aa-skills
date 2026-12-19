@@ -46,7 +46,7 @@ Then one `AskUserQuestion`, recommended answer first:
 ## 4. Scaffold
 
 1. `bunfig.toml` with `[install] minimumReleaseAge = 604800` before anything installs: my-stack's step 1 installs before its step 3 sets the age.
-2. my-stack § Scaffolding a New Repo, steps 1–7, 10 and 11, in this folder: step 1 without its `mkdir`, `cd` and `git init`, and step 3 completing the `bunfig.toml` written above. Steps 8 (run isolation), 9 (frontend) and 12 (infrastructure) only when the description needs them; otherwise each becomes an ask after step 9 here.
+2. my-stack's `references/scaffold.md` (Scaffolding a New Repo), steps 1–7, 10 and 11, in this folder: step 1 without its `mkdir`, `cd` and `git init`, and step 3 completing the `bunfig.toml` written above. Steps 8 (run isolation), 9 (frontend) and 12 (infrastructure) only when the description needs them; otherwise each becomes an ask after step 9 here.
 3. One test colocated with the entry module that asserts one real behavior of it: `bun test` exits 1 when it finds no test.
 4. One PR-gate workflow named after the package, with no `changes` filter while there is one package: orchy's merge watcher counts only a completed, successful check, so a skipped required check would block every PR.
 
