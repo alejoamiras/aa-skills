@@ -125,12 +125,14 @@ const parse = (text: string): unknown => attempt(() => JSON.parse(text), undefin
 
 // ---- Processes ----------------------------------------------------------------------------------------------------
 
-type Proc = { pid: number; state: string; sid: number; start: string };
+// The kernel's PF_EXITING: set as exit begins, before the exe link goes and before the state reads Z.
+const PF_EXITING = 0x4;
+type Proc = { pid: number; state: string; sid: number; start: string; exiting: boolean };
 function procStat(pid: number): Proc | undefined {
   const s = attempt(() => readFileSync(`/proc/${pid}/stat`, "utf8"), "");
   // Fields from the third on; the command name before them may hold spaces and parentheses.
   const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
-  return s ? { pid, state: f[0], sid: Number(f[3]), start: f[19] } : undefined;
+  return s ? { pid, state: f[0], sid: Number(f[3]), start: f[19], exiting: (Number(f[6]) & PF_EXITING) !== 0 } : undefined;
 }
 
 // Every live process of uid, and whether its environment holds entry exactly.
@@ -617,8 +619,8 @@ class Worker {
     const exe = await exeOf(this.d, p.pid);
     if (!exe) {
       const q = procStat(p.pid);
-      // Still alive in this process's image, it is refused at once and its stderr dropped.
-      throw await this.early(q && q.state !== "Z" && q.start === p.start ? null : errEnd);
+      // Drop stderr from a still-running, unverified child.
+      throw await this.early(q && q.state !== "Z" && !q.exiting && q.start === p.start ? null : errEnd);
     }
     this.id = identity(p);
     if (exe.dev !== c.bin.dev || exe.ino !== c.bin.ino) {
