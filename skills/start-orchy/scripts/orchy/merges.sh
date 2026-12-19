@@ -44,6 +44,8 @@ base_state() { # base_state <branch> <check>...: the branch head's sha, then one
 }
 trunk_state() { local c; mapfile -t c < <(cfg '(.merge.trunk_checks // .merge.required_checks)[]'); base_state "$TRUNK" "${c[@]}"; }
 orchy_watch_merge() {
+  # ahead of the pid write, which would hide a live watcher from disarm
+  l=$(lead_below) && { echo "REFUSED: this process runs under lead pid $l; only the orchestrator merges"; exit 4; }
   need gh; need timeout; N=${1:-}; PIN=${2:-}; ACT=""; BASE=$TRUNK
   if [ "${3:-}" = --act ]; then   # armed by act merge: its base's checks and method, no report, no teardown, the authority re-read before the call
     method=${5:-}; AUTH=${6:-}; AASK=${7:-}; LANE=${8:--}
@@ -232,6 +234,7 @@ wm_merge() { # up to three merge calls; 1 when a hold landed after the last poll
   return 0
 }
 orchy_arm_merge() {
+  l=$(lead_below) && { echo "refused: this process runs under lead pid $l; only the orchestrator arms a merge" >&2; exit 1; }
   N=${1:-}; delay=${6:-0}
   e=$(merge_arg_err "$N" "${2:-}" "${3:-}" "${4:-}" "${5:-${3:-}}"); [ -z "$e" ] || { echo "refused: $e"; exit 4; }
   [[ "$delay" =~ ^[0-9]{1,5}$ ]] || { echo "refused: the delay is whole seconds"; exit 4; }

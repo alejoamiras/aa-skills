@@ -59,4 +59,6 @@ ledger_append() { # inside the ledger lock (fd 9); a torn last line is ended fir
 }
 with_ledger() { ( flock -w 60 9 || { echo "refused: ask ledger lock busy for 60 s" >&2; exit 1; }; "$@" ) 9>>"$LEDGER"; }
 ledger_rows() { if [ -f "$LEDGER" ]; then jq -Rsc '[split("\n")[] | fromjson? | select(type == "object" and (.id | type) == "string")]' "$LEDGER"; else echo '[]'; fi; }
-note_ok() { case "$1" in go | ok:* | grant:* | revoke:* | used:* | goal:*) echo "refused: a note \"${1%%:*}\" is written only by ask go, ok, grant, revoke, goal and act" >&2; return 1;; esac; }
+note_ok() { case "$1" in go | ok:* | grant:* | revoke:* | used:* | goal:*) echo "refused: a note \"${1%%:*}\" is written only by ask go, ok, grant, revoke, goal and act" >&2; return 1;;
+  # every note writer passes here, and ASK_CTL reads a done, drop, reopen or lane note as a control note too
+  "wording ok") local l; if l=$(lead_below); then echo "refused: this process runs under lead pid $l; only the orchestrator records the owner's wording OK" >&2; return 1; fi;; esac; }
