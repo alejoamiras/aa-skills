@@ -562,8 +562,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     };
   }, [phase, discoveryRun, discoverWallets]);
 
-  // Handle wallet selection -> initiate key exchange.
-  // One handshake per discovery: a second establishSecureChannel() corrupts the first.
+  // One handshake per discovery: a second establishSecureChannel() corrupts the first
   const handleSelectWallet = async (provider: WalletProvider) => {
     if (connectingRef.current) return;
     connectingRef.current = true;
@@ -831,9 +830,9 @@ export function buildCapabilityManifest() {
           ...bridgeAddresses.flatMap(addr => [
             { contract: addr, function: 'exit_to_l1_public' },
           ]),
-          // The exit's public authwit for burn_public is its own transaction to the auth registry,
-          // the contract SetPublicAuthwitContractInteraction targets
-          { contract: authRegistryAddress, function: 'set_authorized' },
+          // authRegistryAddress: ProtocolContractAddress.AuthRegistry (@aztec/aztec.js/protocol) in 4.x,
+          // STANDARD_AUTH_REGISTRY_ADDRESS (@aztec/standard-contracts) in 5.x
+          ...(bridgeAddresses.length > 0 ? [{ contract: authRegistryAddress, function: 'set_authorized' }] : []),
         ],
       },
     ],
@@ -1298,7 +1297,7 @@ This separation means **account switching never re-verifies** — the `Wallet` s
   },
 }
 
-// RIGHT — split by state type
+// RIGHT — split by function type
 {
   type: 'simulation',
   utilities: {
@@ -1754,7 +1753,7 @@ await bridge.methods
   .send({ from: account, authWitnesses: [witness] });
 ```
 
-A witness only reaches private functions. A function the caller runs in public, such as `burn_public` under the bridge's `exit_to_l1_public`, is checked against the auth registry: approve it with `SetPublicAuthwitContractInteraction.create()`, whose intent does take `action` (see "L2 to L1 Exit (Burn + Withdraw)").
+A witness never satisfies a public check. A function the caller runs in public, such as `burn_public` under the bridge's `exit_to_l1_public`, is checked against the auth registry: approve it with `SetPublicAuthwitContractInteraction.create()`, whose intent does take `action` (see "L2 to L1 Exit (Burn + Withdraw)").
 
 ### `.send()` resolves to `{ receipt }` — no `.wait()`
 
