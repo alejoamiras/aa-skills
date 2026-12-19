@@ -13,9 +13,9 @@ This card restates the protocol's gates; the section each names governs where th
 
 | Step | Done when | Re-read |
 |---|---|---|
-| 0 Clarify | every question answered, or on a Codex driver with no user recorded as an Ask | Phase 0; `references/harness.md` on Codex |
+| 0 Clarify | every question answered; with no user on a Codex driver, as `references/harness.md` says | Phase 0; `references/harness.md` on Codex |
 | 0.4 Recon | findings back, each absence with its search trail | Phase 0.4 |
-| 0.5 Tier, 0.75 Home | tier set; in the worktree before any artifact, then `recon.md` | Phase 0.5, Phase 0.75 |
+| 0.5 Tier, 0.75 Home | tier set; in the worktree before any artifact (not a git repository: skip homing, say so), then `recon.md` | Phase 0.5, Phase 0.75 |
 | 1–3 Draft, audit | plan.md holds every Required section; each leg's verdict as the Approval gate accepts it; adopted vs rejected logged | your tier, Harness capabilities, Standard audit packet, Open decision panel, the Required sections |
 | 4 ELI5 | both seeds embedded (Codex: `/goal` only), one Recommended | Required: ELI5 companion |
 | 5 Approval | the owner's explicit approval, then the seeds finalized against the approved scope | Approval gate |
@@ -24,7 +24,7 @@ This card restates the protocol's gates; the section each names governs where th
 | 9 Deliver | PRs only after every loop; close-out inside the delivery; checks green; merging is the user's call | Post-implementation steps 4–5, Required: Delivery section, Closing the plan |
 | 10 Teardown | close-out on trunk; worktree, stack branches and manifest row removed | After the merge: teardown |
 
-The approval gate refuses to ask while any of these holds: an unresolved Ask not turned into an explicit ask in the approval; a High or Critical finding neither adopted nor rejected with a reason that cites the code; a missing adopted-vs-rejected log; a phase without a concrete validation gate; no `recon.md` or no Architecture & Implementation; a Post-implementation section missing, or neither spelling out its steps nor citing the repository's own standard, or without the teardown; a Delivery section missing, or without the arc map or the close-out.
+The approval gate refuses to ask until its deliverables are present (on `mid` and above, the fable verdicts and the decision ledger in plan.md among them), and while any of these holds: an unresolved Ask not turned into an explicit ask in the approval; a High or Critical finding neither adopted nor rejected with a reason that cites the code; a missing adopted-vs-rejected log; a phase without a concrete validation gate; no `recon.md` or no Architecture & Implementation; a Post-implementation section missing, or neither spelling out its steps nor citing the repository's own standard, or without the teardown; a Delivery section missing, or without the arc map or the close-out.
 
 ## Tier selector
 
