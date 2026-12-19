@@ -399,7 +399,7 @@ export async function disconnectProvider(provider: WalletProvider): Promise<void
 ```typescript
 // src/contexts/WalletContext.tsx
 import React, { createContext, useContext, useCallback, useRef, useState, useEffect } from 'react';
-import type { Wallet, WalletCapabilities } from '@aztec/aztec.js/wallet';
+import type { Wallet } from '@aztec/aztec.js/wallet';
 import type { WalletProvider, PendingConnection, DiscoverySession } from '@aztec/wallet-sdk/manager';
 import type { AztecAddress } from '@aztec/aztec.js/addresses';
 import type { ChainInfo } from '@aztec/aztec.js/account';
@@ -451,6 +451,11 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
   // Takes a confirmed connection only once its account is chosen, so `wallet` never lacks one
   const completeConnection = useCallback(
     (provider: WalletProvider, connectedWallet: Wallet, address: AztecAddress) => {
+      // A previous connection's handler would otherwise clear this one when it disconnects
+      disconnectUnsubRef.current?.();
+      if (providerRef.current && providerRef.current !== provider) {
+        walletService.disconnectProvider(providerRef.current).catch(() => {});
+      }
       providerRef.current = provider;
       disconnectUnsubRef.current = provider.onDisconnect(handleUnexpectedDisconnect);
       setWallet(connectedWallet);
@@ -519,7 +524,7 @@ export function useWallet() {
 
 ```typescript
 // src/components/OnboardingModal.tsx
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import type { WalletProvider, PendingConnection } from '@aztec/wallet-sdk/manager';
 import { hashToEmoji } from '@aztec/wallet-sdk/crypto';
 import type { Aliased, AppCapabilities, GrantedAccountsCapability, Wallet } from '@aztec/aztec.js/wallet';
@@ -542,25 +547,27 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const providerRunRef = useRef(new WeakMap<WalletProvider, number>());
   const attemptRef = useRef<Attempt | null>(null);
 
-  // Ends this modal's attempt and disconnects only its own provider, never the context's connection
   const endAttempt = () => {
     const attempt = attemptRef.current;
     attemptRef.current = null;
-    if (attempt?.wallet) void attempt.provider.disconnect();
+    if (attempt?.wallet) attempt.provider.disconnect().catch(() => {});
     else attempt?.pending?.cancel();
   };
 
+  // A provider gets one handshake, so any failure or mismatch discovers afresh. Ending the attempt here,
+  // not in the effect, stops a click in the same tick from confirming a channel the user rejected.
   const restart = () => {
+    endAttempt();
+    runRef.current += 1;
     setPhase('discovering');
     setDiscoveryRun(n => n + 1);
   };
 
-  useEffect(() => () => endAttempt(), []);
+  useLayoutEffect(() => () => endAttempt(), []);  // runs at unmount, before any later await resumes
 
   useEffect(() => {
     if (phase !== 'discovering') return;
 
-    // A new run abandons any earlier attempt; its providers may already have had their one handshake
     endAttempt();
     const run = ++runRef.current;
     setDiscoveredWallets([]);
@@ -593,7 +600,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
       setEmojiGrid(hashToEmoji(pending.verificationHash));
       setPhase('verifying');
     } catch {
-      if (attemptRef.current === attempt) restart();  // never retry a provider: discover afresh
+      if (attemptRef.current === attempt) restart();
     }
   };
 
@@ -601,16 +608,16 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     const attempt = attemptRef.current;
     const pending = attempt?.pending;
     if (!attempt || !pending) return;
-    attempt.pending = undefined;  // one confirmation per attempt
+    attempt.pending = undefined;  // taken before the await: a second click finds nothing to confirm
     setPhase('requesting');
     try {
       const wallet = await pending.confirm();
-      if (attemptRef.current !== attempt) return void attempt.provider.disconnect();
+      if (attemptRef.current !== attempt) return void attempt.provider.disconnect().catch(() => {});
       attempt.wallet = wallet;
 
       // A wallet without requestCapabilities() fails here: see "Fallback: requestCapabilities() → getAccounts()"
       const capabilities = await wallet.requestCapabilities(manifest);
-      if (attemptRef.current !== attempt) return;  // endAttempt() already disconnected it
+      if (attemptRef.current !== attempt) return;  // endAttempt() has started its disconnect
       const granted = capabilities.granted.find(
         (c): c is GrantedAccountsCapability => c.type === 'accounts'
       )?.accounts ?? [];
@@ -623,13 +630,15 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         setPhase('selecting-account');
       }
     } catch {
-      if (attemptRef.current === attempt) restart();  // the channel is spent: discover afresh
+      if (attemptRef.current === attempt) restart();
     }
   };
 
   const handleSelectAccount = (address: AztecAddress) => {
     const attempt = attemptRef.current;
     if (!attempt?.wallet) return;
+    // onDisconnect() does not replay a disconnect that already happened, so check before handing over
+    if (attempt.provider.isDisconnected()) return restart();
     attemptRef.current = null;
     completeConnection(attempt.provider, attempt.wallet, address);
     setPhase('connected');
@@ -675,7 +684,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
           <h2>Select Account</h2>
           {accounts.map(account => (
             <button key={account.item.toString()} onClick={() => handleSelectAccount(account.item)}>
-              {account.alias ?? `${account.item.toString().slice(0, 10)}...`}
+              {account.alias || `${account.item.toString().slice(0, 10)}...`}
             </button>
           ))}
         </div>
@@ -1674,11 +1683,13 @@ await selectWallet(allProviders[0]); // provider could be stale
 
 // CORRECT — connect shortly after wallet is discovered
 const run = ++discoveryGeneration;  // module-level counter: a newer discovery makes this one obsolete
+const wallets: WalletProvider[] = [];
 const result = await new Promise<WalletProvider[]>((resolve) => {
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
   discoverWallets({
     timeout: 60000,
     onWalletDiscovered: (provider) => {
+      if (run !== discoveryGeneration) return;
       wallets.push(provider);
       // Short grace period for additional wallets, then resolve
       if (graceTimer) clearTimeout(graceTimer);
