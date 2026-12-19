@@ -160,7 +160,7 @@ const manager = WalletManager.configure({
 const discoveredWallets: WalletProvider[] = [];
 const discovery: DiscoverySession = manager.getAvailableWallets({
   chainInfo,
-  appId: 'my-app',         // Unique identifier for your dApp
+  appId: 'My dApp',         // Shown by the wallet: use the manifest's metadata.name (Step 3)
   timeout: 60000,           // Discovery timeout in ms (default: 60000)
   onWalletDiscovered: (provider: WalletProvider) => {
     // Called immediately as each wallet responds to discovery:
@@ -188,7 +188,7 @@ import type { PendingConnection } from '@aztec/wallet-sdk/manager';
 const selectedProvider: WalletProvider = await pickWallet(discoveredWallets);
 
 // Initiate key exchange
-const pending: PendingConnection = await selectedProvider.establishSecureChannel('my-app');
+const pending: PendingConnection = await selectedProvider.establishSecureChannel('My dApp');
 
 // Convert verification hash to emoji grid for display
 const emojis = hashToEmoji(pending.verificationHash);
@@ -228,7 +228,7 @@ const manifest: AppCapabilities = {
     {
       type: 'accounts',
       canGet: true,
-      canCreateAuthWit: true,  // Set true if your app needs auth witnesses
+      // Add canCreateAuthWit: true only if your app creates auth witnesses
     },
 
     // Request contract registration (specify your contract addresses)
@@ -259,6 +259,7 @@ const manifest: AppCapabilities = {
       type: 'transaction',
       scope: [
         { contract: myContractAddress, function: 'my_function' },
+        { contract: tokenAddress, function: 'transfer' },  // sent in Step 5
       ],
     },
   ],
@@ -320,10 +321,14 @@ console.log(`TX mined: ${receipt.txHash}`);
 ### Step 6: Simulate (View) Calls
 
 ```typescript
-// Simulate a utility function (unconstrained / view call)
-const balance = await wallet.simulateUtility(
-  token.methods.balance_of_private(address).request(),
-  { from: address }
+// Simulate a utility function (unconstrained / view call); .simulate() runs it
+// through wallet.executeUtility() and decodes the result
+const { result: balance } = await token.methods.balance_of_private(address).simulate({ from: address });
+
+// The raw call: a FunctionCall plus the accounts whose private state it may read; returns undecoded fields
+const utilityResult = await wallet.executeUtility(
+  await token.methods.balance_of_private(address).getFunctionCall(),
+  { scopes: [address] },
 );
 
 // Simulate a transaction (without sending)
@@ -368,7 +373,7 @@ import { WalletManager, type WalletProvider, type PendingConnection, type Discov
 import type { ChainInfo } from '@aztec/aztec.js/account';
 import type { Wallet } from '@aztec/aztec.js/wallet';
 
-const APP_ID = 'my-app';
+const APP_ID = 'My dApp';  // the same name as the manifest's metadata.name
 
 export function discoverWallets(chainInfo: ChainInfo, timeout?: number): DiscoverySession {
   const manager = WalletManager.configure({ extensions: { enabled: true } });
@@ -525,10 +530,10 @@ import type { Aliased, AppCapabilities, GrantedAccountsCapability } from '@aztec
 import type { AztecAddress } from '@aztec/aztec.js/addresses';
 import { useWallet } from '../contexts/WalletContext';
 
-type Phase = 'discovering' | 'verifying' | 'selecting-account' | 'connected';
+type Phase = 'discovering' | 'verifying' | 'requesting' | 'selecting-account' | 'connected';
 
 export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
-  const { discoverWallets, initiateConnection, confirmConnection, cancelConnection, setCurrentAddress, onWalletDisconnect } = useWallet();
+  const { discoverWallets, initiateConnection, confirmConnection, cancelConnection, setCurrentAddress, disconnectWallet, onWalletDisconnect } = useWallet();
   const [phase, setPhase] = useState<Phase>('discovering');
   const [discoveredWallets, setDiscoveredWallets] = useState<WalletProvider[]>([]);
   const [pendingConnection, setPendingConnection] = useState<PendingConnection | null>(null);
@@ -538,12 +543,14 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const [discoveryRun, setDiscoveryRun] = useState(0);
   const connectingRef = useRef(false);
   const confirmingRef = useRef(false);
+  const runRef = useRef(0);
 
   // Phase 1: Discover wallets
   useEffect(() => {
     if (phase !== 'discovering') return;
 
     // A provider from an earlier run may already have had its one handshake
+    runRef.current += 1;
     setDiscoveredWallets([]);
     connectingRef.current = false;
     const discovery = discoverWallets();
@@ -566,14 +573,20 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const handleSelectWallet = async (provider: WalletProvider) => {
     if (connectingRef.current) return;
     connectingRef.current = true;
+    const run = runRef.current;
     setSelectedProvider(provider);
     try {
       const pending = await initiateConnection(provider);
+      // Discovery restarted meanwhile (e.g. new chainInfo): this handshake belongs to the old run
+      if (run !== runRef.current) {
+        pending.cancel();
+        return;
+      }
       setPendingConnection(pending);
       setEmojiGrid(hashToEmoji(pending.verificationHash));
       setPhase('verifying');
     } catch {
-      setDiscoveryRun(n => n + 1);  // never retry a provider: discover afresh
+      if (run === runRef.current) setDiscoveryRun(n => n + 1);  // never retry a provider: discover afresh
     }
   };
 
@@ -581,19 +594,26 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const handleVerifyEmojis = async () => {
     if (!pendingConnection || !selectedProvider || confirmingRef.current) return;
     confirmingRef.current = true;
+    setPhase('requesting');
     try {
       const wallet = await confirmConnection(selectedProvider, pendingConnection);
 
       // Request capabilities to get accounts
       const capabilities = await wallet.requestCapabilities(manifest);
-      const accountsCap = capabilities.granted.find(
+      const granted = capabilities.granted.find(
         (c): c is GrantedAccountsCapability => c.type === 'accounts'
-      );
+      )?.accounts ?? [];
 
-      if (accountsCap?.accounts.length) {
-        setAccounts(accountsCap.accounts);
+      if (granted.length === 0) throw new Error('No accounts granted');
+      if (granted.length === 1) {
+        handleSelectAccount(granted[0].item);
+      } else {
+        setAccounts(granted);
         setPhase('selecting-account');
       }
+    } catch {
+      await disconnectWallet();
+      setPhase('discovering');  // the channel is spent: start a fresh discovery
     } finally {
       confirmingRef.current = false;
     }
@@ -601,6 +621,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
 
   // Handle emoji mismatch (cancel)
   const handleRejectEmojis = () => {
+    if (confirmingRef.current) return;
     pendingConnection?.cancel();
     setPendingConnection(null);
     setPhase('discovering');
@@ -644,6 +665,9 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         </div>
       );
 
+    case 'requesting':
+      return <p>Approve the request in your wallet...</p>;
+
     case 'selecting-account':
       return (
         <div>
@@ -675,7 +699,7 @@ The capability manifest is how dApps declare **upfront** what permissions they n
 | `accounts` | Access user accounts | `getAccounts()`, `createAuthWit()` |
 | `contracts` | Register/query contracts | `registerContract()`, `getContractMetadata()` |
 | `contractClasses` | Query contract class metadata | `getContractClassMetadata()` |
-| `simulation` | Simulate transactions/utilities | `simulateTx()`, `simulateUtility()`, `profileTx()` |
+| `simulation` | Simulate transactions/utilities | `simulateTx()`, `executeUtility()`, `profileTx()` |
 | `transaction` | Send transactions | `sendTx()` |
 | `data` | Access private data | `getAddressBook()`, `getPrivateEvents()` |
 
@@ -929,9 +953,9 @@ const profileResult = await wallet.profileTx(executionPayload, {
   from: accountAddress,
 });
 
-// Simulate a utility function (unconstrained / view call)
-const result = await wallet.simulateUtility(functionCall, {
-  from: accountAddress,
+// Execute a utility function (unconstrained / view call); scopes are the accounts whose private state it may read
+const result = await wallet.executeUtility(functionCall, {
+  scopes: [accountAddress],
 });
 
 // Batch multiple operations
@@ -1090,10 +1114,11 @@ For the actual wallet operations, extend `BaseWallet`:
 ```typescript
 // wallet-implementation.ts
 import { BaseWallet } from '@aztec/wallet-sdk/base-wallet';
-import type { PXE } from '@aztec/aztec.js/interfaces';
+import type { PXE } from '@aztec/pxe/server';
 import type { AztecNode } from '@aztec/aztec.js/node';
 import type { Account } from '@aztec/aztec.js/account';
-import type { AztecAddress, Aliased } from '@aztec/aztec.js/addresses';
+import { AztecAddress } from '@aztec/aztec.js/addresses';
+import type { Aliased } from '@aztec/aztec.js/wallet';
 
 class MyWallet extends BaseWallet {
   private accounts: Map<string, Account> = new Map();
@@ -1113,7 +1138,7 @@ class MyWallet extends BaseWallet {
   async getAccounts(): Promise<Aliased<AztecAddress>[]> {
     return Array.from(this.accounts.entries()).map(([addr, _]) => ({
       item: AztecAddress.fromString(addr),
-      alias: 'My Account',  // Optional human-readable name
+      alias: 'My Account',  // Required: the name dApps show for the account
     }));
   }
 }
@@ -1155,7 +1180,7 @@ const smallGrid = hashToEmoji(verificationHash, 4);  // 2x2 grid
 // IMPORTANT: establishSecureChannel() is stateful — never retry on the same provider.
 // The ECDH handshake has a hard 2s timeout (MITM defense). If it fails, start fresh discovery.
 try {
-  const pending = await provider.establishSecureChannel('my-app');
+  const pending = await provider.establishSecureChannel('My dApp');
 } catch (error) {
   if (error.message.includes('timeout')) {
     // ECDH handshake timed out (2s). Most likely cause: called twice on same provider.
@@ -1359,8 +1384,9 @@ export async function createWalletAdapter(context: WalletContext) {
   if (context.aztecAccount?.address) {
     account = AztecAddress.fromString(context.aztecAccount.address.toString())
   } else {
-    // Fallback only — shouldn't happen in normal flow
+    // Fallback only — shouldn't happen in normal flow. Never guess among several accounts.
     const accounts = await context.sdkWallet.getAccounts()
+    if (accounts.length !== 1) throw new Error('No account selected')
     account = 'item' in accounts[0] ? accounts[0].item : accounts[0]
   }
   // ... build adapter with explicit account
@@ -1562,7 +1588,7 @@ try {
       url: window.location.origin,
     },
     capabilities: [
-      { type: 'accounts', canGet: true, canCreateAuthWit: true },
+      { type: 'accounts', canGet: true },
       // Scope to the specific contracts your app interacts with
       { type: 'contracts', contracts: [tokenAddress, bridgeAddress], canRegister: true },
       {
@@ -1651,13 +1677,20 @@ const result = await new Promise<WalletProvider[]>((resolve) => {
       wallets.push(provider);
       // Short grace period for additional wallets, then resolve
       if (graceTimer) clearTimeout(graceTimer);
-      graceTimer = setTimeout(() => resolve(wallets.map(w => w.provider)), 2000);
+      graceTimer = setTimeout(() => resolve([...wallets]), 2000);
     },
   });
   // Fallback if no wallets found after full timeout + buffer
   setTimeout(() => resolve([]), 62000);
 });
-await selectWallet(result[0]); // connects while provider is fresh
+// The user may have clicked a wallet during the grace period: see the next gotcha
+const currentPhase = get().walletConnectionPhase;
+if (currentPhase !== 'discovering' && currentPhase !== 'selecting') return;
+if (result.length === 1) {
+  await selectWallet(result[0]); // connects while provider is fresh
+} else if (result.length > 1) {
+  set({ walletConnectionPhase: 'selecting' });
+}
 ```
 
 ### Race condition: discovery grace timer vs user interaction
@@ -1881,7 +1914,7 @@ WalletCapabilities      // Permission response
 Capability              // Union of all capability types
 GrantedCapability       // Union of all granted capability types
 GrantedAccountsCapability // Granted accounts with addresses
-Aliased<T>             // T with optional .alias string
+Aliased<T>             // { alias: string, item: T }
 
 // From @aztec/aztec.js/account
 ChainInfo               // { chainId: Fr, version: Fr }
