@@ -633,8 +633,8 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         <div>
           <h2>Select Account</h2>
           {accounts.map(account => (
-            <button key={account.toString()} onClick={() => handleSelectAccount(account)}>
-              {account.alias ?? `${account.toString().slice(0, 10)}...`}
+            <button key={account.item.toString()} onClick={() => handleSelectAccount(account.item)}>
+              {account.alias ?? `${account.item.toString().slice(0, 10)}...`}
             </button>
           ))}
         </div>
@@ -1500,23 +1500,22 @@ const chainInfo = { chainId: new Fr(nodeInfo.l1ChainId), version: new Fr(nodeInf
 ### Account objects: handle multiple shapes
 
 `wallet.getAccounts()` and `requestCapabilities` granted accounts can return different object shapes depending on the wallet implementation:
-- `AztecAddress` instances (have `.toHexString()`)
+- `AztecAddress` instances (`.toString()` gives the `0x` hex string)
 - `CompleteAddress` objects (have `.address` property)
 - `Aliased<AztecAddress>` with `.item` — e.g. `{ alias: "main account", item: AztecAddress }` (Aztec Keychain). **Note**: `.item` is an `AztecAddress` object, NOT a string — even though `JSON.stringify()` shows it as a hex string (via `toJSON()`).
 - `Aliased<AztecAddress>` with `.address` — e.g. `{ alias: "...", address: AztecAddress }`
 - Raw hex strings
 
-**Critical**: `AztecAddress`/`Fr` objects have `toJSON()` → hex string, but `toString()` → `"[object Object]"`. Never use string interpolation or `String()` directly. Always use `toHexString()`:
+**Critical**: `AztecAddress` and `Fr` give their `0x` hex string from both `toString()` and `toJSON()`; the wrappers do not. An `Aliased` wrapper gives `"[object Object]"`, and a `CompleteAddress` gives its whole serialized form, not the address. Unwrap before you interpolate or call `String()`:
 
 ```typescript
 // Extract a displayable hex address from any account shape
 function extractAddress(a: any): string {
   if (typeof a === 'string') return a;
-  if (typeof a?.toHexString === 'function') return a.toHexString();
   // Aliased wrappers: .item or .address are AztecAddress objects, not strings
   const inner = a?.item ?? a?.address;
   if (inner) return extractAddress(inner);
-  return String(a);
+  return a.toString();
 }
 ```
 
