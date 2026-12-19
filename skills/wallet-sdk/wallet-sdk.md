@@ -296,7 +296,7 @@ import { TokenContract } from '@aztec/noir-contracts.js/Token';
 // Register a contract instance + artifact
 await wallet.registerContract(contractInstance, contractArtifact);
 
-// Or just register the instance (wallet fetches artifact from node)
+// Or just the instance, when the wallet already has this contract class's artifact (it does not fetch one)
 await wallet.registerContract(contractInstance);
 
 // Register a sender (for auth witnesses from other addresses)
@@ -325,7 +325,8 @@ console.log(`TX mined: ${receipt.txHash}`);
 // through wallet.executeUtility() and decodes the result
 const { result: balance } = await token.methods.balance_of_private(address).simulate({ from: address });
 
-// The raw call: a FunctionCall plus the accounts whose private state it may read; returns undecoded fields
+// The raw call: a FunctionCall plus the accounts whose private state it may read;
+// utilityResult.result holds the undecoded return fields
 const utilityResult = await wallet.executeUtility(
   await token.methods.balance_of_private(address).getFunctionCall(),
   { scopes: [address] },
@@ -373,7 +374,7 @@ import { WalletManager, type WalletProvider, type PendingConnection, type Discov
 import type { ChainInfo } from '@aztec/aztec.js/account';
 import type { Wallet } from '@aztec/aztec.js/wallet';
 
-const APP_ID = 'My dApp';  // the same name as the manifest's metadata.name
+const APP_ID = 'My dApp';  // must equal metadata.name in every manifest this app requests
 
 export function discoverWallets(chainInfo: ChainInfo, timeout?: number): DiscoverySession {
   const manager = WalletManager.configure({ extensions: { enabled: true } });
@@ -545,12 +546,10 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const confirmingRef = useRef(false);
   const runRef = useRef(0);
 
-  // Phase 1: Discover wallets
   useEffect(() => {
     if (phase !== 'discovering') return;
 
     // A provider from an earlier run may already have had its one handshake
-    runRef.current += 1;
     setDiscoveredWallets([]);
     connectingRef.current = false;
     const discovery = discoverWallets();
@@ -566,6 +565,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     return () => {
       cancelled = true;
       discovery.cancel();
+      runRef.current += 1;  // a handshake still in flight belongs to this run: it is cancelled on arrival
     };
   }, [phase, discoveryRun, discoverWallets]);
 
@@ -577,7 +577,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     setSelectedProvider(provider);
     try {
       const pending = await initiateConnection(provider);
-      // Discovery restarted meanwhile (e.g. new chainInfo): this handshake belongs to the old run
+      // Discovery restarted (e.g. new chainInfo) or the modal unmounted meanwhile
       if (run !== runRef.current) {
         pending.cancel();
         return;
@@ -590,7 +590,6 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     }
   };
 
-  // Handle emoji verification confirmation
   const handleVerifyEmojis = async () => {
     if (!pendingConnection || !selectedProvider || confirmingRef.current) return;
     confirmingRef.current = true;
@@ -598,7 +597,6 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     try {
       const wallet = await confirmConnection(selectedProvider, pendingConnection);
 
-      // Request capabilities to get accounts
       const capabilities = await wallet.requestCapabilities(manifest);
       const granted = capabilities.granted.find(
         (c): c is GrantedAccountsCapability => c.type === 'accounts'
@@ -612,14 +610,13 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         setPhase('selecting-account');
       }
     } catch {
-      await disconnectWallet();
       setPhase('discovering');  // the channel is spent: start a fresh discovery
+      await disconnectWallet().catch(() => {});
     } finally {
       confirmingRef.current = false;
     }
   };
 
-  // Handle emoji mismatch (cancel)
   const handleRejectEmojis = () => {
     if (confirmingRef.current) return;
     pendingConnection?.cancel();
@@ -627,13 +624,11 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     setPhase('discovering');
   };
 
-  // Handle account selection
   const handleSelectAccount = (address: AztecAddress) => {
     setCurrentAddress(address);
     setPhase('connected');
   };
 
-  // Render based on current phase
   switch (phase) {
     case 'discovering':
       return (
@@ -951,6 +946,7 @@ const simResult = await wallet.simulateTx(executionPayload, {
 // Profile a transaction (detailed gas/timing info)
 const profileResult = await wallet.profileTx(executionPayload, {
   from: accountAddress,
+  profileMode: 'execution-steps',  // required: 'gates' | 'execution-steps' | 'full'
 });
 
 // Execute a utility function (unconstrained / view call); scopes are the accounts whose private state it may read
@@ -1141,6 +1137,8 @@ class MyWallet extends BaseWallet {
       alias: 'My Account',  // Required: the name dApps show for the account
     }));
   }
+
+  // An external wallet must also override requestCapabilities(): BaseWallet's default throws 'Not implemented'
 }
 ```
 
@@ -1690,6 +1688,8 @@ if (result.length === 1) {
   await selectWallet(result[0]); // connects while provider is fresh
 } else if (result.length > 1) {
   set({ walletConnectionPhase: 'selecting' });
+} else {
+  set({ walletConnectionPhase: 'idle' });
 }
 ```
 
