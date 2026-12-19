@@ -66,7 +66,7 @@
   - [COOP/COEP headers required for `Contract.at()` and `.simulate()`](#coopcoep-headers-required-for-contractat-and-simulate)
   - [Register contracts with PXE before simulate/send](#register-contracts-with-pxe-before-simulatesend)
   - [`createAuthWit` uses `call` (not `action`), and needs `getFunctionCall()`](#createauthwit-uses-call-not-action-and-needs-getfunctioncall)
-  - [`.send()` returns `Promise<TxReceipt>` directly — no `.wait()`](#send-returns-promisetxreceipt-directly--no-wait)
+  - [`.send()` resolves to `{ receipt }` — no `.wait()`](#send-resolves-to--receipt---no-wait)
   - [Import paths: `@aztec/aztec.js/contracts` (plural)](#import-paths-aztecaztecjscontracts-plural)
   - [`AztecAddress.toString()` on Aliased objects returns `[object Object]`](#aztecaddresstostring-on-aliased-objects-returns-object-object)
   - [Defer wallet discovery to user action, not page load](#defer-wallet-discovery-to-user-action-not-page-load)
@@ -1740,7 +1740,7 @@ await bridge.methods
 
 A witness only reaches private functions. A function the caller runs in public, such as `burn_public` under the bridge's `exit_to_l1_public`, is checked against the auth registry: approve it with `SetPublicAuthwitContractInteraction.create()`, whose intent does take `action` (see "L2 to L1 Exit (Burn + Withdraw)").
 
-### `.send()` returns `Promise<TxReceipt>` directly — no `.wait()`
+### `.send()` resolves to `{ receipt }` — no `.wait()`
 
 In the current wallet-sdk, `.send()` already waits for the transaction to be mined by default and resolves to `{ receipt }` (plus offchain output), not to the receipt itself. With `wait: NO_WAIT` it resolves at once to `{ txHash }`. `wallet.sendTx()` resolves to the same shapes.
 
