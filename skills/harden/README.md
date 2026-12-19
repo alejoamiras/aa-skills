@@ -2,7 +2,7 @@
 
 A **whole-codebase audit** skill — not a diff review. Three focuses (`security` / `bugs` / `quality`), five effort levels (`low` → `ultra`). Built as a map-reduce over parallel cross-model agents with a coordinator-of-specialists shape, drawing on the multi-agent auditing literature (RepoAudit's inter-procedural context caps, Cloudflare's coordinator pattern and ~1.2-findings-per-cluster density target, diverse-ensemble verification).
 
-> This README explains the concepts. The exact prompts and protocol live in [`SKILL.md`](SKILL.md) — if they ever disagree, SKILL.md wins.
+> This README explains the concepts. The exact protocol lives in [`SKILL.md`](SKILL.md), and the exact prompts and the filing phase in the [`references/`](references/) files it names — if they ever disagree with this README, they win.
 
 ## Invocation
 
