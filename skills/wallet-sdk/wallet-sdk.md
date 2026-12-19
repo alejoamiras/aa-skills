@@ -373,7 +373,6 @@ Here's a recommended React architecture based on the reference implementation (G
 // src/services/walletService.ts
 import { WalletManager, type WalletProvider, type PendingConnection, type DiscoverySession } from '@aztec/wallet-sdk/manager';
 import type { ChainInfo } from '@aztec/aztec.js/account';
-import type { Wallet } from '@aztec/aztec.js/wallet';
 
 const APP_ID = 'My dApp';  // must equal metadata.name in every manifest this app requests
 
@@ -384,10 +383,6 @@ export function discoverWallets(chainInfo: ChainInfo, timeout?: number): Discove
 
 export async function initiateConnection(provider: WalletProvider): Promise<PendingConnection> {
   return provider.establishSecureChannel(APP_ID);
-}
-
-export async function confirmConnection(pending: PendingConnection): Promise<Wallet> {
-  return pending.confirm();
 }
 
 export function cancelConnection(pending: PendingConnection): void {
@@ -416,7 +411,7 @@ interface WalletContextType {
   isConnected: boolean;
   discoverWallets: (timeout?: number) => DiscoverySession;
   initiateConnection: (provider: WalletProvider) => Promise<PendingConnection>;
-  confirmConnection: (provider: WalletProvider, pending: PendingConnection) => Promise<Wallet>;
+  completeConnection: (provider: WalletProvider, wallet: Wallet, address: AztecAddress) => void;
   cancelConnection: (pending: PendingConnection) => void;
   setCurrentAddress: (address: AztecAddress) => void;
   disconnectWallet: () => Promise<void>;
@@ -453,16 +448,13 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
     []
   );
 
-  const confirmConnection = useCallback(
-    async (provider: WalletProvider, pending: PendingConnection) => {
-      const connectedWallet = await walletService.confirmConnection(pending);
-
-      // Store provider and register disconnect handler
+  // Takes a confirmed connection only once its account is chosen, so `wallet` never lacks one
+  const completeConnection = useCallback(
+    (provider: WalletProvider, connectedWallet: Wallet, address: AztecAddress) => {
       providerRef.current = provider;
       disconnectUnsubRef.current = provider.onDisconnect(handleUnexpectedDisconnect);
-
       setWallet(connectedWallet);
-      return connectedWallet;
+      setCurrentAddress(address);
     },
     [handleUnexpectedDisconnect]
   );
@@ -505,7 +497,7 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
       isConnected: wallet !== null,
       discoverWallets,
       initiateConnection,
-      confirmConnection,
+      completeConnection,
       cancelConnection,
       setCurrentAddress,
       disconnectWallet,
@@ -530,94 +522,98 @@ export function useWallet() {
 import { useState, useEffect, useRef } from 'react';
 import type { WalletProvider, PendingConnection } from '@aztec/wallet-sdk/manager';
 import { hashToEmoji } from '@aztec/wallet-sdk/crypto';
-import type { Aliased, AppCapabilities, GrantedAccountsCapability } from '@aztec/aztec.js/wallet';
+import type { Aliased, AppCapabilities, GrantedAccountsCapability, Wallet } from '@aztec/aztec.js/wallet';
 import type { AztecAddress } from '@aztec/aztec.js/addresses';
 import { useWallet } from '../contexts/WalletContext';
 
 type Phase = 'discovering' | 'verifying' | 'requesting' | 'selecting-account' | 'connected';
 
+// The modal owns a connection until an account is chosen; only then does the context get it
+type Attempt = { provider: WalletProvider; pending?: PendingConnection; wallet?: Wallet };
+
 export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
-  const { discoverWallets, initiateConnection, confirmConnection, cancelConnection, setCurrentAddress, disconnectWallet, onWalletDisconnect } = useWallet();
+  const { discoverWallets, initiateConnection, completeConnection } = useWallet();
   const [phase, setPhase] = useState<Phase>('discovering');
   const [discoveredWallets, setDiscoveredWallets] = useState<WalletProvider[]>([]);
-  const [pendingConnection, setPendingConnection] = useState<PendingConnection | null>(null);
   const [emojiGrid, setEmojiGrid] = useState<string>('');
   const [accounts, setAccounts] = useState<Aliased<AztecAddress>[]>([]);
-  const [selectedProvider, setSelectedProvider] = useState<WalletProvider | null>(null);
   const [discoveryRun, setDiscoveryRun] = useState(0);
-  const connectingRef = useRef(false);
-  const confirmingRef = useRef(false);
   const runRef = useRef(0);
   const providerRunRef = useRef(new WeakMap<WalletProvider, number>());
+  const attemptRef = useRef<Attempt | null>(null);
 
-  useEffect(() => () => { runRef.current += 1; }, []);  // unmount ends every attempt in flight
+  // Ends this modal's attempt and disconnects only its own provider, never the context's connection
+  const endAttempt = () => {
+    const attempt = attemptRef.current;
+    attemptRef.current = null;
+    if (attempt?.wallet) void attempt.provider.disconnect();
+    else attempt?.pending?.cancel();
+  };
+
+  const restart = () => {
+    setPhase('discovering');
+    setDiscoveryRun(n => n + 1);
+  };
+
+  useEffect(() => () => endAttempt(), []);
 
   useEffect(() => {
     if (phase !== 'discovering') return;
 
-    // A provider from an earlier run may already have had its one handshake
+    // A new run abandons any earlier attempt; its providers may already have had their one handshake
+    endAttempt();
+    const run = ++runRef.current;
     setDiscoveredWallets([]);
-    connectingRef.current = false;
-    const run = runRef.current;
     const discovery = discoverWallets();
-    let cancelled = false;
 
     (async () => {
       for await (const provider of discovery.wallets) {
-        if (cancelled) break;
+        if (run !== runRef.current) break;
         providerRunRef.current.set(provider, run);
-        setDiscoveredWallets(prev => [...prev, provider]);
+        setDiscoveredWallets(prev => (run === runRef.current ? [...prev, provider] : prev));
       }
     })();
 
     return () => {
-      cancelled = true;
+      runRef.current += 1;  // a later update from this run's iterator is dropped
       discovery.cancel();
-      runRef.current += 1;  // a handshake still in flight belongs to this run: it is cancelled on arrival
     };
   }, [phase, discoveryRun, discoverWallets]);
 
   // One handshake per run, only with a provider this run discovered: a second
   // establishSecureChannel() on a provider corrupts the first, and a stale button may still show one
   const handleSelectWallet = async (provider: WalletProvider) => {
-    const run = runRef.current;
-    if (connectingRef.current || providerRunRef.current.get(provider) !== run) return;
-    connectingRef.current = true;
-    setSelectedProvider(provider);
+    if (attemptRef.current || providerRunRef.current.get(provider) !== runRef.current) return;
+    const attempt: Attempt = { provider };
+    attemptRef.current = attempt;
     try {
       const pending = await initiateConnection(provider);
-      if (run !== runRef.current) {
-        pending.cancel();
-        return;
-      }
-      setPendingConnection(pending);
+      if (attemptRef.current !== attempt) return pending.cancel();
+      attempt.pending = pending;
       setEmojiGrid(hashToEmoji(pending.verificationHash));
       setPhase('verifying');
     } catch {
-      if (run === runRef.current) setDiscoveryRun(n => n + 1);  // never retry a provider: discover afresh
+      if (attemptRef.current === attempt) restart();  // never retry a provider: discover afresh
     }
   };
 
   const handleVerifyEmojis = async () => {
-    if (!pendingConnection || !selectedProvider || confirmingRef.current) return;
-    confirmingRef.current = true;
-    const run = runRef.current;
+    const attempt = attemptRef.current;
+    const pending = attempt?.pending;
+    if (!attempt || !pending) return;
+    attempt.pending = undefined;  // one confirmation per attempt
     setPhase('requesting');
     try {
-      const wallet = await confirmConnection(selectedProvider, pendingConnection);
+      const wallet = await pending.confirm();
+      if (attemptRef.current !== attempt) return void attempt.provider.disconnect();
+      attempt.wallet = wallet;
 
-      let granted: Aliased<AztecAddress>[];
-      try {
-        const capabilities = await wallet.requestCapabilities(manifest);
-        granted = capabilities.granted.find(
-          (c): c is GrantedAccountsCapability => c.type === 'accounts'
-        )?.accounts ?? [];
-      } catch (err) {
-        // Only a wallet without capability support falls back: BaseWallet's default throws 'Not implemented'
-        if (!String(err).includes('Not implemented')) throw err;
-        granted = await wallet.getAccounts();
-      }
-      if (run !== runRef.current) return;  // the modal unmounted meanwhile
+      // A wallet without requestCapabilities() fails here: see "Fallback: requestCapabilities() → getAccounts()"
+      const capabilities = await wallet.requestCapabilities(manifest);
+      if (attemptRef.current !== attempt) return;  // endAttempt() already disconnected it
+      const granted = capabilities.granted.find(
+        (c): c is GrantedAccountsCapability => c.type === 'accounts'
+      )?.accounts ?? [];
 
       if (granted.length === 0) throw new Error('No accounts granted');
       if (granted.length === 1) {
@@ -627,22 +623,15 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         setPhase('selecting-account');
       }
     } catch {
-      await disconnectWallet().catch(() => {});  // clears the context's state even when it rejects
-      setPhase('discovering');  // the channel is spent: start a fresh discovery
-    } finally {
-      confirmingRef.current = false;
+      if (attemptRef.current === attempt) restart();  // the channel is spent: discover afresh
     }
   };
 
-  const handleRejectEmojis = () => {
-    if (confirmingRef.current) return;
-    pendingConnection?.cancel();
-    setPendingConnection(null);
-    setPhase('discovering');
-  };
-
   const handleSelectAccount = (address: AztecAddress) => {
-    setCurrentAddress(address);
+    const attempt = attemptRef.current;
+    if (!attempt?.wallet) return;
+    attemptRef.current = null;
+    completeConnection(attempt.provider, attempt.wallet, address);
     setPhase('connected');
   };
 
@@ -673,7 +662,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
             ))}
           </div>
           <button onClick={handleVerifyEmojis}>They Match</button>
-          <button onClick={handleRejectEmojis}>They Don't Match</button>
+          <button onClick={restart}>They Don't Match</button>
         </div>
       );
 
