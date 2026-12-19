@@ -63,13 +63,14 @@ for c in "note|ok: merge 41 $S1 main merge" "done|used: merge 41 $S1 main merge"
 x=$(A add "a done ask"); A public "$x" "A done ask" >/dev/null; A "done" "$x" "delivered" >/dev/null
 A revoke "$x" >/dev/null || fail "revoke on a done ask"
 
-# --- below a live lead (an ancestor a leads/*.started records): no go, OK, grant or revoke is recorded, nothing acts or arms
+# --- below a live lead (an ancestor a leads/*.started records): no go, OK, grant, revoke or wording OK is recorded, nothing acts or arms
 under_lead() { python3 -c 'import os, subprocess, sys
 st = open("/proc/self/stat").read().rsplit(")", 1)[1].split()[19]
 open(sys.argv[1], "w").write(f"{os.getpid()} {st} acct-a 2031-01-15T00:00:00Z heavy prompts/x.md {os.getpid()} x\n")
 sys.exit(subprocess.call(sys.argv[2:]))' "$ORCHY_HOME/leads/rel-lead.started" "$ORCHY" "$@"; local rc=$?; rm -f "$ORCHY_HOME/leads/rel-lead.started"; return $rc; }
+wh=$(A add "a wording to settle"); A public "$wh" "A wording to settle" >/dev/null; A note "$wh" "waiting: wording" >/dev/null
 pr 41 "$S1" main dev; : > "$ORCHY_HOME/reports/under-lead.md"; lb=$(md5sum < "$ORCHY_ASKS_DIR/example-app.jsonl"); : >> "$MOCK_DIR/gh.log"; g0=$(wc -l < "$MOCK_DIR/gh.log")
-for c in "ask go $a -- again" "ask ok $q merge 41 $S1 main merge -- yes" "ask grant $q merge dependabot dev squash -- yes" "ask revoke $ok" \
+for c in "ask go $a -- again" "ask ok $q merge 41 $S1 main merge -- yes" "ask grant $q merge dependabot dev squash -- yes" "ask revoke $ok" "ask note $wh wording ok" "ask drop $wh wording ok" \
   "act merge 41 $S1 main merge --ok $ok" "arm-merge 41 $S1 release-7 under-lead.md" "watch-merge 41 $S1 --act main merge ok $ok -"; do
   read -ra w <<<"$c"; o=$(under_lead "${w[@]}" 2>&1) && rc=0 || rc=$?; e="1 refused"; [ "${w[0]}" != watch-merge ] || e="4 REFUSED"   # the watcher's marker
   [ "$rc" = "${e% *}" ] && grep -qx "${e#* }: this process runs under lead pid [0-9]*; only the orchestrator .*" <<<"$o" \
