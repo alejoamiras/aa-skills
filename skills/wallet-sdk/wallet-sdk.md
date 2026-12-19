@@ -474,12 +474,16 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
       disconnectUnsubRef.current();
       disconnectUnsubRef.current = null;
     }
+    const provider = providerRef.current;
     try {
-      if (providerRef.current) await walletService.disconnectProvider(providerRef.current);
+      if (provider) await walletService.disconnectProvider(provider);
     } finally {
-      providerRef.current = null;
-      setWallet(null);
-      setCurrentAddress(null);
+      // A connection completed while this awaited is not the one being disconnected
+      if (providerRef.current === provider) {
+        providerRef.current = null;
+        setWallet(null);
+        setCurrentAddress(null);
+      }
     }
   }, []);
 
@@ -564,6 +568,8 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   };
 
   useLayoutEffect(() => () => endAttempt(), []);  // runs at unmount, before any later await resumes
+  // Providers keep the chain they were discovered on, so a network change ends the attempt
+  useEffect(() => restart, [discoverWallets]);
 
   useEffect(() => {
     if (phase !== 'discovering') return;
@@ -587,8 +593,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     };
   }, [phase, discoveryRun, discoverWallets]);
 
-  // One handshake per run, only with a provider this run discovered: a second
-  // establishSecureChannel() on a provider corrupts the first, and a stale button may still show one
+  // Only a provider from the current run: a stale button may still show an older one
   const handleSelectWallet = async (provider: WalletProvider) => {
     if (attemptRef.current || providerRunRef.current.get(provider) !== runRef.current) return;
     const attempt: Attempt = { provider };
@@ -676,7 +681,12 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
       );
 
     case 'requesting':
-      return <p>Approve the request in your wallet...</p>;
+      return (
+        <div>
+          <p>Approve the request in your wallet...</p>
+          <button onClick={restart}>Cancel</button>
+        </div>
+      );
 
     case 'selecting-account':
       return (
@@ -1691,6 +1701,7 @@ const result = await new Promise<WalletProvider[]>((resolve) => {
     onWalletDiscovered: (provider) => {
       if (run !== discoveryGeneration) return;
       wallets.push(provider);
+      set({ discoveredWallets: [...wallets] });  // shown while the grace timer runs
       // Short grace period for additional wallets, then resolve
       if (graceTimer) clearTimeout(graceTimer);
       graceTimer = setTimeout(() => resolve([...wallets]), 2000);
