@@ -9,7 +9,7 @@ description: Retrofit a repo's local services, test runners, and E2E so MANY age
 
 **The principle: isolate by ownership, not by technology.** A *run* owns a namespace of resources — ports, a process group, a data dir, optionally a compose project — keyed off one `RUN_ID`, and tears down **exactly** what it owns. Never by name. Never "kill all anvils."
 
-This skill is the **audit-and-apply procedure** for any repo (owned or not). The canonical code templates live in the `my-stack` skill; reference them rather than reinventing.
+This skill is the **audit-and-apply procedure** for any repo (owned or not). The canonical code templates live in the `my-stack` skill's `references/run-isolation.md`; reference them rather than reinventing.
 
 ## When to apply
 
@@ -72,5 +72,5 @@ Bake `Cross-Origin-Opener-Policy: same-origin` + `Cross-Origin-Embedder-Policy: 
 
 ## NOT this skill
 
-- Canonical code templates (registry module, `agent.sh`, `global-setup.ts`) → `my-stack`.
+- Canonical code templates (registry module, `agent.sh`, `global-setup.ts`) → `my-stack` (`references/run-isolation.md`).
 - Not a performance pass, not a security audit (`/harden`), not a diff review (`/code-review`).
