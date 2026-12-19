@@ -157,28 +157,25 @@ const manager = WalletManager.configure({
   // webWallets: { urls: ['https://wallet.example.com'] },
 });
 
+const discoveredWallets: WalletProvider[] = [];
 const discovery: DiscoverySession = manager.getAvailableWallets({
   chainInfo,
   appId: 'my-app',         // Unique identifier for your dApp
   timeout: 60000,           // Discovery timeout in ms (default: 60000)
   onWalletDiscovered: (provider: WalletProvider) => {
-    // Called immediately as each wallet responds to discovery
-    // Use this to update UI in real-time
+    // Called immediately as each wallet responds to discovery:
+    // show it at once so the user can pick it (Step 2) while discovery still runs
+    discoveredWallets.push(provider);
     console.log(`Found wallet: ${provider.name} (${provider.id})`);
   },
 });
 
-// Option A: Iterate with for-await (blocks until all wallets found or timeout)
-const discoveredWallets: WalletProvider[] = [];
-for await (const provider of discovery.wallets) {
-  discoveredWallets.push(provider);
-}
+// Alternative: stream with for-await and render each wallet inside the loop. The loop
+// only ends at the timeout or on cancel(): never wait for it before connecting.
+// for await (const provider of discovery.wallets) { renderWallet(provider); }
 
-// Option B: Use the callback above + cancel when you have enough
-// discovery.cancel();  // Stop discovery early
-
-// Option C: Wait for completion
-// await discovery.done;
+// discovery.cancel();    // Stop discovery early
+// await discovery.done;  // Resolves at the timeout or on cancel()
 ```
 
 ### Step 2: Establish Secure Channel (Emoji Verification)
@@ -187,7 +184,8 @@ for await (const provider of discovery.wallets) {
 import { hashToEmoji } from '@aztec/wallet-sdk/crypto';
 import type { PendingConnection } from '@aztec/wallet-sdk/manager';
 
-// User selects a wallet provider from the discovered list
+// The wallet the user picked from the list, while discovery is still running
+// (see "Discovery timing" in the gotchas)
 const selectedProvider: WalletProvider = discoveredWallets[0];
 
 // Initiate key exchange
@@ -308,18 +306,15 @@ await wallet.registerSender(otherAddress, 'Optional Alias');
 ### Step 5: Send Transactions
 
 ```typescript
-import { Contract } from '@aztec/aztec.js/contract';
+import { Contract } from '@aztec/aztec.js/contracts';
 
 // Create a contract instance connected to the wallet
 const token = await Contract.at(tokenAddress, TokenContractArtifact, wallet);
 
-// Send a transaction
-const tx = token.methods
+// Send a transaction: send() resolves once it is mined
+const { receipt } = await token.methods
   .transfer(recipientAddress, amount)
-  .send({ from: selectedAccount });
-
-// Wait for the transaction to be mined
-const receipt = await tx.wait();
+  .send({ from: address });
 console.log(`TX mined: ${receipt.txHash}`);
 ```
 
@@ -902,7 +897,7 @@ const chainInfo: ChainInfo = await wallet.getChainInfo();
 
 ```typescript
 // Send a transaction
-const receipt = await wallet.sendTx(executionPayload, {
+const { receipt } = await wallet.sendTx(executionPayload, {
   from: accountAddress,
   // Optional: wait options
 });
@@ -1155,7 +1150,7 @@ try {
 
 // Transaction errors
 try {
-  const receipt = await wallet.sendTx(payload, opts);
+  const { receipt } = await wallet.sendTx(payload, opts);
 } catch (error) {
   if (error.message.includes('Simulation failed')) {
     // Transaction would revert - show simulation error
@@ -1392,46 +1387,48 @@ Many Aztec dApps are bridges. Here are the key wallet-sdk patterns for bridge fl
 // After L1 deposit is confirmed and L2 has synced the message:
 const bridge = await Contract.at(bridgeAddress, BridgeArtifact, wallet);
 
-const receipt = await bridge.methods
+const { receipt } = await bridge.methods
   .claim_public(          // or claim_private for private deposits
     recipientAddress,     // AztecAddress of recipient on L2
     amount,               // bigint
     claimSecret,          // Fr - generated during L1 deposit
     messageLeafIndex,     // bigint - from L1 deposit receipt
   )
-  .send({ from: accountAddress })
-  .wait();
+  .send({ from: accountAddress });
 ```
 
 ### L2 to L1 Exit (Burn + Withdraw)
 
-This requires an auth witness because the bridge contract calls `burn_public` on the token contract on behalf of the user:
+This requires an authwit because the bridge contract calls `burn_public` on the token contract on behalf of the user. `burn_public` runs in public, where only the auth registry is checked, so the approval is a public authwit set by its own transaction; a witness from `wallet.createAuthWit()` cannot satisfy it:
 
 ```typescript
 import { Fr } from '@aztec/aztec.js/fields';
+import { SetPublicAuthwitContractInteraction } from '@aztec/aztec.js/authorization';
 
 const token = await Contract.at(tokenAddress, TokenArtifact, wallet);
 const bridge = await Contract.at(bridgeAddress, BridgeArtifact, wallet);
 
-// Generate a unique nonce for the auth witness
+// Generate a unique nonce for the authwit
 const authwitNonce = Fr.random();
 
-// Create auth witness allowing bridge to burn tokens
-await wallet.createAuthWit(accountAddress, {
-  caller: bridgeAddress,
-  action: token.methods.burn_public(accountAddress, amount, authwitNonce),
-});
+// Approve the bridge to burn the tokens, recorded in the auth registry
+const setAuthwit = await SetPublicAuthwitContractInteraction.create(
+  wallet,
+  accountAddress,
+  { caller: bridgeAddress, action: token.methods.burn_public(accountAddress, amount, authwitNonce) },
+  true,
+);
+await setAuthwit.send();
 
 // Execute the exit (bridge will call burn_public internally)
-const receipt = await bridge.methods
+const { receipt } = await bridge.methods
   .exit_to_l1_public(
     l1RecipientAddress,   // EthAddress on L1
     amount,               // bigint
     EthAddress.ZERO,      // callerOnL1 (zero for portal)
     authwitNonce,         // Must match the authwit nonce
   )
-  .send({ from: accountAddress })
-  .wait();
+  .send({ from: accountAddress });
 
 // After L2 tx is proven, withdraw on L1 using the L1 portal contract
 ```
@@ -1559,6 +1556,10 @@ try {
         utilities: {
           scope: [
             { contract: tokenAddress, function: 'balance_of_private' },
+          ],
+        },
+        transactions: {
+          scope: [
             { contract: tokenAddress, function: 'balance_of_public' },
           ],
         },
@@ -1727,23 +1728,31 @@ The second parameter of `wallet.createAuthWit()` accepts `CallIntent`, which has
 
 ```typescript
 // WRONG — 'action' doesn't exist on CallIntent
-await wallet.createAuthWit(account, { caller: bridgeAddr, action: token.methods.burn_public(...) });
+await wallet.createAuthWit(account, { caller: bridgeAddr, action: token.methods.burn_private(...) });
 
-// CORRECT — use 'call' with getFunctionCall()
-const functionCall = await token.methods.burn_public(user, amount, nonce).getFunctionCall();
-await wallet.createAuthWit(account, { caller: bridgeAddr, call: functionCall });
+// CORRECT — use 'call' with getFunctionCall(), and pass the witness to the transaction that consumes it
+const functionCall = await token.methods.burn_private(user, amount, nonce).getFunctionCall();
+const witness = await wallet.createAuthWit(account, { caller: bridgeAddr, call: functionCall });
+await bridge.methods
+  .exit_to_l1_private(tokenAddr, l1Recipient, amount, EthAddress.ZERO, nonce)
+  .send({ from: account, authWitnesses: [witness] });
 ```
+
+A witness only reaches private functions. A function the caller runs in public, such as `burn_public` under the bridge's `exit_to_l1_public`, is checked against the auth registry: approve it with `SetPublicAuthwitContractInteraction.create()`, whose intent does take `action` (see "L2 to L1 Exit (Burn + Withdraw)").
 
 ### `.send()` returns `Promise<TxReceipt>` directly — no `.wait()`
 
-In the current wallet-sdk, `.send()` already waits for the receipt by default:
+In the current wallet-sdk, `.send()` already waits for the transaction to be mined by default and resolves to `{ receipt }` (plus offchain output), not to the receipt itself. With `wait: NO_WAIT` it resolves at once to `{ txHash }`. `wallet.sendTx()` resolves to the same shapes.
 
 ```typescript
-// WRONG — .wait() doesn't exist on Promise<TxReceipt>
+// WRONG — .wait() doesn't exist on the Promise that .send() returns
 const receipt = await contract.methods.foo(...args).send({ from: account }).wait();
 
-// CORRECT
+// WRONG — the result wraps the receipt: receipt.txHash is undefined here
 const receipt = await contract.methods.foo(...args).send({ from: account });
+
+// CORRECT
+const { receipt } = await contract.methods.foo(...args).send({ from: account });
 console.log(receipt.txHash, receipt.blockNumber);
 ```
 
