@@ -438,6 +438,7 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
     }
   }, []);
 
+  // A new chainInfo object, even with equal values, restarts discovery and ends the modal's attempt
   const discoverWallets = useCallback(
     (timeout?: number) => walletService.discoverWallets(chainInfo, timeout),
     [chainInfo]
@@ -567,9 +568,13 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     setDiscoveryRun(n => n + 1);
   };
 
-  useLayoutEffect(() => () => endAttempt(), []);  // runs at unmount, before any later await resumes
-  // Providers keep the chain they were discovered on, so a network change ends the attempt
-  useEffect(() => restart, [discoverWallets]);
+  // Runs at unmount and on a network change, before any later await resumes. Providers keep the chain they
+  // were discovered on; the discovery effect reruns by itself on the new discoverWallets.
+  useLayoutEffect(() => () => {
+    if (!attemptRef.current) return;
+    endAttempt();
+    setPhase('discovering');
+  }, [discoverWallets]);
 
   useEffect(() => {
     if (phase !== 'discovering') return;
@@ -1694,6 +1699,7 @@ await selectWallet(allProviders[0]); // provider could be stale
 // CORRECT — connect shortly after wallet is discovered
 const run = ++discoveryGeneration;  // module-level counter: a newer discovery makes this one obsolete
 const wallets: WalletProvider[] = [];
+set({ discoveredWallets: [] });
 const result = await new Promise<WalletProvider[]>((resolve) => {
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
   discoverWallets({
@@ -1701,7 +1707,7 @@ const result = await new Promise<WalletProvider[]>((resolve) => {
     onWalletDiscovered: (provider) => {
       if (run !== discoveryGeneration) return;
       wallets.push(provider);
-      set({ discoveredWallets: [...wallets] });  // shown while the grace timer runs
+      set({ discoveredWallets: [...wallets] });
       // Short grace period for additional wallets, then resolve
       if (graceTimer) clearTimeout(graceTimer);
       graceTimer = setTimeout(() => resolve([...wallets]), 2000);
