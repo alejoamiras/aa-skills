@@ -24,6 +24,7 @@ tag_state() { # yes, no, or nothing when unreadable
   local e; e=$(mktemp "$H/scratch/tag.XXXXXX") || return 0
   if gh api "repos/$REPO/git/ref/tags/$1" >/dev/null 2>"$e"; then echo yes; elif grep -q 'HTTP 404' "$e"; then echo no; fi; rm -f "$e"; }
 orchy_act() {
+  l=$(lead_below) && { echo "refused: this process runs under lead pid $l; only the orchestrator acts" >&2; exit 1; }
   need gh; need timeout; how=""; who=""; chk=""; aw=()
   while [ $# -gt 0 ]; do case "$1" in
     --lane|--ok) [ -z "$how" ] && [ $# -ge 2 ] || act_usage; how=${1#--}; who=$2; shift 2;;

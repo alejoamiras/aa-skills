@@ -3,6 +3,7 @@
 # goal is the goals'.
 orchy_ask() {
   sub=${1:-}; shift || true
+  case "$sub" in go|ok|grant|revoke) l=$(lead_below) && { echo "refused: this process runs under lead pid $l; only the orchestrator records the owner's authority" >&2; exit 1; };; esac
   case "$sub" in list|show) ledger_ro || exit 1;; *) need flock; ledger_ok || exit 1;; esac
   case "$sub" in add|list|close-lane) ;; public|said|note|done|drop|reopen|show|lane|file|go|ok|grant|revoke|goal)
     [[ "${1:-}" =~ ^ask[0-9]+$ ]] || { echo "usage: ask $sub <askN> ..." >&2; exit 1; }; id=$1; shift;;
