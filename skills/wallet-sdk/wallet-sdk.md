@@ -475,12 +475,13 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
       disconnectUnsubRef.current();
       disconnectUnsubRef.current = null;
     }
-    if (providerRef.current) {
-      await walletService.disconnectProvider(providerRef.current);
+    try {
+      if (providerRef.current) await walletService.disconnectProvider(providerRef.current);
+    } finally {
       providerRef.current = null;
+      setWallet(null);
+      setCurrentAddress(null);
     }
-    setWallet(null);
-    setCurrentAddress(null);
   }, []);
 
   const onWalletDisconnect = useCallback((callback: () => void) => {
@@ -545,6 +546,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const connectingRef = useRef(false);
   const confirmingRef = useRef(false);
   const runRef = useRef(0);
+  const handshakenRef = useRef(new WeakSet<WalletProvider>());
 
   useEffect(() => {
     if (phase !== 'discovering') return;
@@ -569,15 +571,16 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     };
   }, [phase, discoveryRun, discoverWallets]);
 
-  // One handshake per discovery: a second establishSecureChannel() corrupts the first
+  // One handshake per discovery and per provider: a second establishSecureChannel() corrupts the first.
+  // The set also catches a click on a stale button rendered before a restart cleared the list.
   const handleSelectWallet = async (provider: WalletProvider) => {
-    if (connectingRef.current) return;
+    if (connectingRef.current || handshakenRef.current.has(provider)) return;
     connectingRef.current = true;
+    handshakenRef.current.add(provider);
     const run = runRef.current;
     setSelectedProvider(provider);
     try {
       const pending = await initiateConnection(provider);
-      // Discovery restarted (e.g. new chainInfo) or the modal unmounted meanwhile
       if (run !== runRef.current) {
         pending.cancel();
         return;
@@ -610,8 +613,8 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         setPhase('selecting-account');
       }
     } catch {
+      await disconnectWallet().catch(() => {});  // clears the context's state even when it rejects
       setPhase('discovering');  // the channel is spent: start a fresh discovery
-      await disconnectWallet().catch(() => {});
     } finally {
       confirmingRef.current = false;
     }
