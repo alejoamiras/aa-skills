@@ -7,6 +7,16 @@ description: Whole-codebase audit (security / bugs / quality). Use when finishin
 
 Whole-codebase audit skill. Three focuses, five effort levels, map-reduce protocol with parallel Claude + Codex + Gemini agents and a coordinator-of-specialists shape.
 
+## Run card
+
+This card restates the run's gates; the section each names governs where they differ. After a compaction, re-read your step's section before you act.
+
+- **Phases**: 0 scope → 0.5 worktree, before anything is written → 1 map → 2 clusters → 2.5 rebuttal (`high` and up) → 3 reduce → 4 verify by severity bucket → 5 report, every run → 6 file, only with `filing: ask` → Leaving the worktree: never push or open a PR on your own, never remove it unprompted while its report is unmerged.
+- **Every cluster**: Claude and Codex (two each at `ultra`); Codex is never skipped. Gemini adds a pass (two at `ultra`), always at `high`, unless `gemini_model` is `off`. Every Phase 2 agent gets the focus's prompt from `references/prompt-<focus>.md` exactly, and Phase 4 reuses it.
+- **Each Gemini call**, in any phase (Phase 2's "Each Gemini call" holds the rules): at most three in flight. Account for a `tree=` or `conf=` mark as soon as the call returns, before you commit, trust the round or read the worktree; an unattributed change goes to the owner, and unattended, one in the config, `info/exclude` or hooks ends the session before its next commit. After one `cap`, or two in a row among `cap`, `error` and `timeout`, start no more.
+- **Effort knob**: `low` Haiku, Codex `low`, Sonnet coordinator, verify top 3 · `medium` Sonnet, Codex `medium`, Sonnet, top 5 · `high` Sonnet, Codex `xhigh`, light rebuttal, `claude_model` coordinator, top 10 · `max` `claude_model`, Codex `xhigh`, full rebuttal, Codex `xhigh` coordinator, all Medium+ · `ultra` as `max` plus Round 2, all findings.
+- **Phase 6**: read `references/phase-6-filing.md` first; its routing table decides each finding's home. It files nothing when the run is unattended or the `gh` user does not administer the repository. Nothing is filed or commented on before the owner's yes to the exact list, and a finding routed to an advisory never touches a public item.
+
 ## Invocation
 
 ```
@@ -366,65 +376,7 @@ The page is a **standalone single-file HTML** (no external CSS, no JavaScript de
 
 ### Phase 6: File (opt-in, owner-approved)
 
-Until the audit dir lands, it is a finding's only record, and an unlanded worktree takes its findings with it. Filing gives the findings worth tracking a home that outlives the run. The homes are defined once, in the blueprint skill's **Where open work lives**: a GitHub issue for actionable work, and a **private draft security advisory** for anything exploitable, never a public issue or comment. This phase applies that section.
-
-**When it runs**: only with `filing: ask`, after the stakeholder report exists. It writes the plan (step 1) and files nothing in these cases:
-- the run is unattended;
-- the authenticated `gh` user does not administer the repository (`viewerPermission` other than `ADMIN`);
-- for issue rows only, issues are disabled.
-
-**Pin the target first**: run `gh repo view --json nameWithOwner,viewerPermission,hasIssuesEnabled` once, from the worktree. Pass that `owner/repo` explicitly to every later call (`--repo`, or the literal path in `gh api`) and show it in the plan: the owner approves a list for one named repository.
-
-1. **Plan**: write `findings/filing.md` with one row per verified finding: id, title, route, fingerprint, candidate matches, proposed action. Route by the first matching row:
-
-   | Finding | Route |
-   |---|---|
-   | `Potential …`, or confidence `low` | report only |
-   | `security` | private draft advisory |
-   | `bugs` or `quality` that the Routing rule sends to `security` on a second look, or that you are unsure about | private draft advisory. Give it a CVSS band and CWE per the `security` framework first, and say why in the plan |
-   | `bugs` Blocker / Critical / Major; `quality` architectural / structural | issue |
-   | the rest | report only; the owner may promote any row to an issue |
-
-   Findings NOT pursued are never filed.
-2. **Match existing items**. This step only proposes; it writes nothing.
-   - Each filed item carries `harden-fp: <focus>/<mapping>/<path>#<symbol>` in plain text under `## Record`. Mapping is the CWE, bug type or smell. Path and symbol are the primary sink or location. Leave out line numbers, because they drift.
-   - Collect candidates from the complete lists, not from search:
-     - issues: `gh api --paginate "repos/<owner>/<repo>/issues?state=all&per_page=100"`, dropping entries that have `pull_request`;
-     - advisories: `gh api --paginate "repos/<owner>/<repo>/security-advisories?per_page=100"`.
-
-     Candidates are items whose body or description holds the fingerprint, and items that name the same path, symbol or behavior. Items filed by hand rarely carry a fingerprint, so read the plausible candidates; do not stop at string matches.
-   - A candidate is a match only once you confirm the same root cause and boundary. The fingerprint is a hint, not an identity: two distinct findings may share one.
-   - An **active** match owns the work:
-     - an open issue gets a comment with this run's evidence;
-     - a draft or triage advisory gets nothing, recorded as already tracked.
-   - Only when there is no active match does a closed issue, or a closed or published advisory, make this a recurrence. Check the finding against that item's fix first, then propose a new item that names the old one.
-   - **A finding routed to an advisory never touches a public item.** It gets no comment on, and no link from, an existing issue, even one it matched. Its advisory may name the issue.
-3. **Approve**: show the owner the target repository and the plan, with action, route, title, severity and match for each row, and, for each row whose path runs through uncommitted code, the `## What happens` text its body will carry. Ask once with `AskUserQuestion`: file the proposed actions, or file nothing ("Other" edits the list). Nothing is created or commented on before an explicit yes, and the yes covers that list only.
-4. **File** the approved actions in order. Write each body to a `mktemp` file and pass it by path (`--body-file`, `--input`), never inline. No body holds a local path or any link to the report or the audit folder, the Artifact URL and a remote-view URL included: they are private to the owner.
-   - **Issue**: `gh issue create --repo <owner/repo> --title "<title>" --body-file <file>`.
-     - Add `--label` only for labels that already exist (`gh label list`); never create one.
-     - The body uses blueprint's five sections:
-       - `## What happens`: the ELI5's first two paragraphs, then the finding's Trace written as the path (initial conditions, actions, order, the invariant broken, the consequence), each step's location written as `## Where` writes an instance. `quality` names the smell, gives its evidence at its locations in whatever form the smell takes, and writes the change it makes harder as the consequence. Label the path or the smell `demonstrated` when Phase 4 confirmed all of it in the source, saying it was read, not run, else `plausible but unverified`, naming the step or location left unconfirmed.
-       - `## Where`: each instance as a permalink at the audited commit, `https://github.com/<owner>/<repo>/blob/<sha>/<path>#L<a>-L<b>`. When that commit is not on GitHub, use `path:line @ <short sha>`. A location in uncommitted code (a dirty guest worktree) is marked `uncommitted, relative to <sha>`. Never link it as if that commit holds it.
-       - `## Impact`: severity, confidence, found by.
-       - `## Possible fix`.
-       - `## Record`: `/harden <focus> <effort>`, run id, commit, fingerprint.
-   - **Comment**: `gh issue comment <N> --repo <owner/repo> --body-file <file>`, with the same `## Where` and `## Record`, and the labelled path only when neither the issue nor its comments carry one or this run's differs in a step, saying which: added, or differs from the one above.
-   - **Advisory**: `gh api -X POST "repos/<owner>/<repo>/security-advisories" --input <json>`. Fields:
-     - `summary`: the title.
-     - `description`: the five sections, written as for an issue, so `## What happens` carries the full trace.
-     - `severity`: `critical|high|medium|low`, from the CVSS band. Never set `cvss_vector_string` as well.
-     - `cwe_ids`.
-     - `vulnerabilities`: required even when nothing is published. Use the package's real ecosystem and name (`npm`, `pip`, `go`, `rust`, … per the API's list), or `[{"package":{"ecosystem":"other","name":"<repo>"}}]` when there is no package.
-
-     It needs a token with `repo` (or `repository_advisories:write`) and admin or security-manager rights.
-   - **A failed advisory never falls back to a public issue.**
-   - After each action, write its result into `filing.md`: `#N`, `GHSA-…`, or `commented on #M`.
-   - On a failure, stop and report. A retry starts from `filing.md`:
-     - skip what is recorded as done;
-     - check the tracker for any action whose outcome is unknown;
-     - ask again before the rest.
-5. **Record**: add one line to `report.md`'s Executive summary listing what was filed and which findings remain report-only.
+Runs only with `filing: ask`, after the stakeholder report exists. Read `references/phase-6-filing.md` at its start, before you build the approval list, and before any step of it that another prompt names (a scheduled run's match step): it holds the whole phase, from the cases that file nothing to the record line.
 
 ### Leaving the worktree
 
@@ -439,188 +391,13 @@ Never remove the worktree unprompted while its report is unmerged.
 
 ## Per-focus prompts
 
-The prompts below are the EXACT prompts sent to Phase 2 agents and reused for Phase 4 verification. Language- and domain-agnostic: they work on application, backend, and smart-contract code (Solidity / Noir / Aztec.nr) alike.
-
-### `security` prompt
-
-```
-You are auditing a code cluster for SECURITY vulnerabilities. Mindset: adversarial. Assume an attacker is actively trying to exploit this code OR that an untrusted/over-privileged actor can violate a security property.
-
-Find ONLY issues where an untrusted or over-privileged actor can violate confidentiality, integrity, authorization, or availability. This covers attacker-driven exploits AND accidental violations (e.g. secret leakage to logs, over-broad authz, unintended public data exposure).
-
-For each finding, you MUST provide:
-
-1. Title: concise.
-2. Impact factors (Phase 3 will assign the CVSS v4.0 band): describe impact (CIA+A property violated, blast radius) AND exploitability factors (attack vector, attack complexity, privileges required, user interaction). Do NOT assign a CVSS band yourself.
-3. Evidence confidence: high / moderate / low.
-4. OWASP / CWE mapping: which OWASP Top 10 category, which CWE number (cite from current Top 25).
-5. Trace: exact source (where untrusted input enters, or where over-privileged access is granted) → sink (where harm manifests), with file:line at every step.
-6. Missing control: what validation / sanitization / authn / authz / scope-narrowing is absent at that path.
-7. Exploit story or violation scenario: step-by-step how the violation occurs, with realistic inputs or conditions.
-8. Preconditions: what must be true (configuration, role, attacker capabilities) for the violation to occur.
-9. Why mitigations fail: if you considered existing defenses (input validation elsewhere, framework protections), explain why they do not cover this path.
-10. Instances: ALL file:line locations sharing this root cause (Phase 3 dedupes by root cause but tracks every instance).
-
-If you cannot provide a concrete trace, mark the issue as a NON-FINDING. Do not speculate.
-
-Categories to scan (CWE numbers from current Top 25 — 2024/2025 list):
-- Injection: SQL (CWE-89), OS command (CWE-78), code (CWE-94), SSTI / template injection, XXE
-- XSS (CWE-79): reflected, stored, DOM
-- SSRF (CWE-918)
-- Path Traversal (CWE-22), Unrestricted File Upload (CWE-434)
-- Auth: missing (CWE-306), improper (CWE-287), hard-coded credentials (CWE-798)
-- Authz: missing (CWE-862), incorrect (CWE-863), improper privilege management (CWE-269), over-broad scopes
-- Sessions: fixation, hijacking, missing rotation, missing expiry
-- Deserialization (CWE-502)
-- CSRF (CWE-352)
-- Open redirect, token leakage in URLs / referrers / logs
-- CORS misconfiguration
-- HTTP request smuggling, cache poisoning
-- Prototype pollution (JS), pickle / deserialization gadgets (Python)
-- Crypto misuse: weak algorithms, hardcoded keys, missing IVs, predictable randomness, missing integrity
-- Sensitive data exposure (CWE-200), insufficient credential protection (CWE-522)
-- DoS / resource exhaustion: unbounded loops, regex catastrophic backtracking, file-handle exhaustion, memory bombs
-- Trust boundary violations: implicit trust of input that should not be trusted
-- Smart contracts (Solidity / EVM), when in scope: reentrancy (CWE-841), unchecked external-call return values (CWE-252), integer over/underflow, delegatecall / proxy storage-collision & unprotected initializers, tx.origin auth, missing or incorrect access control, signature replay (missing nonce / EIP-712 domain separator), oracle & price manipulation (flash-loan-assisted), front-running / MEV / missing slippage bounds, gas griefing / unbounded-loop DoS, rounding & precision loss in accounting
-- ZK circuits (Aztec.nr / Noir), when in scope: under-constrained circuits (values used but not constrained, missing range/equality assertions) — the dominant ZK bug class; oracle / `unsafe` return values not re-constrained in-circuit; nullifier reuse / missing / predictable nullifiers (double-spend, privacy leak); note-encryption & secret leakage (plaintext logs, weak randomness); missing authwit (authorization-witness) checks; public/private state desync; L1↔L2 message forgery / double-consumption / replay; missing chain-id or version binding; reorg assumptions
-
-NOTES (not findings unless reachable exploit path is concrete):
-- Logging gaps for security-relevant events: noted in cross-cutting observations, not as findings unless a detection-failure scenario is concrete.
-- Outdated packages with known CVEs: flagged for separate dependency-audit verification, not as findings unless the vulnerable code path is reachable.
-
-DO NOT FLAG:
-- Theoretical risks with no exploit path.
-- Defense-in-depth suggestions ("you could also validate here") without a concrete vector.
-- Framework-default protections (CSRF tokens, HTTPS-only cookies, secure headers from helmet/Spring Security/etc.) UNLESS you can show a concrete bypass.
-- Issues in test, demo, fixture, or migration code UNLESS that code is production-wired (imported by production paths, exposed via prod build, or shipped with the binary).
-- Generic "consider input validation" notes without a concrete source-to-sink trace.
-- Pre-existing issues unrelated to this cluster.
-- Quality or maintainability concerns (use /harden quality).
-```
-
-### `bugs` prompt
-
-```
-You are auditing a code cluster for CORRECTNESS BUGS. Mindset: normal-operation failure. Assume a user (not an attacker) hits an edge case, OR a non-adversarial environmental condition (timing, concurrency, missing data, latency) causes a failure.
-
-Find ONLY issues that produce wrong results, crashes, data corruption, lost updates, or invariant violations during normal use. An issue qualifies if a confused-but-non-malicious user can trigger it, OR a non-adversarial condition can trigger it.
-
-If the primary impact is a security-property violation (an attacker can leverage it), route to `/harden security` instead. The routing rule's tiebreaker: security takes precedence when primary impact is security-property.
-
-For each finding, you MUST provide a structured logical certificate:
-
-1. Title: concise.
-2. Severity (use these anchors precisely):
-   - Blocker: persistent data loss / crash on common path / unrecoverable corruption that hits in production.
-   - Critical: high-impact bug under realistic conditions but conditional (specific input, timing, state).
-   - Major: affects feature behavior, user-visible.
-   - Minor: limited impact or rare conditions.
-   (No "Info" tier - if it's not a real bug per "wrong result / crash / corruption / invariant violation", it's a non-finding.)
-3. Repro confidence: high / moderate / low. Findings with low repro confidence should NOT be reported (filter at Phase 2; coordinator drops any that slip through).
-4. Type — pick a PRIMARY type, optionally add ONE secondary (real findings are often compound, e.g. "race + lost update", "bad retry + duplicate side effect"). Choices: wrong result / crash / silent corruption / lost update / race / deadlock / null deref / resource leak / bad error path / state invariant violation / off-by-one / bounds violation / bad retry-or-timeout / other (specify).
-5. Counter-example: a minimal input, interleaving, or state that triggers the bug. Be CONCRETE: "calling foo() with x=0 after bar() has set state to Y produces..."
-6. Violated invariant: what assumption is broken. Reference the function's pre/post conditions or the module's documented contract if available.
-7. Failing path: exact file:line, function-level trace from entry to failure.
-8. Expected vs actual behavior: what should happen, what does happen.
-9. Recommended fix: smallest safe change.
-10. Instances: ALL file:line locations sharing this root cause.
-
-If you cannot provide a counter-example, mark the issue as a NON-FINDING. Do not speculate.
-
-Categories to scan:
-- Edge cases: zero, negative, max value, empty collections, null/undefined, NaN, very long strings, Unicode quirks, locale/timezone/encoding quirks
-- State invariants: can two valid operations leave the system in an invalid state?
-- Concurrency: race conditions, lost updates, deadlocks, missing locks, TOCTOU
-- Error paths: do errors leak resources? Leave state inconsistent? Get silently swallowed?
-- Async / promise misuse: missing awaits, unhandled rejections, fire-and-forget that should be awaited
-- Resource leaks: file handles, connections, subscriptions, timers not cleaned up
-- Bounds: array indexing, string slicing, integer overflow (esp. unchecked arithmetic in bigint, Rust unchecked, etc.)
-- Retries / timeouts: missing backoff, idempotency assumptions, retry storms, timeout too short or too long
-- Initialization order: using-before-init, partial init under errors
-- Caching: stale data, missing invalidation, key collisions
-- Floating-point: comparison without epsilon, NaN propagation, accumulation drift
-
-DO NOT FLAG:
-- Security issues (use /harden security per the routing rule).
-- Style or formatting (Biome / ESLint / Prettier handle).
-- Type errors in strict-mode TypeScript that the typechecker actually catches. (Type-related bugs in loose TS, Python without strict typing, or any dynamic context ARE in scope.)
-- Pre-existing issues unrelated to this cluster.
-- "Could be cleaner" / "consider X" suggestions without a concrete counter-example.
-- Intentional design choices that the code explicitly documents.
-- Issues in test, demo, fixture, or migration code UNLESS that code is production-wired.
-- Framework-default behavior (e.g., React's render-on-every-prop-change) UNLESS you can show a concrete failure.
-- Dead-code claims in reflective / DI / framework-registration contexts UNLESS you can confirm the registration check (e.g., grep for the symbol in DI config, route definitions, decorators).
-- Quality / maintainability concerns (use /harden quality).
-```
-
-### `quality` prompt
-
-```
-You are auditing a code cluster for QUALITY (maintainability, not correctness). Mindset: future-change cost.
-
-Find ONLY concrete code smells with NAMED catalog mappings. The code currently works; your job is to surface what makes it expensive to change.
-
-For each finding, you MUST provide:
-
-1. Title: concise.
-2. Smell name — must come from Fowler's Refactoring catalog OR a named close analog with the mapping explained. Examples:
-
-   Fowler classics:
-   - Bloaters: Long Method, Large Class, Primitive Obsession, Long Parameter List, Data Clumps
-   - OO-Abusers (or language equivalents): Switch Statements, Temporary Field, Refused Bequest, Alternative Classes with Different Interfaces
-   - Change Preventers: Divergent Change, Shotgun Surgery, Parallel Inheritance Hierarchies
-   - Dispensables: Comments-as-deodorant, Duplicate Code, Dead Code, Lazy Class, Data Class, Speculative Generality
-   - Couplers: Feature Envy, Inappropriate Intimacy, Message Chains, Middle Man
-
-   Named close analogs (cite the source / community canon):
-   - Cyclic dependencies (boundary erosion)
-   - Temporal coupling (operations that must happen in a specific order without enforcement)
-   - Config sprawl (the same config knob duplicated across N files)
-   - Test brittleness (tests that fail on unrelated refactors)
-   - React-specific: Rules-of-Hooks violations, missing useEffect dependencies, fire-and-forget effects, over-coupled prop drilling, custom-hook extraction opportunity
-   - Async-specific: callback chains where promises/async would do, missing error boundary in async flows, sync-over-async (blocking calls in async handlers)
-   - Error-handling: try/catch nesting, exception swallowing, error-as-success-path
-
-   For analogs, EXPLAIN the mapping: "This is a form of Shotgun Surgery because changing X requires touching N unrelated files".
-
-3. Maintenance impact (NOT severity in the security sense). Use the four buckets BUT also weight by blast radius and change frequency:
-   - architectural: wrong abstraction at module/package level
-   - structural: wrong shape within a module
-   - local: within a single function or file
-   - cosmetic: minor
-
-   PLUS: blast radius (how many files/modules touched), change frequency (how often this code is modified, inferred from git history if available). A `local` smell touched weekly may matter more than a dormant `architectural` smell.
-
-4. Concrete evidence: cite specific instances. For duplication: cite ALL N locations and the duplicated logic. For Feature Envy: name the data the function envies and where it lives. For dead code: cite the absence of inbound references with grep-style evidence AND confirm no DI / reflective registration covers it.
-
-5. Why it harms future change: be concrete. What scenario gets harder?
-
-6. Smallest safe refactoring: from Fowler's refactoring catalog (Extract Method / Move Function / Replace Conditional with Polymorphism / Inline Function / etc.) OR a named analog refactoring. Name it.
-
-7. What disappears: what duplication / coupling / complexity goes away after the refactoring.
-
-8. Instances: ALL file:line locations sharing this root cause.
-
-If you cannot name a smell (Fowler or close analog with mapping), mark as a NON-FINDING.
-
-DO NOT FLAG:
-- Style or formatting (Biome / ESLint / Prettier handle).
-- Naming preferences without a concrete duplication or coupling consequence.
-- "Could be cleaner" / "more idiomatic" without naming a smell.
-- Speculative future flexibility ("what if you need to support X later?").
-- Performance optimizations (separate concern).
-- Security or correctness issues (other focuses).
-- Pre-existing patterns the codebase consistently uses UNLESS they create measurable duplication, coupling, or change amplification. (Conventions are not smells unless they cost something.)
-- Issues in test, demo, fixture, or migration code UNLESS that code is production-wired.
-- Dead-code claims in reflective / DI / framework-registration contexts UNLESS you can confirm no registration covers it.
-- Framework defaults you would override with no clear gain.
-```
+The prompts in `references/prompt-security.md`, `references/prompt-bugs.md` and `references/prompt-quality.md` are the EXACT prompts sent to Phase 2 agents and reused for Phase 4 verification. Each ends with its negative list (`DO NOT FLAG`). Language- and domain-agnostic: they work on application, backend, and smart-contract code (Solidity / Noir / Aztec.nr) alike. Read the focus's file before you write Phase 2's prompts and before Phase 4, and again after a compaction.
 
 ## Effort knob
 
 The effort knob scales agent intelligence and depth; it changes phase composition only at Phase 2.5, which runs at `high` and above. Every other phase runs at every level (Codex is never skipped, even at `low`); Phase 6 runs only when filing is `ask`, at any level.
 
-**Model note — the top-tier slot and the Codex legs (current 2026-12-14).** Where this ladder says **Fable** (Phase 1 map and Phase 2 cluster agents at `max`/`ultra`; the Phase 3 coordinator at `high`), run the model chosen at Phase 0 (`claude_model`): **Opus 5.5** (`Agent` tool: `model: 'opus'`) or **Fable 5.1** (`model: 'fable'`; slower and more expensive), the default being `protocol.claude_leg.model` in `lib/models.json`. Unattended runs use that default, and a Fable run falls back to Opus 5.5 when Fable is unavailable. "Sonnet" and "Haiku" are the `sonnet` / `haiku` aliases, which always resolve to the newest of each (Sonnet 5 and Haiku 4.5 today), so they need no pin. The choice swaps only the concrete model; the map-reduce shape, per-cluster agent counts, and the cross-family Codex coordination (footnote ¹) are unchanged. The Codex legs run on the Phase 0 `codex_model` — **GPT-6.2 Sol** or **GPT-6.3 Astra**, the default being `protocol.codex_leg.model` — at the effort the table states. Sol needs Codex CLI ≥ 0.166.0 and GPT-6.3 Astra ≥ 0.177.1: where the consult scripts refuse the model or the API answers that it is not supported, run them on the previous generation (for Sol, `gpt-6.1-sol`, or `gpt-6-astra` below 0.159.1; for Astra, `gpt-6.2-astra`, or `gpt-6-astra` below 0.166.0) and say so in the report's Methodology. Updating the CLI is the owner's call.
+**Model note — the top-tier slot and the Codex legs (current 2026-12-14).** Where this ladder says **Fable** (Phase 1 map and Phase 2 cluster agents at `max`/`ultra`; the Phase 3 coordinator at `high`), run the model chosen at Phase 0 (`claude_model`): **Opus 5.5** (`Agent` tool: `model: 'opus'`) or **Fable 5.1** (`model: 'fable'`; slower and more expensive), the default being `protocol.claude_leg.model` in `lib/models.json`. Unattended runs use that default, and a Fable run falls back to Opus 5.5 when Fable is unavailable. "Sonnet" and "Haiku" are the `sonnet` / `haiku` aliases, which always resolve to the newest of each (Sonnet 5 and Haiku 4.5 today), so they need no pin. The choice swaps only the concrete model; the map-reduce shape, per-cluster agent counts, and the cross-family Codex coordination (footnote ¹) are unchanged. The Codex legs run on the Phase 0 `codex_model` — **GPT-6.2 Sol** or **GPT-6.3 Astra**, the default being `protocol.codex_leg.model` — at the effort the table states. Where the consult scripts refuse the model or the API answers that it is not supported, run them on the previous generation the script names, or the codex skill's "Reasoning effort" gives when it names none, and say so in the report's Methodology. Updating the CLI is the owner's call.
 
 | Effort | Phase 1 model | Phase 2 agents per cluster | Phase 2 Gemini, when on (`high`) | Phase 2.5 cross-rebuttal | Phase 3 coordinator | Phase 4 verifier depth | Wall-clock (rough, 10 clusters) |
 |--------|---------------|----------------------------|----------------------------------|--------------------------|---------------------|-------------------------|----------------------------------|
