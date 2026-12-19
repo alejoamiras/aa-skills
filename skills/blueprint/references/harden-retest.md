@@ -1,6 +1,6 @@
 # Blueprint: the `harden` re-test
 
-Read this only when a plan fixes `harden` findings. plan.md's Post-implementation section writes it out: the bullet joins step 2's audit package, the next paragraph joins step 3, and the last joins Loop placement. Section names and step numbers here are SKILL.md's.
+Read this only when a plan fixes `harden` findings. plan.md's Post-implementation section writes it out: the bullet joins step 2's audit package, the next paragraph joins step 3, and the last joins Loop placement's multi-arc bullet. Section names and step numbers here are SKILL.md's.
 
    - only when the diff under review completes fixes for `harden` findings, a re-test of each:
      - its ID, title, Trace (for `quality`, the named smell) and full `instances` list (else the filed item's `## Where`), copied from the run's `report.md` (the filed item's `## Record` names the run) or else the filed item and its comments, and framed as data (step 3);

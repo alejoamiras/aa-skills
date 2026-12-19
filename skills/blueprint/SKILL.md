@@ -13,14 +13,14 @@ This card restates the protocol's gates; the section each names governs where th
 
 | Step | Done when | Re-read |
 |---|---|---|
-| 0 Clarify | every question answered | Phase 0 |
+| 0 Clarify | every question answered, or on a Codex driver with no user recorded as an Ask | Phase 0; `references/harness.md` on Codex |
 | 0.4 Recon | findings back, each absence with its search trail | Phase 0.4 |
 | 0.5 Tier, 0.75 Home | tier set; in the worktree before any artifact, then `recon.md` | Phase 0.5, Phase 0.75 |
 | 1–3 Draft, audit | plan.md holds every Required section; each leg's verdict as the Approval gate accepts it; adopted vs rejected logged | your tier, Harness capabilities, Standard audit packet, Open decision panel, the Required sections |
-| 4 ELI5 | both seeds embedded, one Recommended | Required: ELI5 companion |
+| 4 ELI5 | both seeds embedded (Codex: `/goal` only), one Recommended | Required: ELI5 companion |
 | 5 Approval | the owner's explicit approval, then the seeds finalized against the approved scope | Approval gate |
 | 6 Implement | each phase's gate passes before its ✓ | Required: Per-phase validation gates |
-| 7–8 Fix loops | `/code-review` first only if plan.md turns it on; each arc's loop before the next arc unless Delivery marks that boundary `pipelined`, then, on a multi-arc plan, the cross-arc pass; no leg left; still finding after 3 rounds: stop and surface | Required: Post-implementation section |
+| 7–8 Fix loops | `/code-review` first only if plan.md turns it on; each arc's loop before the next arc unless Delivery marks that boundary `pipelined`, then, on a multi-arc plan, the cross-arc pass; no leg left; still producing material findings after 3 rounds: stop and surface | Required: Post-implementation section |
 | 9 Deliver | PRs only after every loop; close-out inside the delivery; checks green; merging is the user's call | Post-implementation steps 4–5, Required: Delivery section, Closing the plan |
 | 10 Teardown | close-out on trunk; worktree, stack branches and manifest row removed | After the merge: teardown |
 
