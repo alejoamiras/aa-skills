@@ -66,7 +66,7 @@
   - [COOP/COEP headers required for `Contract.at()` and `.simulate()`](#coopcoep-headers-required-for-contractat-and-simulate)
   - [Register contracts with PXE before simulate/send](#register-contracts-with-pxe-before-simulatesend)
   - [`createAuthWit` uses `call` (not `action`), and needs `getFunctionCall()`](#createauthwit-uses-call-not-action-and-needs-getfunctioncall)
-  - [`.send()` returns `Promise<TxReceipt>` directly — no `.wait()`](#send-returns-promisetxreceipt-directly--no-wait)
+  - [`.send()` resolves to `{ receipt }` — no `.wait()`](#send-resolves-to--receipt---no-wait)
   - [Import paths: `@aztec/aztec.js/contracts` (plural)](#import-paths-aztecaztecjscontracts-plural)
   - [`AztecAddress.toString()` on Aliased objects returns `[object Object]`](#aztecaddresstostring-on-aliased-objects-returns-object-object)
   - [Defer wallet discovery to user action, not page load](#defer-wallet-discovery-to-user-action-not-page-load)
@@ -157,28 +157,25 @@ const manager = WalletManager.configure({
   // webWallets: { urls: ['https://wallet.example.com'] },
 });
 
+const discoveredWallets: WalletProvider[] = [];
 const discovery: DiscoverySession = manager.getAvailableWallets({
   chainInfo,
   appId: 'my-app',         // Unique identifier for your dApp
   timeout: 60000,           // Discovery timeout in ms (default: 60000)
   onWalletDiscovered: (provider: WalletProvider) => {
-    // Called immediately as each wallet responds to discovery
-    // Use this to update UI in real-time
+    // Called immediately as each wallet responds to discovery:
+    // show it at once so the user can pick it (Step 2) while discovery still runs
+    discoveredWallets.push(provider);
     console.log(`Found wallet: ${provider.name} (${provider.id})`);
   },
 });
 
-// Option A: Iterate with for-await (blocks until all wallets found or timeout)
-const discoveredWallets: WalletProvider[] = [];
-for await (const provider of discovery.wallets) {
-  discoveredWallets.push(provider);
-}
+// Alternative: stream with for-await and render each wallet inside the loop. The loop
+// only ends at the timeout or on cancel(): never wait for it before connecting.
+// for await (const provider of discovery.wallets) { renderWallet(provider); }
 
-// Option B: Use the callback above + cancel when you have enough
-// discovery.cancel();  // Stop discovery early
-
-// Option C: Wait for completion
-// await discovery.done;
+// discovery.cancel();    // Stop discovery early
+// await discovery.done;  // Resolves at the timeout or on cancel()
 ```
 
 ### Step 2: Establish Secure Channel (Emoji Verification)
@@ -187,8 +184,8 @@ for await (const provider of discovery.wallets) {
 import { hashToEmoji } from '@aztec/wallet-sdk/crypto';
 import type { PendingConnection } from '@aztec/wallet-sdk/manager';
 
-// User selects a wallet provider from the discovered list
-const selectedProvider: WalletProvider = discoveredWallets[0];
+// The user picks from the list while discovery is still running (see "Discovery timing" in the gotchas)
+const selectedProvider: WalletProvider = await pickWallet(discoveredWallets);
 
 // Initiate key exchange
 const pending: PendingConnection = await selectedProvider.establishSecureChannel('my-app');
@@ -281,8 +278,8 @@ if (!accountsCap || accountsCap.accounts.length === 0) {
 // accounts is Aliased<AztecAddress>[] — each has { alias: string, item: AztecAddress }
 const accounts: Aliased<AztecAddress>[] = accountsCap.accounts;
 
-// Show account aliases to the user; select the first if only one
-const selectedAccount = accounts[0];
+// Use the only account, or let the user pick one by alias
+const selectedAccount = accounts.length === 1 ? accounts[0] : await pickAccount(accounts);
 const address = selectedAccount.item;  // AztecAddress object
 const label = selectedAccount.alias;   // Human-readable name, e.g. "Main Account"
 console.log(`Using account: ${label} (${address.toString().slice(0, 14)}...)`);
@@ -308,18 +305,15 @@ await wallet.registerSender(otherAddress, 'Optional Alias');
 ### Step 5: Send Transactions
 
 ```typescript
-import { Contract } from '@aztec/aztec.js/contract';
+import { Contract } from '@aztec/aztec.js/contracts';
 
 // Create a contract instance connected to the wallet
 const token = await Contract.at(tokenAddress, TokenContractArtifact, wallet);
 
-// Send a transaction
-const tx = token.methods
+// Send a transaction: send() resolves once it is mined
+const { receipt } = await token.methods
   .transfer(recipientAddress, amount)
-  .send({ from: selectedAccount });
-
-// Wait for the transaction to be mined
-const receipt = await tx.wait();
+  .send({ from: address });
 console.log(`TX mined: ${receipt.txHash}`);
 ```
 
@@ -328,13 +322,13 @@ console.log(`TX mined: ${receipt.txHash}`);
 ```typescript
 // Simulate a utility function (unconstrained / view call)
 const balance = await wallet.simulateUtility(
-  token.methods.balance_of_private(selectedAccount).request(),
-  { from: selectedAccount }
+  token.methods.balance_of_private(address).request(),
+  { from: address }
 );
 
 // Simulate a transaction (without sending)
 const simResult = await wallet.simulateTx(executionPayload, {
-  from: selectedAccount,
+  from: address,
 });
 ```
 
@@ -524,10 +518,11 @@ export function useWallet() {
 
 ```typescript
 // src/components/OnboardingModal.tsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { WalletProvider, PendingConnection } from '@aztec/wallet-sdk/manager';
 import { hashToEmoji } from '@aztec/wallet-sdk/crypto';
-import type { Aliased, AztecAddress, GrantedAccountsCapability } from '@aztec/aztec.js';
+import type { Aliased, AppCapabilities, GrantedAccountsCapability } from '@aztec/aztec.js/wallet';
+import type { AztecAddress } from '@aztec/aztec.js/addresses';
 import { useWallet } from '../contexts/WalletContext';
 
 type Phase = 'discovering' | 'verifying' | 'selecting-account' | 'connected';
@@ -540,12 +535,18 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const [emojiGrid, setEmojiGrid] = useState<string>('');
   const [accounts, setAccounts] = useState<Aliased<AztecAddress>[]>([]);
   const [selectedProvider, setSelectedProvider] = useState<WalletProvider | null>(null);
+  const [discoveryRun, setDiscoveryRun] = useState(0);
+  const connectingRef = useRef(false);
+  const confirmingRef = useRef(false);
 
   // Phase 1: Discover wallets
   useEffect(() => {
     if (phase !== 'discovering') return;
 
-    const discovery = discoverWallets(10000);
+    // A provider from an earlier run may already have had its one handshake
+    setDiscoveredWallets([]);
+    connectingRef.current = false;
+    const discovery = discoverWallets();
     let cancelled = false;
 
     (async () => {
@@ -559,32 +560,42 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
       cancelled = true;
       discovery.cancel();
     };
-  }, [phase, discoverWallets]);
+  }, [phase, discoveryRun, discoverWallets]);
 
-  // Handle wallet selection -> initiate key exchange
+  // One handshake per discovery: a second establishSecureChannel() corrupts the first
   const handleSelectWallet = async (provider: WalletProvider) => {
+    if (connectingRef.current) return;
+    connectingRef.current = true;
     setSelectedProvider(provider);
-    const pending = await initiateConnection(provider);
-    setPendingConnection(pending);
-    setEmojiGrid(hashToEmoji(pending.verificationHash));
-    setPhase('verifying');
+    try {
+      const pending = await initiateConnection(provider);
+      setPendingConnection(pending);
+      setEmojiGrid(hashToEmoji(pending.verificationHash));
+      setPhase('verifying');
+    } catch {
+      setDiscoveryRun(n => n + 1);  // never retry a provider: discover afresh
+    }
   };
 
   // Handle emoji verification confirmation
   const handleVerifyEmojis = async () => {
-    if (!pendingConnection || !selectedProvider) return;
+    if (!pendingConnection || !selectedProvider || confirmingRef.current) return;
+    confirmingRef.current = true;
+    try {
+      const wallet = await confirmConnection(selectedProvider, pendingConnection);
 
-    const wallet = await confirmConnection(selectedProvider, pendingConnection);
+      // Request capabilities to get accounts
+      const capabilities = await wallet.requestCapabilities(manifest);
+      const accountsCap = capabilities.granted.find(
+        (c): c is GrantedAccountsCapability => c.type === 'accounts'
+      );
 
-    // Request capabilities to get accounts
-    const capabilities = await wallet.requestCapabilities(manifest);
-    const accountsCap = capabilities.granted.find(
-      (c): c is GrantedAccountsCapability => c.type === 'accounts'
-    );
-
-    if (accountsCap?.accounts.length) {
-      setAccounts(accountsCap.accounts);
-      setPhase('selecting-account');
+      if (accountsCap?.accounts.length) {
+        setAccounts(accountsCap.accounts);
+        setPhase('selecting-account');
+      }
+    } finally {
+      confirmingRef.current = false;
     }
   };
 
@@ -638,8 +649,8 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         <div>
           <h2>Select Account</h2>
           {accounts.map(account => (
-            <button key={account.toString()} onClick={() => handleSelectAccount(account)}>
-              {account.alias ?? `${account.toString().slice(0, 10)}...`}
+            <button key={account.item.toString()} onClick={() => handleSelectAccount(account.item)}>
+              {account.alias ?? `${account.item.toString().slice(0, 10)}...`}
             </button>
           ))}
         </div>
@@ -792,12 +803,11 @@ export function buildCapabilityManifest() {
     version: '1.0' as const,
     metadata: { /* ... */ },
     capabilities: [
-      { type: 'accounts', canGet: true, canCreateAuthWit: true },
-      {
-        type: 'contracts',
-        contracts: [...tokenAddresses, ...bridgeAddresses],
-        canRegister: true,
-      },
+      { type: 'accounts', canGet: true },
+      // An empty contracts array can break the SDK: include the capability only when there are addresses
+      ...(tokenAddresses.length + bridgeAddresses.length > 0
+        ? [{ type: 'contracts' as const, contracts: [...tokenAddresses, ...bridgeAddresses], canRegister: true }]
+        : []),
       {
         type: 'simulation',
         utilities: {
@@ -816,11 +826,13 @@ export function buildCapabilityManifest() {
         scope: [
           ...tokenAddresses.flatMap(addr => [
             { contract: addr, function: 'transfer' },
-            { contract: addr, function: 'burn_public' },
           ]),
           ...bridgeAddresses.flatMap(addr => [
             { contract: addr, function: 'exit_to_l1_public' },
           ]),
+          // authRegistryAddress: ProtocolContractAddress.AuthRegistry (@aztec/aztec.js/protocol) in 4.x,
+          // STANDARD_AUTH_REGISTRY_ADDRESS (@aztec/standard-contracts) in 5.x
+          ...(bridgeAddresses.length > 0 ? [{ contract: authRegistryAddress, function: 'set_authorized' }] : []),
         ],
       },
     ],
@@ -836,7 +848,7 @@ Reserve wildcards (`'*'`) only for development/testing. In production, enumerate
 
 #### `canCreateAuthWit` — Only When You Need Cross-Contract Calls
 
-Set `canCreateAuthWit: true` on the accounts capability **only** if your app creates authorization witnesses (e.g., allowing a bridge contract to call `token.burn_public` on the user's behalf). Most read-only or simple transfer dApps don't need this. Requesting it when unnecessary makes the permission dialog look more invasive.
+Set `canCreateAuthWit: true` on the accounts capability **only** if your app creates authorization witnesses (e.g., allowing a bridge contract to call `token.burn_private` on the user's behalf; a public call such as `burn_public` is approved by a transaction instead, see "L2 to L1 Exit (Burn + Withdraw)"). Most read-only or simple transfer dApps don't need this. Requesting it when unnecessary makes the permission dialog look more invasive.
 
 #### Fallback: `requestCapabilities()` → `getAccounts()`
 
@@ -902,7 +914,7 @@ const chainInfo: ChainInfo = await wallet.getChainInfo();
 
 ```typescript
 // Send a transaction
-const receipt = await wallet.sendTx(executionPayload, {
+const { receipt } = await wallet.sendTx(executionPayload, {
   from: accountAddress,
   // Optional: wait options
 });
@@ -1100,7 +1112,7 @@ class MyWallet extends BaseWallet {
   // Required: list available accounts
   async getAccounts(): Promise<Aliased<AztecAddress>[]> {
     return Array.from(this.accounts.entries()).map(([addr, _]) => ({
-      address: AztecAddress.fromString(addr),
+      item: AztecAddress.fromString(addr),
       alias: 'My Account',  // Optional human-readable name
     }));
   }
@@ -1155,7 +1167,7 @@ try {
 
 // Transaction errors
 try {
-  const receipt = await wallet.sendTx(payload, opts);
+  const { receipt } = await wallet.sendTx(payload, opts);
 } catch (error) {
   if (error.message.includes('Simulation failed')) {
     // Transaction would revert - show simulation error
@@ -1264,12 +1276,12 @@ This separation means **account switching never re-verifies** — the `Wallet` s
 
 ### 3. Simulation Capabilities: utility vs transaction Scope
 
-The wallet-sdk classifies simulations by whether they touch **public state**:
+`.simulate()` sends a **utility** function to `wallet.executeUtility()`, which the wallet checks against `utilities.scope`, and every other function, public or private, to `wallet.simulateTx()`, which it checks against `transactions.scope`:
 
 | Function | Simulation Type | Manifest Location | Why |
 |----------|----------------|-------------------|-----|
-| `balance_of_private` | Utility | `simulation.utilities.scope` | Reads private state only, no transaction context |
-| `balance_of_public` | Transaction | `simulation.transactions.scope` | Reads public state, needs transaction context |
+| `balance_of_private` | Utility | `simulation.utilities.scope` | A utility (`unconstrained`) function, no transaction context |
+| `balance_of_public` | Transaction | `simulation.transactions.scope` | A public function, simulated as a transaction |
 
 **Common mistake:** Putting all balance queries under `simulation.utilities`. The wallet will reject `balance_of_public` as unauthorized because it's classified as a transaction simulation internally.
 
@@ -1285,7 +1297,7 @@ The wallet-sdk classifies simulations by whether they touch **public state**:
   },
 }
 
-// RIGHT — split by state type
+// RIGHT — split by function type
 {
   type: 'simulation',
   utilities: {
@@ -1301,7 +1313,7 @@ The wallet-sdk classifies simulations by whether they touch **public state**:
 }
 ```
 
-**Rule of thumb:** Private functions → utility scope. Public functions (marked `[pub]`) → transaction scope.
+**Rule of thumb:** Utility functions → utility scope. Everything else, private or public → transaction scope.
 
 ### 4. Disconnect Handler Grace Period (HMR/Fast Refresh)
 
@@ -1392,46 +1404,47 @@ Many Aztec dApps are bridges. Here are the key wallet-sdk patterns for bridge fl
 // After L1 deposit is confirmed and L2 has synced the message:
 const bridge = await Contract.at(bridgeAddress, BridgeArtifact, wallet);
 
-const receipt = await bridge.methods
+const { receipt } = await bridge.methods
   .claim_public(          // or claim_private for private deposits
     recipientAddress,     // AztecAddress of recipient on L2
     amount,               // bigint
     claimSecret,          // Fr - generated during L1 deposit
     messageLeafIndex,     // bigint - from L1 deposit receipt
   )
-  .send({ from: accountAddress })
-  .wait();
+  .send({ from: accountAddress });
 ```
 
 ### L2 to L1 Exit (Burn + Withdraw)
 
-This requires an auth witness because the bridge contract calls `burn_public` on the token contract on behalf of the user:
+This requires an authwit because the bridge contract calls `burn_public` on the token contract on behalf of the user. `burn_public` runs in public, where only the auth registry is checked, so the approval is a public authwit set by its own transaction; a witness from `wallet.createAuthWit()` cannot satisfy it:
 
 ```typescript
 import { Fr } from '@aztec/aztec.js/fields';
+import { SetPublicAuthwitContractInteraction } from '@aztec/aztec.js/authorization';
 
 const token = await Contract.at(tokenAddress, TokenArtifact, wallet);
 const bridge = await Contract.at(bridgeAddress, BridgeArtifact, wallet);
 
-// Generate a unique nonce for the auth witness
+// Generate a unique nonce for the authwit
 const authwitNonce = Fr.random();
 
-// Create auth witness allowing bridge to burn tokens
-await wallet.createAuthWit(accountAddress, {
-  caller: bridgeAddress,
-  action: token.methods.burn_public(accountAddress, amount, authwitNonce),
-});
+const setAuthwit = await SetPublicAuthwitContractInteraction.create(
+  wallet,
+  accountAddress,
+  { caller: bridgeAddress, action: token.methods.burn_public(accountAddress, amount, authwitNonce) },
+  true,
+);
+await setAuthwit.send();
 
 // Execute the exit (bridge will call burn_public internally)
-const receipt = await bridge.methods
+const { receipt } = await bridge.methods
   .exit_to_l1_public(
     l1RecipientAddress,   // EthAddress on L1
     amount,               // bigint
-    EthAddress.ZERO,      // callerOnL1 (zero for portal)
+    EthAddress.ZERO,      // callerOnL1: zero lets anyone execute the L1 withdrawal
     authwitNonce,         // Must match the authwit nonce
   )
-  .send({ from: accountAddress })
-  .wait();
+  .send({ from: accountAddress });
 
 // After L2 tx is proven, withdraw on L1 using the L1 portal contract
 ```
@@ -1503,23 +1516,21 @@ const chainInfo = { chainId: new Fr(nodeInfo.l1ChainId), version: new Fr(nodeInf
 ### Account objects: handle multiple shapes
 
 `wallet.getAccounts()` and `requestCapabilities` granted accounts can return different object shapes depending on the wallet implementation:
-- `AztecAddress` instances (have `.toHexString()`)
+- `AztecAddress` instances (`.toString()` gives the `0x` hex string)
 - `CompleteAddress` objects (have `.address` property)
 - `Aliased<AztecAddress>` with `.item` — e.g. `{ alias: "main account", item: AztecAddress }` (Aztec Keychain). **Note**: `.item` is an `AztecAddress` object, NOT a string — even though `JSON.stringify()` shows it as a hex string (via `toJSON()`).
 - `Aliased<AztecAddress>` with `.address` — e.g. `{ alias: "...", address: AztecAddress }`
 - Raw hex strings
 
-**Critical**: `AztecAddress`/`Fr` objects have `toJSON()` → hex string, but `toString()` → `"[object Object]"`. Never use string interpolation or `String()` directly. Always use `toHexString()`:
+**Critical**: `AztecAddress` and `Fr` give their `0x` hex string from both `toString()` and `toJSON()`; the wrappers do not. An `Aliased` wrapper gives `"[object Object]"`, and a `CompleteAddress` gives its whole serialized form, not the address. Unwrap before you interpolate or call `String()`:
 
 ```typescript
-// Extract a displayable hex address from any account shape
 function extractAddress(a: any): string {
   if (typeof a === 'string') return a;
-  if (typeof a?.toHexString === 'function') return a.toHexString();
   // Aliased wrappers: .item or .address are AztecAddress objects, not strings
   const inner = a?.item ?? a?.address;
   if (inner) return extractAddress(inner);
-  return String(a);
+  return a.toString();
 }
 ```
 
@@ -1559,6 +1570,10 @@ try {
         utilities: {
           scope: [
             { contract: tokenAddress, function: 'balance_of_private' },
+          ],
+        },
+        transactions: {
+          scope: [
             { contract: tokenAddress, function: 'balance_of_public' },
           ],
         },
@@ -1727,23 +1742,32 @@ The second parameter of `wallet.createAuthWit()` accepts `CallIntent`, which has
 
 ```typescript
 // WRONG — 'action' doesn't exist on CallIntent
-await wallet.createAuthWit(account, { caller: bridgeAddr, action: token.methods.burn_public(...) });
+await wallet.createAuthWit(account, { caller: bridgeAddr, action: token.methods.burn_private(...) });
 
-// CORRECT — use 'call' with getFunctionCall()
-const functionCall = await token.methods.burn_public(user, amount, nonce).getFunctionCall();
-await wallet.createAuthWit(account, { caller: bridgeAddr, call: functionCall });
+// CORRECT — use 'call' with getFunctionCall(), and pass the witness to the transaction that consumes it
+const nonce = Fr.random();
+const functionCall = await token.methods.burn_private(account, amount, nonce).getFunctionCall();
+const witness = await wallet.createAuthWit(account, { caller: bridgeAddr, call: functionCall });
+await bridge.methods
+  .exit_to_l1_private(tokenAddr, l1Recipient, amount, EthAddress.ZERO, nonce)
+  .send({ from: account, authWitnesses: [witness] });
 ```
 
-### `.send()` returns `Promise<TxReceipt>` directly — no `.wait()`
+A witness never satisfies a public check. A function the caller runs in public, such as `burn_public` under the bridge's `exit_to_l1_public`, is checked against the auth registry: approve it with `SetPublicAuthwitContractInteraction.create()`, whose intent does take `action` (see "L2 to L1 Exit (Burn + Withdraw)").
 
-In the current wallet-sdk, `.send()` already waits for the receipt by default:
+### `.send()` resolves to `{ receipt }` — no `.wait()`
+
+In the current wallet-sdk, `.send()` already waits for the transaction to be mined by default and resolves to `{ receipt }` (plus offchain output), not to the receipt itself. With `wait: NO_WAIT` it resolves to `{ txHash }` (plus offchain output) once the transaction is sent, without waiting for it to be mined. `wallet.sendTx()` resolves to the same shapes.
 
 ```typescript
-// WRONG — .wait() doesn't exist on Promise<TxReceipt>
+// WRONG — .wait() doesn't exist on the Promise that .send() returns
 const receipt = await contract.methods.foo(...args).send({ from: account }).wait();
 
-// CORRECT
+// WRONG — the result wraps the receipt: receipt.txHash is undefined here
 const receipt = await contract.methods.foo(...args).send({ from: account });
+
+// CORRECT
+const { receipt } = await contract.methods.foo(...args).send({ from: account });
 console.log(receipt.txHash, receipt.blockNumber);
 ```
 
