@@ -255,7 +255,7 @@ Extract shared logic (e.g. `deploySchnorrAccount()`) into in-file helpers. Promo
 
 ### 8. Run isolation (parallel-safe local services & tests)
 
-This step's rules and canonical code templates are in `references/run-isolation.md`: read it before you add or change a local service, a test runner or an E2E setup.
+This step's rules and canonical code templates are in `references/run-isolation.md`: read it before you start any local service, and before you add or change one, a test runner or an E2E setup.
 
 ### 9. Frontend (when project has UI)
 
