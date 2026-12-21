@@ -296,7 +296,7 @@ await wallet.registerContract(contractInstance, contractArtifact);
 // Omit the artifact if its contract class is already registered.
 await wallet.registerContract(contractInstance);
 
-// Register a sender (for auth witnesses from other addresses)
+// Register a sender, so the wallet finds private notes and events that address sends
 await wallet.registerSender(otherAddress, 'Optional Alias');
 ```
 
@@ -429,7 +429,6 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
     setCurrentAddress(null);
     providerRef.current = null;
 
-    // Notify all registered callbacks
     for (const cb of disconnectCallbacksRef.current) {
       try { cb(); } catch {}
     }
@@ -639,6 +638,10 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
       const wallet = await pending.confirm();
       if (attemptRef.current !== attempt) return void attempt.provider.disconnect().catch(() => {});
       attempt.wallet = wallet;
+      // A request that is starting as the wallet disconnects may never settle
+      attempt.provider.onDisconnect(() => {
+        if (attemptRef.current === attempt) restart();
+      });
     } catch {
       if (attemptRef.current === attempt) restart();
       return;
@@ -767,7 +770,7 @@ The capability manifest is how dApps declare **upfront** what permissions they n
 |------|---------|---------------|
 | `accounts` | Access user accounts | `getAccounts()`, `createAuthWit()` |
 | `contracts` | Register/query contracts | `registerContract()`, `getContractMetadata()` |
-| `contractClasses` | Query contract class metadata | `getContractClassMetadata()` |
+| `contractClasses` | Register contract classes, query their metadata | `registerContractClass()`, `getContractClassMetadata()` |
 | `simulation` | Simulate transactions/utilities | `simulateTx()`, `executeUtility()`, `profileTx()` |
 | `transaction` | Send transactions | `sendTx()` |
 | `data` | Access private data | `getAddressBook()`, `getPrivateEvents()` |
@@ -998,7 +1001,7 @@ Once connected, the `Wallet` object exposes these methods:
 ### Account & Authorization
 
 ```typescript
-// Get all accounts the wallet has granted access to
+// Get the granted accounts (call requestCapabilities() first)
 const accounts: Aliased<AztecAddress>[] = await wallet.getAccounts();
 
 // Request capabilities (permissions) from the wallet
@@ -1052,8 +1055,11 @@ const batchResults = await wallet.batch([
 // Register a contract (instance + optional artifact)
 await wallet.registerContract(contractInstance, contractArtifact);
 
-// Register a sender for auth witnesses
+// Register a sender, so the wallet finds private notes and events that address sends
 await wallet.registerSender(address, 'optional-alias');
+
+// Register a contract class's artifact without an instance
+await wallet.registerContractClass(contractArtifact);
 
 // Get contract metadata
 const metadata = await wallet.getContractMetadata(contractAddress);
@@ -1141,6 +1147,12 @@ const callbacks: BackgroundConnectionCallbacks = {
     // A dApp wants to connect
     // Show notification badge, open popup, etc.
     console.log(`Connection request from ${discovery.origin} (app: ${discovery.appId})`);
+
+    // The values arrive as hex strings, not Fr. Never answer for a network the wallet does not serve.
+    if (!supportsChain(discovery.chainInfo)) {
+      handler.rejectDiscovery(discovery.requestId);
+      return;
+    }
 
     // Auto-approve or show UI for user approval:
     handler.approveDiscovery(discovery.requestId);
@@ -1267,13 +1279,13 @@ const smallGrid = hashToEmoji(verificationHash, 4);  // 2x2 grid
 ```typescript
 // Connection errors
 // IMPORTANT: establishSecureChannel() is stateful — never retry on the same provider.
-// The ECDH handshake has a hard 2s timeout (MITM defense). If it fails, start fresh discovery.
+// The ECDH handshake has a hard timeout (MITM defense): 2s for extensions, 15s per step for web wallets. If it fails, start fresh discovery.
 try {
   const pending = await provider.establishSecureChannel('My dApp');
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
-  if (message.includes('timeout')) {
-    // ECDH handshake timed out (2s). Most likely cause: called twice on same provider.
+  if (/timeout|timed out/.test(message)) {
+    // ECDH handshake timed out. Most likely cause: called twice on same provider.
     // Do NOT retry — start a fresh discovery instead.
   } else if (message.includes('rejected')) {
     // Wallet rejected the connection
@@ -1443,23 +1455,21 @@ provider.onDisconnect(() => {
   setTimeout(() => {
     // The user may have connected another wallet meanwhile
     if (providerRef.current === provider && provider.isDisconnected()) {
-      // Actually disconnected — reset state
       disconnectWallet()
     }
-    // Otherwise it was a false positive from HMR
   }, DISCONNECT_GRACE_MS)
 })
 ```
 
 ### 5. Wallet Adapter Cache Invalidation via Query Key
 
-When using React Query (or similar) to cache wallet adapters, include the **account address** in the query key. This way, switching accounts automatically invalidates the old adapter and rebuilds with the new account — no manual cache clearing needed:
+When using React Query (or similar) to cache wallet adapters, include the **account address** and a **connection id** (a counter the app increments on each completed connection) in the query key. This way, switching accounts or reconnecting automatically invalidates the old adapter and rebuilds it — no manual cache clearing needed. Without the id, reconnecting with the same account reuses an adapter bound to the disconnected wallet:
 
 ```typescript
 const { data: adapter } = useQuery({
-  queryKey: ['walletAdapter', loginMethod, !!sdkWallet, accountAddress],
+  queryKey: ['walletAdapter', loginMethod, connectionId, accountAddress],
   queryFn: () => createWalletAdapter(context),
-  enabled: !!loginMethod && !!sdkWallet,
+  enabled: !!loginMethod && !!sdkWallet && !!accountAddress,
   staleTime: Infinity,
 })
 ```
@@ -1719,7 +1729,7 @@ The wallet-sdk has **two distinct timeout windows** that serve different purpose
 
 1. **Discovery timeout (60s, configurable)** — How long to broadcast `aztec-wallet-discovery` and wait for wallet extensions to respond. This is intentionally long to accommodate slow extension startups, multiple wallets, etc. Default: 60000ms. Don't shorten this significantly.
 
-2. **ECDH handshake timeout (2s, not configurable)** — The key exchange during `establishSecureChannel()`. This is intentionally short as a MITM defense: a legitimate wallet extension responds near-instantly over the MessagePort, so 2s is generous. If this times out, it means the provider reference is stale or corrupted, not that the wallet is slow.
+2. **ECDH handshake timeout (2s for extensions, not configurable)** — The key exchange during `establishSecureChannel()`. This is intentionally short as a MITM defense: a legitimate wallet extension responds near-instantly over the MessagePort, so 2s is generous. If this times out, it means the provider reference is stale or corrupted, not that the wallet is slow. A web wallet, loaded in an iframe, gets 15s for each step instead.
 
 ### Discovery timing: use `onWalletDiscovered` with a grace-then-connect pattern
 
@@ -1773,6 +1783,7 @@ if (result.length === 1) {
 
 ```typescript
 // After discovery Promise resolves:
+if (run !== discoveryGeneration) return;  // a newer discovery owns the state below
 isDiscoveryInProgress = false;
 activeDiscoverySession = null;
 
@@ -1809,7 +1820,7 @@ Use `credentialless` (not `require-corp`) for COEP to allow cross-origin iframes
 
 **Critical**: `COOP: same-origin` also **breaks cross-origin iframe communication via `postMessage`**. If your app embeds an L1 wallet via iframe (e.g., WaaP/Silk at `waap.xyz`), the iframe's `postMessage` calls will be silently blocked, causing "Wallet ping timed out" errors. Browsers do **not** auto-enable `SharedArrayBuffer` on `localhost` — cross-origin isolation is required in dev too. Set `COOP: same-origin` + a `COEP` policy on BOTH the dev server (Vite `server.headers` *and* `preview.headers`) and in production (a host `_headers` file), and assert `crossOriginIsolated === true` at runtime. When `COOP: same-origin` conflicts with an embedded cross-origin iframe wallet, your options are: `COEP: credentialless` (lighter than `require-corp` — keeps isolation while letting cross-origin subresources load without sending CORP), a service-worker proxy to establish isolation, or isolating the Barretenberg WASM in its own cross-origin-isolated iframe.
 
-**Without these headers**: `Contract.at()` calls crash with `proc_exit` in `BarretenbergWasmMain.init` → `BarretenbergSync.new`. The error looks like:
+**Without these headers**: contract calls crash with `proc_exit` in `BarretenbergWasmMain.init` → `BarretenbergSync.new`. The error looks like:
 ```
 Error at proc_exit (index.js:37:27)
   at BarretenbergWasmMain.init → BarretenbergWasmSyncBackend.new → BarretenbergSync.new
@@ -1918,7 +1929,7 @@ Public functions like `balance_of_public` are dispatched through a single `publi
 ### "Key exchange timeout" during connection
 - **Most common cause**: `establishSecureChannel()` called twice on the same provider (race condition between discovery grace timer and user click — see "Race condition" gotcha above)
 - Other causes: calling `establishSecureChannel()` too long after discovery (provider state goes stale)
-- The ECDH handshake has a hard 2s timeout (MITM defense). Legitimate extensions respond near-instantly.
+- The ECDH handshake has a hard 2s timeout for extensions (MITM defense). Legitimate extensions respond near-instantly.
 - `establishSecureChannel()` is **stateful and non-reentrant** — never call it twice on the same provider. If it fails, start a fresh discovery.
 - Never wrap it in retry logic — retrying corrupts the ECDH handshake state
 
