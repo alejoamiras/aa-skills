@@ -396,7 +396,7 @@ export async function disconnectProvider(provider: WalletProvider): Promise<void
 
 ```typescript
 // src/contexts/WalletContext.tsx
-import React, { createContext, useContext, useCallback, useRef, useState, useEffect } from 'react';
+import React, { createContext, useContext, useCallback, useRef, useState, useEffect, useLayoutEffect } from 'react';
 import type { Wallet } from '@aztec-labs/aztec.js/wallet';
 import type { WalletProvider, PendingConnection, DiscoverySession } from '@aztec-labs/wallet-sdk/manager';
 import type { AztecAddress } from '@aztec-labs/aztec.js/addresses';
@@ -474,17 +474,22 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
       disconnectUnsubRef.current = null;
     }
     const provider = providerRef.current;
-    try {
-      if (provider) await walletService.disconnectProvider(provider);
-    } finally {
-      // A connection completed while this awaited is not the one being disconnected
-      if (providerRef.current === provider) {
-        providerRef.current = null;
-        setWallet(null);
-        setCurrentAddress(null);
-      }
-    }
+    // Cleared before the await, so a connection completed meanwhile is not wiped
+    providerRef.current = null;
+    setWallet(null);
+    setCurrentAddress(null);
+    if (provider) await walletService.disconnectProvider(provider);
   }, []);
+
+  // A connected wallet stays on the chain it was discovered on, so a network change drops it. Compared by value:
+  // a new chainInfo object for the same chain keeps the connection.
+  const chainKey = `${chainInfo.chainId}:${chainInfo.version}`;
+  const chainKeyRef = useRef(chainKey);
+  useLayoutEffect(() => {
+    if (chainKeyRef.current === chainKey) return;
+    chainKeyRef.current = chainKey;
+    disconnectWallet().catch(() => {});
+  }, [chainKey, disconnectWallet]);
 
   const onWalletDisconnect = useCallback((callback: () => void) => {
     disconnectCallbacksRef.current.add(callback);
@@ -555,6 +560,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const [accounts, setAccounts] = useState<Aliased<AztecAddress>[]>([]);
   const [requestError, setRequestError] = useState('');
   const [discoveryRun, setDiscoveryRun] = useState(0);
+  const [discoveryEnded, setDiscoveryEnded] = useState(false);
   const runRef = useRef(0);
   const providerRunRef = useRef(new WeakMap<WalletProvider, number>());
   const attemptRef = useRef<Attempt | null>(null);
@@ -590,6 +596,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
     endAttempt();
     const run = ++runRef.current;
     setDiscoveredWallets([]);
+    setDiscoveryEnded(false);
     const discovery = discoverWallets();
 
     (async () => {
@@ -598,6 +605,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         providerRunRef.current.set(provider, run);
         setDiscoveredWallets(prev => (run === runRef.current ? [...prev, provider] : prev));
       }
+      if (run === runRef.current) setDiscoveryEnded(true);  // the discovery timeout passed
     })();
 
     return () => {
@@ -676,7 +684,9 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
       return (
         <div>
           <h2>Connect Wallet</h2>
-          <p>Looking for wallets...</p>
+          {!discoveryEnded && <p>Looking for wallets...</p>}
+          {discoveryEnded && discoveredWallets.length === 0 && <p>No wallets found.</p>}
+          {discoveryEnded && <button onClick={restart}>Search Again</button>}
           {discoveredWallets.map(w => (
             <button key={w.id} onClick={() => handleSelectWallet(w)}>
               {w.icon && <img src={w.icon} alt="" />}
@@ -1261,10 +1271,11 @@ const smallGrid = hashToEmoji(verificationHash, 4);  // 2x2 grid
 try {
   const pending = await provider.establishSecureChannel('My dApp');
 } catch (error) {
-  if (error.message.includes('timeout')) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('timeout')) {
     // ECDH handshake timed out (2s). Most likely cause: called twice on same provider.
     // Do NOT retry — start a fresh discovery instead.
-  } else if (error.message.includes('rejected')) {
+  } else if (message.includes('rejected')) {
     // Wallet rejected the connection
   }
 }
@@ -1273,11 +1284,12 @@ try {
 try {
   const { receipt } = await wallet.sendTx(payload, opts);
 } catch (error) {
-  if (error.message.includes('Simulation failed')) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('Simulation failed')) {
     // Transaction would revert - show simulation error
-  } else if (error.message.includes('User denied') || error.message.includes('rejected')) {
+  } else if (message.includes('User denied') || message.includes('rejected')) {
     // User rejected in wallet
-  } else if (error.message.includes('Insufficient')) {
+  } else if (message.includes('Insufficient')) {
     // Not enough balance/gas
   }
 }

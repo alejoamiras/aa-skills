@@ -7,7 +7,7 @@ Use the comprehensive reference in [wallet-sdk.md](wallet-sdk.md) for all wallet
 
 It targets Aztec 6.x, published under `@aztec-labs/*`. 5.x and older publish under `@aztec/*`, and the two scopes never mix.
 
-It is over 70 KB. Read its Contents list, then the sections of every row below that matches your question. Before you write or change code with its help, also read all of "Gotchas & Lessons Learned": some gotchas correct examples elsewhere in the file. Where a code example disagrees with a stated rule (a gotcha, a WRONG and CORRECT pair, a **Critical** note), follow the rule. To find a section, run `grep -n '^##' wallet-sdk.md` in this skill's directory and read from the line it gives.
+It is over 70 KB. Read its Contents list, then the sections of every row below that matches your question. Before you write or change code with its help, also read all of "Gotchas & Lessons Learned". To find a section, run `grep -n '^##' wallet-sdk.md` in this skill's directory and read from the line it gives.
 
 | Question | Sections of wallet-sdk.md |
 |---|---|
