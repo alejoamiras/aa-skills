@@ -160,7 +160,7 @@ const manager = WalletManager.configure({
 const discoveredWallets: WalletProvider[] = [];
 const discovery: DiscoverySession = manager.getAvailableWallets({
   chainInfo,
-  appId: 'my-app',         // Unique identifier for your dApp
+  appId: 'My dApp',         // Shown by the wallet: use the manifest's metadata.name (Step 3)
   timeout: 60000,           // Discovery timeout in ms (default: 60000)
   onWalletDiscovered: (provider: WalletProvider) => {
     // Called immediately as each wallet responds to discovery:
@@ -188,7 +188,7 @@ import type { PendingConnection } from '@aztec/wallet-sdk/manager';
 const selectedProvider: WalletProvider = await pickWallet(discoveredWallets);
 
 // Initiate key exchange
-const pending: PendingConnection = await selectedProvider.establishSecureChannel('my-app');
+const pending: PendingConnection = await selectedProvider.establishSecureChannel('My dApp');
 
 // Convert verification hash to emoji grid for display
 const emojis = hashToEmoji(pending.verificationHash);
@@ -228,7 +228,7 @@ const manifest: AppCapabilities = {
     {
       type: 'accounts',
       canGet: true,
-      canCreateAuthWit: true,  // Set true if your app needs auth witnesses
+      // Add canCreateAuthWit: true only if your app creates auth witnesses
     },
 
     // Request contract registration (specify your contract addresses)
@@ -259,6 +259,7 @@ const manifest: AppCapabilities = {
       type: 'transaction',
       scope: [
         { contract: myContractAddress, function: 'my_function' },
+        { contract: tokenAddress, function: 'transfer' },  // sent in Step 5
       ],
     },
   ],
@@ -295,7 +296,7 @@ import { TokenContract } from '@aztec/noir-contracts.js/Token';
 // Register a contract instance + artifact
 await wallet.registerContract(contractInstance, contractArtifact);
 
-// Or just register the instance (wallet fetches artifact from node)
+// Omit the artifact if its contract class is already registered.
 await wallet.registerContract(contractInstance);
 
 // Register a sender (for auth witnesses from other addresses)
@@ -306,6 +307,7 @@ await wallet.registerSender(otherAddress, 'Optional Alias');
 
 ```typescript
 import { Contract } from '@aztec/aztec.js/contracts';
+import { TokenContractArtifact } from '@aztec/noir-contracts.js/Token';
 
 // Create a contract instance connected to the wallet
 const token = await Contract.at(tokenAddress, TokenContractArtifact, wallet);
@@ -320,10 +322,15 @@ console.log(`TX mined: ${receipt.txHash}`);
 ### Step 6: Simulate (View) Calls
 
 ```typescript
-// Simulate a utility function (unconstrained / view call)
-const balance = await wallet.simulateUtility(
-  token.methods.balance_of_private(address).request(),
-  { from: address }
+// Simulate a utility function (unconstrained / view call); .simulate() runs it
+// through wallet.executeUtility() and decodes the result
+const { result: balance } = await token.methods.balance_of_private(address).simulate({ from: address });
+
+// The raw call: a FunctionCall plus the accounts whose private state it may read;
+// utilityResult.result holds the undecoded return fields
+const utilityResult = await wallet.executeUtility(
+  await token.methods.balance_of_private(address).getFunctionCall(),
+  { scopes: [address] },
 );
 
 // Simulate a transaction (without sending)
@@ -366,9 +373,8 @@ Here's a recommended React architecture based on the reference implementation (G
 // src/services/walletService.ts
 import { WalletManager, type WalletProvider, type PendingConnection, type DiscoverySession } from '@aztec/wallet-sdk/manager';
 import type { ChainInfo } from '@aztec/aztec.js/account';
-import type { Wallet } from '@aztec/aztec.js/wallet';
 
-const APP_ID = 'my-app';
+const APP_ID = 'My dApp';  // must equal metadata.name in every manifest this app requests
 
 export function discoverWallets(chainInfo: ChainInfo, timeout?: number): DiscoverySession {
   const manager = WalletManager.configure({ extensions: { enabled: true } });
@@ -377,10 +383,6 @@ export function discoverWallets(chainInfo: ChainInfo, timeout?: number): Discove
 
 export async function initiateConnection(provider: WalletProvider): Promise<PendingConnection> {
   return provider.establishSecureChannel(APP_ID);
-}
-
-export async function confirmConnection(pending: PendingConnection): Promise<Wallet> {
-  return pending.confirm();
 }
 
 export function cancelConnection(pending: PendingConnection): void {
@@ -397,9 +399,10 @@ export async function disconnectProvider(provider: WalletProvider): Promise<void
 ```typescript
 // src/contexts/WalletContext.tsx
 import React, { createContext, useContext, useCallback, useRef, useState, useEffect } from 'react';
-import type { Wallet, WalletCapabilities } from '@aztec/aztec.js/wallet';
+import type { Wallet } from '@aztec/aztec.js/wallet';
 import type { WalletProvider, PendingConnection, DiscoverySession } from '@aztec/wallet-sdk/manager';
 import type { AztecAddress } from '@aztec/aztec.js/addresses';
+import type { ChainInfo } from '@aztec/aztec.js/account';
 import * as walletService from '../services/walletService';
 
 interface WalletContextType {
@@ -408,7 +411,7 @@ interface WalletContextType {
   isConnected: boolean;
   discoverWallets: (timeout?: number) => DiscoverySession;
   initiateConnection: (provider: WalletProvider) => Promise<PendingConnection>;
-  confirmConnection: (provider: WalletProvider, pending: PendingConnection) => Promise<Wallet>;
+  completeConnection: (provider: WalletProvider, wallet: Wallet, address: AztecAddress) => void;
   cancelConnection: (pending: PendingConnection) => void;
   setCurrentAddress: (address: AztecAddress) => void;
   disconnectWallet: () => Promise<void>;
@@ -435,6 +438,7 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
     }
   }, []);
 
+  // A new chainInfo object, even with equal values, restarts discovery and ends the modal's attempt
   const discoverWallets = useCallback(
     (timeout?: number) => walletService.discoverWallets(chainInfo, timeout),
     [chainInfo]
@@ -445,16 +449,18 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
     []
   );
 
-  const confirmConnection = useCallback(
-    async (provider: WalletProvider, pending: PendingConnection) => {
-      const connectedWallet = await walletService.confirmConnection(pending);
-
-      // Store provider and register disconnect handler
+  // Takes a confirmed connection only once its account is chosen, so `wallet` never lacks one
+  const completeConnection = useCallback(
+    (provider: WalletProvider, connectedWallet: Wallet, address: AztecAddress) => {
+      // A previous connection's handler would otherwise clear this one when it disconnects
+      disconnectUnsubRef.current?.();
+      if (providerRef.current && providerRef.current !== provider) {
+        walletService.disconnectProvider(providerRef.current).catch(() => {});
+      }
       providerRef.current = provider;
       disconnectUnsubRef.current = provider.onDisconnect(handleUnexpectedDisconnect);
-
       setWallet(connectedWallet);
-      return connectedWallet;
+      setCurrentAddress(address);
     },
     [handleUnexpectedDisconnect]
   );
@@ -469,12 +475,17 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
       disconnectUnsubRef.current();
       disconnectUnsubRef.current = null;
     }
-    if (providerRef.current) {
-      await walletService.disconnectProvider(providerRef.current);
-      providerRef.current = null;
+    const provider = providerRef.current;
+    try {
+      if (provider) await walletService.disconnectProvider(provider);
+    } finally {
+      // A connection completed while this awaited is not the one being disconnected
+      if (providerRef.current === provider) {
+        providerRef.current = null;
+        setWallet(null);
+        setCurrentAddress(null);
+      }
     }
-    setWallet(null);
-    setCurrentAddress(null);
   }, []);
 
   const onWalletDisconnect = useCallback((callback: () => void) => {
@@ -496,7 +507,7 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
       isConnected: wallet !== null,
       discoverWallets,
       initiateConnection,
-      confirmConnection,
+      completeConnection,
       cancelConnection,
       setCurrentAddress,
       disconnectWallet,
@@ -518,101 +529,132 @@ export function useWallet() {
 
 ```typescript
 // src/components/OnboardingModal.tsx
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import type { WalletProvider, PendingConnection } from '@aztec/wallet-sdk/manager';
 import { hashToEmoji } from '@aztec/wallet-sdk/crypto';
-import type { Aliased, AppCapabilities, GrantedAccountsCapability } from '@aztec/aztec.js/wallet';
+import type { Aliased, AppCapabilities, GrantedAccountsCapability, Wallet } from '@aztec/aztec.js/wallet';
 import type { AztecAddress } from '@aztec/aztec.js/addresses';
 import { useWallet } from '../contexts/WalletContext';
 
-type Phase = 'discovering' | 'verifying' | 'selecting-account' | 'connected';
+type Phase = 'discovering' | 'verifying' | 'requesting' | 'selecting-account' | 'connected';
+
+// The modal owns a connection until an account is chosen; only then does the context get it
+type Attempt = { provider: WalletProvider; pending?: PendingConnection; wallet?: Wallet };
 
 export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
-  const { discoverWallets, initiateConnection, confirmConnection, cancelConnection, setCurrentAddress, onWalletDisconnect } = useWallet();
+  const { discoverWallets, initiateConnection, completeConnection } = useWallet();
   const [phase, setPhase] = useState<Phase>('discovering');
   const [discoveredWallets, setDiscoveredWallets] = useState<WalletProvider[]>([]);
-  const [pendingConnection, setPendingConnection] = useState<PendingConnection | null>(null);
   const [emojiGrid, setEmojiGrid] = useState<string>('');
   const [accounts, setAccounts] = useState<Aliased<AztecAddress>[]>([]);
-  const [selectedProvider, setSelectedProvider] = useState<WalletProvider | null>(null);
   const [discoveryRun, setDiscoveryRun] = useState(0);
-  const connectingRef = useRef(false);
-  const confirmingRef = useRef(false);
+  const runRef = useRef(0);
+  const providerRunRef = useRef(new WeakMap<WalletProvider, number>());
+  const attemptRef = useRef<Attempt | null>(null);
 
-  // Phase 1: Discover wallets
+  const endAttempt = () => {
+    const attempt = attemptRef.current;
+    attemptRef.current = null;
+    if (attempt?.wallet) attempt.provider.disconnect().catch(() => {});
+    else attempt?.pending?.cancel();
+  };
+
+  // A provider gets one handshake, so any failure or mismatch discovers afresh. Ending the attempt here,
+  // not in the effect, stops a click in the same tick from confirming a channel the user rejected.
+  const restart = () => {
+    endAttempt();
+    runRef.current += 1;
+    setPhase('discovering');
+    setDiscoveryRun(n => n + 1);
+  };
+
+  // Runs at unmount and on a network change, before any later await resumes. Providers keep the chain they
+  // were discovered on; the discovery effect reruns by itself on the new discoverWallets.
+  useLayoutEffect(() => () => {
+    runRef.current += 1;
+    if (!attemptRef.current) return;
+    endAttempt();
+    setPhase('discovering');
+  }, [discoverWallets]);
+
   useEffect(() => {
     if (phase !== 'discovering') return;
 
-    // A provider from an earlier run may already have had its one handshake
+    endAttempt();
+    const run = ++runRef.current;
     setDiscoveredWallets([]);
-    connectingRef.current = false;
     const discovery = discoverWallets();
-    let cancelled = false;
 
     (async () => {
       for await (const provider of discovery.wallets) {
-        if (cancelled) break;
-        setDiscoveredWallets(prev => [...prev, provider]);
+        if (run !== runRef.current) break;
+        providerRunRef.current.set(provider, run);
+        setDiscoveredWallets(prev => (run === runRef.current ? [...prev, provider] : prev));
       }
     })();
 
     return () => {
-      cancelled = true;
+      runRef.current += 1;  // a later update from this run's iterator is dropped
       discovery.cancel();
     };
   }, [phase, discoveryRun, discoverWallets]);
 
-  // One handshake per discovery: a second establishSecureChannel() corrupts the first
+  // Only a provider from the current run: a stale button may still show an older one
   const handleSelectWallet = async (provider: WalletProvider) => {
-    if (connectingRef.current) return;
-    connectingRef.current = true;
-    setSelectedProvider(provider);
+    if (attemptRef.current || providerRunRef.current.get(provider) !== runRef.current) return;
+    const attempt: Attempt = { provider };
+    attemptRef.current = attempt;
     try {
       const pending = await initiateConnection(provider);
-      setPendingConnection(pending);
+      if (attemptRef.current !== attempt) return pending.cancel();
+      attempt.pending = pending;
       setEmojiGrid(hashToEmoji(pending.verificationHash));
       setPhase('verifying');
     } catch {
-      setDiscoveryRun(n => n + 1);  // never retry a provider: discover afresh
+      if (attemptRef.current === attempt) restart();
     }
   };
 
-  // Handle emoji verification confirmation
   const handleVerifyEmojis = async () => {
-    if (!pendingConnection || !selectedProvider || confirmingRef.current) return;
-    confirmingRef.current = true;
+    const attempt = attemptRef.current;
+    const pending = attempt?.pending;
+    if (!attempt || !pending) return;
+    attempt.pending = undefined;  // taken before the await: a second click finds nothing to confirm
+    setPhase('requesting');
     try {
-      const wallet = await confirmConnection(selectedProvider, pendingConnection);
+      const wallet = await pending.confirm();
+      if (attemptRef.current !== attempt) return void attempt.provider.disconnect().catch(() => {});
+      attempt.wallet = wallet;
 
-      // Request capabilities to get accounts
+      // A wallet without requestCapabilities() fails here: see "Fallback: requestCapabilities() → getAccounts()"
       const capabilities = await wallet.requestCapabilities(manifest);
-      const accountsCap = capabilities.granted.find(
+      if (attemptRef.current !== attempt) return;  // endAttempt() has started its disconnect
+      const granted = capabilities.granted.find(
         (c): c is GrantedAccountsCapability => c.type === 'accounts'
-      );
+      )?.accounts ?? [];
 
-      if (accountsCap?.accounts.length) {
-        setAccounts(accountsCap.accounts);
+      if (granted.length === 0) throw new Error('No accounts granted');
+      if (granted.length === 1) {
+        handleSelectAccount(granted[0].item);
+      } else {
+        setAccounts(granted);
         setPhase('selecting-account');
       }
-    } finally {
-      confirmingRef.current = false;
+    } catch {
+      if (attemptRef.current === attempt) restart();
     }
   };
 
-  // Handle emoji mismatch (cancel)
-  const handleRejectEmojis = () => {
-    pendingConnection?.cancel();
-    setPendingConnection(null);
-    setPhase('discovering');
-  };
-
-  // Handle account selection
   const handleSelectAccount = (address: AztecAddress) => {
-    setCurrentAddress(address);
+    const attempt = attemptRef.current;
+    if (!attempt?.wallet) return;
+    // onDisconnect() does not replay a disconnect that already happened, so check before handing over
+    if (attempt.provider.isDisconnected()) return restart();
+    attemptRef.current = null;
+    completeConnection(attempt.provider, attempt.wallet, address);
     setPhase('connected');
   };
 
-  // Render based on current phase
   switch (phase) {
     case 'discovering':
       return (
@@ -640,7 +682,15 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
             ))}
           </div>
           <button onClick={handleVerifyEmojis}>They Match</button>
-          <button onClick={handleRejectEmojis}>They Don't Match</button>
+          <button onClick={restart}>They Don't Match</button>
+        </div>
+      );
+
+    case 'requesting':
+      return (
+        <div>
+          <p>Approve the request in your wallet...</p>
+          <button onClick={restart}>Cancel</button>
         </div>
       );
 
@@ -650,7 +700,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
           <h2>Select Account</h2>
           {accounts.map(account => (
             <button key={account.item.toString()} onClick={() => handleSelectAccount(account.item)}>
-              {account.alias ?? `${account.item.toString().slice(0, 10)}...`}
+              {account.alias || `${account.item.toString().slice(0, 10)}...`}
             </button>
           ))}
         </div>
@@ -675,7 +725,7 @@ The capability manifest is how dApps declare **upfront** what permissions they n
 | `accounts` | Access user accounts | `getAccounts()`, `createAuthWit()` |
 | `contracts` | Register/query contracts | `registerContract()`, `getContractMetadata()` |
 | `contractClasses` | Query contract class metadata | `getContractClassMetadata()` |
-| `simulation` | Simulate transactions/utilities | `simulateTx()`, `simulateUtility()`, `profileTx()` |
+| `simulation` | Simulate transactions/utilities | `simulateTx()`, `executeUtility()`, `profileTx()` |
 | `transaction` | Send transactions | `sendTx()` |
 | `data` | Access private data | `getAddressBook()`, `getPrivateEvents()` |
 
@@ -927,11 +977,12 @@ const simResult = await wallet.simulateTx(executionPayload, {
 // Profile a transaction (detailed gas/timing info)
 const profileResult = await wallet.profileTx(executionPayload, {
   from: accountAddress,
+  profileMode: 'execution-steps',  // required: 'gates' | 'execution-steps' | 'full'
 });
 
-// Simulate a utility function (unconstrained / view call)
-const result = await wallet.simulateUtility(functionCall, {
-  from: accountAddress,
+// Execute a utility function (unconstrained / view call); scopes are the accounts whose private state it may read
+const result = await wallet.executeUtility(functionCall, {
+  scopes: [accountAddress],
 });
 
 // Batch multiple operations
@@ -1090,10 +1141,11 @@ For the actual wallet operations, extend `BaseWallet`:
 ```typescript
 // wallet-implementation.ts
 import { BaseWallet } from '@aztec/wallet-sdk/base-wallet';
-import type { PXE } from '@aztec/aztec.js/interfaces';
+import type { PXE } from '@aztec/pxe/server';
 import type { AztecNode } from '@aztec/aztec.js/node';
 import type { Account } from '@aztec/aztec.js/account';
-import type { AztecAddress, Aliased } from '@aztec/aztec.js/addresses';
+import { AztecAddress } from '@aztec/aztec.js/addresses';
+import type { Aliased } from '@aztec/aztec.js/wallet';
 
 class MyWallet extends BaseWallet {
   private accounts: Map<string, Account> = new Map();
@@ -1113,9 +1165,11 @@ class MyWallet extends BaseWallet {
   async getAccounts(): Promise<Aliased<AztecAddress>[]> {
     return Array.from(this.accounts.entries()).map(([addr, _]) => ({
       item: AztecAddress.fromString(addr),
-      alias: 'My Account',  // Optional human-readable name
+      alias: 'My Account',  // Required: the name dApps show for the account
     }));
   }
+
+  // An external wallet must also override requestCapabilities(): BaseWallet's default throws 'Not implemented'
 }
 ```
 
@@ -1155,7 +1209,7 @@ const smallGrid = hashToEmoji(verificationHash, 4);  // 2x2 grid
 // IMPORTANT: establishSecureChannel() is stateful — never retry on the same provider.
 // The ECDH handshake has a hard 2s timeout (MITM defense). If it fails, start fresh discovery.
 try {
-  const pending = await provider.establishSecureChannel('my-app');
+  const pending = await provider.establishSecureChannel('My dApp');
 } catch (error) {
   if (error.message.includes('timeout')) {
     // ECDH handshake timed out (2s). Most likely cause: called twice on same provider.
@@ -1359,8 +1413,9 @@ export async function createWalletAdapter(context: WalletContext) {
   if (context.aztecAccount?.address) {
     account = AztecAddress.fromString(context.aztecAccount.address.toString())
   } else {
-    // Fallback only — shouldn't happen in normal flow
+    // Fallback only — shouldn't happen in normal flow. Never guess among several accounts.
     const accounts = await context.sdkWallet.getAccounts()
+    if (accounts.length !== 1) throw new Error('No account selected')
     account = 'item' in accounts[0] ? accounts[0].item : accounts[0]
   }
   // ... build adapter with explicit account
@@ -1562,7 +1617,7 @@ try {
       url: window.location.origin,
     },
     capabilities: [
-      { type: 'accounts', canGet: true, canCreateAuthWit: true },
+      { type: 'accounts', canGet: true },
       // Scope to the specific contracts your app interacts with
       { type: 'contracts', contracts: [tokenAddress, bridgeAddress], canRegister: true },
       {
@@ -1643,21 +1698,35 @@ for await (const provider of discovery.wallets) { allProviders.push(provider); }
 await selectWallet(allProviders[0]); // provider could be stale
 
 // CORRECT — connect shortly after wallet is discovered
+const run = ++discoveryGeneration;  // module-level counter: a newer discovery makes this one obsolete
+const wallets: WalletProvider[] = [];
+set({ discoveredWallets: [] });
 const result = await new Promise<WalletProvider[]>((resolve) => {
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
   discoverWallets({
     timeout: 60000,
     onWalletDiscovered: (provider) => {
+      if (run !== discoveryGeneration) return;
       wallets.push(provider);
+      set({ discoveredWallets: [...wallets] });
       // Short grace period for additional wallets, then resolve
       if (graceTimer) clearTimeout(graceTimer);
-      graceTimer = setTimeout(() => resolve(wallets.map(w => w.provider)), 2000);
+      graceTimer = setTimeout(() => resolve([...wallets]), 2000);
     },
   });
   // Fallback if no wallets found after full timeout + buffer
   setTimeout(() => resolve([]), 62000);
 });
-await selectWallet(result[0]); // connects while provider is fresh
+// The user may have clicked a wallet during the grace period (see the next gotcha), or discovery restarted
+const currentPhase = get().walletConnectionPhase;
+if (run !== discoveryGeneration || (currentPhase !== 'discovering' && currentPhase !== 'selecting')) return;
+if (result.length === 1) {
+  await selectWallet(result[0]); // connects while provider is fresh
+} else if (result.length > 1) {
+  set({ walletConnectionPhase: 'selecting' });
+} else {
+  set({ walletConnectionPhase: 'idle' });
+}
 ```
 
 ### Race condition: discovery grace timer vs user interaction
@@ -1881,7 +1950,7 @@ WalletCapabilities      // Permission response
 Capability              // Union of all capability types
 GrantedCapability       // Union of all granted capability types
 GrantedAccountsCapability // Granted accounts with addresses
-Aliased<T>             // T with optional .alias string
+Aliased<T>             // { alias: string, item: T }
 
 // From @aztec/aztec.js/account
 ChainInfo               // { chainId: Fr, version: Fr }
