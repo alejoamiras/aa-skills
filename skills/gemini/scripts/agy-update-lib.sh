@@ -45,15 +45,17 @@ aup_reads() {
 }
 
 # AUP_BACK, set while a switched pin is unproven: a copy of the old pin. No temp of AUP_TEMPS, and unset only once it is
-# back or not needed, so a signal at any point leaves it for aup_cleanup to put back.
+# back or not needed, so a signal at any point leaves it for aup_cleanup to put back. It replaces the candidate's pin
+# alone: any other is the old one, or one the owner has written since.
 aup_restore() {
   [[ -n ${AUP_BACK} ]] || return 0
-  [[ ! -e ${AUP_BACK} ]] || aup_t mv -Tf -- "${AUP_BACK}" "${AUP_A}/gemini-agy" || return 1
+  [[ $(aup_pin_path) == "${AUP_CAND}/agy" ]] || { aup_keep; return 0; }
+  aup_t mv -Tf -- "${AUP_BACK}" "${AUP_A}/gemini-agy" || return 1
   AUP_BACK=""
   aup_t sync -- "${AUP_A}"
 }
 
-# The switched pin stands.
+# The live pin stands.
 aup_keep() {
   local back=${AUP_BACK}
   AUP_BACK=""

@@ -316,6 +316,7 @@ saup_case_proof() {
   printf '%s\n' '#!/bin/bash' '[ "$*" = usage ] && [ "$WORKER_USER" = me ] || exit 2' \
     "v=\$(sed -n 's/^version=//p' '$H/.agents/gemini-agy'); echo \"\$v\" >> '$S/engine.log'" \
     "[ \"\$v\" = 1.6.0 ] && [ -e '$S/hang' ] && : > '$S/hung' && sleep 20" \
+    "[ \"\$v\" = 1.6.0 ] && [ -e '$S/byhand' ] && cat '$S/byhand' > '$H/.agents/gemini-agy'" \
     "grep -qx \"\$v\" '$S/readable'" > "$ENG" && chmod 755 "$ENG" || return 1
   saup_home && chmod 400 "$H/.agents/gemini-agy" && saup_offer 1.6.0 good && printf '1.5.15\n1.6.0\n' > "$S/readable" && saup_run y
   saup_t "proof: a new agy that still reads the quota keeps the pin, read once before the switch and once after" eval \
@@ -325,6 +326,10 @@ saup_case_proof() {
   saup_t "proof: ...one that cannot gives the old pin back, mode and all, removes the new agy, declined" eval \
     'saup_said "agy 1.6.0 cannot read your quota on this login; agy 1.5.15 starts as before" && saup_untouched && saup_declined 1.6.0 &&
       [ "$(stat -c %a "$H/.agents/gemini-agy")" = 400 ]'
+  saup_home && saup_offer 1.6.0 good && echo 1.5.15 > "$S/readable" && sed 's/^version=.*/version=1.5.99/' "$H/.agents/gemini-agy" > "$S/byhand" && saup_run y
+  saup_t "proof: ...and leaves alone a pin the owner wrote during the check" eval \
+    'grep -qx version=1.5.99 "$S/byhand" && cmp -s "$S/byhand" "$H/.agents/gemini-agy" && saup_no_temps'
+  rm -f "$S/byhand"
   saup_home && saup_offer 1.6.0 good && : > "$S/readable" && saup_run y
   saup_t "proof: with no reading before the switch the update goes on, and says it is unchecked" eval \
     'saup_said "1.5.15 -> 1.6.0 (unchecked: agy 1.5.15 read no quota on this login either)" && saup_installed 1.6.0'
