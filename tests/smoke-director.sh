@@ -310,6 +310,41 @@ drs_case "...yet a mark above it is still found" "worker=AGENT_CONSULT" claude "
   env AGENT_CONSULT=1 bash -c 'env -u AGENT_CONSULT "$@" | sed -n 2p' _ python3 -c "${ND}" "${P[@]}"
 drs_rule "rule: ...and a grant above it is still none" "refused: a grant only narrows: crew is not in this worker's grant (none)" \
   plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=all "${W[@]}" python3 -c "${ND}" "${R[@]}" grant crew
+# A login as sshd and Tailscale SSH make one: a root process forks, and the child switches to this uid without an exec.
+# login: init or this user's subreaper adopts the root process, so sudo, whose environment is hidden too, is no
+# ancestor. below: sudo and what started it stay above. orphan: the root process exits before the child runs.
+LOGIN='import os, subprocess, sys
+mode, uid, gid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+def adopted(parent):
+    while os.getppid() == parent: pass
+r, w = os.pipe()
+if os.fork() == 0:
+    first = os.getpid()
+    if mode == "login":
+        if os.fork(): os._exit(0)
+        adopted(first)
+    root = os.getpid()
+    if os.fork():
+        if mode != "orphan": os.wait()
+        os._exit(0)
+    if mode == "orphan": adopted(root)
+    os.setgroups([]); os.setgid(gid); os.setuid(uid)
+    os.write(w, bytes([subprocess.call(sys.argv[4:])])); os._exit(0)
+os.close(w); os.wait(); sys.exit(ord(os.read(r, 1) or b"x"))'
+if [[ ${UID} != 0 ]] && sudo -n true 2> /dev/null; then
+  L=(sudo -n "$(command -v python3)" -c "${LOGIN}")
+  drs_rule "login: a session switched from root refuses nothing" "pass" plain "${S}/r" -- \
+    "${L[@]}" login "${UID}" "$(id -g)" "${R[@]}" start crew
+  drs_rule "login: ...and is no worker and no sandbox" "lines=1" plain "${S}/r" -- \
+    "${L[@]}" login "${UID}" "$(id -g)" bash -c 'echo "lines=$("$@" | grep -c .)"' _ "${P[@]}"
+  drs_rule "login: ...yet a mark above it is still found" "worker=AGENT_CONSULT" plain "${S}/r" -- \
+    env AGENT_CONSULT=1 bash -c '"$@"; exit $?' _ "${L[@]}" below "${UID}" "$(id -g)" bash -c '"$@" | sed -n 2p' _ "${P[@]}"
+  drs_rule "login: ...and an orphan that hides its environment still refuses" \
+    "refused: the command's ancestry cannot be read (ancestor N, whose environment cannot be read)" plain "${S}/r" -- \
+    "${L[@]}" orphan "${UID}" "$(id -g)" "${R[@]}" start crew
+else
+  echo "skip  login: needs sudo without a password, and not uid 0"
+fi
 # Claude Code run by node from its npm package counts as Claude; once an upgrade removed the package, the walk stops.
 { mkdir -p "${S}/pkg/@anthropic-ai/claude-code" && printf '%s' "${FD_CODE}" > "${S}/pkg/@anthropic-ai/claude-code/cli.js" &&
   cp -L "$(command -v python3)" "${FD_DIR}/node"; } || echo "FAIL  fixture: an npm-style Claude Code"

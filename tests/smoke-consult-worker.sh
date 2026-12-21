@@ -148,7 +148,7 @@ if [[ -r /proc/$$/stat ]]; then
   cs_t "below a writer: each review, research and image script refuses, the marker read from an ancestor" cs_below AGENT_WRITER "a writer starts nothing (AGENT_WRITER)"
   cs_t "below a consult: each review, research and image script refuses the same way" cs_below AGENT_CONSULT \
     "a consult or review leg starts nothing (AGENT_CONSULT)"
-  # A parent that made itself non-dumpable (sshd's per-user process) hides its environment; that alone refuses nothing.
+  # A parent that made itself non-dumpable hides its environment; that alone refuses nothing.
   if [ "$(id -u)" -eq 0 ] || ! command -v python3 > /dev/null; then
     echo "skip  an unreadable ancestry: uid 0 reads every environment, or no python3"
   else

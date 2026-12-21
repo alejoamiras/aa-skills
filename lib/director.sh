@@ -145,9 +145,10 @@ director_is_worker() {
 
 # True when any name given is set non-empty here or in the environment an ancestor was started with, which a command
 # below it cannot unset; sets DIRECTOR_MARK. Only ancestors are read: a process that leaves the tree, by a
-# double fork, is no longer below a mark. Another user's processes are walked through unread. A mark found anywhere
-# names itself; with none found, a walk that cannot finish or passed an unreadable ancestor counts as marked, with
-# DIRECTOR_MARK saying why, so a caller that refuses on a mark refuses then too. Off Linux only this environment is read.
+# double fork, is no longer below a mark. Another user's processes and a login's are walked through unread. A mark
+# found anywhere names itself; with none found, a walk that cannot finish or passed an unreadable ancestor counts as
+# marked, with DIRECTOR_MARK saying why, so a caller that refuses on a mark refuses then too. Off Linux only this
+# environment is read.
 director_marked() {
   local v
   DIRECTOR_MARK=""
@@ -182,11 +183,21 @@ director_env() {
   ((opened))
 }
 
+# True when pid $1, this user's, hides its environment because another user's process switched it to this uid without an
+# exec: a login's per-user process, such as sshd's or Tailscale SSH's. What it hides it was given as that other user. A
+# parent of pid 1 proves nothing, since pid 1 adopts this user's orphans.
+director_login() {
+  [[ ! -O /proc/$1/environ ]] && director_stat "$1" && ((DS_PPID > 1)) || return 1
+  director_uid "${DS_PPID}"
+  (($? == 1))
+}
+
 # Linux only. Calls $1 with each ancestor's pid, from the parent up to pid 1, with DW_ENV holding that ancestor's
-# initial environment (empty for another user's, walked through unread). One of this user's whose environment cannot
-# be opened is passed over uncalled, so it hides no mark above it. The callback must not start another walk. Returns 1
-# when the callback returns non-zero; else 0 at the top, or 2 when the walk cannot finish or passed one over, with
-# DW_WHY naming the first one passed over or the failure that ended the walk (DIRECTOR_TOO_DEEP at the depth limit).
+# initial environment (empty for another user's or a login's, walked through unread). Any other of this user's whose
+# environment cannot be opened is passed over uncalled, so it hides no mark above it. The callback must not start
+# another walk. Returns 1 when the callback returns non-zero; else 0 at the top, or 2 when the walk cannot finish or
+# passed one over, with DW_WHY naming the first one passed over or the failure that ended the walk (DIRECTOR_TOO_DEEP
+# at the depth limit).
 DIRECTOR_TOO_DEEP="more than 128 ancestors"
 director_walk_env() {
   local dw_p dw_n dw_u
@@ -200,7 +211,7 @@ director_walk_env() {
     dw_u=$?
     ((dw_u < 2)) || { DW_WHY="ancestor ${dw_p}, which vanished"; return 2; }
     DW_ENV=()
-    if ((dw_u == 1)) || director_env "${dw_p}"; then
+    if ((dw_u == 1)) || director_env "${dw_p}" || director_login "${dw_p}"; then
       "$1" "${dw_p}" || return 1
     else
       DW_WHY=${DW_WHY:-"ancestor ${dw_p}, whose environment cannot be read"}
