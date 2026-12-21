@@ -3,19 +3,22 @@
 # message.
 
 # True when file $1 is, by identity, a login agy keeps in the subscription home under home $2, or when a dir on the way
-# cannot be searched or the last one listed, so that nothing rules it out. agy has renamed its login between versions: any *oauth-token* name counts.
+# cannot be searched or the last one listed whole, so that nothing rules it out. agy has renamed its login between versions: any *oauth-token* name counts.
 agy_login_is() {
-  local d=$2 f
+  local d=$2 f whole="" names=()
   for f in .gemini-accounts sub .gemini antigravity-cli; do
     d+="/${f}"
     [[ -d ${d} ]] || return 1
     [[ -x ${d} ]] || return 0
   done
   [[ -r ${d} ]] || return 0
-  # find, not a glob: a caller can export shell options that change what a glob matches.
+  # find, not a glob: a caller can export shell options that change what a glob matches. An empty name ends a whole
+  # listing. $1 is compared after the loop, where /dev/stdin is the caller's again.
   while IFS= read -r -d '' f; do
-    [[ $1 -ef ${f} ]] && return 0
-  done < <(/usr/bin/find "${d}/" -maxdepth 1 -name '*oauth-token*' -print0 2> /dev/null)
+    if [[ -n ${f} ]]; then names+=("${f}"); else whole=1; fi
+  done < <(/usr/bin/find "${d}/" -maxdepth 1 -name '*oauth-token*' -print0 2> /dev/null && printf '\0')
+  [[ -n ${whole} ]] || return 0
+  for f in ${names[@]+"${names[@]}"}; do [[ $1 -ef ${f} ]] && return 0; done
   return 1
 }
 

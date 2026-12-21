@@ -803,13 +803,17 @@ describe("consult on the subscription", () => {
   const held = (text: string) => leaks(text) || [ACCESS, REFRESH, OLD].some((p) => text.includes(p));
   // Turn n, its follow-up written first; after it no file holds a piece of the canary key or the login, or the old key,
   // and nothing the stub started is left.
-  async function turn(c: { dir: string; x: Ctx }, n: number, o: { cfg?: object; prompt?: string; auth?: "key" | "subscription" } = {}) {
+  async function turn(c: { dir: string; x: Ctx }, n: number, o: { cfg?: object; prompt?: string; auth?: "key" | "subscription"; onHome?: () => void } = {}) {
     writeFileSync(join(c.x.home.dir, "stub.json"), JSON.stringify(o.cfg ?? { script: FINE }));
     if (n > 0 || o.prompt) writeFileSync(join(c.dir, n === 0 ? "prompt.md" : `followup-${n}.md`), o.prompt ?? `Follow-up ${n}.`);
     const out: string[] = [];
     let spawns = 0;
     const deps: RunDeps = {
-      home: c.x.home.dir, uid: UID, now: () => Date.now(), timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      get home() {
+        o.onHome?.();
+        return c.x.home.dir;
+      },
+      uid: UID, now: () => Date.now(), timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
       limits: { ...LIMITS, grace: 300, poll: POLL }, signals: () => {}, input: () => {}, out: (line) => out.push(line), env: WORKER_ENV,
       spawn: (file, args, opts) => {
         spawns++;
@@ -846,6 +850,21 @@ describe("consult on the subscription", () => {
     const wrapped = await turn(w, 0, { cfg: { script: [{ answer: "a", usage: [4_100_000, 0, 0] }, { hold: true }], resume: FINE } });
     expect([wrapped.code, wrapped.response, records(w.x)[1]?.args]).toEqual([0, "fine", [...CARBON, "--conversation", CONVERSATION]]);
     expect([readdirSync(c.x.top), gone(join(c.x.dir, "home", LEAF)), private600(s.login), await s.unopened()]).toEqual([[], true, true, true]);
+  }, 30_000);
+
+  test("a login that changes between its check and its read ends the turn unsent, with the unscanned prompt copy emptied", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const c = consultDir(home);
+    const r = await turn(c, 0, {
+      prompt: `Judge ${ACCESS}.`,
+      onHome: () => {
+        if (new Error().stack?.includes("hideLogins")) chmodSync(s.login, 0o644);
+      },
+    });
+    expect([r.code, r.spawns, r.ended, readFileSync(join(c.dir, "prompt.md"), "utf8")]).toEqual([4, 0, "not-sent\n", ""]);
+    expect(r.out[0]).toBe(`ERROR: ${s.login} is not mode 600`);
+    expect(r.out.at(-1)).toBe(`NEXT: nothing was sent; ${join(c.dir, "prompt.md")} could not be checked for the login, so it is emptied without being scanned for credentials`);
   }, 30_000);
 
   test("a recorded xhigh runs on Neon, at turn 0 and on the follow-up that re-reads it; on the default model the turn ends not-sent unspawned", async () => {

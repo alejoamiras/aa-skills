@@ -1235,8 +1235,12 @@ function emptyUnsent(say: Voice["say"], copy: string, uid: number) {
     if (KEY_LINE.test(attempt(() => readChecked(copy, NEXT.consult, own, PROMPT_MAX), ""))) refuseHeld(say, "the Gemini key", copy);
     return;
   }
+  emptyUnscanned(say, copy, `is over ${PROMPT_MAX} bytes`);
+}
+
+function emptyUnscanned(say: Voice["say"], copy: string, what: string) {
   const left = blank(copy) ? "so it is emptied without being scanned for credentials" : "and could not be emptied: the owner removes it";
-  say(`NEXT: nothing was sent; ${copy} is over ${PROMPT_MAX} bytes, ${left}`);
+  say(`NEXT: nothing was sent; ${copy} ${what}, ${left}`);
 }
 
 // Exit 2 or 4 with nothing sent when a check refuses before agy runs, else call's 0 or 1.
@@ -1262,7 +1266,14 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
     // No key is null, never "": every text includes the empty string.
     if ((c.key !== null && l.prompt.includes(c.key)) || KEY_LINE.test(l.prompt)) return held("the Gemini key");
     if (c.logins) {
-      hideLogins(d, log, pieces);
+      try {
+        hideLogins(d, log, pieces);
+      } catch (e) {
+        const code = refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
+        l.held = true;
+        if (l.input) emptyUnscanned(say, l.input, "could not be checked for the login");
+        return code;
+      }
       if ([...pieces].some((p) => l.prompt.includes(p))) return held("a piece of the subscription login");
     }
     if (l.turn === 1) makeHome(priv, l.auth);

@@ -73,7 +73,8 @@ export function findLogins(home: string, uid: number): { logins: string[] } | Mi
 // login in the subscription home.
 export const isLeaf = (path: string) => !basename(path).includes(".");
 
-export type LoginLinks = { base: string; uid: number; dirs: Dir[] };
+// names: every one linked, which a drop removes even where it cannot list the dir.
+export type LoginLinks = { base: string; uid: number; dirs: Dir[]; names: string[] };
 
 // The first of the three dirs that is no longer the real dir the links were made in: through it a login's name reaches
 // another dir, where even a link is not ours and a file can be the login itself.
@@ -111,9 +112,9 @@ export function dropLogins(h: LoginLinks): string | undefined {
     if (m) return `a login under ${at} is left in place: ${m.path} is no longer the real dir the link was made in`;
     paths = loginsIn(h.base);
   } catch (e) {
-    // A command can close the dir to listing and leave it writable: the known names go anyway.
-    notes.push(`${at} cannot be listed (${code(e)}), so a login of another name may be left there`);
-    paths = LEAVES.map((n) => join(at, n));
+    // A command can close the dir to listing and leave it writable: every link made and the known names go anyway.
+    notes.push(`${at} cannot be listed (${code(e)}), so a file agy left there under another name may remain`);
+    paths = [...new Set([...LEAVES, ...h.names])].map((n) => join(at, n));
   }
   return [...notes, ...paths.map(drop)].filter(Boolean).join("; ") || undefined;
 }
@@ -123,7 +124,8 @@ export function dropLogins(h: LoginLinks): string | undefined {
 export function linkLogins(priv: string, home: string, logins: string[], uid: number): LoginLinks {
   const dirs = loginDirs(priv, uid);
   if ("why" in dirs) throw new Error(dirs.why);
-  const h = { base: priv, uid, dirs };
+  const names = logins.filter(isLeaf).map((login) => basename(login));
+  const h = { base: priv, uid, dirs, names };
   const left = dropLogins(h);
   if (left) throw new Error(left);
   const mark = join(priv, UNIFIED);

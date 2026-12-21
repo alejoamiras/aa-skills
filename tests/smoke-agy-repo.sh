@@ -140,4 +140,26 @@ ar_t "a config.json that names no personal folder passes" ar_passes "${W}"
 
 ar_t "refuse: a path that cannot be read" ar_runs "${S}/missing" "${S}/missing"
 
+# The login guard, on fake logins.
+L="${M}/.gemini-accounts/sub/.gemini/antigravity-cli"
+ar_setup mkdir -p "${L}"
+for n in antigravity-oauth-token antigravity-oauth-token-unified antigravity-oauth-token.new; do echo "fake ${n}" > "${L}/${n}"; done
+echo other > "${S}/other"
+# $1: a function replacing find; the rest: agy_login_is' arguments.
+ar_login() { bash -c 'set -u; . "$0"; f=$1; shift; [ -z "$f" ] || eval "ar_find() { $f; }; $(declare -f agy_login_is | sed s,/usr/bin/find,ar_find,)"; agy_login_is "$@"' "${ROOT}/lib/agy-repo.sh" "$@"; }
+ar_not() { ! "$@"; }
+for opt in A=1 SHELLOPTS=noglob 'GLOBIGNORE=*oauth*' BASHOPTS=failglob; do
+  for n in antigravity-oauth-token antigravity-oauth-token-unified antigravity-oauth-token.new; do
+    ar_t "login guard under ${opt}: refuses ${n}" env "${opt}" bash -c '. "$0"; agy_login_is "$1" "$2"' "${ROOT}/lib/agy-repo.sh" "${L}/${n}" "${M}"
+  done
+  ar_t "login guard under ${opt}: passes another file" ar_not env "${opt}" bash -c '. "$0"; agy_login_is "$1" "$2"' "${ROOT}/lib/agy-repo.sh" "${S}/other" "${M}"
+done
+ar_stdin() { ar_login "" /dev/stdin "${M}" < "$1"; }
+ar_t "login guard: refuses a login passed on stdin" ar_stdin "${L}/antigravity-oauth-token"
+ar_t "login guard: passes another file on stdin" ar_not ar_stdin "${S}/other"
+ar_t "login guard: a listing that fails part way refuses" ar_login 'printf "%s\0" "$1/x-oauth-token"; return 1' "${S}/other" "${M}"
+ar_t "login guard: a home with no login passes" ar_not ar_login "" "${S}/other" "${S}/abs"
+rm -f "${L}"/*
+ar_t "login guard: an empty login dir passes" ar_not ar_login "" "${S}/other" "${M}"
+
 exit "${FAIL}"

@@ -9,7 +9,7 @@ import {
   symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { auth, LIMITS, usage } from "../skills/gemini/engines/agy.ts";
 import { copiesAt, dropLogins, LEAVES, linkLogins, loginsIn, parseUsage, subHome, UNIFIED } from "../skills/gemini/engines/agy-sub.ts";
 import { USAGE } from "./fixtures/agy-stub.ts";
@@ -121,13 +121,17 @@ describe("the logins' links", () => {
     unlinkSync(`${login(home)}.new`);
     expect(() => linkLogins(p, home, [login(home), second(home), login(home)], UID)).toThrow("EEXIST");
     expect(loginsIn(p)).toEqual([]);
-    // A dir a command closed to listing still loses the known names, and says so.
+    // A dir a command closed to listing still loses every link, one under a name not known here included, and says so.
     if (UID !== 0) {
+      const third = at(subHome(home), "antigravity-oauth-token-third");
+      writeFileSync(third, "fake-third-token\n", { mode: 0o600 });
       const closed = link(p, home);
+      expect(readlinkSync(at(p, basename(third)))).toBe(third);
       chmodSync(join(p, LOGIN_DIR), 0o300);
       expect(dropLogins(closed)).toContain("cannot be listed (EACCES)");
       chmodSync(join(p, LOGIN_DIR), 0o700);
       expect(loginsIn(p)).toEqual([]);
+      unlinkSync(third);
     }
     // Signed out of 1.6: its marker goes from the private home too.
     unlinkSync(join(subHome(home), UNIFIED));
