@@ -41,7 +41,7 @@
   },
   "leads": {
     "model": "opus",
-    "model_name": "Claude Opus 5.5",
+    "model_name": "Claude Opus 5.6",
     "codex_model": "gpt-6.2-sol",
     "codex_model_short": "sol",
     "codex_effort": "high",
