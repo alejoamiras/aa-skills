@@ -317,9 +317,11 @@ drs_rule "rule: ...and a grant above it is still none" "refused: a grant only na
 # process of another name adopts it.
 LOGIN='import ctypes, os, subprocess, sys
 mode, uid, gid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-prctl = ctypes.CDLL(None).prctl
-def adopted(parent):
+def prctl(*a):
+    if ctypes.CDLL(None).prctl(*a, *[0] * (5 - len(a))): os._exit(99)
+def adopted(parent, by=None):
     while os.getppid() == parent: pass
+    if by and os.getppid() != by: os._exit(98)
 def child():
     os.setgroups([]); os.setgid(gid); os.setuid(uid)
     os.write(w, bytes([subprocess.call(sys.argv[4:])])); os._exit(0)
@@ -330,18 +332,18 @@ if os.fork() == 0:
         if os.fork(): os._exit(0)
         adopted(first)
     if mode == "orphan":
-        prctl(36, 1, 0, 0, 0); prctl(15, b"adopter", 0, 0, 0)
+        prctl(36, 1); prctl(15, b"adopter"); adopter = os.getpid()
         if os.fork() == 0:
-            prctl(15, b"orphan", 0, 0, 0); parent = os.getpid()
+            prctl(15, b"orphan"); parent = os.getpid()
             if os.fork(): os._exit(0)
-            adopted(parent); child()
+            adopted(parent, adopter); child()
     elif os.fork() == 0: child()
     while True:
         try: os.wait()
         except ChildProcessError: os._exit(0)
 os.close(w); os.wait(); sys.exit(ord(os.read(r, 1) or b"x"))'
-if [[ ${UID} != 0 ]] && sudo -n true 2> /dev/null; then
-  L=(sudo -n "$(command -v python3)" -c "${LOGIN}")
+if [[ ${UID} != 0 && -x /usr/bin/python3 ]] && sudo -n true 2> /dev/null; then
+  L=(sudo -n /usr/bin/python3 -I -c "${LOGIN}")
   drs_rule "login: a session switched from root refuses nothing" "pass" plain "${S}/r" -- \
     "${L[@]}" login "${UID}" "$(id -g)" "${R[@]}" start crew
   drs_rule "login: ...and is no worker and no sandbox" "lines=1" plain "${S}/r" -- \
@@ -352,7 +354,7 @@ if [[ ${UID} != 0 ]] && sudo -n true 2> /dev/null; then
     "refused: the command's ancestry cannot be read (ancestor N, whose environment cannot be read)" plain "${S}/r" -- \
     "${L[@]}" orphan "${UID}" "$(id -g)" "${R[@]}" start crew
 else
-  echo "skip  login: needs sudo without a password, and not uid 0"
+  echo "skip  login: needs sudo without a password, /usr/bin/python3, and not uid 0"
 fi
 # Claude Code run by node from its npm package counts as Claude; once an upgrade removed the package, the walk stops.
 { mkdir -p "${S}/pkg/@anthropic-ai/claude-code" && printf '%s' "${FD_CODE}" > "${S}/pkg/@anthropic-ai/claude-code/cli.js" &&

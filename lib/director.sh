@@ -183,13 +183,13 @@ director_env() {
   ((opened))
 }
 
-# True when pid $1, this user's, is a login's per-user process, such as sshd's or Tailscale SSH's: another user's
-# process forked it and it switched to this uid without an exec, so the kernel closes its environment, which it was
-# given as that other user. Such a fork keeps its parent's name; an orphan, whose parent only adopted it, does not, and
-# one that pid 1 adopted is never a login.
+# True when pid $1, this user's and with an environment it cannot read, is a login's per-user process: sshd's, Tailscale
+# SSH's or systemd's user manager. Another user's process started it, gave it that environment and switched it to this
+# uid; it keeps its parent's name. An orphan, whose parent only adopted it, passes only if that adopter happens to bear
+# the same name.
 director_login() {
   local comm
-  [[ ! -O /proc/$1/environ ]] && director_stat "$1" && ((DS_PPID > 1)) || return 1
+  director_stat "$1" || return 1
   comm=${DS_COMM}
   director_uid "${DS_PPID}"
   (($? == 1)) && director_stat "${DS_PPID}" && [[ -n ${comm} && ${DS_COMM} == "${comm}" ]]
