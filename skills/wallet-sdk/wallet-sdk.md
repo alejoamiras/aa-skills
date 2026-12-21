@@ -269,7 +269,6 @@ const manifest: AppCapabilities = {
 
 // requestAccounts() is defined in "Fallback: requestCapabilities() → getAccounts()". It throws when the user
 // denies the request: show the error and let the user retry.
-// Each account is { alias: string, item: AztecAddress }
 const accounts: Aliased<AztecAddress>[] = await requestAccounts(wallet, manifest);
 
 if (accounts.length === 0) {
@@ -308,7 +307,7 @@ import { Contract } from '@aztec-labs/aztec.js/contracts';
 import { TokenContractArtifact } from '@aztec-labs/noir-contracts.js/Token';
 
 // Create a contract instance connected to the wallet
-const token = await Contract.at(tokenAddress, TokenContractArtifact, wallet);
+const token = Contract.at(tokenAddress, TokenContractArtifact, wallet);
 
 // Send a transaction: send() resolves once it is mined
 const { receipt } = await token.methods
@@ -436,10 +435,12 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
     }
   }, []);
 
-  // A new chainInfo object, even with equal values, restarts discovery and ends the modal's attempt
+  // Compared by value: a new chainInfo object for the same chain must not end an attempt or drop the wallet
+  const chainKey = `${chainInfo.chainId}:${chainInfo.version}`;
+
   const discoverWallets = useCallback(
     (timeout?: number) => walletService.discoverWallets(chainInfo, timeout),
-    [chainInfo]
+    [chainKey]
   );
 
   const initiateConnection = useCallback(
@@ -481,9 +482,7 @@ export function WalletProvider({ children, chainInfo }: { children: React.ReactN
     if (provider) await walletService.disconnectProvider(provider);
   }, []);
 
-  // A connected wallet stays on the chain it was discovered on, so a network change drops it. Compared by value:
-  // a new chainInfo object for the same chain keeps the connection.
-  const chainKey = `${chainInfo.chainId}:${chainInfo.version}`;
+  // A connected wallet stays on the chain it was discovered on, so a network change drops it
   const chainKeyRef = useRef(chainKey);
   useLayoutEffect(() => {
     if (chainKeyRef.current === chainKey) return;
@@ -605,7 +604,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         providerRunRef.current.set(provider, run);
         setDiscoveredWallets(prev => (run === runRef.current ? [...prev, provider] : prev));
       }
-      if (run === runRef.current) setDiscoveryEnded(true);  // the discovery timeout passed
+      if (run === runRef.current) setDiscoveryEnded(true);
     })();
 
     return () => {
@@ -881,10 +880,11 @@ When contract addresses come from environment config (e.g., different addresses 
 
 ```typescript
 import { AztecAddress } from '@aztec-labs/aztec.js/addresses'
+import type { AppCapabilities } from '@aztec-labs/aztec.js/wallet'
 import { STANDARD_AUTH_REGISTRY_ADDRESS } from '@aztec-labs/standard-contracts/auth-registry/constants'
 import { L1_TOKENS } from '@/config'
 
-export function buildCapabilityManifest() {
+export function buildCapabilityManifest(): AppCapabilities {
   // 6.x has no fromString(). The Unsafe form skips the curve check: for user input, also require `await address.isValid()`
   const tokenAddresses = L1_TOKENS
     .map(t => t.l2TokenContract)
@@ -898,7 +898,7 @@ export function buildCapabilityManifest() {
 
   return {
     version: '1.0' as const,
-    metadata: { /* ... */ },
+    metadata: { name: 'My dApp', version: '1.0.0' },
     capabilities: [
       { type: 'accounts', canGet: true },
       // An empty contracts array can break the SDK: include the capability only when there are addresses
@@ -1441,7 +1441,8 @@ const DISCONNECT_GRACE_MS = 1000
 
 provider.onDisconnect(() => {
   setTimeout(() => {
-    if (provider.isDisconnected?.()) {
+    // The user may have connected another wallet meanwhile
+    if (providerRef.current === provider && provider.isDisconnected()) {
       // Actually disconnected — reset state
       disconnectWallet()
     }
@@ -1471,16 +1472,9 @@ const { data: adapter } = useQuery({
 
 ```typescript
 export async function createWalletAdapter(context: WalletContext) {
-  // Use the store's selected account, not getAccounts()[0]
-  let account: AztecAddress
-  if (context.aztecAccount?.address) {
-    account = AztecAddress.fromStringUnsafe(context.aztecAccount.address.toString())
-  } else {
-    // Fallback only — shouldn't happen in normal flow. Never guess among several accounts.
-    const accounts = await context.sdkWallet.getAccounts()
-    if (accounts.length !== 1) throw new Error('No account selected')
-    account = accounts[0].item
-  }
+  // No getAccounts() fallback: a missing account can mean the user denied the request or shared none
+  if (!context.aztecAccount?.address) throw new Error('No account selected')
+  const account = AztecAddress.fromStringUnsafe(context.aztecAccount.address.toString())
   // ... build adapter with explicit account
 }
 ```
@@ -1520,7 +1514,7 @@ Many Aztec dApps are bridges. Here are the key wallet-sdk patterns for bridge fl
 
 ```typescript
 // After L1 deposit is confirmed and L2 has synced the message:
-const bridge = await Contract.at(bridgeAddress, BridgeArtifact, wallet);
+const bridge = Contract.at(bridgeAddress, BridgeArtifact, wallet);
 
 const { receipt } = await bridge.methods
   .claim_public(          // or claim_private for private deposits
@@ -1540,8 +1534,8 @@ This requires an authwit because the bridge contract calls `burn_public` on the 
 import { Fr } from '@aztec-labs/aztec.js/fields';
 import { SetPublicAuthwitContractInteraction } from '@aztec-labs/aztec.js/authorization';
 
-const token = await Contract.at(tokenAddress, TokenArtifact, wallet);
-const bridge = await Contract.at(bridgeAddress, BridgeArtifact, wallet);
+const token = Contract.at(tokenAddress, TokenArtifact, wallet);
+const bridge = Contract.at(bridgeAddress, BridgeArtifact, wallet);
 
 // Generate a unique nonce for the authwit
 const authwitNonce = Fr.random();
@@ -1900,7 +1894,7 @@ import { Contract } from '@aztec-labs/aztec.js/contracts';
 
 ```typescript
 const accounts = await wallet.getAccounts();
-const addressStr = accounts[0].item.toString();  // `0x${string}`
+const addressStr = accounts[0]?.item.toString();  // undefined when no account is shared
 ```
 
 ### Defer wallet discovery to user action, not page load
@@ -1909,7 +1903,7 @@ Don't auto-discover wallets on page load — it shows unexpected UI (discovery m
 
 ### Token contract: `balance_of_public` is in `nonDispatchPublicFunctions`
 
-Public functions like `balance_of_public` are dispatched through a single `public_dispatch` entry point. They appear in `artifact.nonDispatchPublicFunctions`, not in `artifact.functions`. However, `Contract.at()` correctly merges both into `.methods`, so `contract.methods.balance_of_public(owner).simulate()` works.
+Public functions like `balance_of_public` are dispatched through a single `public_dispatch` entry point. They appear in `artifact.nonDispatchPublicFunctions`, not in `artifact.functions`. However, `Contract.at()` correctly merges both into `.methods`, so `contract.methods.balance_of_public(owner).simulate({ from: owner })` works.
 
 ---
 
