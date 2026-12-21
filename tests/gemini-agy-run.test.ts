@@ -704,8 +704,9 @@ describe("run on the subscription", () => {
     writeFileSync(join(s.sub, ".gemini", "antigravity-unified-session"), "");
     writeFileSync(second, `{"access_token":"${NEWER}"}\n`, { mode: 0o600 });
     const x = setup({ home });
-    const r = await go(x, { auth: "subscription", cfg: { refresh: "rename", script: [{ answer: `${NEWER} ${ACCESS}` }, { result: "SUCCESS", response: `${NEWER} ${ACCESS}` }] } });
-    expect([r.code, records(x)[0].login, r.response, gone(join(x.dir, "home", `${LEAF}-unified`)), private600(second)]).toEqual([0, "link", "[redacted] [redacted]", true, true]);
+    const r = await go(x, { auth: "subscription", cfg: { script: [{ answer: `${NEWER} ${REFRESH}` }, { result: "SUCCESS", response: `${NEWER} ${REFRESH}` }] } });
+    expect([r.code, records(x)[0].login, r.response, gone(join(x.dir, "home", LEAF)), gone(join(x.dir, "home", `${LEAF}-unified`)), private600(second)]).toEqual([0, "link", "[redacted] [redacted]", true, true, true]);
+    expect(walk(x.dir).filter((f) => [NEWER, REFRESH_BODY].some((p) => readFileSync(f, "utf8").includes(p)))).toEqual([]);
     const p = await go(setup({ home }), { auth: "subscription", prompt: `quoting ${REFRESH}` });
     expect([p.code, p.spawns]).toEqual([2, 0]);
   }, 30_000);

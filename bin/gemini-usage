@@ -373,10 +373,17 @@ gu_login() {
   # A refused dir is not touched: a link in its place would aim the removal elsewhere.
   if gu_cache; then
     rm -f -- "${SNAPSHOT}"
-    # A reading on the new login, since where agy keeps a login changes between its versions.
-    if gu_fresh; then
-      printf 'signed in: %s%% of the week and %s%% of the 5h left\n' "${GU_WL}" "${GU_SL}"
-      exit "${rc}"
+    # Its own probe, begun now: another's may have started on the login before this one. A reading, not a file, is the
+    # proof, since where agy keeps a login changes between its versions.
+    if take_refresh_lock || { gu_wait; take_refresh_lock; }; then
+      if gu_probe && gu_read; then
+        printf 'signed in: %s%% of the week and %s%% of the 5h left\n' "${GU_WL}" "${GU_SL}"
+        exit "${rc}"
+      fi
+      gu_read
+      GU_WHY=$(gu_note_text "${GU_NOTE}")
+    else
+      GU_WHY="another probe holds the lock; run gemini-usage"
     fi
   else
     printf '%s: the quota snapshot was left in place: %s\n' "${TOOL}" "${GU_WHY}" >&2

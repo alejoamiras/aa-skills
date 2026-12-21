@@ -44,11 +44,20 @@ aup_reads() {
   [[ -n ${ENGINE:-} ]] && "${ENV_BIN}" -i "${GW_ENV[@]}" "${ENGINE}" usage > /dev/null 2>&1 3<&- 4>&-
 }
 
-# AUP_BACK, set while a switched pin is unproven: the old pin's bytes.
+# AUP_BACK, set while a switched pin is unproven: a copy of the old pin. No temp of AUP_TEMPS, and unset only once it is
+# back or not needed, so a signal at any point leaves it for aup_cleanup to put back.
 aup_restore() {
+  [[ -n ${AUP_BACK} ]] || return 0
+  [[ ! -e ${AUP_BACK} ]] || aup_t mv -Tf -- "${AUP_BACK}" "${AUP_A}/gemini-agy" || return 1
+  AUP_BACK=""
+  aup_t sync -- "${AUP_A}"
+}
+
+# The switched pin stands.
+aup_keep() {
   local back=${AUP_BACK}
   AUP_BACK=""
-  [[ -z ${back} ]] || { aup_t mv -Tf -- "${back}" "${AUP_A}/gemini-agy" && aup_t sync -- "${AUP_A}"; }
+  [[ -z ${back} ]] || aup_t rm -f -- "${back}"
 }
 
 # A rename can land before a pending signal's trap runs, so the pin, not a flag, says whether the candidate is live.
@@ -231,18 +240,19 @@ aup_commit() {
   s=$(aup_t sha256sum < "${AUP_A}/gemini-agy") && [[ ${s%% *} == "${AUP_SUM}" ]] ||
     { aup_fail "${now}" "the pin changed during the update"; return 1; }
   if ((AUP_READ)); then
-    s=$(aup_t mktemp -- "${AUP_A}/.gemini-agy.XXXXXX") && AUP_TEMPS+=("${s}") &&
-      aup_t cp -p -- "${AUP_A}/gemini-agy" "${s}" && [[ $(aup_t sha256sum < "${s}") == "${AUP_SUM} "* ]] ||
-      { aup_fail "${now}" "could not keep the old pin"; return 1; }
+    s=$(aup_t mktemp -- "${AUP_A}/.gemini-agy.XXXXXX") && aup_t cp -p -- "${AUP_A}/gemini-agy" "${s}" &&
+      [[ $(aup_t sha256sum < "${s}") == "${AUP_SUM} "* ]] ||
+      { aup_t rm -f -- "${s}"; aup_fail "${now}" "could not keep the old pin"; return 1; }
     AUP_BACK=${s}
   fi
-  aup_t mv -Tf -- "${pt}" "${AUP_A}/gemini-agy" || { AUP_BACK=""; aup_fail "${now}" "could not switch the pin"; return 1; }
+  aup_t mv -Tf -- "${pt}" "${AUP_A}/gemini-agy" || { aup_keep; aup_fail "${now}" "could not switch the pin"; return 1; }
   if ((AUP_READ)) && ! aup_reads; then
-    aup_restore || { printf 'agy update: agy %s cannot read your quota, and the old pin could not be put back\n' "${AUP_NEW}" >&2; return 1; }
+    aup_restore ||
+      { printf 'agy update: agy %s cannot read your quota, and the old pin is still in %s\n' "${AUP_NEW}" "${AUP_BACK}" >&2; return 1; }
     aup_fail "${now}" "agy ${AUP_NEW} cannot read your quota on this login"
     return 1
   fi
-  AUP_BACK=""
+  aup_keep
   aup_t sync -- "${AUP_A}" && aup_prune "${d}" ||
     printf 'agy update: agy %s is pinned, but cleaning up after it failed\n' "${AUP_NEW}" >&2
   s=""

@@ -383,7 +383,7 @@ if ! saup_stubs || ! saup_fixtures; then
   echo "FAIL  fixture setup: stubs and archives"
   exit 1
 fi
-for c in yes declines cadence transport archive_cap refusals commit second sigint; do
+for c in yes declines cadence transport archive_cap refusals commit proof second sigint; do
   "saup_case_$c" || { echo "FAIL  $c: its setup failed"; FAIL=1; }
 done
 saup_t "curl's argv kept its shape in every call" test ! -e "$S/curl.bad"

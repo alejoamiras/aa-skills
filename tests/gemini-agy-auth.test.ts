@@ -11,30 +11,31 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { auth, LIMITS, usage } from "../skills/gemini/engines/agy.ts";
-import { copiesAt, dropLogin, linkLogin, loginPath, parseUsage, spareLogin, subHome } from "../skills/gemini/engines/agy-sub.ts";
+import { copiesAt, dropLogins, LEAVES, linkLogins, loginsIn, parseUsage, subHome, UNIFIED } from "../skills/gemini/engines/agy-sub.ts";
 import { USAGE } from "./fixtures/agy-stub.ts";
 
 const UID = process.getuid?.() ?? 0;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "gemini-auth-test-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
+const LOGIN_DIR = join(".gemini", "antigravity-cli");
 let seq = 0;
 function makeHome(): string {
   const home = join(root, `home${++seq}`);
   mkdirSync(join(subHome(home), ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
   for (const d of [".agents", ".config/gemini"]) mkdirSync(join(home, d), { recursive: true });
-  writeFileSync(loginPath(subHome(home)), "fake-login-token\n", { mode: 0o600 });
+  writeFileSync(join(subHome(home), LOGIN_DIR, LEAVES[0]), "fake-login-token\n", { mode: 0o600 });
   writeFileSync(join(home, ".config/gemini/.env"), "GEMINI_API_KEY=fake-key-aaaa-bbbb\n", { mode: 0o600 });
   return home;
 }
-// As a sign-in on agy 1.6.1 leaves a home: an empty marker, and the login under a second name.
-const MARK = join(".gemini", "antigravity-unified-session");
+// What a sign-in on agy 1.6.1 adds: an empty marker, and the login under a second name.
+const second = (home: string) => join(subHome(home), LOGIN_DIR, LEAVES[1]);
 const signInAgain = (home: string) => {
-  writeFileSync(join(subHome(home), MARK), "", { mode: 0o600 });
-  writeFileSync(loginPath(subHome(home)), "newer-fake-login-token\n", { mode: 0o600 });
+  writeFileSync(join(subHome(home), UNIFIED), "", { mode: 0o600 });
+  writeFileSync(second(home), "newer-fake-login-token\n", { mode: 0o600 });
 };
 const authFile = (home: string) => join(home, ".agents", "gemini-auth");
-const login = (home: string) => loginPath(subHome(home));
+const login = (home: string) => join(subHome(home), LOGIN_DIR, LEAVES[0]);
 // Moves path aside to <home>/<name> and leaves a link to it in its place.
 const linked = (home: string, path: string, name: string) => {
   renameSync(path, join(home, name));
@@ -61,7 +62,13 @@ describe("auth", () => {
         unlinkSync(login(h));
         signInAgain(h);
       }, 0, "subscription"],
-      ["1.6.1's marker beside only the first name, which agy then does not read", (h) => writeFileSync(join(subHome(h), MARK), ""), 3, "note login"],
+      ["a login under a name no agy has used yet", (h) => renameSync(login(h), join(subHome(h), LOGIN_DIR, "antigravity-oauth-token-v9")), 0, "subscription"],
+      ["a refresh's temp of another mode beside the login", (h) => writeFileSync(`${login(h)}.tmp`, "half", { mode: 0o644 }), 0, "subscription"],
+      ["the second name of mode 644 beside a good first", (h) => {
+        signInAgain(h);
+        chmodSync(second(h), 0o644);
+      }, 4, "is not mode 600"],
+      ["a login dir that cannot be listed", (h) => chmodSync(join(subHome(h), LOGIN_DIR), 0o300), UID === 0 ? 0 : 4, UID === 0 ? "subscription" : "cannot be listed"],
       ["a linked login", (h) => linked(h, login(h), "token"), 4, "is a link"],
       ["a login of mode 644", (h) => chmodSync(login(h), 0o644), 4, "is not mode 600"],
       ["a sub of mode 755", (h) => chmodSync(subHome(h), 0o755), 4, "is open to group or others"],
@@ -72,64 +79,58 @@ describe("auth", () => {
       change(home);
       const out: string[] = [];
       const got = auth([], { home, uid: UID, out: (line) => out.push(line) });
+      // So the unlistable dir can be removed at the end.
+      chmodSync(join(subHome(home), LOGIN_DIR), 0o700);
       const said = code === 4 ? [out.length, out[0].startsWith("ERROR: ") && out[0].includes(says), out[1].startsWith("NEXT: ")] : out;
       expect([label, got, said]).toEqual([label, code, code === 4 ? [2, true, true] : [says]]);
     }
   });
 });
 
-describe("the login's link", () => {
+describe("the logins' links", () => {
   const priv = () => {
     const p = join(root, `priv${++seq}`);
-    mkdirSync(join(p, ".gemini", "antigravity-cli"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(p, LOGIN_DIR), { recursive: true, mode: 0o700 });
     return p;
   };
   const gone = (p: string) => lstatSync(p, { throwIfNoEntry: false }) === undefined;
+  const at = (p: string, name: string) => join(p, LOGIN_DIR, name);
+  const link = (p: string, home: string) => linkLogins(p, home, loginsIn(subHome(home)), UID);
 
-  test("a leftover is cleared before the link; drop removes the link, or a file under the same dirs; a link above the leaf refuses", () => {
+  test("a private home mirrors the marker and every login name, for whichever agy runs there; drop clears links, files and a refresh's temp", () => {
     const home = makeHome();
     const p = priv();
-    writeFileSync(loginPath(p), "left by a killed turn");
-    const h = linkLogin(p, login(home), UID);
-    expect([readlinkSync(h.leaf), dropLogin(h), gone(h.leaf)]).toEqual([login(home), undefined, true]);
-    // A refresh by rename leaves a file of its own at the leaf.
-    const r = linkLogin(p, login(home), UID);
-    unlinkSync(r.leaf);
-    writeFileSync(r.leaf, "renamed", { mode: 0o600 });
-    expect([dropLogin(r), gone(r.leaf)]).toEqual([undefined, true]);
-    mkdirSync(loginPath(p));
-    expect(() => linkLogin(p, login(home), UID)).toThrow("it is neither a link nor a file");
-    rmdirSync(loginPath(p));
+    writeFileSync(at(p, LEAVES[0]), "left by a killed turn");
+    const h = link(p, home);
+    expect([loginsIn(p), readlinkSync(at(p, LEAVES[0])), gone(join(p, UNIFIED))]).toEqual([[at(p, LEAVES[0])], login(home), true]);
+    expect([dropLogins(h), loginsIn(p)]).toEqual([undefined, []]);
+    signInAgain(home);
+    const both = link(p, home);
+    expect([LEAVES.map((n) => readlinkSync(at(p, n))), gone(join(p, UNIFIED))]).toEqual([[login(home), second(home)], false]);
+    // A refresh by rename leaves a file at the name, and one cut short its temp.
+    unlinkSync(at(p, LEAVES[1]));
+    for (const n of [LEAVES[1], `${LEAVES[1]}.new`]) writeFileSync(at(p, n), "renamed", { mode: 0o600 });
+    expect(copiesAt(both)).toEqual([at(p, LEAVES[1]), at(p, `${LEAVES[1]}.new`)]);
+    expect([dropLogins(both), loginsIn(p)]).toEqual([undefined, []]);
+    // Signed out of 1.6: its marker goes from the private home too.
+    unlinkSync(join(subHome(home), UNIFIED));
+    unlinkSync(second(home));
+    dropLogins(link(p, home));
+    expect([gone(join(p, UNIFIED)), readFileSync(login(home), "utf8")]).toEqual([true, "fake-login-token\n"]);
+    mkdirSync(at(p, LEAVES[0]));
+    expect(() => link(p, home)).toThrow("it is neither a link nor a file");
+    rmdirSync(at(p, LEAVES[0]));
     const q = priv();
     linked(q, join(q, ".gemini"), "aside");
-    expect(() => linkLogin(q, login(home), UID)).toThrow("is not a real directory");
-    expect(lstatSync(login(home)).isFile()).toBe(true);
+    expect(() => link(q, home)).toThrow("is not a real directory");
   });
 
-  test("the link takes the login's name and the private home its marker, both ways; drop clears a file at either name", () => {
-    const home = makeHome();
-    const first = login(home);
-    expect(spareLogin(home)).toBeUndefined();
-    signInAgain(home);
-    expect([login(home) === first, spareLogin(home)]).toEqual([false, first]);
-    const p = priv();
-    for (const [target, marked] of [[login(home), true], [first, false], [login(home), true]] as const) {
-      const h = linkLogin(p, target, UID);
-      expect([h.leaf, loginPath(p), readlinkSync(h.leaf), gone(join(p, MARK))]).toEqual([h.leaf, h.leaf, target, !marked]);
-      const other = h.leaves.find((l) => l !== h.leaf) ?? "";
-      writeFileSync(other, "agy moved it", { mode: 0o600 });
-      expect(copiesAt(h)).toEqual([other]);
-      expect([dropLogin(h), ...h.leaves.map(gone)]).toEqual([undefined, true, true]);
-    }
-    expect([readFileSync(login(home), "utf8"), readFileSync(first, "utf8")]).toEqual(["newer-fake-login-token\n", "fake-login-token\n"]);
-  });
-
-  test("a dir above the leaf swapped for a link after the link: drop removes nothing, the real login or another dir's link alike", () => {
+  test("a dir above the names swapped for a link after the links: drop removes nothing, the real login or another dir's link alike", () => {
     const home = makeHome();
     const other = join(root, `other${++seq}`);
     mkdirSync(other);
-    symlinkSync(login(home), join(other, "antigravity-oauth-token"));
-    const loginDir = (p: string) => join(p, ".gemini", "antigravity-cli");
+    symlinkSync(login(home), join(other, LEAVES[0]));
+    const loginDir = (p: string) => join(p, LOGIN_DIR);
     const onto = (dir: string, target: string) => {
       rmSync(dir, { recursive: true });
       symlinkSync(target, dir);
@@ -138,14 +139,14 @@ describe("the login's link", () => {
     const swaps: [string, (p: string) => void, string, "file" | "link"][] = [
       ["home itself, onto the subscription home", (p) => onto(p, subHome(home)), login(home), "file"],
       ["its login dir, onto the subscription home's", (p) => onto(loginDir(p), loginDir(subHome(home))), login(home), "file"],
-      ["its login dir, onto a dir holding a link at the leaf's name", (p) => onto(loginDir(p), other), join(other, "antigravity-oauth-token"), "link"],
+      ["its login dir, onto a dir holding a link at a login's name", (p) => onto(loginDir(p), other), join(other, LEAVES[0]), "link"],
     ];
     for (const [label, swap, kept, kind] of swaps) {
       const p = priv();
-      const h = linkLogin(p, login(home), UID);
+      const h = link(p, home);
       swap(p);
       const st = lstatSync(kept);
-      expect([label, dropLogin(h)?.includes("is left in place"), kind === "file" ? st.isFile() : st.isSymbolicLink()]).toEqual([label, true, true]);
+      expect([label, dropLogins(h)?.includes("is left in place"), copiesAt(h), kind === "file" ? st.isFile() : st.isSymbolicLink()]).toEqual([label, true, [], true]);
     }
   });
 });

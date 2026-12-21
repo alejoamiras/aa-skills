@@ -19,7 +19,7 @@ ENG="$S/tree/skills/gemini/engines/api"
 P="$S/prompt.md"
 { mkdir -p "$HOME/.agents" "$HOME/.claude/skills" "$TMPDIR" "$S/caller/rel" "$S/other" "$S/tree/skills/gemini/engines" &&
   cp -R "$ROOT/skills/gemini/scripts" "$S/tree/skills/gemini/scripts" && ln -s "$S/tree/skills/gemini" "$HOME/.claude/skills/gemini" &&
-  mkdir "$S/tree/lib" && cp "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$ROOT/lib/consult.sh" "$ROOT/lib/director.sh" "$S/tree/lib/" &&
+  mkdir "$S/tree/lib" && cp "$ROOT/lib/models.sh" "$ROOT/lib/models.json" "$ROOT/lib/consult.sh" "$ROOT/lib/director.sh" "$ROOT/lib/agy-repo.sh" "$S/tree/lib/" &&
   printf 'Review this.\nSecond line.\n' > "$P"; } || { echo "FAIL  fixture setup: the scripts tree, HOME and the prompt"; exit 1; }
 FAIL=0
 
