@@ -1001,11 +1001,11 @@ Once connected, the `Wallet` object exposes these methods:
 ### Account & Authorization
 
 ```typescript
-// Get the granted accounts (call requestCapabilities() first)
-const accounts: Aliased<AztecAddress>[] = await wallet.getAccounts();
-
 // Request capabilities (permissions) from the wallet
 const capabilities: WalletCapabilities = await wallet.requestCapabilities(manifest);
+
+// Get the granted accounts (after requestCapabilities())
+const accounts: Aliased<AztecAddress>[] = await wallet.getAccounts();
 
 // Create an authorization witness (for cross-contract calls)
 const authWit: AuthWitness = await wallet.createAuthWit(fromAddress, messageHashOrIntent);
@@ -1463,7 +1463,7 @@ provider.onDisconnect(() => {
 
 ### 5. Wallet Adapter Cache Invalidation via Query Key
 
-When using React Query (or similar) to cache wallet adapters, include the **account address** and a **connection id** (a counter the app increments on each completed connection) in the query key. This way, switching accounts or reconnecting automatically invalidates the old adapter and rebuilds it — no manual cache clearing needed. Without the id, reconnecting with the same account reuses an adapter bound to the disconnected wallet:
+When using React Query (or similar) to cache wallet adapters, include the **account address** and a **connection id** (a `crypto.randomUUID()` per completed connection; a counter can restart while the query cache survives) in the query key. This way, switching accounts or reconnecting automatically invalidates the old adapter and rebuilds it — no manual cache clearing needed. Without the id, reconnecting with the same account reuses an adapter bound to the disconnected wallet:
 
 ```typescript
 const { data: adapter } = useQuery({
@@ -1729,7 +1729,7 @@ The wallet-sdk has **two distinct timeout windows** that serve different purpose
 
 1. **Discovery timeout (60s, configurable)** — How long to broadcast `aztec-wallet-discovery` and wait for wallet extensions to respond. This is intentionally long to accommodate slow extension startups, multiple wallets, etc. Default: 60000ms. Don't shorten this significantly.
 
-2. **ECDH handshake timeout (2s for extensions, not configurable)** — The key exchange during `establishSecureChannel()`. This is intentionally short as a MITM defense: a legitimate wallet extension responds near-instantly over the MessagePort, so 2s is generous. If this times out, it means the provider reference is stale or corrupted, not that the wallet is slow. A web wallet, loaded in an iframe, gets 15s for each step instead.
+2. **ECDH handshake timeout (2s for extensions, not configurable)** — The key exchange during `establishSecureChannel()`. This is intentionally short as a MITM defense: a legitimate wallet extension responds near-instantly over the MessagePort, so 2s is generous. If this times out, it usually means the provider reference is stale or corrupted, not that the wallet is slow. A web wallet, loaded in an iframe, gets 15s for each step instead.
 
 ### Discovery timing: use `onWalletDiscovered` with a grace-then-connect pattern
 
@@ -1904,7 +1904,7 @@ import { Contract } from '@aztec-labs/aztec.js/contracts';
 `wallet.getAccounts()` returns `Aliased<AztecAddress>[]`. Calling `.toString()` on the `Aliased` wrapper gives `[object Object]`. You must unwrap first:
 
 ```typescript
-const accounts = await wallet.getAccounts();
+const accounts = await wallet.getAccounts();  // after requestCapabilities()
 const addressStr = accounts[0]?.item.toString();  // undefined when no account is shared
 ```
 
