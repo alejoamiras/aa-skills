@@ -60,17 +60,19 @@ gc_default() {
 
 # By identity, so a link or a hard link to the key file or the login is refused too; $2, if given, is the error line.
 gc_secret() {
-  local h
+  local h l
   for h in "$(getent passwd "$UID" 2> /dev/null | cut -d: -f6)" "${HOME:-}"; do
     [[ -n "$h" ]] || continue
     if [[ "$1" -ef "$h/.config/gemini/.env" ]]; then
       echo "${2:-ERROR: refusing the key file as a prompt: never send a secret to Gemini}" >&2
       exit 2
     fi
-    if [[ "$1" -ef "$h/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token" ]]; then
+    # agy has renamed its login between versions, so every name it may be under counts.
+    for l in "$h/.gemini-accounts/sub/.gemini/antigravity-cli/"*oauth-token*; do
+      [[ "$1" -ef "$l" ]] || continue
       echo "${2:-ERROR: refusing the subscription login as a prompt: never send a secret to Gemini}" >&2
       exit 2
-    fi
+    done
   done
 }
 

@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # Offers Google's newer agy when the owner starts a bare tui, at most once a day, and on a yes installs it beside the
 # pinned one and switches the pin with one rename. worker-gemini.sh sources this inside a subshell and ignores its
-# status, so agy starts either way, and a failure before the switch leaves the pin as it was.
+# status, so agy starts either way, and a failure before the switch leaves the pin as it was. Where the pinned agy read
+# the owner's quota before the switch, the new one must too, or the old pin comes back.
 
 AUP_MANIFEST="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_"
 AUP_URL_RE='^https://storage\.googleapis\.com/antigravity-public/antigravity-cli/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\.tar\.gz$'
@@ -37,9 +38,23 @@ aup_pin_path() {
   { IFS= read -r l < "${AUP_A}/gemini-agy"; } 2> /dev/null && [[ ${l} == path=/* ]] && printf '%s' "${l#path=}"
 }
 
+# One quota reading by the pinned agy on the owner's login, through the engine: agy's releases move and rename what the
+# skill relies on. ENGINE, ENV_BIN and GW_ENV are worker-gemini.sh's.
+aup_reads() {
+  [[ -n ${ENGINE:-} ]] && "${ENV_BIN}" -i "${GW_ENV[@]}" "${ENGINE}" usage > /dev/null 2>&1 3<&- 4>&-
+}
+
+# AUP_BACK, set while a switched pin is unproven: the old pin's bytes.
+aup_restore() {
+  local back=${AUP_BACK}
+  AUP_BACK=""
+  [[ -z ${back} ]] || { aup_t mv -Tf -- "${back}" "${AUP_A}/gemini-agy" && aup_t sync -- "${AUP_A}"; }
+}
+
 # A rename can land before a pending signal's trap runs, so the pin, not a flag, says whether the candidate is live.
 aup_cleanup() {
   local live
+  aup_restore
   ((${#AUP_TEMPS[@]} == 0)) || aup_t rm -rf -- "${AUP_TEMPS[@]}"
   [[ -n ${AUP_CAND} ]] && live=$(aup_pin_path) && [[ ${live} != "${AUP_CAND}/agy" ]] && aup_t rm -rf -- "${AUP_CAND}"
   return 0
@@ -215,10 +230,24 @@ aup_commit() {
     aup_t sync -- "${pt}" || { aup_fail "${now}" "could not stage it"; return 1; }
   s=$(aup_t sha256sum < "${AUP_A}/gemini-agy") && [[ ${s%% *} == "${AUP_SUM}" ]] ||
     { aup_fail "${now}" "the pin changed during the update"; return 1; }
-  aup_t mv -Tf -- "${pt}" "${AUP_A}/gemini-agy" || { aup_fail "${now}" "could not switch the pin"; return 1; }
+  if ((AUP_READ)); then
+    s=$(aup_t mktemp -- "${AUP_A}/.gemini-agy.XXXXXX") && AUP_TEMPS+=("${s}") &&
+      aup_t cp -p -- "${AUP_A}/gemini-agy" "${s}" && [[ $(aup_t sha256sum < "${s}") == "${AUP_SUM} "* ]] ||
+      { aup_fail "${now}" "could not keep the old pin"; return 1; }
+    AUP_BACK=${s}
+  fi
+  aup_t mv -Tf -- "${pt}" "${AUP_A}/gemini-agy" || { AUP_BACK=""; aup_fail "${now}" "could not switch the pin"; return 1; }
+  if ((AUP_READ)) && ! aup_reads; then
+    aup_restore || { printf 'agy update: agy %s cannot read your quota, and the old pin could not be put back\n' "${AUP_NEW}" >&2; return 1; }
+    aup_fail "${now}" "agy ${AUP_NEW} cannot read your quota on this login"
+    return 1
+  fi
+  AUP_BACK=""
   aup_t sync -- "${AUP_A}" && aup_prune "${d}" ||
     printf 'agy update: agy %s is pinned, but cleaning up after it failed\n' "${AUP_NEW}" >&2
-  printf 'agy update: %s -> %s\n' "${AUP_OLD}" "${AUP_NEW}" >&2
+  s=""
+  [[ -n ${ENGINE:-} ]] && ((!AUP_READ)) && s=" (unchecked: agy ${AUP_OLD} read no quota on this login either)"
+  printf 'agy update: %s -> %s%s\n' "${AUP_OLD}" "${AUP_NEW}" "${s}" >&2
 }
 
 aup_install() {
@@ -238,6 +267,7 @@ aup_install() {
   n=$(aup_t sha512sum < "${t}/a.tar.gz") && [[ ${n%% *} == "${AUP_SHA}" ]] ||
     { aup_fail "${now}" "the download does not match the release's SHA-512"; return 1; }
   aup_unpack "${t}" || { aup_fail "${now}" "the release holds no single agy for this machine"; return 1; }
+  aup_reads && AUP_READ=1
   aup_commit "${now}"
 }
 
@@ -245,7 +275,7 @@ aup_run() {
   local now a
   umask 077
   exec 3<&0 < /dev/null
-  AUP_TEMPS=() AUP_CAND="" AUP_DL=""
+  AUP_TEMPS=() AUP_CAND="" AUP_DL="" AUP_BACK="" AUP_READ=0
   declare -gA AUP_DECL=()
   trap aup_cleanup EXIT
   trap 'exit 129' HUP

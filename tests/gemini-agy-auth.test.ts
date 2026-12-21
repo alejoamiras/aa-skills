@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { auth, LIMITS, usage } from "../skills/gemini/engines/agy.ts";
-import { dropLogin, linkLogin, loginPath, parseUsage, subHome } from "../skills/gemini/engines/agy-sub.ts";
+import { copiesAt, dropLogin, linkLogin, loginPath, parseUsage, spareLogin, subHome } from "../skills/gemini/engines/agy-sub.ts";
 import { USAGE } from "./fixtures/agy-stub.ts";
 
 const UID = process.getuid?.() ?? 0;
@@ -27,6 +27,12 @@ function makeHome(): string {
   writeFileSync(join(home, ".config/gemini/.env"), "GEMINI_API_KEY=fake-key-aaaa-bbbb\n", { mode: 0o600 });
   return home;
 }
+// As a sign-in on agy 1.6.1 leaves a home: an empty marker, and the login under a second name.
+const MARK = join(".gemini", "antigravity-unified-session");
+const signInAgain = (home: string) => {
+  writeFileSync(join(subHome(home), MARK), "", { mode: 0o600 });
+  writeFileSync(loginPath(subHome(home)), "newer-fake-login-token\n", { mode: 0o600 });
+};
 const authFile = (home: string) => join(home, ".agents", "gemini-auth");
 const login = (home: string) => loginPath(subHome(home));
 // Moves path aside to <home>/<name> and leaves a link to it in its place.
@@ -51,6 +57,11 @@ describe("auth", () => {
         writeFileSync(authFile(h), "key\n");
         chmodSync(authFile(h), 0o664);
       }, 4, "is writable by group or others"],
+      ["the login under agy 1.6.1's second name, no first", (h) => {
+        unlinkSync(login(h));
+        signInAgain(h);
+      }, 0, "subscription"],
+      ["1.6.1's marker beside only the first name, which agy then does not read", (h) => writeFileSync(join(subHome(h), MARK), ""), 3, "note login"],
       ["a linked login", (h) => linked(h, login(h), "token"), 4, "is a link"],
       ["a login of mode 644", (h) => chmodSync(login(h), 0o644), 4, "is not mode 600"],
       ["a sub of mode 755", (h) => chmodSync(subHome(h), 0o755), 4, "is open to group or others"],
@@ -93,6 +104,24 @@ describe("the login's link", () => {
     linked(q, join(q, ".gemini"), "aside");
     expect(() => linkLogin(q, login(home), UID)).toThrow("is not a real directory");
     expect(lstatSync(login(home)).isFile()).toBe(true);
+  });
+
+  test("the link takes the login's name and the private home its marker, both ways; drop clears a file at either name", () => {
+    const home = makeHome();
+    const first = login(home);
+    expect(spareLogin(home)).toBeUndefined();
+    signInAgain(home);
+    expect([login(home) === first, spareLogin(home)]).toEqual([false, first]);
+    const p = priv();
+    for (const [target, marked] of [[login(home), true], [first, false], [login(home), true]] as const) {
+      const h = linkLogin(p, target, UID);
+      expect([h.leaf, loginPath(p), readlinkSync(h.leaf), gone(join(p, MARK))]).toEqual([h.leaf, h.leaf, target, !marked]);
+      const other = h.leaves.find((l) => l !== h.leaf) ?? "";
+      writeFileSync(other, "agy moved it", { mode: 0o600 });
+      expect(copiesAt(h)).toEqual([other]);
+      expect([dropLogin(h), ...h.leaves.map(gone)]).toEqual([undefined, true, true]);
+    }
+    expect([readFileSync(login(home), "utf8"), readFileSync(first, "utf8")]).toEqual(["newer-fake-login-token\n", "fake-login-token\n"]);
   });
 
   test("a dir above the leaf swapped for a link after the link: drop removes nothing, the real login or another dir's link alike", () => {

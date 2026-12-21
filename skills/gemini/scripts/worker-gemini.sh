@@ -434,13 +434,15 @@ gw_launch() {
 # --- send -----------------------------------------------------------------------------------------------------------
 gw_send() {
   (($# == 2)) || gw_die 2 "usage: worker-gemini.sh send <slug> <file>"
-  local slug="$1" file="$2" dir owner me tmp seen v
+  local slug="$1" file="$2" dir owner me tmp seen v l
   gw_valid_slug "${slug}" || gw_die 2 "invalid worker name: ${slug}"
   # By identity only: this script never reads the key file or the login. The pump takes both from the passwd home.
   for v in "$(getent passwd "${UID}" | cut -d: -f6)" "${HOME}"; do
     [[ -n ${v} && ${file} -ef ${v}/.config/gemini/.env ]] && gw_die 2 "refusing the key file as a message: never send a secret to a worker"
-    [[ -n ${v} && ${file} -ef ${v}/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token ]] &&
-      gw_die 2 "refusing the subscription login as a message: never send a secret to a worker"
+    # agy has renamed its login between versions, so every name it may be under counts.
+    for l in "${v}/.gemini-accounts/sub/.gemini/antigravity-cli/"*oauth-token*; do
+      [[ -n ${v} && ${file} -ef ${l} ]] && gw_die 2 "refusing the subscription login as a message: never send a secret to a worker"
+    done
   done
   [[ -f ${file} && -r ${file} ]] || gw_die 2 "not a readable regular file: ${file}"
   (($(stat -L -c %s -- "${file}") <= MESSAGE_MAX)) || gw_die 2 "over 256 KiB: ${file}"

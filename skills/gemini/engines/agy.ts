@@ -19,7 +19,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { type Auth, blank, EFFORT_RULE, EFFORTS, Log, publish, readKey, selectedAuth, takes, Unselected } from "./api.ts";
 import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
-import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
+import { copiesAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, parseUsage, spareLogin, splitPieces, subHome } from "./agy-sub.ts";
 import {
   conversationOf, fit, isObj, isStep, type Json, jsonHead, lines, paneText, type Result, resultOf, safe, stepDone, stepIndex, tail, textStep, toolDone,
   UUID, userEvent, withText,
@@ -1127,15 +1127,16 @@ function makeHome(priv: string, auth: Auth) {
   if (auth === "key") writeFileSync(settingsPath(priv), '{"modelProvider":"gemini"}\n', { flag: "wx", mode: 0o600 });
 }
 
-// Every piece of the login's text, and of a regular file agy left at the link's path (a refresh by rename), is hidden
-// raw, with each / written \/ (the one JSON escape its alphabet allows), and as the redaction helpers' JSON escaping
+// Every piece of the login's text, of an earlier sign-in's beside it, and of a regular file agy left at either of the
+// link's names (a refresh by rename), is hidden raw, with each / written \/ (the one JSON escape its alphabet allows), and as the redaction helpers' JSON escaping
 // writes that form (\\/); pieces holds every form, so incoming text is checked against each. Each read is bounded,
 // after its dirs pass.
 function hideLogin(d: Deps, log: Log, pieces: Set<string>, link?: LoginLink) {
-  const copy = link && copyAt(link);
+  const spare = spareLogin(d.home);
   const texts = [readChecked(checkLogin(d), NEXT.login, loginRule(d.uid), LOGIN_MAX)];
-  // agy picks a renamed file's mode; owned by this uid in a private dir is enough to read it.
-  if (copy) texts.push(readChecked(copy, NEXT.login, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined), LOGIN_MAX));
+  // agy picks these files' modes; owned by this uid in a private dir is enough to read one.
+  for (const copy of [...(link ? copiesAt(link) : []), ...(spare ? [spare] : [])])
+    texts.push(readChecked(copy, NEXT.login, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined), LOGIN_MAX));
   for (const piece of texts.flatMap(splitPieces)) {
     const escaped = piece.replaceAll("/", "\\/");
     for (const form of [piece, escaped, escaped.replaceAll("\\", "\\\\")]) {

@@ -696,6 +696,20 @@ describe("run on the subscription", () => {
     expect(await s.unopened()).toBe(true);
   }, 30_000);
 
+  test("a sign-in on agy 1.6.1: agy finds the login under its second name, and an earlier login's pieces are hidden and refused too", async () => {
+    const home = makeHome();
+    const s = subscribe(home);
+    const NEWER = "ya.NewerAccessPieceOscarPapa";
+    const second = `${s.login}-unified`;
+    writeFileSync(join(s.sub, ".gemini", "antigravity-unified-session"), "");
+    writeFileSync(second, `{"access_token":"${NEWER}"}\n`, { mode: 0o600 });
+    const x = setup({ home });
+    const r = await go(x, { auth: "subscription", cfg: { refresh: "rename", script: [{ answer: `${NEWER} ${ACCESS}` }, { result: "SUCCESS", response: `${NEWER} ${ACCESS}` }] } });
+    expect([r.code, records(x)[0].login, r.response, gone(join(x.dir, "home", `${LEAF}-unified`)), private600(second)]).toEqual([0, "link", "[redacted] [redacted]", true, true]);
+    const p = await go(setup({ home }), { auth: "subscription", prompt: `quoting ${REFRESH}` });
+    expect([p.code, p.spawns]).toEqual([2, 0]);
+  }, 30_000);
+
   test("the login's pieces are hidden from the turn's start; a refresh's new piece, in place or by rename, from the answer and result.json", async () => {
     for (const refresh of ["inplace", "rename"]) {
       const home = makeHome();

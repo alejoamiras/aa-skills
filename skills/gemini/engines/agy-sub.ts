@@ -1,11 +1,18 @@
 // Nothing here reads a file: agy.ts reads the login only through its own checked open.
-import { lstatSync, type Stats, symlinkSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, rmSync, type Stats, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 
 export const LOGIN_MAX = 64 * 1024;
 const LOGIN_DIR = join(".gemini", "antigravity-cli");
 export const subHome = (home: string) => join(home, ".gemini-accounts", "sub");
-export const loginPath = (base: string) => join(base, LOGIN_DIR, "antigravity-oauth-token");
+// agy reads and writes the second name where its home holds this empty file, which a sign-in on 1.6.1 makes, and the
+// first name elsewhere, an older sign-in under 1.6.1 included.
+const LEAVES = ["antigravity-oauth-token", "antigravity-oauth-token-unified"];
+const UNIFIED = join(".gemini", "antigravity-unified-session");
+const loginPaths = (base: string) => LEAVES.map((leaf) => join(base, LOGIN_DIR, leaf));
+export const loginPath = (base: string) => loginPaths(base)[existsSync(join(base, UNIFIED)) ? 1 : 0];
+// The name agy does not read now, when a file is there: an earlier sign-in's login, which may still be valid.
+export const spareLogin = (home: string) => loginPaths(subHome(home)).find((p) => p !== loginPath(subHome(home)) && lstatSync(p, { throwIfNoEntry: false })?.isFile());
 
 export const loginRule = (uid: number) => (st: Pick<Stats, "uid" | "mode" | "size">) =>
   st.uid !== uid ? `is not owned by uid ${uid}` : (st.mode & 0o777) !== 0o600 ? "is not mode 600" : st.size < 1 || st.size > LOGIN_MAX ? `is empty or over ${LOGIN_MAX} bytes` : undefined;
@@ -52,7 +59,8 @@ export function findLogin(home: string, uid: number): { login: string } | Miss {
   return why ? { why: `${login} ${why}`, absent: false } : { login };
 }
 
-export type LoginLink = { leaf: string; uid: number; dirs: Dir[] };
+// leaves: both names, since a turn's agy can write either; the link is at leaf.
+export type LoginLink = { leaf: string; leaves: string[]; uid: number; dirs: Dir[] };
 
 // The first of the three dirs that is no longer the real dir the link was made in: through it the leaf's name reaches
 // another dir, where even a link is not ours and a file can be the login itself.
@@ -62,33 +70,40 @@ const moved = (h: LoginLink) =>
     return "why" in now || now.dev !== d.dev || now.ino !== d.ino;
   });
 
-// The leaf when it is a regular file under the link's own dirs, as a refresh by rename would leave it.
-export const copyAt = (h: LoginLink) => (!moved(h) && lstatSync(h.leaf, { throwIfNoEntry: false })?.isFile() ? h.leaf : undefined);
+// Each name that is a regular file under the link's own dirs, as a refresh by rename would leave it.
+export const copiesAt = (h: LoginLink) => (moved(h) ? [] : h.leaves.filter((p) => lstatSync(p, { throwIfNoEntry: false })?.isFile()));
 
-// Nothing goes unless the three dirs are unmoved; then a link or a file goes. Never throws; anything it leaves comes
-// back as a note.
+// At both names, nothing goes unless the three dirs are unmoved; then a link or a file goes. Never throws; anything it
+// leaves comes back as a note.
 export function dropLogin(h: LoginLink): string | undefined {
-  try {
-    const m = moved(h);
-    if (m) return `${h.leaf} is left in place: ${m.path} is no longer the real dir the link was made in`;
-    const st = lstatSync(h.leaf, { throwIfNoEntry: false });
-    if (!st) return undefined;
-    if (!st.isSymbolicLink() && !st.isFile()) return `${h.leaf} is left in place: it is neither a link nor a file`;
-    unlinkSync(h.leaf);
-    return undefined;
-  } catch (e) {
-    return `${h.leaf} is left in place: ${(e as { code?: string }).code ?? "error"}`;
-  }
+  const drop = (leaf: string) => {
+    try {
+      const m = moved(h);
+      if (m) return `${leaf} is left in place: ${m.path} is no longer the real dir the link was made in`;
+      const st = lstatSync(leaf, { throwIfNoEntry: false });
+      if (!st) return undefined;
+      if (!st.isSymbolicLink() && !st.isFile()) return `${leaf} is left in place: it is neither a link nor a file`;
+      unlinkSync(leaf);
+      return undefined;
+    } catch (e) {
+      return `${leaf} is left in place: ${(e as { code?: string }).code ?? "error"}`;
+    }
+  };
+  return h.leaves.map(drop).filter(Boolean).join("; ") || undefined;
 }
 
 // Before a turn's spawn: priv's three dirs must be real dirs of uid, and what a killed turn left at the leaf goes by
-// dropLogin's rule, so a throw here refuses the turn with nothing sent.
+// dropLogin's rule, so a throw here refuses the turn with nothing sent. The link takes the login's own name, and
+// UNIFIED is made or removed to match, so agy looks for the name it finds.
 export function linkLogin(priv: string, login: string, uid: number): LoginLink {
   const dirs = loginDirs(priv, uid);
   if ("why" in dirs) throw new Error(dirs.why);
-  const h = { leaf: loginPath(priv), uid, dirs };
+  const h = { leaf: join(priv, LOGIN_DIR, basename(login)), leaves: loginPaths(priv), uid, dirs };
   const left = dropLogin(h);
   if (left) throw new Error(left);
+  const mark = join(priv, UNIFIED);
+  rmSync(mark, { force: true });
+  if (basename(login) === LEAVES[1]) writeFileSync(mark, "", { flag: "wx", mode: 0o600 });
   symlinkSync(login, h.leaf);
   return h;
 }

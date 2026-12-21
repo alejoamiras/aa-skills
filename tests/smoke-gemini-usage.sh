@@ -363,9 +363,16 @@ if command -v script > /dev/null && command -v tmux > /dev/null && command -v jq
   gus_t "login: under a terminal, CLAUDECODE alone exits 2, nothing started" sh -c '[ "$(cat "$1.rc")" = 2 ] && grep -q "CLAUDECODE is set" "$1.out" &&
     [ "$0" = 0 ] && [ -e "$2" ]' "$(gus_calls)" "$S/l2" "$SNAP"
   "${NOAGENT[@]}" script -qec "$GU login" /dev/null < /dev/null > "$S/l3.out" 2>&1; echo "$?" > "$S/l3.rc"
-  gus_t "login: the owner's run reaches signin through worker-gemini.sh, drops the snapshot and finds the login" sh -c '[ "$(cat "$1.rc")" = 0 ] &&
-    [ "$(cut -d" " -f2- "$2")" = "signin $3" ] && [ ! -e "$4" ] && [ -f "$5" ] && grep -q "^signed in" "$1.out"' _ "$S/l3" "$E/calls" \
-    "$HOME/.cache/gemini-worker/.tui" "$SNAP" "$LOGIN"
+  gus_t "login: the owner's run reaches signin through worker-gemini.sh, then says what a new reading says" sh -c '[ "$(cat "$1.rc")" = 0 ] &&
+    [ "$(cut -d" " -f2- "$2" | paste -sd, -)" = "signin $3,usage" ] && [ "$(cut -f1,3,6 "$4")" = "$(printf "80\t90\t-")" ] &&
+    grep -q "^signed in: 80% of the week and 90% of the 5h left" "$1.out"' _ "$S/l3" "$E/calls" \
+    "$HOME/.cache/gemini-worker/.tui" "$SNAP"
+  gus_fresh
+  gus_answer "note login" 3 && echo "$LOGIN-elsewhere" > "$E/login"
+  "${NOAGENT[@]}" script -qec "$GU login" /dev/null < /dev/null > "$S/l5.out" 2>&1; echo "$?" > "$S/l5.rc"
+  gus_t "login: a sign-in the engine cannot find exits 1 and names the file agy wrote" sh -c '[ "$(cat "$1.rc")" = 1 ] && ! grep -q "^signed in" "$1.out" &&
+    grep -q "^agy wrote antigravity-oauth-token-elsewhere: if you did sign in" "$1.out"' _ "$S/l5"
+  rm -f "$LOGIN-elsewhere"; echo "$LOGIN" > "$E/login"
   # A Codex session's own marker.
   gus_fresh
   gus_snap 87 +259000 99 +7980 -60 - > "$SNAP"
