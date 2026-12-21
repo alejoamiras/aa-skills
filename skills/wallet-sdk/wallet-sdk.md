@@ -55,7 +55,7 @@
   - [Waiting for Block Sync / Proof](#waiting-for-block-sync--proof)
 - [Gotchas & Lessons Learned (from real integration)](#gotchas--lessons-learned-from-real-integration)
   - [ChainInfo: correct values AND correct types](#chaininfo-correct-values-and-correct-types)
-  - [Account objects: handle multiple shapes](#account-objects-handle-multiple-shapes)
+  - [Account objects are `{ alias, item }` wrappers](#account-objects-are--alias-item--wrappers)
   - [`requestCapabilities` MUST be the primary flow for external wallets](#requestcapabilities-must-be-the-primary-flow-for-external-wallets)
   - [Don't send empty `contracts` array in capabilities](#dont-send-empty-contracts-array-in-capabilities)
   - [`WalletProvider.icon` may be undefined](#walletprovidericon-may-be-undefined)
@@ -213,9 +213,9 @@ const wallet = await pending.confirm();  // Returns a Wallet instance
 After confirming the secure channel, request capabilities to get accounts and declare what your app needs:
 
 ```typescript
-import type { AppCapabilities, WalletCapabilities, GrantedAccountsCapability } from '@aztec-labs/aztec.js/wallet';
-import type { Wallet, Aliased } from '@aztec-labs/aztec.js/wallet';
+import type { Aliased, AppCapabilities } from '@aztec-labs/aztec.js/wallet';
 import type { AztecAddress } from '@aztec-labs/aztec.js/addresses';
+import { requestAccounts } from './services/requestAccounts';
 
 const manifest: AppCapabilities = {
   version: '1.0',
@@ -267,19 +267,15 @@ const manifest: AppCapabilities = {
   ],
 };
 
-const capabilities: WalletCapabilities = await wallet.requestCapabilities(manifest);
+// requestAccounts() is defined in "Fallback: requestCapabilities() → getAccounts()". It throws when the user
+// denies the request: show the error and let the user retry.
+// Each account is { alias: string, item: AztecAddress }
+const accounts: Aliased<AztecAddress>[] = await requestAccounts(wallet, manifest);
 
-// Extract granted accounts
-const accountsCap = capabilities.granted.find(
-  (c): c is GrantedAccountsCapability => c.type === 'accounts'
-);
-
-if (!accountsCap || accountsCap.accounts.length === 0) {
+if (accounts.length === 0) {
+  // The user shared no account: say so and let them ask again. Do not call getAccounts() here.
   throw new Error('No accounts granted');
 }
-
-// accounts is Aliased<AztecAddress>[] — each has { alias: string, item: AztecAddress }
-const accounts: Aliased<AztecAddress>[] = accountsCap.accounts;
 
 // Use the only account, or let the user pick one by alias
 const selectedAccount = accounts.length === 1 ? accounts[0] : await pickAccount(accounts);
@@ -534,14 +530,22 @@ export function useWallet() {
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import type { WalletProvider, PendingConnection } from '@aztec-labs/wallet-sdk/manager';
 import { hashToEmoji } from '@aztec-labs/wallet-sdk/crypto';
-import type { Aliased, AppCapabilities, GrantedAccountsCapability, Wallet } from '@aztec-labs/aztec.js/wallet';
+import type { Aliased, AppCapabilities, Wallet } from '@aztec-labs/aztec.js/wallet';
 import type { AztecAddress } from '@aztec-labs/aztec.js/addresses';
 import { useWallet } from '../contexts/WalletContext';
+import { requestAccounts } from '../services/requestAccounts';  // see "Fallback: requestCapabilities() → getAccounts()"
 
-type Phase = 'discovering' | 'verifying' | 'requesting' | 'selecting-account' | 'connected';
+type Phase =
+  | 'discovering'
+  | 'verifying'
+  | 'requesting'
+  | 'request-failed'  // denied, or the wallet failed
+  | 'no-accounts'     // granted, but no account shared
+  | 'selecting-account'
+  | 'connected';
 
 // The modal owns a connection until an account is chosen; only then does the context get it
-type Attempt = { provider: WalletProvider; pending?: PendingConnection; wallet?: Wallet };
+type Attempt = { provider: WalletProvider; pending?: PendingConnection; wallet?: Wallet; requesting?: boolean };
 
 export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const { discoverWallets, initiateConnection, completeConnection } = useWallet();
@@ -549,6 +553,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   const [discoveredWallets, setDiscoveredWallets] = useState<WalletProvider[]>([]);
   const [emojiGrid, setEmojiGrid] = useState<string>('');
   const [accounts, setAccounts] = useState<Aliased<AztecAddress>[]>([]);
+  const [requestError, setRequestError] = useState('');
   const [discoveryRun, setDiscoveryRun] = useState(0);
   const runRef = useRef(0);
   const providerRunRef = useRef(new WeakMap<WalletProvider, number>());
@@ -627,23 +632,32 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
       const wallet = await pending.confirm();
       if (attemptRef.current !== attempt) return void attempt.provider.disconnect().catch(() => {});
       attempt.wallet = wallet;
-
-      // A wallet without requestCapabilities() fails here: see "Fallback: requestCapabilities() → getAccounts()"
-      const capabilities = await wallet.requestCapabilities(manifest);
-      if (attemptRef.current !== attempt) return;  // endAttempt() has started its disconnect
-      const granted = capabilities.granted.find(
-        (c): c is GrantedAccountsCapability => c.type === 'accounts'
-      )?.accounts ?? [];
-
-      if (granted.length === 0) throw new Error('No accounts granted');
-      if (granted.length === 1) {
-        handleSelectAccount(granted[0].item);
-      } else {
-        setAccounts(granted);
-        setPhase('selecting-account');
-      }
     } catch {
       if (attemptRef.current === attempt) restart();
+      return;
+    }
+    await requestAccess();
+  };
+
+  // Also the user's retry: the channel is already verified, so asking again needs no new handshake
+  const requestAccess = async () => {
+    const attempt = attemptRef.current;
+    if (!attempt?.wallet || attempt.requesting) return;
+    attempt.requesting = true;
+    setPhase('requesting');
+    try {
+      const granted = await requestAccounts(attempt.wallet, manifest);
+      if (attemptRef.current !== attempt) return;  // endAttempt() has started its disconnect
+      if (granted.length === 1) return handleSelectAccount(granted[0].item);
+      setAccounts(granted);
+      setPhase(granted.length === 0 ? 'no-accounts' : 'selecting-account');
+    } catch (error) {
+      if (attemptRef.current !== attempt) return;
+      if (attempt.provider.isDisconnected()) return restart();
+      setRequestError(error instanceof Error ? error.message : String(error));
+      setPhase('request-failed');
+    } finally {
+      attempt.requesting = false;
     }
   };
 
@@ -693,6 +707,24 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
         <div>
           <p>Approve the request in your wallet...</p>
           <button onClick={restart}>Cancel</button>
+        </div>
+      );
+
+    case 'request-failed':
+      return (
+        <div>
+          <p>The wallet request failed: {requestError}</p>
+          <button onClick={requestAccess}>Try Again</button>
+          <button onClick={restart}>Choose Another Wallet</button>
+        </div>
+      );
+
+    case 'no-accounts':
+      return (
+        <div>
+          <p>You shared no accounts. Select at least one in your wallet.</p>
+          <button onClick={requestAccess}>Ask Again</button>
+          <button onClick={restart}>Choose Another Wallet</button>
         </div>
       );
 
@@ -905,24 +937,33 @@ Set `canCreateAuthWit: true` on the accounts capability **only** if your app cre
 
 #### Fallback: `requestCapabilities()` → `getAccounts()`
 
-Not all wallets may support `requestCapabilities()` yet. Always fall back to `getAccounts()` for account discovery:
+Fall back to `getAccounts()` only when the wallet does not implement `requestCapabilities()`. A denial or a grant with zero accounts is the user's answer: `getAccounts()` would ask them again through a second dialog. Surface those instead, and ask again only when the user chooses to.
 
 ```typescript
-let accounts = []
-try {
-  const capabilities = await wallet.requestCapabilities(manifest)
-  const accountsCap = capabilities.granted.find(c => c.type === 'accounts')
-  accounts = accountsCap?.accounts ?? []
-} catch {
-  console.warn('requestCapabilities not supported, falling back to getAccounts')
+// src/services/requestAccounts.ts
+import type { AztecAddress } from '@aztec-labs/aztec.js/addresses';
+import type { Aliased, AppCapabilities, GrantedAccountsCapability, Wallet } from '@aztec-labs/aztec.js/wallet';
+
+// The SDK has no error code for this. BaseWallet's default throws 'Not implemented', and the providers wrap a wallet's
+// error as new Error(jsonStringify(error)), so only a substring matches. Recheck the text on each SDK bump.
+function isRequestCapabilitiesUnsupported(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('Not implemented');
 }
 
-if (accounts.length === 0) {
-  accounts = await wallet.getAccounts()
+// Returns [] when the user shares no account; throws on a denial or any other failure
+export async function requestAccounts(wallet: Wallet, manifest: AppCapabilities): Promise<Aliased<AztecAddress>[]> {
+  try {
+    const capabilities = await wallet.requestCapabilities(manifest);
+    const accountsCap = capabilities.granted.find((c): c is GrantedAccountsCapability => c.type === 'accounts');
+    return accountsCap?.accounts ?? [];
+  } catch (error) {
+    if (!isRequestCapabilitiesUnsupported(error)) throw error;
+    return wallet.getAccounts();
+  }
 }
 ```
 
-This ensures compatibility with wallets that haven't implemented the capability protocol. The app still works — it just won't get pre-authorized permissions and may see more per-operation popups.
+The fallback keeps the app compatible with wallets that haven't implemented the capability protocol. The app still works there: it just won't get pre-authorized permissions and may see more per-operation popups.
 
 #### The Capability Response Tells You What Was Actually Granted
 
@@ -1334,6 +1375,7 @@ The emoji grid verifies the **secure channel** (anti-MITM), not the account. Aft
 2. Parse the granted accounts from the capability response
 3. If 1 account → auto-select (no extra UI, seamless)
 4. If >1 accounts → show account selector modal
+5. If 0 accounts → say so and let the user ask again (never call `getAccounts()` instead)
 
 This separation means **account switching never re-verifies** — the `Wallet` session persists, only the adapter rebuilds.
 
@@ -1425,7 +1467,7 @@ export async function createWalletAdapter(context: WalletContext) {
     // Fallback only — shouldn't happen in normal flow. Never guess among several accounts.
     const accounts = await context.sdkWallet.getAccounts()
     if (accounts.length !== 1) throw new Error('No account selected')
-    account = 'item' in accounts[0] ? accounts[0].item : accounts[0]
+    account = accounts[0].item
   }
   // ... build adapter with explicit account
 }
@@ -1569,21 +1611,19 @@ const nodeInfo = await node.getNodeInfo();
 const chainInfo = { chainId: new Fr(nodeInfo.l1ChainId), version: new Fr(nodeInfo.rollupVersion) };
 ```
 
-### Account objects: handle multiple shapes
+### Account objects are `{ alias, item }` wrappers
 
-`wallet.getAccounts()` and `requestCapabilities` granted accounts can return different object shapes depending on the wallet implementation:
-- `AztecAddress` instances (`.toString()` gives the `0x` hex string)
-- `CompleteAddress` objects (have `.address` property)
-- `Aliased<AztecAddress>` with `.item` — e.g. `{ alias: "main account", item: AztecAddress }` (Aztec Keychain). **Note**: `.item` is an `AztecAddress` object, NOT a string — even though `JSON.stringify()` shows it as a hex string (via `toJSON()`).
-- `Aliased<AztecAddress>` with `.address` — e.g. `{ alias: "...", address: AztecAddress }`
-- Raw hex strings
+The SDK contract for `wallet.getAccounts()` and for the accounts granted by `requestCapabilities()` is `Aliased<AztecAddress>`: `{ alias: string, item: AztecAddress }`. The SDK's wallet providers check every response against that schema, so code against it and read `account.item`.
 
-**Critical**: `AztecAddress` and `Fr` give their `0x` hex string from both `toString()` and `toJSON()`; the wrappers do not. An `Aliased` wrapper gives `"[object Object]"`, and a `CompleteAddress` gives its whole serialized form, not the address. Unwrap before you interpolate or call `String()`:
+**Critical**: `.item` is an `AztecAddress` object, NOT a string, even though `JSON.stringify()` shows it as a hex string (via `toJSON()`). `AztecAddress` and `Fr` give their `0x` hex string from both `toString()` and `toJSON()`; the wrapper does not: it gives `"[object Object]"`. Unwrap before you interpolate or call `String()`.
+
+Only addresses from **outside the wallet-sdk** (app state, URLs, legacy injected wallets) come in other shapes. Normalize those for display with a helper, and never use it on wallet-sdk accounts:
 
 ```typescript
+// For addresses from outside the wallet-sdk only
 function extractAddress(a: any): string {
   if (typeof a === 'string') return a;
-  // Aliased wrappers: .item or .address are AztecAddress objects, not strings
+  // A wrapper's .item or .address (e.g. CompleteAddress) is an AztecAddress object, not a string
   const inner = a?.item ?? a?.address;
   if (inner) return extractAddress(inner);
   return a.toString();
@@ -1599,62 +1639,51 @@ function extractAddress(a: any): string {
 
 The capabilities-first flow also reduces authorization friction: subsequent `simulateTx`, `sendTx`, etc. calls are auto-approved based on the granted capabilities instead of showing individual permission dialogs.
 
-Always wrap `requestCapabilities` with a fallback to `getAccounts` for wallets that don't support it.
+Fall back to `getAccounts()` only for a wallet that doesn't implement `requestCapabilities()`, never after a denial or a zero-account grant. `requestAccounts()` in "Fallback: `requestCapabilities()` → `getAccounts()`" does this.
 
 **Best practice: use scoped capabilities** — declare exactly which contract functions your app needs instead of wildcards. This gives users a clear picture of permissions and limits blast radius. See the DEX example above for the recommended pattern. Use `ContractFunctionPattern` (`{ contract: AztecAddress, function: string }`) for each allowed function — one entry per function, not a methods array.
 
 ```typescript
 const wallet = await pendingConnection.confirm();
 
-// Primary flow: request scoped capabilities (accounts + specific permissions)
-let accounts: Aliased<AztecAddress>[] = [];
-try {
-  const capabilities = await wallet.requestCapabilities({
-    version: '1.0' as const,
-    metadata: {
-      name: 'My App',
-      version: '1.0.0',
-      description: 'App description',
-      url: window.location.origin,
-    },
-    capabilities: [
-      { type: 'accounts', canGet: true },
-      // Scope to the specific contracts your app interacts with
-      { type: 'contracts', contracts: [tokenAddress, bridgeAddress], canRegister: true },
-      {
-        type: 'simulation',
-        utilities: {
-          scope: [
-            { contract: tokenAddress, function: 'balance_of_private' },
-          ],
-        },
-        transactions: {
-          scope: [
-            { contract: tokenAddress, function: 'balance_of_public' },
-          ],
-        },
-      },
-      {
-        type: 'transaction',
+// Scoped capabilities: accounts + specific permissions
+const manifest: AppCapabilities = {
+  version: '1.0',
+  metadata: {
+    name: 'My dApp',
+    version: '1.0.0',
+    description: 'App description',
+    url: window.location.origin,
+  },
+  capabilities: [
+    { type: 'accounts', canGet: true },
+    // Scope to the specific contracts your app interacts with
+    { type: 'contracts', contracts: [tokenAddress, bridgeAddress], canRegister: true },
+    {
+      type: 'simulation',
+      utilities: {
         scope: [
-          { contract: tokenAddress, function: 'transfer' },
-          { contract: bridgeAddress, function: 'claim_public' },
+          { contract: tokenAddress, function: 'balance_of_private' },
         ],
       },
-    ],
-  });
-  const accountsCap = capabilities.granted.find(
-    (c: { type: string }) => c.type === 'accounts'
-  ) as GrantedAccountsCapability | undefined;
-  accounts = accountsCap?.accounts ?? [];
-} catch (err) {
-  console.warn('requestCapabilities failed, falling back to getAccounts:', err);
-}
+      transactions: {
+        scope: [
+          { contract: tokenAddress, function: 'balance_of_public' },
+        ],
+      },
+    },
+    {
+      type: 'transaction',
+      scope: [
+        { contract: tokenAddress, function: 'transfer' },
+        { contract: bridgeAddress, function: 'claim_public' },
+      ],
+    },
+  ],
+};
 
-// Fallback for wallets that don't support capabilities
-if (accounts.length === 0) {
-  accounts = await wallet.getAccounts();
-}
+// Throws on a denial: show the error and let the user retry. An empty array means no account was shared.
+const accounts = await requestAccounts(wallet, manifest);
 ```
 
 > **Note on wildcards**: The SDK types accept `'*'` as `scope` value for simulation/transaction capabilities (e.g. `scope: '*'`), but scoped patterns are strongly preferred for production apps. Only use wildcards during prototyping.
@@ -1859,15 +1888,7 @@ import { Contract } from '@aztec-labs/aztec.js/contracts';
 
 ```typescript
 const accounts = await wallet.getAccounts();
-const rawAccount: any = accounts[0];
-// Unwrap the Aliased wrapper — try .item first (most common), then .address, then raw
-const aztecAddr = rawAccount?.item ?? rawAccount?.address ?? rawAccount;
-// Now safe to convert to string
-const addressStr = typeof aztecAddr === 'string'
-  ? aztecAddr
-  : typeof aztecAddr?.toString === 'function'
-    ? aztecAddr.toString()
-    : String(aztecAddr);
+const addressStr = accounts[0].item.toString();  // `0x${string}`
 ```
 
 ### Defer wallet discovery to user action, not page load
