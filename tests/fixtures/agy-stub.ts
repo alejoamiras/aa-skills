@@ -100,9 +100,13 @@ const usage3 = ([input, output, cached]: [number, number, number]) => ({
 });
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+// The login's name as agy 1.6.1 picks it: the second where the home holds the marker a sign-in makes.
+const leafOf = (home: string) =>
+  join(home, ".gemini", "antigravity-cli", existsSync(join(home, ".gemini", "antigravity-unified-session")) ? "antigravity-oauth-token-unified" : "antigravity-oauth-token");
+
 // The login's text after the refresh, as read back through HOME.
 function refreshed(how: "inplace" | "rename"): string {
-  const leaf = join(process.env.HOME ?? "", ".gemini", "antigravity-cli", "antigravity-oauth-token");
+  const leaf = leafOf(process.env.HOME ?? "");
   const text = `${readFileSync(leaf, "utf8")}${REFRESHED}\n`;
   if (how === "inplace") writeFileSync(leaf, text);
   else {
@@ -194,7 +198,7 @@ function stub() {
   child?.unref();
   // Read only with a key in the environment, so a subscription run's FIFO in the key file's place stays unopened.
   const keyFile = process.env.GEMINI_API_KEY === undefined ? "" : readFileSync(join(owner, ".config", "gemini", ".env"), "utf8").trim().replace(/^GEMINI_API_KEY=/, "");
-  const entry = lstatSync(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), { throwIfNoEntry: false });
+  const entry = lstatSync(leafOf(home), { throwIfNoEntry: false });
   const agentDir = join(home, ".gemini", "config", "agents");
   const agents = existsSync(agentDir) ? Object.fromEntries(readdirSync(agentDir).map((n) => [n, readFileSync(join(agentDir, n), "utf8")])) : null;
   writeFileSync(at(".json"), JSON.stringify({

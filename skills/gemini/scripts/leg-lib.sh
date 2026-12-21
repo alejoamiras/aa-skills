@@ -42,8 +42,7 @@ gl_key_file() {
   for h in "$(getent passwd "${UID}" 2> /dev/null | cut -d: -f6)" "${HOME}"; do
     [[ -n ${h} ]] || continue
     [[ $1 -ef ${h}/.config/gemini/.env ]] && gl_die 2 "refusing the key file as a prompt: never send a secret to Gemini"
-    [[ $1 -ef ${h}/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token ]] &&
-      gl_die 2 "refusing the subscription login as a prompt: never send a secret to Gemini"
+    agy_login_is "$1" "${h}" && gl_die 2 "refusing the subscription login as a prompt: never send a secret to Gemini"
   done
 }
 

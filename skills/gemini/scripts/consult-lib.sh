@@ -15,20 +15,23 @@ gc_path() {
   PATH="$abs"
 }
 
-# Sources lib/consult.sh and admits the caller for kind $1 (consult_admit), or exits 2. Called before any argument check,
+# Sources lib/consult.sh and lib/agy-repo.sh and admits the caller for kind $1 (consult_admit), or exits 2. Called before any argument check,
 # so a refused caller gets its refusal whatever it passed. lib/ is found from this file's physical dir with builtins:
 # the review leg sets no GC_SKILL. A scripts dir copied out of the clone would reach whatever
 # sits three levels up, so only a regular file of this user's is sourced.
 gc_admit() {
-  local l
+  local l f
   case ${BASH_SOURCE[0]} in */*) l=${BASH_SOURCE[0]%/*} ;; *) l=. ;; esac
   l=$(cd -P -- "$l/../../../lib" 2> /dev/null && pwd -P) || l=""
-  if [[ -z $l || ! -O $l || ! -f $l/consult.sh || -L $l/consult.sh || ! -r $l/consult.sh || ! -O $l/consult.sh ]]; then
-    echo "ERROR: lib/consult.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
+  for f in consult.sh agy-repo.sh; do
+    [[ -n $l && -O $l && -f $l/$f && ! -L $l/$f && -r $l/$f && -O $l/$f ]] && continue
+    echo "ERROR: lib/$f is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" >&2
     exit 2
-  fi
+  done
   # shellcheck source=SCRIPTDIR/../../../lib/consult.sh
   . "$l/consult.sh" || exit 2
+  # shellcheck source=SCRIPTDIR/../../../lib/agy-repo.sh
+  . "$l/agy-repo.sh" || exit 2
   consult_admit "$1" || exit 2
 }
 
@@ -67,7 +70,7 @@ gc_secret() {
       echo "${2:-ERROR: refusing the key file as a prompt: never send a secret to Gemini}" >&2
       exit 2
     fi
-    if [[ "$1" -ef "$h/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token" ]]; then
+    if agy_login_is "$1" "$h"; then
       echo "${2:-ERROR: refusing the subscription login as a prompt: never send a secret to Gemini}" >&2
       exit 2
     fi

@@ -113,7 +113,10 @@ saup_run() {
   if [ $# -eq 0 ]; then
     (cd / && HOME="$H" && . "${LIB2:-$LIB}" && aup_run) < /dev/null 2> "$S/err"
   else
-    (cd / && HOME="$H" && . "${LIB2:-$LIB}" && aup_run) <<< "$1" 2> "$S/err"
+    # With an engine named in ENG, as worker-gemini.sh sets ENGINE, ENV_BIN and GW_ENV.
+    # shellcheck disable=SC2034 # the library reads them
+    (cd / && HOME="$H" && { [ -z "${ENG:-}" ] || { ENGINE=$ENG ENV_BIN=/usr/bin/env && GW_ENV=(WORKER_USER=me); }; } &&
+      . "${LIB2:-$LIB}" && aup_run) <<< "$1" 2> "$S/err"
   fi
 }
 
@@ -306,6 +309,41 @@ saup_case_commit() {
     "[ $rc -eq 143 ]"' && ! grep -q -- "->" "$S/err" && saup_installed 1.6.0 && saup_no_temps'
 }
 
+# A stand-in engine whose usage reads the quota only while the pin's version is listed in readable; hang makes it wait.
+saup_case_proof() {
+  local pid
+  ENG="$S/engine"
+  printf '%s\n' '#!/bin/bash' '[ "$*" = usage ] && [ "$WORKER_USER" = me ] || exit 2' \
+    "v=\$(sed -n 's/^version=//p' '$H/.agents/gemini-agy'); echo \"\$v\" >> '$S/engine.log'" \
+    "[ \"\$v\" = 1.6.0 ] && [ -e '$S/hang' ] && : > '$S/hung' && sleep 20" \
+    "[ \"\$v\" = 1.6.0 ] && [ -e '$S/byhand' ] && cat '$S/byhand' > '$H/.agents/gemini-agy'" \
+    "grep -qx \"\$v\" '$S/readable'" > "$ENG" && chmod 755 "$ENG" || return 1
+  saup_home && chmod 400 "$H/.agents/gemini-agy" && saup_offer 1.6.0 good && printf '1.5.15\n1.6.0\n' > "$S/readable" && saup_run y
+  saup_t "proof: a new agy that still reads the quota keeps the pin, read once before the switch and once after" eval \
+    'saup_said "agy update: 1.5.15 -> 1.6.0" && ! grep -q unchecked "$S/err" && saup_installed 1.6.0 && saup_no_temps &&
+      [ "$(paste -sd, "$S/engine.log")" = 1.5.15,1.6.0 ]'
+  saup_home && chmod 400 "$H/.agents/gemini-agy" && saup_offer 1.6.0 good && echo 1.5.15 > "$S/readable" && saup_run y
+  saup_t "proof: ...one that cannot gives the old pin back, mode and all, removes the new agy, declined" eval \
+    'saup_said "agy 1.6.0 cannot read your quota on this login; agy 1.5.15 starts as before" && saup_untouched && saup_declined 1.6.0 &&
+      [ "$(stat -c %a "$H/.agents/gemini-agy")" = 400 ]'
+  saup_home && saup_offer 1.6.0 good && echo 1.5.15 > "$S/readable" && sed 's/^version=.*/version=1.5.99/' "$H/.agents/gemini-agy" > "$S/byhand" && saup_run y
+  saup_t "proof: ...and leaves alone a pin the owner wrote during the check" eval \
+    'grep -qx version=1.5.99 "$S/byhand" && cmp -s "$S/byhand" "$H/.agents/gemini-agy" && saup_no_temps'
+  rm -f "$S/byhand"
+  saup_home && saup_offer 1.6.0 good && : > "$S/readable" && saup_run y
+  saup_t "proof: with no reading before the switch the update goes on, and says it is unchecked" eval \
+    'saup_said "1.5.15 -> 1.6.0 (unchecked: agy 1.5.15 read no quota on this login either)" && saup_installed 1.6.0'
+  saup_home && saup_offer 1.6.0 good && printf '1.5.15\n1.6.0\n' > "$S/readable" && : > "$S/hang" && rm -f "$S/hung" || return 1
+  saup_run y &
+  pid=$!
+  for _ in $(seq 100); do [ -e "$S/hung" ] && break; sleep 0.1; done
+  pkill -TERM -P "$pid"
+  wait "$pid"
+  saup_t "proof: TERM while the new agy is being checked gives the old pin back" eval '[ -e "$S/hung" ] && saup_untouched'
+  rm -f "$S/hang"
+  ENG=""
+}
+
 saup_case_second() {
   local p
   saup_home && saup_offer 1.6.0 good && (umask 002 && saup_run y) && p=$(sed -n 's/^path=//p' "$H/.agents/gemini-agy") &&
@@ -350,7 +388,7 @@ if ! saup_stubs || ! saup_fixtures; then
   echo "FAIL  fixture setup: stubs and archives"
   exit 1
 fi
-for c in yes declines cadence transport archive_cap refusals commit second sigint; do
+for c in yes declines cadence transport archive_cap refusals commit proof second sigint; do
   "saup_case_$c" || { echo "FAIL  $c: its setup failed"; FAIL=1; }
 done
 saup_t "curl's argv kept its shape in every call" test ! -e "$S/curl.bad"

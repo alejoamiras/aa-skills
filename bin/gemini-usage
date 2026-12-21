@@ -69,7 +69,7 @@ SESSION_FLOOR=10
 SKILL="${GU_BIN}/../skills/gemini"
 ENGINE="${SKILL}/engines/agy"
 WORKER="${SKILL}/scripts/worker-gemini.sh"
-LOGIN="${HOME}/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
+LOGIN_DIR="${HOME}/.gemini-accounts/sub/.gemini/antigravity-cli"
 
 # From HOME alone: the leg's gate runs with nothing else, and one dir keeps one snapshot and one lock for every caller.
 CACHE_DIR="${HOME}/.cache/gemini-usage"
@@ -356,6 +356,7 @@ gu_refresh() {
 
 gu_login() {
   local v rc=0
+  GU_WHY="" GU_NOTE=""
   (($# == 0)) || gu_die 2 "usage: gemini-usage login"
   gu_linux
   [[ -t 0 && -t 1 ]] || gu_die 2 "login runs only in your own terminal"
@@ -372,15 +373,28 @@ gu_login() {
   # A refused dir is not touched: a link in its place would aim the removal elsewhere.
   if gu_cache; then
     rm -f -- "${SNAPSHOT}"
+    # Its own probe, begun now: another's may have started on the login before this one. A reading, not a file, is the
+    # proof, since where agy keeps a login changes between its versions.
+    if take_refresh_lock || { gu_wait; take_refresh_lock; }; then
+      if gu_probe && gu_read; then
+        printf 'signed in: %s%% of the week and %s%% of the 5h left\n' "${GU_WL}" "${GU_SL}"
+        exit "${rc}"
+      fi
+      gu_read
+      GU_WHY=$(gu_note_text "${GU_NOTE}")
+    else
+      GU_WHY="another probe holds the lock; run gemini-usage"
+    fi
   else
     printf '%s: the quota snapshot was left in place: %s\n' "${TOOL}" "${GU_WHY}" >&2
   fi
-  if [[ -f ${LOGIN} && ! -L ${LOGIN} ]]; then
-    printf 'signed in: the subscription login is in ~/.gemini-accounts/sub\n'
-  else
-    printf 'not signed in: no login in ~/.gemini-accounts/sub\n'
-    ((rc)) || rc=1
+  printf 'no quota reading on this login: %s\n' "${GU_WHY}"
+  if [[ ${GU_NOTE} == login ]]; then
+    for v in "${LOGIN_DIR}"/*oauth-token*; do
+      [[ -f ${v} ]] && printf 'agy wrote %s: if you did sign in, this agy keeps its login where the gemini skill does not look\n' "${v##*/}"
+    done
   fi
+  ((rc)) || rc=1
   exit "${rc}"
 }
 

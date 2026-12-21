@@ -19,7 +19,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { type Auth, blank, EFFORT_RULE, EFFORTS, Log, publish, readKey, selectedAuth, takes, Unselected } from "./api.ts";
 import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
-import { copyAt, dropLogin, findLogin, LOGIN_MAX, type LoginLink, linkLogin, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
+import { copiesAt, dropLogins, findLogins, isLeaf, LOGIN_MAX, type LoginLinks, linkLogins, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
 import {
   conversationOf, fit, isObj, isStep, type Json, jsonHead, lines, paneText, type Result, resultOf, safe, stepDone, stepIndex, tail, textStep, toolDone,
   UUID, userEvent, withText,
@@ -389,19 +389,19 @@ function authOf(d: Pick<Deps, "home" | "uid">): Auth {
   }
 }
 
-function checkLogin(d: Pick<Deps, "home" | "uid">): string {
-  const r = findLogin(d.home, d.uid);
+function checkLogins(d: Pick<Deps, "home" | "uid">): string[] {
+  const r = findLogins(d.home, d.uid);
   if ("why" in r) throw new (r.absent ? NoLogin : Refusal)(r.why, NEXT.login);
-  return r.login;
+  return r.logins;
 }
 
-// home: the home a worker or tui runs agy in; the subscription's login is checked by its metadata alone.
-type Checked = { bin: Bin; auth: Auth; key: string | null; settings: string | null; home: string; login?: string };
+// home: the home a worker or tui runs agy in; the subscription's logins are checked by their metadata alone.
+type Checked = { bin: Bin; auth: Auth; key: string | null; settings: string | null; home: string; logins?: string[] };
 // The key is read only after the pin, the binary and the settings have passed.
 function checkAll(d: Deps, log: Log, auth: Auth): Checked {
   const bin = openPinned(d.home, d.uid);
   try {
-    if (auth === "subscription") return { bin, auth, key: null, settings: null, home: subHome(d.home), login: checkLogin(d) };
+    if (auth === "subscription") return { bin, auth, key: null, settings: null, home: subHome(d.home), logins: checkLogins(d) };
     const settings = readSettings(d.home);
     checkHomeConfig(d.home, true);
     let key: string;
@@ -432,7 +432,7 @@ function signinCheck(d: Deps): Checked {
         if (errCode(e) !== "EEXIST") throw new Refusal(`${dir} cannot be made (${errCode(e)})`, NEXT.login);
       }
     }
-    const r = findLogin(d.home, d.uid);
+    const r = findLogins(d.home, d.uid);
     if ("why" in r && !r.absent) throw new Refusal(r.why, NEXT.login);
     return { bin, auth: "subscription", key: null, settings: null, home: sub };
   } catch (e) {
@@ -446,7 +446,7 @@ function signinCheck(d: Deps): Checked {
 function ownHome(d: Deps, log: Log, c: Checked, pieces?: Set<string>): Checked {
   try {
     if (c.auth === "subscription") checkHomeConfig(c.home, true);
-    if (pieces && c.login) hideLogin(d, log, pieces);
+    if (pieces && c.logins) hideLogins(d, log, pieces, c.logins);
     return c;
   } catch (e) {
     closeSync(c.bin.fd);
@@ -588,7 +588,7 @@ class Worker {
     if (this.ended) return;
     const c = ownHome(this.d, this.log, checkAll(this.d, this.log, authOf(this.d)), this.pieces);
     this.key = c.key;
-    this.login = c.login !== undefined;
+    this.login = c.logins !== undefined;
     // agy runs a slash command a message quotes, and a quoted /goal re-prompts the model until an answer ends in <!-- GOAL_COMPLETE -->.
     const flags = [
       "--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands", "--model", this.a.model, "--effort", this.a.effort,
@@ -679,7 +679,7 @@ class Worker {
     this.errKept = null;
     if (!k?.bytes || this.ended) return;
     const read = attempt(() => {
-      if (this.login) hideLogin(this.d, this.log, this.pieces);
+      if (this.login) hideLogins(this.d, this.log, this.pieces);
       return true;
     }, false);
     if (!read) return;
@@ -769,7 +769,7 @@ class Worker {
     this.count = { tools: 0, toolErrors: 0, stderr: 0, steps: new Set() };
     if (snap) this.snap = snap;
     const paths = snap ? [...snap.files].filter(([p, sig]) => prev?.files.get(p) !== sig).map(([p]) => p) : null;
-    if (this.login) hideLogin(this.d, this.log, this.pieces);
+    if (this.login) hideLogins(this.d, this.log, this.pieces);
     const cap = this.a.cap;
     // num_turns 0 is agy's session-ending error, whose zero usage is no reading; agy exits next.
     const ending = cap === null ? null : tokens === null && r.turns !== 0 ? "usage unreadable" : this.total >= cap ? "cap" : null;
@@ -1127,15 +1127,24 @@ function makeHome(priv: string, auth: Auth) {
   if (auth === "key") writeFileSync(settingsPath(priv), '{"modelProvider":"gemini"}\n', { flag: "wx", mode: 0o600 });
 }
 
-// Every piece of the login's text, and of a regular file agy left at the link's path (a refresh by rename), is hidden
-// raw, with each / written \/ (the one JSON escape its alphabet allows), and as the redaction helpers' JSON escaping
-// writes that form (\\/); pieces holds every form, so incoming text is checked against each. Each read is bounded,
-// after its dirs pass.
-function hideLogin(d: Deps, log: Log, pieces: Set<string>, link?: LoginLink) {
-  const copy = link && copyAt(link);
-  const texts = [readChecked(checkLogin(d), NEXT.login, loginRule(d.uid), LOGIN_MAX)];
+// Every piece of each login's text, an earlier sign-in's included, and of a regular file agy left under a login's name in
+// the private home (a refresh by rename), is hidden raw, with each / written \/ (the one JSON escape its alphabet
+// allows), and as the redaction helpers' JSON escaping writes that form (\\/); pieces holds every form, so incoming text
+// is checked against each. Each read is bounded, after its dirs pass. admitted: the logins an earlier check found, each of
+// which must still be there to be read.
+function hideLogins(d: Deps, log: Log, pieces: Set<string>, admitted: string[] = [], link?: LoginLinks) {
+  const texts: string[] = [];
+  const read = (path: string, rule: (st: Stats) => string | undefined) => {
+    try {
+      texts.push(readChecked(path, NEXT.login, rule, LOGIN_MAX));
+    } catch (e) {
+      // A refresh's temp can be renamed away between the listing and the read; a login's own name cannot.
+      if (isLeaf(path) || lstatSync(path, { throwIfNoEntry: false })) throw e;
+    }
+  };
+  for (const login of new Set([...admitted, ...checkLogins(d)])) read(login, loginRule(d.uid));
   // agy picks a renamed file's mode; owned by this uid in a private dir is enough to read it.
-  if (copy) texts.push(readChecked(copy, NEXT.login, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined), LOGIN_MAX));
+  if (link) for (const copy of copiesAt(link)) read(copy, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined));
   for (const piece of texts.flatMap(splitPieces)) {
     const escaped = piece.replaceAll("/", "\\/");
     for (const form of [piece, escaped, escaped.replaceAll("\\", "\\\\")]) {
@@ -1204,8 +1213,8 @@ function checkAgent(priv: string, a: Agent, uid: number) {
 }
 
 // input: a consult dir's copy of the prompt, which a prompt holding a credential must not leave behind; held: set once
-// launch has emptied it, or tried to.
-type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent; input?: string; held?: boolean };
+// launch has emptied it, or tried to; unscanned: set while the prompt has not been checked for the subscription login.
+type Launch = RunArgs & { prompt: string; deny: string[]; toolFree?: boolean; agent?: Agent; input?: string; held?: boolean; unscanned?: boolean };
 
 function refuseHeld(say: Voice["say"], what: string, input?: string): number {
   say(`ERROR: the prompt holds ${what}: stop and tell the owner`);
@@ -1217,24 +1226,27 @@ function refuseHeld(say: Voice["say"], what: string, input?: string): number {
   return 2;
 }
 
-// A not-sent turn's copy of uid's: one over PROMPT_MAX, which no check reads whole, is emptied without being scanned for
-// credentials; one holding a key line is emptied as launch empties it. Another uid's copy is left alone.
-function emptyUnsent(say: Voice["say"], copy: string, uid: number) {
+// A not-sent turn's copy of uid's: one over PROMPT_MAX, which no check reads whole, or one launch refused before it could
+// check it for the login (unscanned), is emptied without being scanned for credentials; one holding a key line is emptied
+// as launch empties it. Another uid's copy is left alone.
+function emptyUnsent(say: Voice["say"], copy: string, uid: number, unscanned = false) {
   const own = (st: Pick<Stats, "uid">) => (st.uid !== uid ? `is not owned by uid ${uid}` : undefined);
   const st = attempt(() => lstatSync(copy), undefined);
   if (!st?.isFile() || own(st)) return;
   if (st.size <= PROMPT_MAX) {
-    if (KEY_LINE.test(attempt(() => readChecked(copy, NEXT.consult, own, PROMPT_MAX), ""))) refuseHeld(say, "the Gemini key", copy);
-    return;
+    if (KEY_LINE.test(attempt(() => readChecked(copy, NEXT.consult, own, PROMPT_MAX), ""))) return void refuseHeld(say, "the Gemini key", copy);
+    if (!unscanned) return;
   }
+  const what = unscanned ? "could not be checked for the login" : `is over ${PROMPT_MAX} bytes`;
   const left = blank(copy) ? "so it is emptied without being scanned for credentials" : "and could not be emptied: the owner removes it";
-  say(`NEXT: nothing was sent; ${copy} is over ${PROMPT_MAX} bytes, ${left}`);
+  say(`NEXT: nothing was sent; ${copy} ${what}, ${left}`);
 }
 
 // Exit 2 or 4 with nothing sent when a check refuses before agy runs, else call's 0 or 1.
 async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   const { log, say, refuse, why } = v;
   const priv = join(l.dir, "home");
+  l.unscanned = l.auth === "subscription";
   let checked: Checked;
   try {
     checked = checkAll(d, log, l.auth);
@@ -1243,7 +1255,7 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
   }
   const c = checked;
   const pieces = new Set<string>();
-  let link: LoginLink | undefined;
+  let link: LoginLinks | undefined;
   const held = (what: string) => {
     l.held = true;
     return refuseHeld(say, what, l.input);
@@ -1253,15 +1265,16 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
     if (setting) return refuse(`${settingsPath(d.home)} holds ${setting}, which grants access or runs code`, NEXT.settings, 4);
     // No key is null, never "": every text includes the empty string.
     if ((c.key !== null && l.prompt.includes(c.key)) || KEY_LINE.test(l.prompt)) return held("the Gemini key");
-    if (c.login) {
-      hideLogin(d, log, pieces);
+    if (c.logins) {
+      hideLogins(d, log, pieces, c.logins);
+      l.unscanned = false;
       if ([...pieces].some((p) => l.prompt.includes(p))) return held("a piece of the subscription login");
     }
     if (l.turn === 1) makeHome(priv, l.auth);
     if (l.turn === 1 && l.agent) writeAgent(priv, l.agent);
-    if (c.login) {
+    if (c.logins) {
       try {
-        link = linkLogin(priv, c.login, d.uid);
+        link = linkLogins(priv, d.home, c.logins, d.uid);
       } catch (e) {
         return refuse(`the private home cannot take the login's link: ${why(e)}`, NEXT.unsent, 2);
       }
@@ -1294,7 +1307,7 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
       return child;
     };
     const refresh = () => {
-      if (link) hideLogin(d, log, pieces, link);
+      if (link) hideLogins(d, log, pieces, [], link);
     };
     return await call({
       ...l, agent: l.agent?.name, home: d.home, spawn: start, sweep: () => sweep(d, lim, `GEMINI_WORKER_ID=${marker}`, id).then(() => {}), redact: v.redact, refresh, clock: d.clock, now: d.now,
@@ -1304,7 +1317,7 @@ async function launch(l: Launch, d: RunDeps, v: Voice): Promise<number> {
     return refuse(why(e), e instanceof Refusal ? e.next : NEXT.unsent, 4);
   } finally {
     // After the sweep: a leftover is a note, never a change of outcome.
-    const left = link && dropLogin(link);
+    const left = link && dropLogins(link);
     if (left) {
       say(`NOTE: ${left}`);
       appendLog(join(l.dir, turnFile(l.turn, "log", "ndjson")), `${JSON.stringify({ t: new Date(d.now()).toISOString(), src: "run", left: v.redact(left) })}\n`);
@@ -1426,8 +1439,8 @@ export async function consult(argv: string[], d: RunDeps): Promise<number> {
     const taken = [f.response, f.ended, ...(a.n === 0 ? ["agy"] : [])].find((name) => lstatSync(join(a.dir, name), { throwIfNoEntry: false }));
     if (taken) return refuse(`turn ${a.n} already has ${taken}`, NEXT.taken, 2);
     // held: launch has already emptied the copy, or tried to; else it is checked as it now stands, whichever check refused.
-    const ended = (word: string, code: number, held = false) => {
-      if (word === "not-sent" && !held) emptyUnsent(say, join(a.dir, f.prompt), d.uid);
+    const ended = (word: string, code: number, l?: Launch) => {
+      if (word === "not-sent" && !l?.held) emptyUnsent(say, join(a.dir, f.prompt), d.uid, l?.unscanned);
       publish(a.dir, f.ended, `${word}\n`);
       return code;
     };
@@ -1442,7 +1455,7 @@ export async function consult(argv: string[], d: RunDeps): Promise<number> {
     // call writes the turn's prompt after the spawn and before agy's stdin, so without it nothing was sent.
     if (!lstatSync(at("prompt", "md"), { throwIfNoEntry: false })) {
       if (!next) say(`NEXT: ${NEXT.unsent}`);
-      return ended("not-sent", code, l.held);
+      return ended("not-sent", code, l);
     }
     const r = attempt(() => parse(readChecked(at("result", "json"), NEXT.partial)), undefined);
     if (!isObj(r)) return refuse(`turn ${a.n} was sent, and ${at("result", "json")} is missing or not a JSON object`, NEXT.partial, 1);
@@ -1488,7 +1501,7 @@ export function auth(argv: string[], d: Pick<Deps, "home" | "uid" | "out">): num
   }
   try {
     const a = authOf(d);
-    if (a === "subscription") checkLogin(d);
+    if (a === "subscription") checkLogins(d);
     d.out(a);
     return 0;
   } catch (e) {

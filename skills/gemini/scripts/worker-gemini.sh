@@ -439,7 +439,7 @@ gw_send() {
   # By identity only: this script never reads the key file or the login. The pump takes both from the passwd home.
   for v in "$(getent passwd "${UID}" | cut -d: -f6)" "${HOME}"; do
     [[ -n ${v} && ${file} -ef ${v}/.config/gemini/.env ]] && gw_die 2 "refusing the key file as a message: never send a secret to a worker"
-    [[ -n ${v} && ${file} -ef ${v}/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token ]] &&
+    [[ -n ${v} ]] && agy_login_is "${file}" "${v}" &&
       gw_die 2 "refusing the subscription login as a message: never send a secret to a worker"
   done
   [[ -f ${file} && -r ${file} ]] || gw_die 2 "not a readable regular file: ${file}"
