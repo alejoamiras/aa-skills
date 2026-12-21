@@ -219,6 +219,8 @@ aup_unpack() {
 aup_prune() {
   local d live
   live=$(aup_pin_path) || return 1
+  # An old pin that could not be put back still names a version here.
+  compgen -G "${AUP_A}/.gemini-agy-old.*" > /dev/null && return 0
   for d in "${AUP_V}"/*; do
     [[ ${d##*/} =~ ^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){1,3}\.[A-Za-z0-9]{6}$ && -d ${d} && ! -L ${d} ]] || continue
     [[ ${d} == "$1" || ${live} == "${d}/agy" ]] || aup_t rm -rf -- "${d}" || return 1

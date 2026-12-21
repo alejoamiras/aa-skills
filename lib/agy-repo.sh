@@ -3,7 +3,7 @@
 # message.
 
 # True when file $1 is, by identity, a login agy keeps in the subscription home under home $2, or when a dir on the way
-# cannot be searched or the last one listed, so that nothing rules it out. agy has renamed its login between versions: any *oauth-token* name counts.
+# cannot be searched or the last one listed (noglob, which a caller can export, included), so that nothing rules it out. agy has renamed its login between versions: any *oauth-token* name counts.
 agy_login_is() {
   local d=$2 f
   for f in .gemini-accounts sub .gemini antigravity-cli; do
@@ -11,8 +11,9 @@ agy_login_is() {
     [[ -d ${d} ]] || return 1
     [[ -x ${d} ]] || return 0
   done
-  [[ -r ${d} ]] || return 0
-  for f in "${d}"/*oauth-token* "${d}"/.*oauth-token*; do [[ $1 -ef ${f} ]] && return 0; done
+  [[ -r ${d} && $- != *f* ]] || return 0
+  # The names seen so far stand on their own, since an inherited GLOBIGNORE can hide a match.
+  for f in "${d}"/antigravity-oauth-token{,-unified} "${d}"/*oauth-token* "${d}"/.*oauth-token*; do [[ $1 -ef ${f} ]] && return 0; done
   return 1
 }
 
