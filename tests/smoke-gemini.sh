@@ -369,6 +369,10 @@ LOGIN="$HOME/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-toke
 { mkdir -p "${LOGIN%/*}" && echo fake-login > "$LOGIN" && ln -s "$LOGIN" "$S/lp.md"; } || { echo "FAIL  fixture setup: a fake login"; exit 1; }
 (cd "$S/caller" && "$RUN" "$S/lp.md") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "sub run: a link to the login as the prompt exits 2, its one line, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "ERROR: refusing the subscription login as a prompt: never send a secret to Gemini" ] && [ "$3" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$n" "$(gm_dirs)"
+{ mv "$S/tree/lib/agy-repo.sh" "$S/agy-repo.sh" && ln -s "$S/agy-repo.sh" "$S/tree/lib/agy-repo.sh"; } || { echo "FAIL  fixture setup: a linked helper"; exit 1; }
+(cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
+gm_t "sub run: a lib/agy-repo.sh that is a link exits 2, its one line, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && [ "$(cat "$2")" = "ERROR: lib/agy-repo.sh is missing, unreadable, a symlink or not yours: these scripts run from a clone of the repository" ] && [ "$3" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$n" "$(gm_dirs)"
+mv -f "$S/agy-repo.sh" "$S/tree/lib/agy-repo.sh" || { echo "FAIL  fixture setup: the helper back in place"; exit 1; }
 gm_auth "note login" 3
 (cd "$S/caller" && "$RUN" "$P") > "$S/o" 2> "$S/e"; rc=$?
 gm_t "sub run: auth's note login exits 2 naming gemini-usage login, no dir" sh -c '[ "$0" -eq 2 ] && [ ! -s "$1" ] && grep -q "gemini-usage login" "$2" && [ "$3" -eq "$4" ]' "$rc" "$S/o" "$S/e" "$n" "$(gm_dirs)"

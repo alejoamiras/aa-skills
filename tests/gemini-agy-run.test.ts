@@ -852,19 +852,27 @@ describe("consult on the subscription", () => {
     expect([readdirSync(c.x.top), gone(join(c.x.dir, "home", LEAF)), private600(s.login), await s.unopened()]).toEqual([[], true, true, true]);
   }, 30_000);
 
-  test("a login that changes between its check and its read ends the turn unsent, with the unscanned prompt copy emptied", async () => {
-    const home = makeHome();
-    const s = subscribe(home);
-    const c = consultDir(home);
-    const r = await turn(c, 0, {
-      prompt: `Judge ${ACCESS}.`,
-      onHome: () => {
-        if (new Error().stack?.includes("hideLogins")) chmodSync(s.login, 0o644);
-      },
-    });
-    expect([r.code, r.spawns, r.ended, readFileSync(join(c.dir, "prompt.md"), "utf8")]).toEqual([4, 0, "not-sent\n", ""]);
-    expect(r.out[0]).toBe(`ERROR: ${s.login} is not mode 600`);
-    expect(r.out.at(-1)).toBe(`NEXT: nothing was sent; ${join(c.dir, "prompt.md")} could not be checked for the login, so it is emptied without being scanned for credentials`);
+  test("a login that fails its check, or changes or goes before its read, ends the turn unsent with the unscanned prompt copy emptied", async () => {
+    const inHide = (fn: () => void) => () => {
+      if (new Error().stack?.includes("hideLogins")) fn();
+    };
+    // label, done to the logins before the turn, done as they are read, and the refusal; the prompt holds the first login's token
+    const cases: [string, (login: string) => void, (login: string) => () => void, (login: string) => string][] = [
+      ["a second login of mode 644", (p) => chmodSync(`${p}-unified`, 0o644), () => () => {}, (p) => `${p}-unified is not mode 600`],
+      ["one turned mode 644 after its check", () => {}, (p) => inHide(() => chmodSync(p, 0o644)), (p) => `${p} is not mode 600`],
+      ["one gone after its check, a good one left", () => {}, (p) => inHide(() => rmSync(p, { force: true })), (p) => `${p} cannot be opened (ENOENT); it must be a regular file, not a symlink`],
+    ];
+    for (const [label, before, onHome, says] of cases) {
+      const home = makeHome();
+      const { login } = subscribe(home);
+      writeFileSync(`${login}-unified`, "x".repeat(40), { mode: 0o600 });
+      before(login);
+      const c = consultDir(home);
+      const r = await turn(c, 0, { prompt: `Judge ${ACCESS}.`, onHome: onHome(login) });
+      const copy = join(c.dir, "prompt.md");
+      const emptied = `NEXT: nothing was sent; ${copy} could not be checked for the login, so it is emptied without being scanned for credentials`;
+      expect([label, r.code, r.spawns, r.ended, readFileSync(copy, "utf8"), r.out[0], r.out.at(-1)]).toEqual([label, 4, 0, "not-sent\n", "", `ERROR: ${says(login)}`, emptied]);
+    }
   }, 30_000);
 
   test("a recorded xhigh runs on Neon, at turn 0 and on the follow-up that re-reads it; on the default model the turn ends not-sent unspawned", async () => {
