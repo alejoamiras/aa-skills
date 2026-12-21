@@ -203,12 +203,13 @@ drs_case "a consult marks everything below it" "worker=AGENT_CONSULT" claude "${
 # process from the ancestry. A worker's grant is read from the environments of the ancestors that carry a worker marker,
 # intersected; the probe itself never carries one. drs_rule <label> <glob> <fd_run args...> matches the probe's line.
 drs_rule() {
-  local label=$1 want=$2 got
+  local label=$1 want=$2 got rc
   shift 2
   fd_run "$@"
+  rc=$?
   got=$(sed -n 1p "${S}/r.out" | sed "s/ancestor [0-9]*/ancestor N/")
   # shellcheck disable=SC2053 # $want is a glob
-  if [[ ${got} == ${want} ]]; then echo "ok    ${label}"; else echo "FAIL  ${label} (got: ${got})"; FAIL=1; fi
+  if ((rc == 0)) && [[ ${got} == ${want} ]]; then echo "ok    ${label}"; else echo "FAIL  ${label} (exit ${rc}, got: ${got})"; FAIL=1; fi
 }
 R=(bash "${S}/rule.sh")
 W=("${FD_DIR}/claude" -c "${FD_CODE}" --dangerously-skip-permissions --)
@@ -311,25 +312,33 @@ drs_case "...yet a mark above it is still found" "worker=AGENT_CONSULT" claude "
 drs_rule "rule: ...and a grant above it is still none" "refused: a grant only narrows: crew is not in this worker's grant (none)" \
   plain "${S}/r" -- env CREW_WORKER=1 AGENT_MAY_START=all "${W[@]}" python3 -c "${ND}" "${R[@]}" grant crew
 # A login as sshd and Tailscale SSH make one: a root process forks, and the child switches to this uid without an exec.
-# login: init or this user's subreaper adopts the root process, so sudo, whose environment is hidden too, is no
-# ancestor. below: sudo and what started it stay above. orphan: the root process exits before the child runs.
-LOGIN='import os, subprocess, sys
+# login and orphan: init or this user's subreaper first adopts that root process, so sudo, whose environment is hidden
+# too, is no ancestor. below: sudo and what started it stay above. orphan: the child's own parent exits, and a root
+# process of another name adopts it.
+LOGIN='import ctypes, os, subprocess, sys
 mode, uid, gid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+prctl = ctypes.CDLL(None).prctl
 def adopted(parent):
     while os.getppid() == parent: pass
+def child():
+    os.setgroups([]); os.setgid(gid); os.setuid(uid)
+    os.write(w, bytes([subprocess.call(sys.argv[4:])])); os._exit(0)
 r, w = os.pipe()
 if os.fork() == 0:
     first = os.getpid()
-    if mode == "login":
+    if mode != "below":
         if os.fork(): os._exit(0)
         adopted(first)
-    root = os.getpid()
-    if os.fork():
-        if mode != "orphan": os.wait()
-        os._exit(0)
-    if mode == "orphan": adopted(root)
-    os.setgroups([]); os.setgid(gid); os.setuid(uid)
-    os.write(w, bytes([subprocess.call(sys.argv[4:])])); os._exit(0)
+    if mode == "orphan":
+        prctl(36, 1, 0, 0, 0); prctl(15, b"adopter", 0, 0, 0)
+        if os.fork() == 0:
+            prctl(15, b"orphan", 0, 0, 0); parent = os.getpid()
+            if os.fork(): os._exit(0)
+            adopted(parent); child()
+    elif os.fork() == 0: child()
+    while True:
+        try: os.wait()
+        except ChildProcessError: os._exit(0)
 os.close(w); os.wait(); sys.exit(ord(os.read(r, 1) or b"x"))'
 if [[ ${UID} != 0 ]] && sudo -n true 2> /dev/null; then
   L=(sudo -n "$(command -v python3)" -c "${LOGIN}")

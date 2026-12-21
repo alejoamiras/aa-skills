@@ -183,13 +183,16 @@ director_env() {
   ((opened))
 }
 
-# True when pid $1, this user's, hides its environment because another user's process switched it to this uid without an
-# exec: a login's per-user process, such as sshd's or Tailscale SSH's. What it hides it was given as that other user. A
-# parent of pid 1 proves nothing, since pid 1 adopts this user's orphans.
+# True when pid $1, this user's, is a login's per-user process, such as sshd's or Tailscale SSH's: another user's
+# process forked it and it switched to this uid without an exec, so the kernel closes its environment, which it was
+# given as that other user. Such a fork keeps its parent's name; an orphan, whose parent only adopted it, does not, and
+# one that pid 1 adopted is never a login.
 director_login() {
+  local comm
   [[ ! -O /proc/$1/environ ]] && director_stat "$1" && ((DS_PPID > 1)) || return 1
+  comm=${DS_COMM}
   director_uid "${DS_PPID}"
-  (($? == 1))
+  (($? == 1)) && director_stat "${DS_PPID}" && [[ -n ${comm} && ${DS_COMM} == "${comm}" ]]
 }
 
 # Linux only. Calls $1 with each ancestor's pid, from the parent up to pid 1, with DW_ENV holding that ancestor's
