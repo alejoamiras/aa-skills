@@ -6,8 +6,8 @@ export const LOGIN_MAX = 64 * 1024;
 const LOGIN_DIR = join(".gemini", "antigravity-cli");
 export const subHome = (home: string) => join(home, ".gemini-accounts", "sub");
 // agy keeps the login as antigravity-oauth-token, or, where a sign-in on 1.6.1 left the empty UNIFIED in the home, as
-// antigravity-oauth-token-unified. It has renamed it before and may again, so every name like it counts as a login, and
-// a private home gets the subscription home's names and marker, for whichever agy runs there to choose from.
+// antigravity-oauth-token-unified. It has renamed it before and may again, so every name like it holds a login's text,
+// and a private home gets the subscription home's names and marker, for whichever agy runs there to choose from.
 export const LEAVES = ["antigravity-oauth-token", "antigravity-oauth-token-unified"];
 export const UNIFIED = join(".gemini", "antigravity-unified-session");
 export const loginsIn = (base: string) => readdirSync(join(base, LOGIN_DIR)).filter((n) => n.includes("oauth-token")).sort().map((n) => join(base, LOGIN_DIR, n));
@@ -41,7 +41,8 @@ function loginDirs(base: string, uid: number): Dir[] | Miss {
 
 // The subscription home's logins once its dirs and files pass: ~/.gemini-accounts and sub are real dirs of uid, sub is
 // closed to group and others, and each of LEAVES there is a regular file under loginRule. A file of another such name,
-// a refresh's temp or a later agy's login, counts when it passes too, and is passed over when it does not.
+// a refresh's temp or a later agy's login, counts when it passes too, and is passed over when it does not; temps alone
+// are no login.
 export function findLogins(home: string, uid: number): { logins: string[] } | Miss {
   const sub = subHome(home);
   const accounts = realDir(join(home, ".gemini-accounts"), uid);
@@ -65,8 +66,12 @@ export function findLogins(home: string, uid: number): { logins: string[] } | Mi
     if (!why) logins.push(path);
     else if (LEAVES.includes(basename(path))) return { why: `${path} ${why}`, absent: false };
   }
-  return logins.length ? { logins } : { why: `${join(sub, LOGIN_DIR)} holds no login`, absent: true };
+  return logins.some(isLeaf) ? { logins } : { why: `${join(sub, LOGIN_DIR)} holds no login`, absent: true };
 }
+
+// A refresh's temp has a dot and a suffix. It is never linked: a refresh writing through that link would leave its new
+// login in the subscription home.
+const isLeaf = (path: string) => !basename(path).includes(".");
 
 export type LoginLinks = { base: string; uid: number; dirs: Dir[] };
 
@@ -119,7 +124,13 @@ export function linkLogins(priv: string, home: string, logins: string[], uid: nu
   const mark = join(priv, UNIFIED);
   rmSync(mark, { force: true });
   if (existsSync(join(subHome(home), UNIFIED))) writeFileSync(mark, "", { flag: "wx", mode: 0o600 });
-  for (const login of logins) symlinkSync(login, join(priv, LOGIN_DIR, basename(login)));
+  try {
+    for (const login of logins.filter(isLeaf)) symlinkSync(login, join(priv, LOGIN_DIR, basename(login)));
+  } catch (e) {
+    // The caller gets nothing to drop, so a link already made goes here.
+    const kept = dropLogins(h);
+    throw kept ? new Error(`${(e as { code?: string }).code ?? "error"}; ${kept}`) : e;
+  }
   return h;
 }
 

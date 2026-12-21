@@ -2,12 +2,16 @@
 # The check run before agy starts: hooks, MCP servers and plugins in the customizations it loads run code before any
 # message.
 
-# True when file $1 is, by identity, a login agy keeps in the subscription home under home $2, or when that dir cannot be
-# listed, so that nothing rules it out. agy has renamed its login between versions: any *oauth-token* name counts.
+# True when file $1 is, by identity, a login agy keeps in the subscription home under home $2, or when a dir on the way
+# cannot be searched or the last one listed, so that nothing rules it out. agy has renamed its login between versions: any *oauth-token* name counts.
 agy_login_is() {
-  local d="$2/.gemini-accounts/sub/.gemini/antigravity-cli" f
-  [[ -d ${d} ]] || return 1
-  [[ -r ${d} && -x ${d} ]] || return 0
+  local d=$2 f
+  for f in .gemini-accounts sub .gemini antigravity-cli; do
+    d+="/${f}"
+    [[ -d ${d} ]] || return 1
+    [[ -x ${d} ]] || return 0
+  done
+  [[ -r ${d} ]] || return 0
   for f in "${d}"/*oauth-token* "${d}"/.*oauth-token*; do [[ $1 -ef ${f} ]] && return 0; done
   return 1
 }

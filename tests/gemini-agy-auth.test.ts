@@ -64,6 +64,7 @@ describe("auth", () => {
       }, 0, "subscription"],
       ["a login under a name no agy has used yet", (h) => renameSync(login(h), join(subHome(h), LOGIN_DIR, "antigravity-oauth-token-v9")), 0, "subscription"],
       ["a refresh's temp of another mode beside the login", (h) => writeFileSync(`${login(h)}.tmp`, "half", { mode: 0o644 }), 0, "subscription"],
+      ["a refresh's temp and no login", (h) => renameSync(login(h), `${login(h)}.tmp`), 3, "note login"],
       ["the second name of mode 644 beside a good first", (h) => {
         signInAgain(h);
         chmodSync(second(h), 0o644);
@@ -112,6 +113,14 @@ describe("the logins' links", () => {
     for (const n of [LEAVES[1], `${LEAVES[1]}.new`]) writeFileSync(at(p, n), "renamed", { mode: 0o600 });
     expect(copiesAt(both)).toEqual([at(p, LEAVES[1]), at(p, `${LEAVES[1]}.new`)]);
     expect([dropLogins(both), loginsIn(p)]).toEqual([undefined, []]);
+    // A temp in the subscription home is never linked, and a link that fails takes the ones before it along.
+    writeFileSync(`${login(home)}.new`, "cut short", { mode: 0o600 });
+    dropLogins(link(p, home));
+    const some = link(p, home);
+    expect([loginsIn(p), dropLogins(some)]).toEqual([LEAVES.map((n) => at(p, n)), undefined]);
+    unlinkSync(`${login(home)}.new`);
+    expect(() => linkLogins(p, home, [login(home), second(home), login(home)], UID)).toThrow("EEXIST");
+    expect(loginsIn(p)).toEqual([]);
     // Signed out of 1.6: its marker goes from the private home too.
     unlinkSync(join(subHome(home), UNIFIED));
     unlinkSync(second(home));

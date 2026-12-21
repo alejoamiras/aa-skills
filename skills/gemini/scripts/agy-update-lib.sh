@@ -45,7 +45,7 @@ aup_reads() {
 }
 
 # AUP_BACK, set while a switched pin is unproven: a copy of the old pin. No temp of AUP_TEMPS, and unset only once it is
-# back or not needed, so a signal at any point leaves it for aup_cleanup to put back.
+# back or not needed, so a signal at any point leaves it for aup_cleanup to put back; aup_sweep passes over its name.
 aup_restore() {
   [[ -n ${AUP_BACK} ]] || return 0
   [[ ! -e ${AUP_BACK} ]] || aup_t mv -Tf -- "${AUP_BACK}" "${AUP_A}/gemini-agy" || return 1
@@ -240,7 +240,7 @@ aup_commit() {
   s=$(aup_t sha256sum < "${AUP_A}/gemini-agy") && [[ ${s%% *} == "${AUP_SUM}" ]] ||
     { aup_fail "${now}" "the pin changed during the update"; return 1; }
   if ((AUP_READ)); then
-    s=$(aup_t mktemp -- "${AUP_A}/.gemini-agy.XXXXXX") && aup_t cp -p -- "${AUP_A}/gemini-agy" "${s}" &&
+    s=$(aup_t mktemp -- "${AUP_A}/.gemini-agy-old.XXXXXX") && aup_t cp -p -- "${AUP_A}/gemini-agy" "${s}" &&
       [[ $(aup_t sha256sum < "${s}") == "${AUP_SUM} "* ]] ||
       { aup_t rm -f -- "${s}"; aup_fail "${now}" "could not keep the old pin"; return 1; }
     AUP_BACK=${s}

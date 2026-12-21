@@ -130,7 +130,7 @@ saup_declined() { grep -Eq "^declined $1 [0-9]+$" "$STATE"; }
 saup_checked_since() { [ "$(sed -n 's/^checked //p' "$STATE")" -ge "$1" ]; }
 saup_no_temps() {
   local g
-  for g in "$H/.cache/gemini-worker/.agy-dl.*" "$H/.cache/gemini-worker/.agy-update.*" "$H/.agents/.gemini-agy.*" \
+  for g in "$H/.cache/gemini-worker/.agy-dl.*" "$H/.cache/gemini-worker/.agy-update.*" "$H/.agents/.gemini-agy*" \
     "$V/.agy.*"; do
     compgen -G "$g" > /dev/null && return 1
   done
