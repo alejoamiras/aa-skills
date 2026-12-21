@@ -81,7 +81,7 @@ CI pins the same floor: `oven-sh/setup-bun@v2` with `bun-version: 1.4.0` (or `la
 
 - **Framework**: React (current stable) + TypeScript `strict`
 - **Bundler / dev**: Vite (current stable), run via `bunx --bun vite`
-- **Aztec wallet**: `@aztec/wallet-sdk` directly (framework-agnostic)
+- **Aztec wallet**: `@aztec-labs/wallet-sdk` directly (framework-agnostic; 5.x and older publish under `@aztec/*`)
 - **Server state**: TanStack Query — handles API fetch/cache/refetch/invalidate/mutations. *Note:* TanStack ecosystem was hit by a May 11, 2026 npm supply-chain attack; `@tanstack/query` itself was clean, and the 7-day min-age (`references/scaffold.md`, step 3) catches such attacks regardless. Smaller-surface alternative: SWR (Vercel).
 - **Client state (global)**: Jotai — atomic state, fine-grained subscriptions
 - **Client state (medium scope)**: Context + Reducer with a `createReducerHook` factory

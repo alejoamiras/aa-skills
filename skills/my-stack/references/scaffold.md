@@ -261,7 +261,7 @@ This step's rules and canonical code templates are in `references/run-isolation.
 
 ```bash
 bun create vite@latest .              # pick React + TypeScript
-bun add @aztec/wallet-sdk @tanstack/react-query jotai
+bun add @aztec-labs/wallet-sdk @tanstack/react-query jotai
 bun add -d @vitejs/plugin-react vitest @testing-library/react @testing-library/jest-dom @testing-library/user-event jsdom
 ```
 
