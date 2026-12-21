@@ -71,7 +71,7 @@ export function findLogins(home: string, uid: number): { logins: string[] } | Mi
 
 // A refresh's temp has a dot and a suffix. It is never linked: a refresh writing through that link would leave its new
 // login in the subscription home.
-const isLeaf = (path: string) => !basename(path).includes(".");
+export const isLeaf = (path: string) => !basename(path).includes(".");
 
 export type LoginLinks = { base: string; uid: number; dirs: Dir[] };
 
@@ -104,13 +104,18 @@ export function dropLogins(h: LoginLinks): string | undefined {
       return `${path} is left in place: ${code(e)}`;
     }
   };
+  const notes: (string | undefined)[] = [];
+  let paths: string[];
   try {
     const m = moved(h);
     if (m) return `a login under ${at} is left in place: ${m.path} is no longer the real dir the link was made in`;
-    return loginsIn(h.base).map(drop).filter(Boolean).join("; ") || undefined;
+    paths = loginsIn(h.base);
   } catch (e) {
-    return `a login under ${at} is left in place: ${code(e)}`;
+    // A command can close the dir to listing and leave it writable: the known names go anyway.
+    notes.push(`${at} cannot be listed (${code(e)}), so a login of another name may be left there`);
+    paths = LEAVES.map((n) => join(at, n));
   }
+  return [...notes, ...paths.map(drop)].filter(Boolean).join("; ") || undefined;
 }
 
 // Before a turn's spawn: priv's three dirs must be real dirs of uid, and what a killed turn left there goes by

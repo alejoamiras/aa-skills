@@ -45,7 +45,7 @@ aup_reads() {
 }
 
 # AUP_BACK, set while a switched pin is unproven: a copy of the old pin. No temp of AUP_TEMPS, and unset only once it is
-# back or not needed, so a signal at any point leaves it for aup_cleanup to put back; aup_sweep passes over its name.
+# back or not needed, so a signal at any point leaves it for aup_cleanup to put back.
 aup_restore() {
   [[ -n ${AUP_BACK} ]] || return 0
   [[ ! -e ${AUP_BACK} ]] || aup_t mv -Tf -- "${AUP_BACK}" "${AUP_A}/gemini-agy" || return 1
@@ -219,8 +219,6 @@ aup_unpack() {
 aup_prune() {
   local d live
   live=$(aup_pin_path) || return 1
-  # An old pin that could not be put back still names a version here.
-  compgen -G "${AUP_A}/.gemini-agy-old.*" > /dev/null && return 0
   for d in "${AUP_V}"/*; do
     [[ ${d##*/} =~ ^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){1,3}\.[A-Za-z0-9]{6}$ && -d ${d} && ! -L ${d} ]] || continue
     [[ ${d} == "$1" || ${live} == "${d}/agy" ]] || aup_t rm -rf -- "${d}" || return 1
@@ -242,15 +240,17 @@ aup_commit() {
   s=$(aup_t sha256sum < "${AUP_A}/gemini-agy") && [[ ${s%% *} == "${AUP_SUM}" ]] ||
     { aup_fail "${now}" "the pin changed during the update"; return 1; }
   if ((AUP_READ)); then
-    s=$(aup_t mktemp -- "${AUP_A}/.gemini-agy-old.XXXXXX") && aup_t cp -p -- "${AUP_A}/gemini-agy" "${s}" &&
+    s=$(aup_t mktemp -- "${AUP_A}/.gemini-agy.XXXXXX") && aup_t cp -p -- "${AUP_A}/gemini-agy" "${s}" &&
       [[ $(aup_t sha256sum < "${s}") == "${AUP_SUM} "* ]] ||
       { aup_t rm -f -- "${s}"; aup_fail "${now}" "could not keep the old pin"; return 1; }
     AUP_BACK=${s}
   fi
   aup_t mv -Tf -- "${pt}" "${AUP_A}/gemini-agy" || { aup_keep; aup_fail "${now}" "could not switch the pin"; return 1; }
   if ((AUP_READ)) && ! aup_reads; then
-    aup_restore ||
-      { printf 'agy update: agy %s cannot read your quota, and the old pin is still in %s\n' "${AUP_NEW}" "${AUP_BACK}" >&2; return 1; }
+    aup_restore || {
+      printf 'agy update: agy %s cannot read your quota, and the old pin could not be put back: write the pin again, as the gemini README says\n' "${AUP_NEW}" >&2
+      return 1
+    }
     aup_fail "${now}" "agy ${AUP_NEW} cannot read your quota on this login"
     return 1
   fi

@@ -19,7 +19,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { type Auth, blank, EFFORT_RULE, EFFORTS, Log, publish, readKey, selectedAuth, takes, Unselected } from "./api.ts";
 import { CONSULT_DENY, call, OPEN_DENY, turnFile } from "./agy-run.ts";
-import { copiesAt, dropLogins, findLogins, LOGIN_MAX, type LoginLinks, linkLogins, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
+import { copiesAt, dropLogins, findLogins, isLeaf, LOGIN_MAX, type LoginLinks, linkLogins, loginRule, parseUsage, splitPieces, subHome } from "./agy-sub.ts";
 import {
   conversationOf, fit, isObj, isStep, type Json, jsonHead, lines, paneText, type Result, resultOf, safe, stepDone, stepIndex, tail, textStep, toolDone,
   UUID, userEvent, withText,
@@ -1137,12 +1137,11 @@ function hideLogins(d: Deps, log: Log, pieces: Set<string>, link?: LoginLinks) {
     try {
       texts.push(readChecked(path, NEXT.login, rule, LOGIN_MAX));
     } catch (e) {
-      // A refresh's temp can be renamed away between the listing and the read.
-      if (lstatSync(path, { throwIfNoEntry: false })) throw e;
+      // A refresh's temp can be renamed away between the listing and the read; a login's own name cannot.
+      if (isLeaf(path) || lstatSync(path, { throwIfNoEntry: false })) throw e;
     }
   };
   for (const login of checkLogins(d)) read(login, loginRule(d.uid));
-  if (!texts.length) throw new Refusal("the subscription login went away while it was read", NEXT.login);
   // agy picks a renamed file's mode; owned by this uid in a private dir is enough to read it.
   if (link) for (const copy of copiesAt(link)) read(copy, (st) => (st.uid !== d.uid ? `is not owned by uid ${d.uid}` : undefined));
   for (const piece of texts.flatMap(splitPieces)) {

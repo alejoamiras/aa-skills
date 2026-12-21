@@ -121,6 +121,14 @@ describe("the logins' links", () => {
     unlinkSync(`${login(home)}.new`);
     expect(() => linkLogins(p, home, [login(home), second(home), login(home)], UID)).toThrow("EEXIST");
     expect(loginsIn(p)).toEqual([]);
+    // A dir a command closed to listing still loses the known names, and says so.
+    if (UID !== 0) {
+      const closed = link(p, home);
+      chmodSync(join(p, LOGIN_DIR), 0o300);
+      expect(dropLogins(closed)).toContain("cannot be listed (EACCES)");
+      chmodSync(join(p, LOGIN_DIR), 0o700);
+      expect(loginsIn(p)).toEqual([]);
+    }
     // Signed out of 1.6: its marker goes from the private home too.
     unlinkSync(join(subHome(home), UNIFIED));
     unlinkSync(second(home));
