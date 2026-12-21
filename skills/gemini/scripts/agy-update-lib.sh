@@ -243,7 +243,7 @@ aup_commit() {
     { aup_fail "${now}" "the pin changed during the update"; return 1; }
   if ((AUP_READ)); then
     s=$(aup_t mktemp -- "${AUP_A}/.gemini-agy.XXXXXX") && aup_t cp -p -- "${AUP_A}/gemini-agy" "${s}" &&
-      [[ $(aup_t sha256sum < "${s}") == "${AUP_SUM} "* ]] ||
+      [[ $(aup_t sha256sum < "${s}") == "${AUP_SUM} "* ]] && aup_t sync -- "${s}" ||
       { aup_t rm -f -- "${s}"; aup_fail "${now}" "could not keep the old pin"; return 1; }
     AUP_BACK=${s}
   fi
