@@ -571,6 +571,7 @@ export function OnboardingModal({ manifest }: { manifest: AppCapabilities }) {
   // Runs at unmount and on a network change, before any later await resumes. Providers keep the chain they
   // were discovered on; the discovery effect reruns by itself on the new discoverWallets.
   useLayoutEffect(() => () => {
+    runRef.current += 1;
     if (!attemptRef.current) return;
     endAttempt();
     setPhase('discovering');
