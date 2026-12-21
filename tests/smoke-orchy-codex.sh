@@ -55,7 +55,7 @@ grep -q 'no briefs/_codex.md' <<<"$o" || ox_fail "the missing addendum was not n
 for want in 'inbox <KEY>' 'CLAUDE: <converged' 'starts no Gemini worker' 'driver: codex'; do grep -qF "$want" "$ORCHY_HOME/briefs/_codex.md" || ox_fail "the addendum lacks: $want"; done
 "$ORCHY" check-text "$ORCHY_HOME/briefs/_codex.md" >/dev/null && "$ORCHY" check-public --no-sensitive "$ORCHY_HOME/briefs/_codex.md" >/dev/null || ox_fail "the addendum fails the text checks"
 cb=(REPO=example/app PRODUCT="the app" TRUNK=dev PLANS_DIR=plans ARCHIVE_DIR=plans/archive ORCHY_HOME="$ORCHY_HOME" CODEX_EFFORT=high CODEX_MODEL=gpt-6.2-sol LEAD_MODEL=opus
-  LEAD_MODEL_NAME="Claude Opus 5.5" QUALITY_BAR=production GATES="lint, test" PROTECTED=main KNOWN_LIMIT_LABEL=known-limit DELEGATIONS="" NEVER_OPEN="" GEMINI_MODEL=off)
+  LEAD_MODEL_NAME="Claude Opus 5.6" QUALITY_BAR=production GATES="lint, test" PROTECTED=main KNOWN_LIMIT_LABEL=known-limit DELEGATIONS="" NEVER_OPEN="" GEMINI_MODEL=off)
 "$ORCHY" render --keep KEY,WORKTREE,LANE,BRANCH common-brief.md "${cb[@]}" > "$T/common.md" || ox_fail "render common-brief.md"
 grep -qF "except a Codex lead" "$T/common.md" && "$ORCHY" check-text "$T/common.md" >/dev/null || ox_fail "the common brief lacks the inbox exception or fails check-text"
 

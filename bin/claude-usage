@@ -144,7 +144,7 @@ TOKEN_WARN_DAYS=30
 # Fixed host on purpose: ANTHROPIC_BASE_URL could carry a token to a gateway.
 PROBE_URL="https://api.anthropic.com/v1/messages"
 # The Fable bucket header appears only for a request ON a Fable model.
-PROBE_MODEL="${CLAUDE_USAGE_PROBE_MODEL:-claude-fable-5-1}"
+PROBE_MODEL="${CLAUDE_USAGE_PROBE_MODEL:-claude-fable-5-2}"
 PREMIUM_BUCKET="7d_oi" PREMIUM_LABEL="Fable"
 TARGET_MODEL="${CLAUDE_USAGE_MODEL:-fable}"
 # Everything that outranks a config dir's own login in Claude Code's auth
