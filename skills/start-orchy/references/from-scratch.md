@@ -31,7 +31,7 @@ What to build comes from the `/start-orchy` message, or from one chat question w
 Then one `AskUserQuestion`, recommended answer first:
 
 - **Owner and name**: the owner's login and each org from `gh api user/orgs --jq '.[].login'`; the folder's name first.
-- **Visibility**: private first. A public repository gets a ruleset (step 8); a private one on a free plan cannot have one, a known limit.
+- **Visibility**: private first. A public repository gets a ruleset and takes pull requests from collaborators only (step 8); a private one on a free plan cannot have a ruleset, a known limit.
 - **Accounts, caps, never-open files and a standing rule**: Phase 0 step 3's questions.
 - **The public description**: one or two sentences restated from what to build by SKILL.md § Asks, shown in full for the owner's OK or correction. The README, `package.json`'s `description` and `gh repo create --description` carry exactly this text.
 
@@ -120,7 +120,7 @@ The local gates green (`bun run lint`, `bun test`, `bun audit`, `actionlint`); `
 3. `gh run watch <id> --exit-status`; a red or missing run stops with its link.
 4. Its job names (`gh run view <id> --json jobs --jq '.jobs[].name'`) are the required checks: the same jobs run on `pull_request`.
 
-## 8. Ruleset (public only)
+## 8. Ruleset and pull requests (public only)
 
 ```sh
 printf '%s\n' "${jobs[@]}" | jq -R '{context: .}' | jq -s '{
@@ -134,6 +134,8 @@ printf '%s\n' "${jobs[@]}" | jq -R '{context: .}' | jq -s '{
 ```
 
 No review is required, since the merge watcher cannot give one. A private repository gets no ruleset.
+
+Then pull requests from collaborators only: the command in my-stack's `SKILL.md` § Adversarial / safety considerations.
 
 ## 9. Bootstrap
 

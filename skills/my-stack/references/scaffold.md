@@ -444,3 +444,7 @@ mkdir -p infra/tofu
 - `tofu plan` on PRs, `apply` gated on an environment approval
 
 **Moving up a tier is a decision, not a drift.** If a Tier 1 project sprouts a VPS, that's a plan-worthy change (blueprint it) — retrofitting IaC over hand-clicked resources is the expensive path.
+
+### 13. Public repository: collaborator-only pull requests
+
+Once it is public on GitHub, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
