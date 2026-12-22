@@ -121,10 +121,10 @@ For non-trivial work, the `blueprint` skill requires a "Security & Adversarial C
 
 This skill's scaffolding already enforces part of that checklist: 7-day npm min-age, frozen lockfile, trusted publisher + provenance, OIDC, least-privilege Actions tokens, scoped IAM. Apply the rest per-plan.
 
-**Every public repository I own takes pull requests from collaborators only.** A stranger's pull request is untrusted code and text that CI and agents would process. `gh repo create` cannot set this, so run the command as soon as a repository is created public or made public:
+**Every public repository I own takes pull requests from collaborators only.** A stranger's pull request is untrusted code and text that CI and agents would process. `gh repo create` cannot set this, so run the command as soon as a repository is created public or made public, and when you configure an existing public one:
 
 ```bash
-gh api -X PATCH repos/<owner>/<name> -f pull_request_creation_policy=collaborators_only --jq .pull_request_creation_policy   # must print collaborators_only
+gh api -X PATCH "repos/<owner>/<name>" -f pull_request_creation_policy=collaborators_only --jq .pull_request_creation_policy   # must print collaborators_only
 ```
 
-Anyone can still read and comment on pull requests, and open issues. Dependabot still opens its own (GitHub, 2026-02). So do release-please and other GitHub Apps, by users' reports (2026-12): GitHub does not document it, so check that the next release PR opens.
+Anyone can still read and comment on pull requests, and open issues. Dependabot still opens its own (GitHub, 2026-02). Users report the same of release-please and a GitHub App (2026-12); GitHub does not document it, so check that the next release PR opens.
