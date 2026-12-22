@@ -113,7 +113,7 @@ The local gates green (`bun run lint`, `bun test`, `bun audit`, `actionlint`); `
 
 `gh repo create <owner>/<name> --<visibility> --description "<public description>" --source . --remote origin --push`: the one direct push to a trunk orchy ever makes, covered by the signed name and visibility. A failure after the repository exists stops with what exists; never a second create. `origin` takes gh's `git_protocol`, which plain git (watchers, `agent-worktree`, leads) may not be able to fetch: `git ls-remote origin` must pass, or `origin` is set to the URL form the machine's other clones use and checked again.
 
-Right after the create, before anything else can stop the run, restrict a public repository to pull requests from collaborators: the command in my-stack's `SKILL.md` § Adversarial / safety considerations.
+Right after the create, even when its push failed and before anything else can stop the run, restrict a public repository to pull requests from collaborators: the command in my-stack's `SKILL.md` § Adversarial / safety considerations.
 
 ## 7. Prove the gate on `main`
 
