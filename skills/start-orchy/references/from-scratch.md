@@ -31,7 +31,7 @@ What to build comes from the `/start-orchy` message, or from one chat question w
 Then one `AskUserQuestion`, recommended answer first:
 
 - **Owner and name**: the owner's login and each org from `gh api user/orgs --jq '.[].login'`; the folder's name first.
-- **Visibility**: private first. A public repository gets a ruleset (step 8); a private one on a free plan cannot have one, a known limit.
+- **Visibility**: private first. A public repository takes pull requests from collaborators only (step 6) and gets a ruleset (step 8); a private one on a free plan cannot have a ruleset, a known limit.
 - **Accounts, caps, never-open files and a standing rule**: Phase 0 step 3's questions.
 - **The public description**: one or two sentences restated from what to build by SKILL.md § Asks, shown in full for the owner's OK or correction. The README, `package.json`'s `description` and `gh repo create --description` carry exactly this text.
 
@@ -112,6 +112,8 @@ The local gates green (`bun run lint`, `bun test`, `bun audit`, `actionlint`); `
 ## 6. Create and push
 
 `gh repo create <owner>/<name> --<visibility> --description "<public description>" --source . --remote origin --push`: the one direct push to a trunk orchy ever makes, covered by the signed name and visibility. A failure after the repository exists stops with what exists; never a second create. `origin` takes gh's `git_protocol`, which plain git (watchers, `agent-worktree`, leads) may not be able to fetch: `git ls-remote origin` must pass, or `origin` is set to the URL form the machine's other clones use and checked again.
+
+Right after the create, even when its push failed and before anything else can stop the run, restrict a public repository to pull requests from collaborators: the command in my-stack's `SKILL.md` § Adversarial / safety considerations.
 
 ## 7. Prove the gate on `main`
 
