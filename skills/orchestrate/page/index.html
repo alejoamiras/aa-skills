@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Project page</title>
+<meta name="claude:search" content="A status page for one large piece of work that coding agents carry out over days. The person who owns the work opens it to see whether anything needs them, how far along it is, what each step is for and what proved it, and why each decision was made. At the end it also says which promises were kept and what is still simulated. It looks like frosted glass cards over soft drifting colours, light or dark, with a graph of the steps in rows, short status lists and a searchable log of decisions.">
 <style>
 :root {
   color-scheme: light dark;
@@ -367,7 +368,7 @@ footer { padding: 30px 0 34px; }
     <div id="x-decs" class="glass list"></div>
   </section>
 </main>
-<aside id="x-panel" class="panel glass" tabindex="-1" aria-label="Details" hidden></aside>
+<aside id="x-panel" data-k="panel" class="panel glass" tabindex="-1" aria-label="Details" hidden></aside>
 <footer class="wrap" id="x-foot"></footer>
 
 <script>
@@ -630,7 +631,7 @@ const stepRow = (s) => row('step' + s.id, s, icon(s.look), [h('span.q', s.title)
   h('span.y', s.look === 'dropped' ? s.note : s.look === 'done' ? 'Proof: ' + (s.proof?.result || s.proof?.how || 'not recorded') : s.gate ? 'Works when: ' + s.gate : 'How we know it works is not written yet')],
   [h('span.tag', named(STATUS, s.status)), s.tally && h('span.tag', s.tally + ' parts'), s.finished && h('span.tag', time(s.finished))], stepBody);
 
-const pager = (key, total, draw) => total > ui.show[key] && h('div.pager', button('btn', `Show all ${total}`, () => { ui.show[key] = Infinity; draw(); }));
+const pager = (key, total, draw) => total > ui.show[key] && h('div.pager', button('btn', `Show all ${total}`, () => { ui.show[key] = 1e9; draw(); }));
 
 function header() {
   const n = P.live.length, done = P.done.length, by = txt(P.approved.by), at = ms(P.approved.at), need = P.asks.length + P.open.length;
@@ -892,19 +893,30 @@ function pad() {
   dag.style.height = G.H + 'px'; dag.style.width = G.W + covered + 'px';
   fade();
 }
+// Where the reader is in a scrolled view, as plain values that outlive its elements: one element in sight, and how high it stands.
+const page = document.documentElement, box = (e) => e.getBoundingClientRect(), nameOf = (e) => e.dataset.k ?? e.id;
+const marks = (view) => [...view.querySelectorAll(view === page ? 'main [data-k]' : '.parts > li')];
+function readingPlace(view) {
+  const inSight = (e) => (view === page ? box(e).top > 60 : box(e).bottom > box(view).top && box(e).top < box(view).bottom);
+  const e = view.scrollTop > 0 && marks(view).find(inSight);
+  return { top: view.scrollTop, name: e && nameOf(e), y: e && box(e).top };
+}
+function putBack(view, { top, name, y }) {
+  view.scrollTo({ top, behavior: 'instant' });
+  const e = name && marks(view).find((e) => nameOf(e) === name);
+  if (e) view.scrollBy({ top: box(e).top - y, behavior: 'instant' });
+}
 function drawPanel() {
   const s = P.steps.get(ui.item), c = P.decs.get(ui.item);
   if (!s && !c) return closePanel();
-  const box = (e) => e.getBoundingClientRect(), old = panel.shown === ui.item && panel.lastChild, was = old ? old.scrollTop : 0;
-  const seen = was > 0 && [...old.querySelectorAll('.parts > li')].find((e) => box(e).bottom > box(old).top && box(e).top < box(old).bottom), at = seen && box(seen).top;
+  const was = panel.shown === ui.item && panel.lastChild && readingPlace(panel.lastChild);
   const body = set(h('div.pbody', h('h3', s ? s.title : c.question), s ? stepBody(s, 'panel') : decBody(c)), { tabindex: 0, 'data-k': 'body' });
   panel.hidden = false;
   panel.replaceChildren(h('div.phead', copyId(ui.item),
     s ? [icon(s.look), named(STATUS, s.status)] : c.by === 'open' ? 'Still open' : 'Decided by: ' + decider(c).toLowerCase(),
     s && button('btn', 'In the graph', () => inGraph(s)), button('btn', 'Close', () => closePanel(true))), body);
-  panel.shown = ui.item; body.scrollTop = was;
-  const again = seen && document.getElementById(seen.id);
-  if (again) body.scrollTop += box(again).top - at;
+  panel.shown = ui.item;
+  if (was) putBack(body, was);
 }
 let opener = null;
 const address = (to) => { try { history.replaceState(null, '', to); } catch { /* some embedded pages forbid it */ } };
@@ -961,15 +973,13 @@ $('old').onclick = () => { ui.old = !ui.old; choices(); log(); };
 // Names an element so that a redraw can find its successor: the nearest id, then its own key, address or words.
 const spot = (e) => [e.closest('[id]')?.id, e.dataset.k ?? e.getAttribute('href') ?? e.textContent].join(' ');
 const focused = () => document.activeElement ?? document.body;
-const refocus = (at) => { for (const e of document.querySelectorAll('a, button, summary, [data-k]')) if (spot(e) === at) return e.focus({ preventScroll: true }); };
+const refocus = (at) => { for (const e of document.querySelectorAll('a, button, input, summary, [data-k]')) if (spot(e) === at) return e.focus({ preventScroll: true }); };
 function draw(...files) {
-  const keyed = () => [...document.querySelectorAll('main [data-k]')], y = (e) => e.getBoundingClientRect().top;
-  const had = focused(), at = spot(had), seen = scrollY > 0 && keyed().find((e) => y(e) > 60), was = seen && y(seen);
+  const had = focused(), at = spot(had), was = readingPlace(page);
   P = model(...files);
   header(); needs(); report(); graph(); now(); steps(); arch(); choices(); log();
   if (ui.item) drawPanel();
-  const again = seen && keyed().find((e) => e.dataset.k === seen.dataset.k);
-  if (again) scrollBy({ top: y(again) - was, behavior: 'instant' });
+  putBack(page, was);
   if (!had.isConnected) refocus(at);
 }
 const FILES = ['dag.json', 'decisions.json', 'report.json'];
@@ -981,7 +991,7 @@ async function read(name) {
   if (r.status === 404 || r.status === 403) return null;
   throw new Error(`${name} answered ${r.status}`);
 }
-let texts = [], data = [], good = null;
+let texts = [], data = [], good = null, kept = null; // kept: the reader's state from before a reload
 async function load() {
   let problem = '';
   try {
@@ -997,7 +1007,11 @@ async function load() {
       });
       const first = !P;
       draw(...next); data = next; texts = got; good = Date.now();
-      if (first && openItem(hash()) && P.steps.has(ui.item)) inGraph(P.steps.get(ui.item));
+      if (first && kept) {
+        pad(); scroller.scrollLeft = kept.left;
+        if (ui.item) putBack(panel.lastChild, kept.panel);
+        putBack(page, kept.page); refocus(kept.focus);
+      } else if (first && openItem(hash()) && P.steps.has(ui.item)) inGraph(P.steps.get(ui.item));
     }
     good = Date.now();
   } catch (e) { problem = String(e.message ?? e); }
@@ -1005,8 +1019,21 @@ async function load() {
   if (problem && good) $('stale').replaceChildren(h('b', 'Could not refresh. '), 'This is the data from ', time(good), '. Trying again every minute.');
   else if (problem) { $('title').textContent = 'No data yet'; $('stale').textContent = `The project's data did not load (${problem}). Trying again every minute.`; }
 }
-load();
-setInterval(load, 6e4);
+// A host that reloads the page for each new version hands the reader's state, plain JSON, from the old page to the new one.
+const hot = window.claude?.hot;
+hot?.snapshot(() => (!P ? kept ?? {} : {
+  ui: { ...ui, open: [...ui.open] }, fields: ['q', ...Object.keys(FILTERS)].map((k) => [k, $(k).value]), theme, left: scroller.scrollLeft,
+  panel: ui.item && readingPlace(panel.lastChild), page: readingPlace(page), focus: document.hasFocus() && focused() !== document.body && spot(focused()),
+}));
+function start(state) {
+  if (state?.ui) {
+    kept = state; paint(state.theme);
+    Object.assign(ui, state.ui, { open: new Set(state.ui.open) });
+    for (const [k, v] of state.fields) { if (k in FILTERS) $(k).add(new Option('', v)); $(k).value = v; } // choices() keeps a value the data still has
+  }
+  load(); setInterval(load, 6e4);
+}
+if (hot?.ready) hot.ready(start); else start(hot?.data);
 </script>
 </body>
 </html>

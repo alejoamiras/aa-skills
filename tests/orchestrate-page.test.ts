@@ -19,6 +19,7 @@ test("the page is one file of at most 75 KB that asks for its three data files a
   expect(html.slice(0, html.indexOf("</style>"))).not.toContain("url(");
   expect(html.match(/https?:\/\/[^\s"'`)]+/g)).toEqual(["http://www.w3.org/2000/svg"]);
   expect(script.match(/\bfetch\(/g)).toHaveLength(1);
+  expect(html.match(/<\/title>\n<meta name="claude:search" content="([^"]+)">/)?.[1].length).toBeWithin(1, 600);
 });
 
 test("the page has no way to turn data into markup or code", () => {
@@ -30,7 +31,7 @@ const browser = process.env.BUN_CHROME_PATH ?? ["google-chrome", "chromium", "ch
   (existsSync(playwright) ? [...new Bun.Glob("chromium*/*/chrome{,-headless-shell}").scanSync({ cwd: playwright, absolute: true })].sort().at(-1) : undefined);
 
 describe.skipIf(!browser)("in a real browser", () => {
-  let files: Record<string, unknown> = example, down = false, view: any, server: ReturnType<typeof Bun.serve>;
+  let files: Record<string, unknown> = example, down = false, host = "", view: any, server: ReturnType<typeof Bun.serve>;
   const js = (code: string) => view.evaluate(code);
   const texts = (selector: string) => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
   const set = (id: string, value: string) => js(`(() => { const e = document.getElementById("x-${id}"); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event(e.tagName === "INPUT" ? "input" : "change")); })()`);
@@ -46,7 +47,7 @@ describe.skipIf(!browser)("in a real browser", () => {
   beforeAll(() => {
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
       const name = new URL(req.url).pathname.split("/").at(-1)!;
-      if (!name) return new Response(html.replace("<head>", "<head><script>window.seen = []; addEventListener('error', (e) => seen.push(e.message)); addEventListener('unhandledrejection', (e) => seen.push(String(e.reason)));</script>"), { headers: { "content-type": "text/html" } });
+      if (!name) return new Response(html.replace("<head>", `<head><script>window.seen = []; addEventListener('error', (e) => seen.push(e.message)); addEventListener('unhandledrejection', (e) => seen.push(String(e.reason)));${host}</script>`), { headers: { "content-type": "text/html" } });
       if (down) return new Response("", { status: 500 });
       const file = files[name];
       return !file ? new Response("", { status: 404 }) : typeof file === "string" ? new Response(file) : Response.json(file);
@@ -66,6 +67,7 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(undecided.length).toBeGreaterThan(0);
     expect(await texts("#x-needs h3")).toEqual([...dag.needs_owner.map((a: any) => a.what), ...undecided.reverse()]);
     expect(await texts(".node b")).toEqual(expect.arrayContaining(dag.nodes.map((n: any) => n.id)));
+    expect(await js("(() => { const boxes = [...document.querySelectorAll('.node')].map((e) => e.getBoundingClientRect()); return boxes.filter((a, i) => boxes.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length; })()")).toBe(0);
     expect(await texts("#x-report .proms .met")).toHaveLength(report.promises.length);
     expect(await texts("#x-report h3")).toEqual([...report.promises.map((p: any) => expect.stringContaining(`${p.id}: `)), "What went well", "What went badly", "What is left", "Lanes", "What the audit could not rerun"]);
     expect(await tooWide()).toEqual([]);
@@ -240,5 +242,40 @@ describe.skipIf(!browser)("in a real browser", () => {
     await js(settle); await js(`${fold}.open = false`); await js(settle);
     await refresh("A closed fold stays closed");
     expect(await js(`${fold}.open`)).toBe(false);
+  });
+
+  test("a host that reloads the page gives the reader everything back", async () => {
+    const step = example["dag.json"].nodes.find((n: any) => n.status === "done"), one = example["decisions.json"][0];
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...one, id: `D${900 + i}`, lane: step.id, question: `Repeated question ${i}`, replaces: i === 59 ? "D900" : null }));
+    const data = { ...example, "dag.json": { ...example["dag.json"], nodes: example["dag.json"].nodes.map((n: any) => (n === step ? { ...n, gate: "A long line of text. ".repeat(60), intent: "Another long one. ".repeat(60) } : n)) }, "decisions.json": [...example["decisions.json"], ...many] };
+    const look = () => js(`(() => { const id = (e) => document.getElementById("x-" + e), y = (e) => Math.round(e?.getBoundingClientRect().top ?? 0); return {
+      panel: document.querySelector("#x-panel .id")?.textContent, panelScroll: document.querySelector(".pbody")?.scrollTop, filters: [id("lane").value, id("kind").value], search: id("q").value,
+      replaced: id("old").getAttribute("aria-pressed"), rows: document.querySelectorAll("#x-decs .row").length, open: [...document.querySelectorAll(".row.open")].map((e) => e.id),
+      graph: id("dag").className, sideways: Math.round(id("scroll").scrollLeft), theme: id("theme").textContent, scrolled: scrollY > 1000, place: y(id("row-logD930")), focus: document.activeElement.id || document.activeElement.textContent }; })()`);
+    const hot = (rest: string) => `window.claude = { hot: { snapshot: (take) => { window.take = take; }, ${rest} } };`;
+    host = hot("");
+    await open(data);
+    const fresh = await look();
+    await set("lane", step.id); await set("kind", one.kind); await set("q", "repeated question");
+    await js("['old', 'theme', 'fit'].forEach((id) => document.getElementById('x-' + id).click())");
+    await js("document.querySelector('#x-decs .pager button').click()");
+    await js(`(() => { document.querySelector('[data-k="logD930"]').click(); openItem(${JSON.stringify(step.id)}); document.querySelector(".pbody").scrollTop = 50; document.getElementById("x-scroll").scrollLeft = 70; document.getElementById("x-row-logD930").scrollIntoView({ behavior: "instant" }); scrollBy({ top: -200, behavior: "instant" }); document.querySelector('[data-k="logD930"]').focus({ preventScroll: true }); })()`);
+    const before = await look(), state = await js("JSON.stringify(window.take())");
+    for (const k in before) expect([k, before[k]]).not.toEqual([k, fresh[k]]);
+    // The new version has news above the reader's place.
+    const newer = { ...data, "dag.json": { ...data["dag.json"], needs_owner: [...data["dag.json"].needs_owner, { what: "One more thing" }] } };
+    for (const way of [`ready: (start) => setTimeout(start, 50, ${state})`, `data: ${state}`]) {
+      await js("localStorage.clear()"); // some hosts block it, and the theme has to come back anyway
+      host = hot(way);
+      await open(newer);
+      expect(await texts("#x-needs h3")).toContain("One more thing");
+      expect(await look()).toEqual(before);
+      expect(await js("JSON.parse(JSON.stringify(window.take())).ui.item")).toBe(step.id);
+    }
+    await open({ ...newer, "dag.json": { title: "Without that step" }, "decisions.json": example["decisions.json"] });
+    expect(await texts("#x-title")).toEqual(["Without that step"]);
+    expect(await js("document.getElementById('x-panel').hidden && document.getElementById('x-stale').hidden")).toBe(true);
+    expect(await errors()).toEqual([]);
+    host = "";
   });
 });
