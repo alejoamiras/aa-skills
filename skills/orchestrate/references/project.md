@@ -2,7 +2,7 @@
 
 Read this for `/orchestrate project`, or when several results depend on each other or the plan itself needs research. Read it again after a compaction. One plan with a stack of pull requests is `blueprint` alone.
 
-A project is a graph of steps. Each step is a lane's worth of work with a **gate**: something anyone can observe that shows it works. All of `SKILL.md` still holds. The files are in the home, under `projects/<slug>/`:
+A project is a graph of steps. A **step** is one piece of the project with one proof, its **gate**: something anyone can observe that shows it works. A step is not a lane: who does it is chosen when it starts (6). All of `SKILL.md` still holds. The files are in the home, under `projects/<slug>/`:
 
 | File | What |
 |---|---|
@@ -43,31 +43,33 @@ You write it. For every step ask: what must be true before this can start? That,
 - Then breadth, in parallel wherever two steps share nothing.
 - Last: the proof audit, which depends on every build step.
 
-Every step has a one-line `intent`. Those that can start next also have their `gate`. Write one that would fail if the thing were faked. "The tests pass" is no gate. "A forged signature is refused by the deployed contract" is.
+Give each track a letter other than D: `D3` is a decision. Every step has a one-line `intent`. Those that can start next also have their `gate`. Write one that would fail if the thing were faked. "The tests pass" is no gate. "A forged signature is refused by the deployed contract" is.
 
 Something only the owner can do is a step too (`kind: owner`), so everyone sees what it holds up. List it in `needs_owner` as well.
 
 ## 5. Have it audited
 
-Codex, a fresh Claude and Gemini, on one prompt file, none seeing another's answer. Each first writes the steps it would expect, and only then reads the draft. Ask for:
+Codex, a fresh Claude and Gemini (its review leg), on one prompt file, none seeing another's answer. The goal and promises come first in it, the draft last. Ask each to write the steps it would expect before it judges the draft, then to look for:
 
 - a missing dependency;
 - a gate that can pass while the thing is broken;
 - a promise that no gate proves;
-- a step too big for one lane;
+- a step too big for one proof;
 - what could run in parallel.
 
 Fix the draft and log the choices. Get the approval agreed in 1 and record it in `approved`. Build the page, publish `site/` as an artifact, and give the owner its link.
 
 ## 6. Run
 
-A step starts when all it needs is done.
+A step starts when all it needs is done. Then choose how it gets done: one lane for all of it, several lanes at once, or one lane that takes several small parts or steps in a row. Each lane gets its own planning, as in `SKILL.md`; something small and clear needs none.
 
-**Done** means: merged, and you ran the gate again on the trunk, after the merge. Put the commit, the command and what it printed in `evidence`. A lead's own run is not evidence: a branch can pass and the trunk fail.
+A step may have **parts**, listed in `parts` once you know them. "End-to-end tests for the app" is one step with one part per view of the app. Parts go one level deep: a part that needs parts of its own means the step should be several steps. So does a part that another step waits for. Listing, adding or dropping a part is running things, as long as the step's gate stays the same.
+
+**Done** means: merged, and you ran the gate again on a fresh checkout of the merged trunk. Put the commit, the command and what it printed in `evidence`. A lead's own run is not evidence: a branch can pass and the trunk fail. With parts, each must be done or dropped too, but that is not enough: seven views that pass one by one do not prove the app.
 
 - `note` says what is true now, in 160 characters. It is not a history.
-- A gate is frozen once its step can start. The panel may add, split or reorder steps, or sharpen a gate. Loosening a gate or dropping a promise is the owner's. `BOARD build` refuses a changed gate until a decision whose `lane` is that step is logged.
-- A gate that fails later reopens its step, and the steps that need it wait again.
+- A gate is frozen once its step can start. The panel may add, split or reorder steps, or sharpen a gate. Loosening a gate or dropping a promise is the owner's. `BOARD build` refuses a changed gate until a decision with that step as its `lane` is logged.
+- A gate that fails later reopens its step, and the steps that need it go back to `planned`.
 - A step you cut becomes `dropped`, with the reason in `note`. Never delete one.
 - After level 1, break the code on purpose once and see its gate fail. A gate that stays green proves nothing, and later steps copy its pattern.
 
@@ -91,7 +93,7 @@ Its table has a row per promise and per gate: command, output, verdict. What cou
 
 ## 9. Final report
 
-Write `report.json`; it appears on the same page:
+Write `report.json`; it appears on the same page. Once published, correct it, never remove it.
 
 - Is each promise kept (`yes`, `partly`, `no`), and how do we know? What is still simulated?
 - What went well, what went badly, what is left?

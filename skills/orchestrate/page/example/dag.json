@@ -226,19 +226,56 @@
       "track": "R",
       "title": "Works with a keyboard and a screen reader",
       "kind": "build",
-      "tier": "light",
       "needs": [
         "R1"
       ],
       "intent": "Nobody needs a mouse or good eyesight to borrow a tool.",
       "gate": "The whole reservation is done in a real browser with the keyboard alone, and every control says its name to a screen reader.",
       "status": "working",
-      "note": "The date picker traps the keyboard; the fix is in review",
-      "worker": "keyboard",
-      "eta": "this evening",
       "started": "2026-12-17T10:05:00Z",
       "finished": null,
-      "evidence": null
+      "evidence": null,
+      "parts": [
+        {
+          "id": "R6.1",
+          "title": "Search",
+          "status": "done",
+          "worker": "views",
+          "tier": "none",
+          "started": "2026-12-17T10:05:00Z",
+          "finished": "2026-12-17T11:20:00Z",
+          "evidence": {
+            "commit": "5b1c0f2e9d7a4836b2c1e0f9a8d7c6b5a4938271",
+            "proof": "bun run e2e keyboard search",
+            "result": "3 passed"
+          }
+        },
+        {
+          "id": "R6.2",
+          "title": "Pick a day and reserve",
+          "status": "working",
+          "worker": "keyboard",
+          "tier": "light",
+          "note": "The date picker traps the keyboard; the fix is in review",
+          "eta": "this evening",
+          "started": "2026-12-17T10:05:00Z"
+        },
+        {
+          "id": "R6.3",
+          "title": "My reservations",
+          "status": "planned",
+          "needs": [
+            "R6.2"
+          ],
+          "note": "Uses the same date picker"
+        },
+        {
+          "id": "R6.4",
+          "title": "Printed list for the front desk",
+          "status": "dropped",
+          "note": "Nobody uses it on a screen"
+        }
+      ]
     },
     {
       "id": "L1",

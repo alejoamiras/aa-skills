@@ -10,13 +10,12 @@
 #   lead.sh status [--json]   the home folder, then one row per lane
 #   lead.sh stop <lane>       ends the lead and every process under it
 #
-# A lead gets the mode this session's launch flags prove; when they prove none, --permission-mode names this session's
-# own. The home is ~/.cache/orchestrate/<owner>-<repo>, from the origin of the repository this runs in, or
-# ORCHESTRATE_HOME. Its leads/<lane>/ holds lead.json, prompt-<time>.md, log (every run's stream-json), err, and the
-# lead's own report.md and progress.md.
+# A lead gets the mode this session's launch flags prove; when they prove none, --permission-mode names this session's.
+# Home: $ORCHESTRATE_HOME, else ~/.cache/orchestrate/<owner>-<repo>, from the origin of the repository this runs in. Its
+# leads/<lane>/ holds lead.json, prompt-<time>.md, log (every run's stream-json), err, report.md and progress.md.
 
 set -uo pipefail
-unset CDPATH
+unset CDPATH; umask 077
 
 ol_die() { printf 'lead: %s\n' "$*" >&2; exit 1; }
 
@@ -28,7 +27,7 @@ for tool in jq claude-usage setsid flock; do command -v "${tool}" > /dev/null ||
 
 ol_home() {
   local url
-  [[ -z ${ORCHESTRATE_HOME:-} ]] || { printf '%s' "${ORCHESTRATE_HOME}"; return; }
+  [[ -z ${ORCHESTRATE_HOME:-} ]] || { realpath -m -- "${ORCHESTRATE_HOME}"; return; }
   url=$(git remote get-url origin 2> /dev/null) || ol_die "run it from the repository, whose origin names the home, or set ORCHESTRATE_HOME"
   url=${url%/} url=${url%.git}
   [[ ${url} =~ ([^/:]+)[/:]([^/:]+)$ ]] || ol_die "cannot read owner and repository from origin"
@@ -42,8 +41,7 @@ ol_lane() {
 ol_known() { ol_lane "$1"; [[ -f ${L}/lead.json ]] || ol_die "no lead was ever started for lane $1"; }
 ol_field() { jq -r --arg k "$1" '.[$k] // empty' "${L}/lead.json"; }
 
-# Pid $1's start time, in clock ticks since boot: with the pid it names one process, so a reused pid is never taken for
-# a lead. Nothing for a process that is gone or a zombie.
+# Pid $1's start time, which tells a lead from a later process with its pid; nothing when it is gone or a zombie.
 ol_started() {
   local s
   s=$(cat "/proc/$1/stat" 2> /dev/null) || return 0
@@ -86,12 +84,15 @@ ol_launch() { # <lane> <account|best> <dir> <prompt-file> <model> <session> <cla
   acct=$(claude-usage resolve "${acct}") && [[ -n ${acct} ]] || ol_die "no account for lane ${lane} (above)"
   mkdir -p "${L}" && exec 9> "${L}/.lock" && flock -n 9 || ol_die "another start of lane ${lane} is under way"
   ! ol_alive || ol_die "lane ${lane}'s lead is running (pid $(ol_field pid)): wait for it, or stop it"
-  at=$(date +%s)
+  at=$(date -u +%Y%m%dT%H%M%S.%3NZ)
+  # An earlier run's report must not pass for this one's.
+  [[ ! -e ${L}/report.md ]] || mv "${L}/report.md" "${L}/report-until-${at}.md" || exit 1
   { grep -qm1 "Don't run memo" "${prompt}" || printf "You are a subagent. Don't run memo.\n\n"; cat "${prompt}"; } > "${L}/prompt-${at}.md" || exit 1
   # A killed run can leave half a line: the newline keeps this marker, which splits the log into runs, on one of its own.
-  printf '\n{"type":"orchestrate_run","at":%s,"session_id":"%s"}\n' "${at}" "${sid}" >> "${L}/log" && : > "${L}/err" || exit 1
-  # setsid: the lead outlives this session. Its prompt comes on stdin, as argv is world-readable. Without the ceiling's 0,
-  # a headless session stops its background subagents ten minutes after its last turn.
+  printf '\n{"type":"orchestrate_run","at":"%s","session_id":"%s"}\n' "${at}" "${sid}" >> "${L}/log" && : > "${L}/err" || exit 1
+  # setsid: the lead outlives this session; as a background subshell leads no process group, it does not fork, and $! is
+  # the lead. The prompt comes on stdin, as argv is world-readable. Without the ceiling's 0, a headless session stops its
+  # background subagents ten minutes after its last turn.
   (
     cd "${dir}" || exit 1
     unset CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR \
@@ -102,11 +103,11 @@ ol_launch() { # <lane> <account|best> <dir> <prompt-file> <model> <session> <cla
   ) &
   pid=$!
   jq -n --arg lane "${lane}" --arg account "${acct}" --arg dir "${dir}" --arg model "${model}" --arg session "${sid}" \
-    --argjson pid "${pid}" --arg start "$(ol_started "${pid}")" --argjson at "${at}" '$ARGS.named' > "${L}/.lead.json" &&
+    --argjson pid "${pid}" --arg start "$(ol_started "${pid}")" --arg at "${at}" '$ARGS.named' > "${L}/.lead.json" &&
     mv "${L}/.lead.json" "${L}/lead.json" || { kill "${pid}"; ol_die "cannot record lane ${lane}; its lead was stopped"; }
   for ((i = 0; i < 80; i++)); do
-    ol_alive || { ol_end "${lane}" >&2; ol_seen; ol_die "lane ${lane}'s lead ended at once"; }
-    ol_run | grep -qm1 '"subtype":"init"' && break
+    ol_alive || { ol_end "${lane}" >&2; printf '%s' "${at}" > "${L}/seen"; ol_die "lane ${lane}'s lead ended at once"; }
+    [[ $(ol_run) != *'"subtype":"init"'* ]] || break
     sleep 0.25
   done
   printf '%s: running on %s, pid %s, session %s\n' "${lane}" "${acct}" "${pid}" "${sid}"
@@ -133,36 +134,35 @@ cmd_lead_start() {
     ((${#args[@]} == 2 || ${#args[@]} == 3)) && [[ -z ${model} ]] || ol_die "resume takes <lane> <prompt-file> [account|best] (see --help)"
     ol_known "${args[0]}"; ol_mode "${mode}"
     sid=$(ol_field session)
-    # claude-usage run copies the session into the account it is resumed on.
     ol_launch "${args[0]}" "${args[2]:-=$(ol_field account)}" "$(ol_field dir)" "${args[1]}" "$(ol_field model)" "${sid}" --resume "${sid}"
   fi
 }
 
-# The log since the last start or resume.
-ol_run() { tac "${L}/log" 2> /dev/null | sed '/^{"type":"orchestrate_run"/q' | tac; }
-ol_seen() { ol_field at > "${L}/seen"; }
-ol_unseen() { [[ $(cat "${L}/seen" 2> /dev/null) != "$(ol_field at)" ]]; }
+# The last run's part of the log.
+ol_run() { sed -n "/^{\"type\":\"orchestrate_run\",\"at\":\"$(ol_field at)\"/,\$p" "${L}/log" 2> /dev/null; }
 
-ol_end() { # how lane $1's last run ended, and the end of its report
+ol_end() { # <lane>
   local how
   how=$(ol_run | grep -F '"type":"result"' | jq -rnR '[inputs | fromjson? | select(.type == "result")] | last // empty
     | (if .is_error then "stopped by an error: " else "ended, saying: " end) + ((.result // .subtype // "") | tostring | .[0:600])')
   printf '== %s: %s\n' "$1" "${how:-died without a word: $(tail -n 3 "${L}/err" 2> /dev/null)}"
-  # A report older than this run is an earlier run's, and must not pass for this one's.
-  (($(stat -c %Y "${L}/report.md" 2> /dev/null || echo 0) >= $(ol_field at))) || { echo "-- it wrote no report in this run"; return; }
+  [[ -f ${L}/report.md ]] || { echo "-- it wrote no report in this run"; return; }
   printf -- '-- the end of %s\n' "${L}/report.md"
   tail -n 25 "${L}/report.md"
 }
 
 cmd_lead_wait() {
-  local lane live ended
+  local lane live ended at
   for lane in "$@"; do ol_known "${lane}"; done
   while :; do
     live="" ended=0
     for L in "${H}"/leads/*; do
       lane=${L##*/}
       [[ -f ${L}/lead.json ]] && { (($# == 0)) || [[ " $* " == *" ${lane} "* ]]; } || continue
-      if ol_alive; then live+=" ${lane}"; elif ol_unseen; then ol_end "${lane}"; ol_seen; ended=1; fi
+      at=$(ol_field at)
+      # A held lock is a start under way, which tells of its own failure.
+      if ol_alive || ! flock -n "${L}/.lock" true; then live+=" ${lane}"
+      elif [[ $(cat "${L}/seen" 2> /dev/null) != "${at}" ]]; then ol_end "${lane}"; printf '%s' "${at}" > "${L}/seen"; ended=1; fi
     done
     ((!ended)) || { [[ -z ${live} ]] || printf 'still running, wait again:%s\n' "${live}"; return 0; }
     [[ -n ${live} ]] || { echo "no lead is running, and none ended since the last wait"; return 1; }
@@ -202,7 +202,7 @@ cmd_lead_stop() {
     start=$(ol_started "${p}"); [[ -z ${start} ]] || ids+=("${p}:${start}")
   done
   ol_alive || { echo "$1: it ended by itself"; return; }
-  ol_seen
+  ol_field at > "${L}/seen"  # first, so that a wait under way does not tell of it
   for sig in TERM KILL; do
     for p in "${ids[@]}"; do [[ $(ol_started "${p%:*}") != "${p#*:}" ]] || kill "-${sig}" "${p%:*}" 2> /dev/null; done
     for _ in {1..20}; do

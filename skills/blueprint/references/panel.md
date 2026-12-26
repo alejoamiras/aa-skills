@@ -13,7 +13,7 @@ The owner decides these, never the panel:
 - Phase 0's settings (models, tier, budget, the explainer, `/code-review`): their own Phase 0 rules decide them, and the explainer and `/code-review` need the owner's own words;
 - a risk only the owner can weigh, named by a member and confirmed by the driver.
 
-A brief, a Phase 0 answer or another skill may reserve more for the owner, never less, and Required: Proportion keeps its plan changes unless the owner predelegated them in writing, as `/orchestrate` does to its orchestrator. The panel answers questions. It never passes an owner gate (plan approval, a merge, filing, publishing). The owner may take up any panel decision, and their word then decides.
+A brief, a Phase 0 answer or another skill may reserve more for the owner, never less, and Required: Proportion keeps its plan changes unless the owner predelegated them in writing. The panel answers questions. It never passes an owner gate (plan approval, a merge, filing, publishing). The owner may take up any panel decision, and their word then decides.
 
 ## Members
 

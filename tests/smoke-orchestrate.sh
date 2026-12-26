@@ -6,7 +6,13 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ -r /proc/$$/stat ] || { echo "skip  lead.sh is Linux only"; exit 0; }
 S="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'cat "$S"/mock/*.pid "$S"/mock/*.child 2> /dev/null | xargs -r kill -9 2> /dev/null; rm -rf "$S"' EXIT
+# Only this run's leads hold its scratch path in their environment, whatever has their pids now.
+so_clean() {
+  local p
+  for p in $(cat "$S"/mock/*.pid "$S"/mock/*.child 2> /dev/null); do grep -qzxF "MOCK=$S/mock" "/proc/$p/environ" 2> /dev/null && kill -9 "$p"; done
+  rm -rf "$S"
+}
+trap so_clean EXIT
 unset ORCHESTRATE_LEAD ORCHESTRATE_HOME CREW_WORKER GEMINI_WORKER AGENT_WRITER AGENT_CONSULT CLAUDE_CONFIG_DIR
 export HOME="$S/home" PATH="$S/bin:$PATH" MOCK="$S/mock" FD_DIR="$S/fd"
 export CLAUDE_CODE_MESSAGING_SOCKET="$S/director.sock" CLAUDE_CODE_MESSAGING_TOKEN=director-secret CLAUDE_CODE_SESSION_ID=director-session CLAUDECODE=1
@@ -17,7 +23,8 @@ git -C "$S/repo" init -q && git -C "$S/repo" remote add origin git@example.test:
 fd_init || { echo "FAIL  fake director"; exit 1; }
 
 # A lead obeys its prompt: "report" writes report.md and answers, "error" answers with an error, "die" leaves half a
-# line and exits, "hang" starts a child in a session of its own, then hangs. "cost N" is the session's running total.
+# line and exits ("die early" as its first output), "hang" starts a child in a session of its own, then hangs. "cost N"
+# is the session's running total.
 cat > "$S/bin/claude-usage" << 'MOCKED'
 #!/usr/bin/env bash
 if [ "$1" = resolve ]; then
@@ -26,11 +33,14 @@ if [ "$1" = resolve ]; then
 fi
 [ "$1" = run ] || exit 9
 prompt=$(cat); n=$(ls "$MOCK" | grep -c '\.args$')
-printf '%s\n' "$@" > "$MOCK/$n.args"; env > "$MOCK/$n.env"; pwd > "$MOCK/$n.cwd"; printf '%s' "$prompt" > "$MOCK/$n.prompt"; echo $$ > "$MOCK/$n.pid"
+printf '%s\n' "$@" > "$MOCK/$n.args"; { compgen -e; env | grep -E '^(ORCHESTRATE_LEAD|CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS)='; } > "$MOCK/$n.env"; pwd > "$MOCK/$n.cwd"; printf '%s' "$prompt" > "$MOCK/$n.prompt"; echo $$ > "$MOCK/$n.pid"
 while [ $# -gt 0 ]; do case $1 in --session-id | --resume) sid=$2 ;; --add-dir) out=$2 ;; esac; shift; done
 cost=$(sed -n 's/^cost //p' <<< "$prompt")
 result() { printf '{"is_error":%s,"result":"%s","session_id":"%s","total_cost_usd":%s,"type":"result"}\n' "$1" "$2" "$sid" "${cost:-1}"; }
-case $prompt in *"exit at once"*) echo "mock: not signed in" >&2; exit 1 ;; esac
+case $prompt in
+  *"exit at once"*) echo "mock: not signed in" >&2; exit 1 ;;
+  *"die early"*) printf '{"type":"system","sub'; sleep 1; echo "mock: killed early" >&2; exit 1 ;;
+esac
 printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"bun test slow"}}]}}'
 case $prompt in
@@ -63,7 +73,7 @@ so_as "$BYPASS" "$LEAD" start one best "$S/tree" "$R"
 so_ok "start: returns at once, with the best account other than this session's" grep -q '^one: running on acct-b, pid [0-9]*, session ' "$S/o.out"
 so_ok "start: the prompt goes in on stdin, with the memo line, and never in argv" bash -c 'head -1 "$0/0.prompt" | grep -qx "You are a subagent. Don.t run memo." && grep -q "^report" "$0/0.prompt" && ! grep -q report "$0/0.args"' "$MOCK"
 so_ok "start: runs in its folder, with the default model and this session's own mode" bash -c 'grep -qx "$1" "$0/0.cwd" && grep -A1 -x -- --model "$0/0.args" | grep -qx opus && grep -qx -- --dangerously-skip-permissions "$0/0.args"' "$MOCK" "$S/tree"
-so_ok "start: the director's session and messaging stay behind, and the lead is marked" bash -c '! grep -qE "^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_MESSAGING_.*)=" "$0/0.env" && grep -qx ORCHESTRATE_LEAD=one "$0/0.env" && grep -qx CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 "$0/0.env"' "$MOCK"
+so_ok "start: the director's session and messaging stay behind, and the lead is marked" bash -c '! grep -qE "^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_MESSAGING_.*)$" "$0/0.env" && grep -qx ORCHESTRATE_LEAD=one "$0/0.env" && grep -qx CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 "$0/0.env"' "$MOCK"
 so_as "--permission-mode auto" "$LEAD" start two acct-c "$S/tree" "$HANG" --model haiku
 so_ok "start: an auto session's lead runs in auto, where nobody answers prompts" bash -c 'grep -A1 -x -- --permission-mode "$0/1.args" | grep -qx auto && grep -A1 -x -- --permission-prompts "$0/1.args" | grep -qx none && grep -qx haiku "$0/1.args"' "$MOCK"
 
@@ -96,8 +106,12 @@ so_ok "start: a lead that ends at once is a failure, with its error" bash -c '[ 
 # --- resume ---
 sid=$(jq -r .session "$H/leads/one/lead.json")
 so_as "$BYPASS" "$LEAD" resume one "$(so_prompt limit $'error\ncost 4')" acct-d; so_as "" "$LEAD" wait one
-so_ok "resume: the same session, model and folder, on another account" bash -c 'n=$(ls -t "$0"/*.args | head -1); grep -qx =acct-d "$n" && grep -A1 -x -- --resume "$n" | grep -qx "$1" && grep -qx "$2" "${n%.args}.cwd"' "$MOCK" "$sid" "$S/tree"
+so_ok "resume: the same session, model and folder, on another account" bash -c 'grep -qx =acct-d "$0/3.args" && grep -A1 -x -- --resume "$0/3.args" | grep -qx "$1" && grep -A1 -x -- --model "$0/3.args" | grep -qx opus && grep -qx "$2" "$0/3.cwd"' "$MOCK" "$sid" "$S/tree"
 so_ok "wait: an error is one, and an earlier run's report is not this one's" bash -c 'grep -q "^== one: stopped by an error: You have hit your limit" "$0" && grep -q "no report in this run" "$0" && ! grep -q "STATUS done" "$0"' "$S/o.out"
+so_ok "resume: an earlier report is set aside, not lost" bash -c 'grep -qx "STATUS done" "$0"/report-until-*.md && [ ! -e "$0/report.md" ]' "$H/leads/one"
+yes '{"type":"user"}' | head -20000 >> "$H/leads/one/log"
+so_as "$BYPASS" "$LEAD" resume one "$(so_prompt early "die early")"
+so_ok "resume: a run cut in its first line does not pass for the one before it, however long the log" bash -c 'grep -q "^== one: died without a word: mock: killed early" "$0" && ! grep -q "hit your limit" "$0"' "$S/o.err"
 so_as "$BYPASS" "$LEAD" resume one "$(so_prompt die die)"; so_as "" "$LEAD" wait one
 so_ok "wait: a killed lead says so, with its last error" grep -q "^== one: died without a word: mock: killed" "$S/o.out"
 so_as "$BYPASS" "$LEAD" start one best "$S/tree" "$R"; so_as "" "$LEAD" wait one; so_as "" "$LEAD" status --json
