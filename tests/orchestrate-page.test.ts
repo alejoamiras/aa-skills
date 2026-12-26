@@ -161,11 +161,22 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(await texts("#x-panel .parts > li:first-child")).toEqual([expect.stringContaining("Something long")]);
     expect(await place()).toEqual(before);
     expect(before).toEqual(["S12.12", expect.any(Number), "x-panel-S12.11"]);
+    // The reader is inside a last part taller than the panel when the first one grows.
+    const offset = (id: string) => js(`Math.round(document.getElementById("x-panel-${id}").getBoundingClientRect().top - document.querySelector(".pbody").getBoundingClientRect().top)`);
+    twelve[11].gate = "Every phone on the list. ".repeat(120);
+    await js("load()");
+    await js("(() => { document.getElementById('x-panel-S12.12').scrollIntoView(); document.querySelector('.pbody').scrollTop += 90; })()");
+    expect(await offset("S12.12")).toBe(-90);
+    twelve[0].note += "Longer still. ".repeat(10);
+    twelve[1].note = "And another. ".repeat(20);
+    await js("load()");
+    expect(Math.abs(await offset("S12.12") + 90)).toBeLessThanOrEqual(1); // a box scrolls by whole pixels
     // Parts below what the reader sees must not hold the place: here the proof between the two grows.
     const long = "A long line of text. ".repeat(60), tall = data["dag.json"].nodes.find((n: any) => n.id === "S12");
     Object.assign(tall, { intent: long, gate: long });
     await js("load()");
     await js("document.querySelector('.pbody').scrollTop = 40");
+    expect(await offset("S12.1")).toBeGreaterThan(await js("document.querySelector('.pbody').clientHeight"));
     tall.evidence = { result: long };
     await js("load()");
     expect(await texts("#x-panel .proof")).toHaveLength(1);
@@ -234,6 +245,23 @@ describe.skipIf(!browser)("in a real browser", () => {
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
     expect(await focus()).toEqual(["x-needs", `#${example["dag.json"].needs_owner[0].blocks[0]}`]);
 
+    // Reading the report: first with news above it, then in the middle of a long table that grows at its end.
+    const { "report.json": report, "dag.json": dag } = example, lanes = (n: number) => ({ ...example, "report.json": { ...report, lanes: Array(n).fill(report.lanes[0]) } });
+    const top = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().top`);
+    const stays = async (selector: string, at: number, next: Record<string, unknown>) => {
+      await js(`scrollBy({ top: ${await top(selector)} - ${at}, behavior: "instant" })`);
+      const stood = await top(selector);
+      files = next;
+      await js("load()");
+      expect(Math.abs((await top(selector)) - stood)).toBeLessThanOrEqual(1);
+    };
+    await stays("#x-report .cols h3", 200, { ...example, "dag.json": { ...dag, needs_owner: [...dag.needs_owner, { what: "One more thing" }] } });
+    expect(await texts("#x-needs h3")).toContain("One more thing");
+    files = lanes(90);
+    await js("load()");
+    await stays("#x-report thead", -900, lanes(120));
+    expect(await texts("#x-report tbody tr")).toHaveLength(120);
+
     const fold = "document.querySelector('#x-steps details')", settle = "new Promise((ok) => setTimeout(ok, 100))";
     await js(`${fold}.open = true`); await js(settle);
     await js(`${fold}.querySelector('.rmain').click()`);
@@ -259,11 +287,11 @@ describe.skipIf(!browser)("in a real browser", () => {
     await set("lane", step.id); await set("kind", one.kind); await set("q", "repeated question");
     await js("['old', 'theme', 'fit'].forEach((id) => document.getElementById('x-' + id).click())");
     await js("document.querySelector('#x-decs .pager button').click()");
-    await js(`(() => { document.querySelector('[data-k="logD930"]').click(); openItem(${JSON.stringify(step.id)}); document.querySelector(".pbody").scrollTop = 50; document.getElementById("x-scroll").scrollLeft = 70; document.getElementById("x-row-logD930").scrollIntoView({ behavior: "instant" }); scrollBy({ top: -200, behavior: "instant" }); document.querySelector('[data-k="logD930"]').focus({ preventScroll: true }); })()`);
+    await js(`(() => { document.querySelector('[data-k="logD930"]').click(); openItem(${JSON.stringify(step.id)}); document.querySelector(".pbody").scrollTop = 50; document.getElementById("x-scroll").scrollLeft = 70; document.getElementById("x-row-logD930").scrollIntoView({ behavior: "instant" }); scrollBy({ top: -200, behavior: "instant" }); document.getElementById("x-lane").focus({ preventScroll: true }); })()`);
     const before = await look(), state = await js("JSON.stringify(window.take())");
     for (const k in before) expect([k, before[k]]).not.toEqual([k, fresh[k]]);
-    // The new version has news above the reader's place.
-    const newer = { ...data, "dag.json": { ...data["dag.json"], needs_owner: [...data["dag.json"].needs_owner, { what: "One more thing" }] } };
+    // The new version has news above the reader's place, and one more decision in the menu that has the focus.
+    const newer = { ...data, "dag.json": { ...data["dag.json"], needs_owner: [...data["dag.json"].needs_owner, { what: "One more thing" }] }, "decisions.json": [...data["decisions.json"], { ...one, id: "D999", lane: step.id, kind: "another" }] };
     for (const way of [`ready: (start) => setTimeout(start, 50, ${state})`, `data: ${state}`]) {
       await js("localStorage.clear()"); // some hosts block it, and the theme has to come back anyway
       host = hot(way);
@@ -276,6 +304,13 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(await texts("#x-title")).toEqual(["Without that step"]);
     expect(await js("document.getElementById('x-panel').hidden && document.getElementById('x-stale').hidden")).toBe(true);
     expect(await errors()).toEqual([]);
+
+    await open({});
+    await js("document.getElementById('x-theme').click()");
+    expect(JSON.parse(await js("JSON.stringify(window.take())"))).toEqual({ ...JSON.parse(state), theme: "dark" });
+    host = hot("data: { ui: {} }");
+    await open(example);
+    expect(await texts("#x-title")).toEqual([example["dag.json"].title]);
     host = "";
   });
 });

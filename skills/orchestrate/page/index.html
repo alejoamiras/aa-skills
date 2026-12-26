@@ -894,10 +894,10 @@ function pad() {
   fade();
 }
 // Where the reader is in a scrolled view, as plain values that outlive its elements: one element in sight, and how high it stands.
-const page = document.documentElement, box = (e) => e.getBoundingClientRect(), nameOf = (e) => e.dataset.k ?? e.id;
-const marks = (view) => [...view.querySelectorAll(view === page ? 'main [data-k]' : '.parts > li')];
+const page = document.documentElement, box = (e) => e.getBoundingClientRect(), nameOf = (e) => e.dataset.k || e.id || e.textContent;
+const marks = (view) => [...view.querySelectorAll(view === page ? 'main [data-k], #x-report h3' : '.parts > li')];
 function readingPlace(view) {
-  const inSight = (e) => (view === page ? box(e).top > 60 : box(e).bottom > box(view).top && box(e).top < box(view).bottom);
+  const inSight = (e) => (view === page ? box(e).top > 60 && box(e).top < innerHeight : box(e).bottom > box(view).top && box(e).top < box(view).bottom);
   const e = view.scrollTop > 0 && marks(view).find(inSight);
   return { top: view.scrollTop, name: e && nameOf(e), y: e && box(e).top };
 }
@@ -970,10 +970,10 @@ for (const k in FILTERS) $(k).onchange = () => { ui.show.log = 40; log(); };
 $('clear').onclick = () => { reset(); log(); $('q').focus(); };
 $('old').onclick = () => { ui.old = !ui.old; choices(); log(); };
 
-// Names an element so that a redraw can find its successor: the nearest id, then its own key, address or words.
-const spot = (e) => [e.closest('[id]')?.id, e.dataset.k ?? e.getAttribute('href') ?? e.textContent].join(' ');
+// Names an element so that a redraw can find its successor: its id, or the nearest one with its key, address or words.
+const spot = (e) => e.id || [e.closest('[id]')?.id, e.dataset.k ?? e.getAttribute('href') ?? e.textContent].join(' ');
 const focused = () => document.activeElement ?? document.body;
-const refocus = (at) => { for (const e of document.querySelectorAll('a, button, input, summary, [data-k]')) if (spot(e) === at) return e.focus({ preventScroll: true }); };
+const refocus = (at) => { for (const e of document.querySelectorAll('a, button, input, select, summary, [data-k]')) if (spot(e) === at) return e.focus({ preventScroll: true }); };
 function draw(...files) {
   const had = focused(), at = spot(had), was = readingPlace(page);
   P = model(...files);
@@ -991,7 +991,7 @@ async function read(name) {
   if (r.status === 404 || r.status === 403) return null;
   throw new Error(`${name} answered ${r.status}`);
 }
-let texts = [], data = [], good = null, kept = null; // kept: the reader's state from before a reload
+let texts = [], data = [], good = null, kept = null;
 async function load() {
   let problem = '';
   try {
@@ -1021,17 +1021,17 @@ async function load() {
 }
 // A host that reloads the page for each new version hands the reader's state, plain JSON, from the old page to the new one.
 const hot = window.claude?.hot;
-hot?.snapshot(() => (!P ? kept ?? {} : {
+hot?.snapshot(() => (!P ? { ...kept, theme } : { // no P: the next version came before this one could draw
   ui: { ...ui, open: [...ui.open] }, fields: ['q', ...Object.keys(FILTERS)].map((k) => [k, $(k).value]), theme, left: scroller.scrollLeft,
   panel: ui.item && readingPlace(panel.lastChild), page: readingPlace(page), focus: document.hasFocus() && focused() !== document.body && spot(focused()),
 }));
 function start(state) {
-  if (state?.ui) {
-    kept = state; paint(state.theme);
-    Object.assign(ui, state.ui, { open: new Set(state.ui.open) });
-    for (const [k, v] of state.fields) { if (k in FILTERS) $(k).add(new Option('', v)); $(k).value = v; } // choices() keeps a value the data still has
-  }
-  load(); setInterval(load, 6e4);
+  load(); setInterval(load, 6e4); // first, so that a state this version cannot read stops nothing: the first draw waits for the files
+  if (state?.theme) paint(state.theme);
+  if (!state?.ui) return;
+  Object.assign(ui, state.ui, { open: new Set(state.ui.open) });
+  for (const [k, v] of state.fields) { if (k in FILTERS) $(k).add(new Option('', v)); $(k).value = v; } // choices() keeps a value the data still has
+  kept = state;
 }
 if (hot?.ready) hot.ready(start); else start(hot?.data);
 </script>
