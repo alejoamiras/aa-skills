@@ -1,0 +1,353 @@
+{
+  "title": "Tool library lockers",
+  "goal": "Neighbours reserve a shared tool on their phone and collect it from a locker with a one-time code. No volunteer has to be there.",
+  "promises": [
+    {
+      "id": "P1",
+      "text": "Two people can never hold the same tool for the same day"
+    },
+    {
+      "id": "P2",
+      "text": "The right code opens the right locker once, and never again"
+    },
+    {
+      "id": "P3",
+      "text": "Someone can reserve a tool with a keyboard or a screen reader alone"
+    }
+  ],
+  "start": [
+    {
+      "repo": "tool-lockers",
+      "commit": "2b020927d3c6eb407223a1baa3d6ce3597a3f88d"
+    }
+  ],
+  "approved": {
+    "by": "owner",
+    "at": "2026-12-14T12:20:00Z"
+  },
+  "needs_owner": [
+    {
+      "what": "Renew the locker maker's test account: only you can sign in",
+      "since": "2026-12-17T09:10:00Z",
+      "blocks": [
+        "F3",
+        "L2"
+      ]
+    }
+  ],
+  "tracks": [
+    {
+      "id": "F",
+      "title": "Foundations"
+    },
+    {
+      "id": "R",
+      "title": "Reservations"
+    },
+    {
+      "id": "L",
+      "title": "Lockers"
+    },
+    {
+      "id": "Z",
+      "title": "Proof"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "F1",
+      "track": "F",
+      "title": "Repository, checks and a preview site",
+      "kind": "setup",
+      "needs": [],
+      "intent": "Every later change is checked in under two minutes.",
+      "gate": "One command runs the types, the unit tests and one browser test in under two minutes, and it fails when any of them is broken on purpose.",
+      "status": "done",
+      "note": null,
+      "worker": "foundations",
+      "eta": null,
+      "started": "2026-12-14T12:40:00Z",
+      "finished": "2026-12-14T15:05:00Z",
+      "evidence": {
+        "commit": "88bfad9cfffeafd299a44d4daf979d57419a2621",
+        "proof": "bun run check",
+        "result": "61 seconds; a broken type, unit test and browser test each turned it red"
+      }
+    },
+    {
+      "id": "F2",
+      "track": "F",
+      "title": "How the locker maker's service behaves",
+      "kind": "research",
+      "needs": [],
+      "intent": "Learn its limits before designing around it.",
+      "gate": "A short map answers: how a code is set, how long it lives, what happens when the locker is offline. Each answer cites the maker's documentation or a recorded call.",
+      "status": "done",
+      "note": null,
+      "worker": "locker-research",
+      "eta": null,
+      "started": "2026-12-14T12:40:00Z",
+      "finished": "2026-12-14T14:10:00Z",
+      "evidence": {
+        "commit": null,
+        "proof": "research/locker-service.md",
+        "result": "All three answered; an offline locker keeps its last code for up to an hour"
+      }
+    },
+    {
+      "id": "F3",
+      "track": "F",
+      "title": "A test account with the locker maker",
+      "kind": "owner",
+      "needs": [],
+      "intent": "The real locker can be opened from a test.",
+      "gate": "A test call lists the demo locker.",
+      "status": "blocked",
+      "note": "The account expired on the 17th; the owner has to sign in again",
+      "worker": null,
+      "eta": null,
+      "started": "2026-12-14T12:40:00Z",
+      "finished": null,
+      "evidence": null
+    },
+    {
+      "id": "R1",
+      "track": "R",
+      "title": "Reserve a tool and get a code",
+      "kind": "build",
+      "tier": "light",
+      "needs": [
+        "F1"
+      ],
+      "intent": "The thinnest path that works from the phone to a locker, with a simulated locker.",
+      "gate": "In a real browser, a new member reserves a drill, sees a code, and the simulated locker opens with that code and with no other.",
+      "status": "done",
+      "note": null,
+      "worker": "first-path",
+      "eta": null,
+      "started": "2026-12-14T15:20:00Z",
+      "finished": "2026-12-14T20:45:00Z",
+      "evidence": {
+        "commit": "95ced8b1219be2c3ac1a82adaf105a3211fd5946",
+        "proof": "bun run e2e reserve",
+        "result": "3 passed: the right code opened it, a wrong one and an old one did not"
+      }
+    },
+    {
+      "id": "R2",
+      "track": "R",
+      "title": "No double booking",
+      "kind": "build",
+      "tier": "mid",
+      "needs": [
+        "R1"
+      ],
+      "intent": "Two people asking at the same moment cannot both get the tool.",
+      "gate": "Two hundred pairs of requests for one tool and day, sent at once: each pair ends with exactly one reservation and one clear refusal.",
+      "status": "done",
+      "note": null,
+      "worker": "no-double",
+      "eta": null,
+      "started": "2026-12-14T21:00:00Z",
+      "finished": "2026-12-15T11:30:00Z",
+      "evidence": {
+        "commit": "c857f42168f65d3c6f4936c2f0cc4b6a52941a12",
+        "proof": "bun test race",
+        "result": "200 of 200 pairs: one reservation, one refusal"
+      }
+    },
+    {
+      "id": "R3",
+      "track": "R",
+      "title": "Waiting list",
+      "kind": "build",
+      "tier": "light",
+      "needs": [
+        "R2"
+      ],
+      "intent": "When a tool comes back early, the next person gets it.",
+      "gate": "A cancelled reservation goes to the first person waiting within a minute, and to nobody twice.",
+      "status": "done",
+      "note": null,
+      "worker": "waiting-list",
+      "eta": null,
+      "started": "2026-12-15T11:45:00Z",
+      "finished": "2026-12-15T16:20:00Z",
+      "evidence": {
+        "commit": "09ffce442c5141274a39443552b86abbb1acaaef",
+        "proof": "bun run e2e waiting",
+        "result": "2 passed; the hand-over took 4 seconds"
+      }
+    },
+    {
+      "id": "R4",
+      "track": "R",
+      "title": "Reminder by text message",
+      "kind": "build",
+      "tier": "light",
+      "needs": [
+        "R1"
+      ],
+      "intent": "Members bring tools back on time.",
+      "gate": null,
+      "status": "dropped",
+      "note": "Dropped: text messages cost money per member (D8)",
+      "worker": null,
+      "eta": null,
+      "started": null,
+      "finished": null,
+      "evidence": null
+    },
+    {
+      "id": "R5",
+      "track": "R",
+      "title": "Reminder by e-mail",
+      "kind": "build",
+      "tier": "none",
+      "needs": [
+        "R1"
+      ],
+      "intent": "Members bring tools back on time.",
+      "gate": "The day before a tool is due, its holder gets one e-mail, and a member who returned it early gets none.",
+      "status": "done",
+      "note": null,
+      "worker": "reminders",
+      "eta": null,
+      "started": "2026-12-15T16:40:00Z",
+      "finished": "2026-12-15T18:15:00Z",
+      "evidence": {
+        "commit": "b30540379b02299bb4e50f528975941ffc399077",
+        "proof": "bun test reminders",
+        "result": "Both cases passed against a captured mailbox"
+      }
+    },
+    {
+      "id": "R6",
+      "track": "R",
+      "title": "Works with a keyboard and a screen reader",
+      "kind": "build",
+      "tier": "light",
+      "needs": [
+        "R1"
+      ],
+      "intent": "Nobody needs a mouse or good eyesight to borrow a tool.",
+      "gate": "The whole reservation is done in a real browser with the keyboard alone, and every control says its name to a screen reader.",
+      "status": "working",
+      "note": "The date picker traps the keyboard; the fix is in review",
+      "worker": "keyboard",
+      "eta": "this evening",
+      "started": "2026-12-17T10:05:00Z",
+      "finished": null,
+      "evidence": null
+    },
+    {
+      "id": "L1",
+      "track": "L",
+      "title": "Codes that work once",
+      "kind": "build",
+      "tier": "mid",
+      "needs": [
+        "R1",
+        "F2"
+      ],
+      "intent": "A code is useless after it has opened the locker, or after a day.",
+      "gate": "A used code, an expired code and a code for another locker are each refused, also when the service restarts in between.",
+      "status": "done",
+      "note": null,
+      "worker": "one-time-codes",
+      "eta": null,
+      "started": "2026-12-15T09:00:00Z",
+      "finished": "2026-12-16T10:40:00Z",
+      "evidence": {
+        "commit": "52b1773e986d85ab44b6b67319708dcec8867b79",
+        "proof": "bun test codes",
+        "result": "9 passed, 3 of them across a restart"
+      }
+    },
+    {
+      "id": "L2",
+      "track": "L",
+      "title": "The real locker opens",
+      "kind": "build",
+      "tier": "mid",
+      "needs": [
+        "L1",
+        "F3"
+      ],
+      "intent": "The demo locker replaces the simulated one.",
+      "gate": "The demo locker opens with a code from the real site, reports that it opened, and refuses the same code a second time.",
+      "status": "blocked",
+      "note": "Reopened by the audit: its proof had used the simulator. Waits for the test account",
+      "worker": "real-locker",
+      "eta": null,
+      "started": "2026-12-16T11:00:00Z",
+      "finished": null,
+      "evidence": null
+    },
+    {
+      "id": "L3",
+      "track": "L",
+      "title": "When the locker is offline",
+      "kind": "build",
+      "tier": "light",
+      "needs": [
+        "L2"
+      ],
+      "intent": "A member at a locker without a connection is not stuck.",
+      "gate": "With the demo locker unplugged, the member sees what to do next within ten seconds, and the code still works once it is back.",
+      "status": "planned",
+      "note": "Goes again after L2",
+      "worker": null,
+      "eta": "one day after L2",
+      "started": null,
+      "finished": null,
+      "evidence": null
+    },
+    {
+      "id": "L4",
+      "track": "L",
+      "title": "Lost code",
+      "kind": "build",
+      "tier": "none",
+      "needs": [
+        "L1"
+      ],
+      "intent": "A member can ask for a new code without calling anyone.",
+      "gate": "Asking again shows a new code, and the lost one no longer opens the locker.",
+      "status": "done",
+      "note": null,
+      "worker": "lost-code",
+      "eta": null,
+      "started": "2026-12-16T11:00:00Z",
+      "finished": "2026-12-16T13:25:00Z",
+      "evidence": {
+        "commit": "08ade9e0049a1f0cc93801ab73ffd1d21a648378",
+        "proof": "bun run e2e lost-code",
+        "result": "1 passed: the new code opened it, the lost one did not"
+      }
+    },
+    {
+      "id": "Z1",
+      "track": "Z",
+      "title": "Proof audit",
+      "kind": "audit",
+      "needs": [
+        "R2",
+        "R3",
+        "R5",
+        "R6",
+        "L3",
+        "L4"
+      ],
+      "intent": "Someone who built none of it checks every promise from a clean copy.",
+      "gate": "Every gate runs again from a clean clone, and each promise's test fails when its code is broken on purpose.",
+      "status": "planned",
+      "note": "First pass on the 17th reopened L2 and R6; runs again when they are done",
+      "worker": null,
+      "eta": "a day after L3",
+      "started": null,
+      "finished": null,
+      "evidence": null
+    }
+  ]
+}

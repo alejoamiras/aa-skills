@@ -9,7 +9,7 @@ command -v tmux > /dev/null || { echo "skip  tmux not installed"; exit 0; }
 command -v python3 > /dev/null || { echo "skip  python3 not installed (stub sockets)"; exit 0; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-unset CREW_WORKER GEMINI_WORKER AGENT_WRITER AGENT_CONSULT ORCHY_LEAD
+unset CREW_WORKER GEMINI_WORKER AGENT_WRITER AGENT_CONSULT ORCHESTRATE_LEAD
 # On Linux the director is the nearest harness ancestor, so the smoke reruns under a detached fake Claude Code session.
 if [ -r /proc/$$/stat ] && [ -z "${SMC_FAKE:-}" ]; then
   FD_DIR="$(mktemp -d)"
@@ -116,8 +116,8 @@ tn "refuse: no permission mode" "$CREW" spawn wb "$S/work/b"
 tn "refuse: a taken name" "$CREW" spawn wb "$S/work/b" --permission-mode auto --name wa-a
 smc_under AGENT_CONSULT "$CREW" spawn wb "$S/work/b" --permission-mode auto --name cons 2> "$S/cons.err"; rc=$?
 t "refuse: under a consult" sh -c '[ "$0" -ne 0 ] && grep -q "a consult or review leg starts nothing" "$1"' "$rc" "$S/cons.err"
-smc_under ORCHY_LEAD "$CREW" spawn wb "$S/work/b" --permission-mode auto --name lead 2> "$S/lead.err"; rc=$?
-t "refuse: under an orchy lead, whose messaging socket is its orchestrator's" sh -c '[ "$0" -ne 0 ] && grep -q "an orchy lead starts no crew worker" "$1"' "$rc" "$S/lead.err"
+smc_under ORCHESTRATE_LEAD "$CREW" spawn wb "$S/work/b" --permission-mode auto --name lead 2> "$S/lead.err"; rc=$?
+t "refuse: under an orchestrate lead" sh -c '[ "$0" -ne 0 ] && grep -q "an orchestrate lead starts no crew worker" "$1"' "$rc" "$S/lead.err"
 if [ -n "${SMC_FAKE:-}" ]; then
   FD_DIR="$S/fd"
   # shellcheck source=fixtures/fake-director.sh

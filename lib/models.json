@@ -21,6 +21,9 @@
     "orchy": {
       "lead": { "model": "opus" }
     },
+    "orchestrate": {
+      "lead": { "model": "opus" }
+    },
     "protocol": {
       "claude_leg": { "model": "opus" },
       "codex_leg": { "model": "gpt-6.2-sol" },

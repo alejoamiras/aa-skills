@@ -43,7 +43,7 @@ gws_cleanup() {
 trap gws_cleanup EXIT
 export GEMINI_WORKER_TMUX_SOCKET="$SOCK" HOME="$S/home" TMPDIR="$S/tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GWS_FIFO="$S/rc.fifo" CLAUDE_CODE_MESSAGING_TOKEN=director-secret
-unset TMUX CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID AGENT_WRITER AGENT_CONSULT ORCHY_LEAD
+unset TMUX CLAUDE_PID GEMINI_WORKER CREW_WORKER CODEX_THREAD_ID AGENT_WRITER AGENT_CONSULT ORCHESTRATE_LEAD
 CANARY=AIzaQz1Rx2Sw3Tv4Uu5Vt6Ws7Xr8Yq9Zp0Ao1Bn2Cm3
 # A subscription home with a fake login, staged from the start: key mode never looks there.
 SUBH="$HOME/.gemini-accounts/sub" LOGIN="$HOME/.gemini-accounts/sub/.gemini/antigravity-cli/antigravity-oauth-token"
@@ -181,7 +181,7 @@ gws_as() {
   return 124
 }
 # Runs its arguments as a child with the markers unset, so they are set only in an ancestor's environment.
-printf '#!/usr/bin/env bash\nunset GEMINI_WORKER CREW_WORKER AGENT_CONSULT AGENT_WRITER ORCHY_LEAD\n"$@"\n' > "$S/unmark" && chmod +x "$S/unmark" ||
+printf '#!/usr/bin/env bash\nunset GEMINI_WORKER CREW_WORKER AGENT_CONSULT AGENT_WRITER ORCHESTRATE_LEAD\n"$@"\n' > "$S/unmark" && chmod +x "$S/unmark" ||
   echo "FAIL  fixture: the marker-unsetting wrapper"
 # Refused: exit 2 ($0), one stderr line ($1), no gemini session on server $2, nothing under state root $3.
 NONE='[ "$0" = 2 ] && [ "$(grep -c . "$1")" = 1 ] && ! tmux -L "$2" list-sessions -F "#{session_name}" | grep -q "^gemini-" && [ -z "$(ls -A "$3" 2> /dev/null)" ]'
