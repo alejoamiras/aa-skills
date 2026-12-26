@@ -129,6 +129,12 @@ test("build writes the site, names only what changed, and dates it", () => {
   writeFileSync(join(f, "dag.json"), JSON.stringify(src));
   expect(build(f).out).toBe("dag.json\n");
   rmSync(join(f, "site/decisions.json"));
+  const gate = node(src, "R2").gate;
+  node(src, "R2").gate = "Something easier";
+  writeFileSync(join(f, "dag.json"), JSON.stringify(src));
+  expect(build(f).err).toContain("R2: its gate changed");
+  node(src, "R2").gate = gate;
+  writeFileSync(join(f, "dag.json"), JSON.stringify(src));
   expect(build(f)).toMatchObject({ code: 0, out: "dag.json\ndecisions.json\n" });
 });
 

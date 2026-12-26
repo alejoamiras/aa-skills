@@ -258,10 +258,10 @@ function reportProblems(r: unknown, dag: Rec): string[] {
 function build(folder: string, page: string) {
   const site = join(folder, "site");
   const [lastDag, lastDecisions] = [join(site, "dag.json"), join(site, "decisions.json")];
-  // A first build cut short can leave the graph without the decisions.
-  const last = existsSync(lastDag) ? { dag: json(lastDag), decisions: existsSync(lastDecisions) ? json(lastDecisions) : [] } : null;
   const dag = json(join(folder, "dag.json"));
   const decisions = readDecisions(folder);
+  // A first build cut short can leave the graph without the decisions: then none of them counts as new.
+  const last = existsSync(lastDag) ? { dag: json(lastDag), decisions: existsSync(lastDecisions) ? json(lastDecisions) : decisions } : null;
   const reported = existsSync(join(folder, "report.json"));
   const report = reported ? json(join(folder, "report.json")) : null;
   const gone = !reported && existsSync(join(site, "report.json"));
