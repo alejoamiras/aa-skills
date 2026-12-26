@@ -46,8 +46,9 @@ For single-package repos, flatten (no `packages/` dir) but keep all other conven
 ```bash
 mkdir <project-name> && cd <project-name>
 git init
+printf '[install]\nminimumReleaseAge = 604800\n' > bunfig.toml   # before anything installs; step 3 completes it
 bun init -y
-bunx npm-check-updates -u           # land on current latest deps
+bunx npm-check-updates -u --cooldown 7   # the newest versions the age gate lets in
 bun install
 ```
 
@@ -67,7 +68,7 @@ Root `package.json`:
 
 ### 3. Supply-chain hardening (do this BEFORE installing prod deps)
 
-Create `bunfig.toml`:
+Complete `bunfig.toml`:
 
 ```toml
 [install]
@@ -456,13 +457,20 @@ mkdir -p infra/tofu
 
 ### 13. On GitHub
 
-The owner settles the name, the visibility (private first) and the public description. Before the first push, add the secret scan (`references/ci.md`), and `gitleaks dir .` and `gitleaks git` must find nothing.
+The owner settles the name, the visibility (private first) and the public description. Before the repository is created:
+
+1. `gh auth status` lists the scopes `repo` and `workflow` (pushing `.github/workflows/` needs the second). The owner adds a missing one: `gh auth refresh -h github.com -s repo,workflow`.
+2. The secret scan is in (`references/ci.md`) and the local gates are green.
+3. The scaffold's paths are staged by name, never `git add -A`, in one signed commit.
+4. `gitleaks dir . --redact --no-banner` and `gitleaks git --redact --no-banner` find nothing.
 
 ```bash
-gh repo create <owner>/<name> --private --description "<description>" --source . --remote origin --push
+gh repo create <owner>/<name> --<visibility> --description "<description>" --source . --remote origin --push
 git ls-remote origin                   # origin takes gh's git_protocol; plain git must be able to read it
 ```
 
-Pushing `.github/workflows/` needs the token's `workflow` scope: `gh auth refresh -h github.com -s workflow`, which the owner runs. Once the gate has run green, require its checks with a ruleset (`references/releases.md`).
+When the push fails after the repository exists, push again; never create it twice.
 
-**Public repository: collaborator-only pull requests.** Once it is public on GitHub, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
+**Public repository: collaborator-only pull requests.** As soon as it is public on GitHub, even when the push failed, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
+
+Once the gates have run green, require their checks with a ruleset (`references/releases.md`).

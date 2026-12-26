@@ -218,7 +218,7 @@ export function counts(focus: Focus, findings: { impact: string }[]): Record<str
   for (const e of findings) c[e.impact]++;
   return c;
 }
-/** The counts on one line, for the report block of a run that another session started. */
+/** The report block's counts line. `none` means nothing was verified: a run with only tracked findings prints zeroes. */
 export function findingsLine(d: Pick<Data, "focus" | "counts" | "findings" | "tracked">): string {
   if (d.findings.length + d.tracked.length === 0) return "FINDINGS: none";
   return `FINDINGS: ${BUCKETS[d.focus].map((b) => `${b}=${d.counts[b]}`).join(" ")}`;
