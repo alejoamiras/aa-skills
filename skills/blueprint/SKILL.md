@@ -602,6 +602,8 @@ Canonical steps (adjust per tier):
 
 ## Approval gate (ALL tiers)
 
+**In an `/orchestrate` lane** the director that wrote the brief gives this approval, under the same block conditions. The lane has no ELI5 (deliverable 3), explainer or seeds, and closes its plan out before the last review round, leaving out the pull request's number.
+
 **Do not ask for approval until ALL of the following are true. The gate BLOCKS otherwise.**
 
 Required deliverables present:
@@ -631,8 +633,6 @@ The rules of Post-implementation step 3 on showing one leg's answer to another, 
 **Explainer (when plan.md's `explainer` is not `off`)**: right after presenting the ELI5 and the approval ask, launch the `explainer` skill's job as a background worker. Say in one line that it is building and that approval need not wait for it. When it returns its four-look style board, publish it (private), show it to the owner and relay the pick to the worker (the owner may answer after approving). When it reports, merge its fragment into the current ELI5 and republish (same source path, same URL) per the `explainer` skill's step 7, then post one line: ready, mode, length. The explainer is never a gate deliverable, and a failed explainer never blocks approval.
 
 Present everything together. User approves explicitly using one of the three verdict formats.
-
-**In an `/orchestrate` lane** the director that wrote the brief gives this approval, under the same block conditions. The lane has no ELI5, explainer or seeds, and closes its plan out before the last review round, leaving out the pull request's number.
 
 **Immediately after approval** (especially conditional approvals): finalize the `/goal` + `/loop` seeds against the approved scope — fold in conditions, dropped phases, new constraints — deliver them in chat as paste-ready blocks, and sync the ELI5 companion (redeploy the Artifact, or update `eli5.html`) + plan.md's Seeds section. Pre-gate seeds are drafts; post-approval seeds are canonical.
 

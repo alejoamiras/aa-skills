@@ -204,7 +204,10 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
     bad(n.parts == null || Array.isArray(n.parts), "parts: a list");
     bad(!oneOf(n.status, ["working", "done"]) || text(n.gate), `${n.status} without a gate`);
     bad(n.status !== "done" || time(n.finished), "done without a finish time");
+    bad(n.kind !== "build" || !oneOf(n.status, ["working", "done"]) || dag.approved != null, `${n.status} before the graph is approved`);
     const parts = new Map<string, Rec>(list(n.parts).map((x) => [x?.id, x]));
+    const unmet = list(n.needs).filter((m) => nodes.has(m) && !oneOf(nodes.get(m)?.status, ["done", "dropped"]));
+    const begun = list(last?.dag.nodes).flatMap((o) => list(o.parts)).filter((x) => x.status !== "planned").map((x) => x.id);
     for (const [pid, x] of parts) {
       if (!obj(x) || !text(id) || !new RegExp(`^${RegExp.escape(id)}\\.\\d+$`).test(pid)) {
         p.push(`${pid}: a part's id is its step's, a dot and a number (${id}.1)`);
@@ -212,6 +215,9 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
       }
       p.push(...itemProblems(pid, x, parts, PART_KEYS, n.kind === "build"));
       bad(!oneOf(n.status, ["done", "dropped"]) || oneOf(x.status, ["done", "dropped"]), `${n.status} while its part ${pid} is ${x.status}`);
+      // Work already begun goes on when what it needs is reopened; nothing new starts.
+      const early = last && unmet.length > 0 && oneOf(x.status, ["working", "done"]) && !begun.includes(pid);
+      bad(!early, `its part ${pid} started while ${unmet.join(", ")} is not done`);
       bad(n.status !== "planned" || (oneOf(x.status, ["planned", "dropped"]) && x.started == null), `planned, but its part ${pid} has started`);
     }
   }
@@ -222,10 +228,11 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
   const missed = [...active.values()].filter((n) => n.kind === "build" && !audited.has(n.id)).map((n) => n.id);
   const misses = missed.length ? `; it misses ${missed.join(", ")}` : "";
   need(end?.kind === "audit" && end.status !== "dropped" && !misses, `the last node must be an audit that depends on every build node${misses}`);
-  const fresh = decisions.filter((d) => d.by !== "open" && !last?.decisions.some((x) => x.id === d.id));
+  const inForce = decisions.filter((d) => d.by !== "open" && !decisions.some((x) => x.replaces === d.id));
+  const fresh = inForce.filter((d) => !last?.decisions.some((x) => x.id === d.id));
   for (const old of list(last?.dag.nodes)) {
     const n = nodes.get(old.id);
-    need(n !== undefined, `${old.id}: gone since the last build; mark it dropped instead`);
+    for (const id of [old.id, ...list(old.parts).map((x) => x.id)]) need(steps.includes(id), `${id}: gone since the last build; mark it dropped instead`);
     const settled = !n || !text(old.gate) || n.gate === old.gate || fresh.some((d) => d.lane === old.id);
     need(settled, `${old.id}: its gate changed, and no settled decision with the lane ${old.id} was logged since the last build`);
   }
@@ -270,7 +277,8 @@ function build(folder: string, page: string) {
   // The page dates its data by updated, so any change moves it.
   const same = changed.length === 0 && last && JSON.stringify({ ...dag, updated: last.dag.updated }) === JSON.stringify(last.dag);
   if (same) return console.log("nothing changed since the last build");
-  changed.push(["dag.json", JSON.stringify({ ...dag, updated: now() })]);
+  // First, so that a build cut short never leaves a decision published without the gate it changed.
+  changed.unshift(["dag.json", JSON.stringify({ ...dag, updated: now() })]);
   mkdirSync(site, { recursive: true });
   for (const [f, s] of changed) writeFileSync(join(site, `.${f}.${process.pid}`), s);
   for (const [f] of changed) renameSync(join(site, `.${f}.${process.pid}`), join(site, f));

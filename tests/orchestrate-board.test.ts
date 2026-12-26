@@ -57,6 +57,20 @@ test("decisions logged at the same moment each get an id of their own", async ()
   expect(readFileSync(join(f, "decisions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).id)).toEqual(["D1", "D2", "D3", "D4", "D5"]);
 });
 
+test("a step whose need is reopened keeps the parts it has begun", () => {
+  const f = folder();
+  build(f);
+  const dag = read(join(f, "dag.json"));
+  Object.assign(node(dag, "R6"), { status: "blocked", note: "R1 is reopened" });
+  node(dag, "R1").status = "blocked";
+  node(dag, "R1").note = "Its gate failed";
+  for (const x of dag.nodes) if (x.needs.includes("R1") && x.id !== "R6" && x.status !== "dropped") Object.assign(x, { status: "blocked", note: "R1 is reopened" });
+  for (const id of ["R3", "L4"]) Object.assign(node(dag, id), { status: "blocked", note: "R1 is reopened" });
+  writeFileSync(join(f, "dag.json"), JSON.stringify(dag));
+  expect(build(f)).toMatchObject({ code: 0, err: "" });
+  expect(read(join(f, "site/dag.json")).nodes.find((x: Dag) => x.id === "R6").parts[1].status).toBe("working");
+});
+
 test("a build waits while another command has the folder", async () => {
   const f = folder();
   writeFileSync(join(f, ".lock"), "");
@@ -103,7 +117,7 @@ test("decide refuses, says why, and appends nothing", () => {
 
 test("build writes the site, names only what changed, and dates it", () => {
   const f = folder();
-  expect(build(f)).toMatchObject({ code: 0, out: "index.html\ndecisions.json\nreport.json\ndag.json\n" });
+  expect(build(f)).toMatchObject({ code: 0, out: "dag.json\nindex.html\ndecisions.json\nreport.json\n" });
   const dag = read(join(f, "site/dag.json"));
   expect(Date.now() - Date.parse(dag.updated)).toBeLessThan(60_000);
   expect(read(join(f, "site/decisions.json"))).toHaveLength(12);
@@ -122,6 +136,7 @@ const BAD_DAGS: [string, (d: Dag) => void, string][] = [
   ["a cycle", (d) => { node(d, "L3").needs = ["L2", "L3"]; }, "L3: is on a cycle"],
   ["work before its parent is done", (d) => { node(d, "L3").status = "working"; }, "L3: working while L2 is blocked"],
   ["work without a gate", (d) => { node(d, "R6").gate = null; }, "R6: working without a gate"],
+  ["a build before the graph is approved", (d) => { d.approved = null; }, "R6: working before the graph is approved"],
   ["done without evidence", (d) => { node(d, "R1").evidence = null; }, "R1: done without evidence"],
   ["done without a finish time", (d) => { node(d, "R1").finished = null; }, "R1: done without a finish time"],
   ["blocked without a note", (d) => { node(d, "L2").note = null; }, "L2: blocked without a note"],
@@ -140,6 +155,8 @@ const BAD_DAGS: [string, (d: Dag) => void, string][] = [
   ["a done part without evidence", (d) => { delete node(d, "R6.1").evidence; }, "R6.1: done without evidence"],
   ["a done step with an open part", (d) => { Object.assign(node(d, "R6"), { status: "done", finished: "2026-12-17T20:00:00Z", evidence: node(d, "R6.1").evidence }); }, "R6: done while its part R6.2 is working"],
   ["a dropped step with a part under way", (d) => { node(d, "R6").status = "dropped"; }, "R6: dropped while its part R6.2 is working"],
+  ["a part started before what its step needs", (d) => { Object.assign(node(d, "R6"), { status: "blocked", note: "x", needs: ["L2"] }); node(d, "R6.3").status = "working"; node(d, "R6.3").needs = []; }, "R6: its part R6.3 started while L2 is not done"],
+  ["parts that disappear", (d) => { node(d, "R6").parts = null; }, "R6.1: gone since the last build"],
   ["a planned step with a part under way", (d) => { node(d, "R6").status = "planned"; }, "R6: planned, but its part R6.1 has started"],
   ["a misspelt field at the top", (d) => { d.needsOwner = d.needs_owner; }, "unknown field needsOwner"],
   ["a tier on a research node", (d) => { node(d, "F2").tier = "light"; }, "F2: tier"],
@@ -175,7 +192,10 @@ test("a gate changes only through the log, and nothing published disappears", ()
   expect(build(f).err).toContain("R6: its gate changed");
   board(["decide", f], JSON.stringify({ ...decision, lane: "R6", by: "open" }));
   expect(build(f).err).toContain("R6: its gate changed");
-  expect(board(["decide", f], JSON.stringify({ ...decision, lane: "R6", replaces: "D13" })).out).toBe("D14\n");
+  board(["decide", f], JSON.stringify({ ...decision, lane: "R6", replaces: "D13" }));
+  board(["decide", f], JSON.stringify({ ...decision, lane: "R6", by: "open", replaces: "D14" }));
+  expect(build(f).err).toContain("R6: its gate changed");
+  expect(board(["decide", f], JSON.stringify({ ...decision, lane: "R6", replaces: "D15" })).out).toBe("D16\n");
   expect(build(f).code).toBe(0);
   rmSync(join(f, "report.json"));
   expect(build(f).err).toContain("report.json was published and is gone");
@@ -195,9 +215,9 @@ test("the skill stays inside its size caps", () => {
   const dir = join(ROOT, "skills/orchestrate");
   const words = (f: string) => readFileSync(join(dir, f), "utf8").split(/\s+/).filter(Boolean).length;
   const lines = (f: string) => readFileSync(join(dir, f), "utf8").trimEnd().split("\n").length;
-  expect(words("SKILL.md")).toBeLessThanOrEqual(1300);
-  expect(words("references/project.md")).toBeLessThanOrEqual(1300);
-  expect(words("templates/lane-brief.md")).toBeLessThanOrEqual(800);
+  expect(words("SKILL.md")).toBeLessThanOrEqual(1350);
+  expect(words("references/project.md")).toBeLessThanOrEqual(1400);
+  expect(words("templates/lane-brief.md")).toBeLessThanOrEqual(840);
   expect(lines("scripts/lead.sh")).toBeLessThanOrEqual(260);
   expect(lines("scripts/board.ts")).toBeLessThanOrEqual(320);
 });

@@ -16,15 +16,11 @@ A project is a graph of steps. A **step** is one piece of the project with one p
 
 ## 1. Ask, once
 
-One batch, before any planning:
+Before any planning, in the same batch as the questions of `SKILL.md`'s Start:
 
 - What does done mean? Write it as three to seven numbered promises that someone could check.
 - What must not change?
 - Who approves the graph: the owner or the panel?
-- What is the most that may be spent on anything that costs money?
-- Three or five review rounds per pull request?
-- When do they leave, and when are they back?
-- What can only they supply? Set up and tried before they leave.
 
 ## 2. Mark the start
 
@@ -34,11 +30,13 @@ Record each repository's starting commit in `start`, and push a tag or a branch 
 
 Cheap subagents in parallel, one per piece: what is there, how it behaves, what it cannot do, with the file or page that shows it. Each writes a short map into `research/`. A narrated explainer (`explainer`) only if the owner asked for one.
 
+Where the design is open, ask Codex and Gemini (unless it is off) for a design each before you settle on yours, and try the riskiest part in a throwaway.
+
 ## 4. Draft the graph
 
 You write it. For every step ask: what must be true before this can start? That, and nothing else, goes in `needs`.
 
-- Level 0: the repository, its CI and fast local checks.
+- Level 0: the repository, its CI and fast local checks, set up as the `my-stack` skill says.
 - Level 1: the thinnest path that works from end to end.
 - Then breadth, in parallel wherever two steps share nothing.
 - Last: the proof audit, which depends on every build step.
@@ -61,17 +59,17 @@ Fix the draft and log the choices. Get the approval agreed in 1 and record it in
 
 ## 6. Run
 
-A step starts when all it needs is done. Then choose how it gets done: one lane for all of it, several lanes at once, or one lane that takes several small parts or steps in a row. Each lane gets its own planning, as in `SKILL.md`; something small and clear needs none.
+No build step starts before `approved` is set; research and set-up may. After that, a step starts when all it needs is done. Then choose how it gets done: one lane for all of it, several lanes at once, or one lane that takes several small parts or steps in a row. Each lane gets its own planning, as in `SKILL.md`; something small and clear needs none.
 
 A step may have **parts**, listed in `parts` once you know them. "End-to-end tests for the app" is one step with one part per view of the app. Parts go one level deep: a part that needs parts of its own means the step should be several steps. So does a part that another step waits for. Listing, adding or dropping a part is running things, as long as the step's gate stays the same.
 
-**Done** means: merged, and you ran the gate again on a fresh checkout of the merged trunk. Put the commit, the command and what it printed in `evidence`. A lead's own run is not evidence: a branch can pass and the trunk fail. With parts, each must be done or dropped too, but that is not enough: seven views that pass one by one do not prove the app.
+**Done** means: you ran the gate again yourself, for a build on a fresh checkout of the merged trunk. Put the commit, the command and what it printed in `evidence`. A lead's own run is not evidence: a branch can pass and the trunk fail. With parts, each must be done or dropped too, but that is not enough: seven views that pass one by one do not prove the app.
 
-- `note` says what is true now, in 160 characters. It is not a history.
+- `note` says what is true now, not a history, in 160 characters.
 - A gate is frozen once its step can start. The panel may add, split or reorder steps, or sharpen a gate. Loosening a gate or dropping a promise is the owner's. `BOARD build` refuses a changed gate until a settled decision with that step as its `lane` is logged.
 - A gate that fails later reopens its step. The steps that need it go back to `planned`; one with a part that has started becomes `blocked`, says why in `note`, and keeps its parts.
-- A step you cut becomes `dropped`, with the reason in `note`, and so do its open parts. Never delete one.
-- After level 1, break the code on purpose once and see its gate fail. A gate that stays green proves nothing, and later steps copy its pattern.
+- A step you cut becomes `dropped`, with the reason in `note`, and so do its open parts. Never delete a step or a part.
+- After level 1, break the code on purpose once and see its gate fail. A gate that stays green proves nothing.
 
 ## 7. Keep the page true
 
@@ -81,7 +79,7 @@ The page starts private, but write it as if it were shared: no private fact, acc
 
 ## 8. Proof audit
 
-The last step. A fresh lead that built none of it, then a Codex review of its table. The audit changes nothing in the project. From a clean clone, it:
+The last step. A fresh lead that built none of it, then a Codex review of its table. The audit changes nothing in the project, so its brief has no "Finish" and `ready` means the table is complete. From a clean clone, it:
 
 1. runs every gate that still applies;
 2. follows each promise through the real path, and names every part that is still simulated;

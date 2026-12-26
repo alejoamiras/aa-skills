@@ -10,6 +10,7 @@ You lead one lane for the session that started you, the director. It reads your 
 **Read first**: the repository's instructions and lessons, `~/.agents/machine.md`, then <files>
 **The check**: `<command>` proves a change in under two minutes. Run it after every step.
 **Planning**: <none | light | mid | deep>. **Gemini**: <neon | carbon | off>
+**Test environment**: <none | what it is, how to reach it, its spend cap>
 
 ## How to work
 
@@ -53,9 +54,10 @@ Push your branch, open the pull request, and wait for every check. Add no row to
 
 ## Never
 
-- Merge, release, deploy, publish, force-push, or push to the trunk.
+- Merge, release, publish, force-push, or push to the trunk.
 - Skip, weaken or delete a check or a test to get past it.
-- Run a command on a server, or touch a secret or a login: report what you need.
+- Deploy or run a command on a server, except in the test environment above, within its cap and by the owner's rule on server commands (two reviews of the exact text).
+- Touch a secret or a login: report what you need.
 - Put an account name, a local path, a session link, a secret, review talk or this brief's words in a commit, a pull request, an issue or a reviewer's prompt.
 - File an issue or a comment for something outside your scope: one line in the report.
 

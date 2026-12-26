@@ -25,7 +25,7 @@ If `state.md` exists, go to Resume.
 
 1. Read the repository's instructions and lessons. Run `agents-usage`.
 2. Send cheap subagents in parallel to read the code and the docs of what it uses. Model: `"$(cd -P ~/.claude/skills/orchestrate/../../lib && pwd -P)/models.sh" protocol.recon.model`.
-3. Ask ONE batch of questions: what is unclear; what only the owner can supply (logins, tokens, permissions, money); who merges here, if not you; whether Gemini reviews; the spend cap and review rounds; when they leave and return. What only they can supply, set up with them and try before they leave: a login that fails at night stops the night.
+3. Ask ONE batch of questions (a project adds its own to it): what is unclear; what only the owner can supply (logins, tokens, permissions, money); who merges here, if not you; whether Gemini reviews; the spend cap and review rounds; when they leave and return. What only they can supply, set up with them and try before they leave: a login that fails at night stops the night.
 4. Write `state.md`, start the report job, launch all that needs no answer.
 
 **Triage**, only when asked: read each open issue once. Sort: ready, needs the owner, waits on something outside, not worth it. Group the ready ones by the code they touch, two to six to a lane. Show the table before launching.
@@ -40,7 +40,7 @@ A lane is one goal, one branch, one worktree, one lead.
 4. `LEAD start <lane> <account> <worktree> <brief>`, then `LEAD wait` as a background command: it wakes you when a lead ends; then run it again.
 5. A planned lane stops with its plan. Read it, take its questions to the panel, then `LEAD resume <lane> <prompt file> [account]` with the answers and your approval.
 
-A running lead hears you: `crew.sh peers --json` (the `crew` skill) lists its `uds:` address beside its pid, and SendMessage reaches it, also while it waits. Never stop it for that.
+A running lead hears you: `~/.claude/skills/crew/scripts/crew.sh peers --json` lists its `uds:` address beside its pid, and SendMessage reaches it, also while it waits. Never stop it for that.
 
 Use `crew` when the owner wants to watch or steer, or a lane needs back-and-forth. Subagents spend this session's account: reading and short tasks only.
 
@@ -58,13 +58,15 @@ Sort every open question:
 - **The panel's**: every other choice between real options that someone could ask about later: how it is built, what users see within the goal, the order of work, spending under the cap.
 - **Yours**: running things (which account, a retry, merge order). One line in `log.md`.
 
-In a hurry, real choices get called "running things" and vanish. In doubt, log a decision. Leads list the choices they made alone: log those that matter.
+In a hurry, real choices get called "running things" and vanish. In doubt, log a decision. Leads list the choices they made alone: those that matter go to the panel too.
 
 **The panel** is Codex, Claude and Gemini on the `protocol.*` models, run as `blueprint`'s `references/panel.md` says, except:
 
 - You convene it, for all lanes, with one question file in `panel/`. One convening at a time: at the next report, or at once when a question holds a lane.
 - If the answer takes at most an hour to redo, go ahead on your recommendation meanwhile. Nothing built on an open answer is merged.
 - No majority: a cheap choice goes ahead, logged `open` for the owner; a costly one waits for them.
+- Run Codex with `CODEX_ACCOUNT=best`.
+- It approves a project's graph if the owner chose that; `panel.md` alone leaves every plan approval to them.
 - Log each with `BOARD decide <folder>`: the home, or the project's folder. `page/example/decisions.jsonl` shows the shape.
 
 ## Merging
