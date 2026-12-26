@@ -12,7 +12,7 @@ CONSULT_MEMO="You are a subagent. Don't run memo."
 # bwrap failure as its answer instead of asking the reviewer for an unsandboxed rerun.
 CONSULT_CODEX_NOTE="[Host note: the command sandbox cannot start here (bwrap fails). When a command fails with a bwrap/sandbox error, rerun it requesting escalated permissions with a one-line justification.]"
 
-# Stable Codex features that reach outside a turn's shell (`codex features list`); writers and orchy leads turn each off.
+# Stable Codex features that reach outside a turn's shell (`codex features list`); writers turn each off.
 CONSULT_CODEX_OFF=(apps plugins remote_plugin browser_use browser_use_external computer_use image_generation
   in_app_browser in_app_local_automation hooks skill_mcp_dependency_install)
 

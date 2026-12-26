@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# claude-usage mock: `list`, `current` and `--json --cached` read list.txt, current.txt and rows.json in $MOCK_CU; no
+# rows.json is no snapshot. Anything else, a live `--json` probe included, fails.
+case "$*" in
+list) cat "$MOCK_CU/list.txt" ;;
+current) c=$(cat "$MOCK_CU/current.txt"); echo "$c"; [ "$c" != "?" ] ;;
+"--json --cached") [ -f "$MOCK_CU/rows.json" ] || { echo "no snapshot yet: run claude-usage refresh" >&2; exit 1; }; cat "$MOCK_CU/rows.json" ;;
+*) echo "MOCK claude-usage: unexpected call: $*" >&2; exit 1 ;;
+esac
