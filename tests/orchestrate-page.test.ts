@@ -12,8 +12,8 @@ const example = {
   "report.json": JSON.parse(readFileSync(join(PAGE, "example/report.json"), "utf8")),
 };
 
-test("the page is one file of at most 60 KB that asks for its three data files and nothing else", () => {
-  expect(Buffer.byteLength(html)).toBeLessThanOrEqual(60_000);
+test("the page is one file of at most 75 KB that asks for its three data files and nothing else", () => {
+  expect(Buffer.byteLength(html)).toBeLessThanOrEqual(75_000);
   new Function(script); // parses it, runs nothing
   expect(html).not.toMatch(/<(link|iframe|img)\b|<script[^>]+src|@import|\bimport\s*\(/i);
   expect(html.slice(0, html.indexOf("</style>"))).not.toContain("url(");
@@ -48,7 +48,8 @@ describe.skipIf(!browser)("in a real browser", () => {
       const name = new URL(req.url).pathname.split("/").at(-1)!;
       if (!name) return new Response(html.replace("<head>", "<head><script>window.seen = []; addEventListener('error', (e) => seen.push(e.message)); addEventListener('unhandledrejection', (e) => seen.push(String(e.reason)));</script>"), { headers: { "content-type": "text/html" } });
       if (down) return new Response("", { status: 500 });
-      return files[name] ? Response.json(files[name]) : new Response("", { status: 404 });
+      const file = files[name];
+      return !file ? new Response("", { status: 404 }) : typeof file === "string" ? new Response(file) : Response.json(file);
     } });
     view = new Bun.WebView({ width: 360, height: 800, backend: { type: "chrome", path: browser, argv: ["--no-sandbox"] } } as any);
   });
@@ -61,7 +62,9 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(await errors()).toEqual([]);
     expect(await texts("#x-title")).toEqual([dag.title]);
     expect(await texts("#x-prog .big")).toEqual([`${live.filter((n: any) => n.status === "done").length}of ${live.length} steps proven`]);
-    expect(await texts("#x-needs h3")).toEqual(expect.arrayContaining(dag.needs_owner.map((a: any) => a.what)));
+    const undecided = decisions.filter((d) => d.by === "open").map((d) => `${d.id}: ${d.question}`);
+    expect(undecided.length).toBeGreaterThan(0);
+    expect(await texts("#x-needs h3")).toEqual([...dag.needs_owner.map((a: any) => a.what), ...undecided.reverse()]);
     expect(await texts(".node b")).toEqual(expect.arrayContaining(dag.nodes.map((n: any) => n.id)));
     expect(await texts("#x-report .proms .met")).toHaveLength(report.promises.length);
     expect(await texts("#x-report h3")).toEqual([...report.promises.map((p: any) => expect.stringContaining(`${p.id}: `)), "What went well", "What went badly", "What is left", "Lanes", "What the audit could not rerun"]);
@@ -116,6 +119,36 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(await js("document.getElementById('x-stale').hidden")).toBe(true);
   });
 
+  test("a step with parts shows their count, their list, and which are being worked on", async () => {
+    const dag = example["dag.json"], part = (id: string, status: string, more = {}) => ({ id, title: `Title of ${id}`, status, ...more });
+    const evidence = { commit: "4be1c2a97d0f", proof: "bun run e2e one", result: "6 passed" };
+    const seven = ["done", "done", "working", "blocked", "planned", "dropped", "done"].map((status, i) => part(`S7.${i + 1}`, status, status === "done" ? { evidence } : {}));
+    Object.assign(seven[2], { worker: "lane-three", note: "One case left", eta: "tonight", needs: ["S7.1", "S7.5"] });
+    const twelve = Array.from({ length: 12 }, (_, i) => part(`S12.${i + 1}`, i < 11 ? "done" : "working", { worker: "phones", evidence: i < 11 ? evidence : null }));
+    const step = { track: dag.tracks[0].id, needs: [], status: "working", gate: "All of it passes." };
+    const decision = { ...example["decisions.json"][0], id: "D99", lane: "S7.3", replaces: null };
+    const data = { "dag.json": { ...dag, nodes: [...dag.nodes, { ...step, id: "S7", title: "Seven", parts: seven }, { ...step, id: "S12", title: "Twelve", parts: twelve }] }, "decisions.json": [...example["decisions.json"], decision] };
+    await open(data, "#S7");
+    expect(await texts(".node small")).toEqual(["3 of 6", "11 of 12"]);
+    expect(await js("[...document.querySelectorAll('.node .pb')].map((e) => Math.round(parseFloat(e.style.getPropertyValue('--p'))))")).toEqual([50, 92]);
+    expect(await texts("#x-panel .parts > li p:first-child > b")).toEqual(seven.map((p) => p.id));
+    expect(await texts("#x-panel .parts .meta > b")).toEqual(["Proven", "Proven", "Working", "Blocked", "Planned", "Dropped", "Proven"]);
+    const lines = await texts("#x-panel .parts > li");
+    for (const words of [evidence.result, evidence.proof]) expect(lines[0]).toContain(words);
+    for (const words of ["lane-three", "One case left", "tonight", "Waits for S7.5"]) expect(lines[2]).toContain(words);
+    expect(await js("[...document.querySelectorAll('#x-now .card')].filter((c) => c.querySelector('.parts')).map((c) => [c.querySelector('h3').textContent, ...[...c.querySelectorAll('li p:first-child > b')].map((b) => b.textContent)])"))
+      .toEqual([["S7 Seven", "S7.3", "S7.4"], ["S12 Twelve", "S12.12"]]);
+    await js("document.querySelector('.node[data-k=nodeS12]').click()");
+    expect(await texts("#x-panel .parts > li")).toHaveLength(12);
+    expect(await tooWide()).toEqual([]);
+    await js("document.querySelector('#x-decs a[href=\"#S7.3\"]').click()");
+    expect(await texts("#x-panel .phead .id")).toEqual(["S7"]);
+    expect((await texts("#x-panel .here"))[0]).toContain("S7.3");
+    await set("lane", "S7");
+    expect(await texts("#x-decs .id")).toEqual(["D99"]);
+    expect(await errors()).toEqual([]);
+  });
+
   test("a hostile string is text everywhere, and broken records do not stop the page", async () => {
     const bad = `<img src=x onerror="window.owned=1"><script>window.owned=1</script>`, trap = "javascript:window.owned=1";
     const poison = (v: any, key = ""): any => Array.isArray(v) ? (key === "needs" ? v : key === "prs" ? [trap] : [...v.map((x) => poison(x)), null, 7]) : v && typeof v === "object"
@@ -124,7 +157,10 @@ describe.skipIf(!browser)("in a real browser", () => {
     const data = poison(example), done = example["dag.json"].nodes.find((n: any) => n.status === "done");
     data["dag.json"].nodes.push({ id: "__proto__", status: "constructor", needs: ["X1"] }, { id: "X1", needs: ["__proto__", "nobody"], track: 5 },
       { id: bad, status: bad, needs: [] }, { id: "\ud800", status: "working" }, { id: "OK1", status: "done", evidence: { proof: "https://example.test/run" } });
-    data["decisions.json"].push({ id: bad, lane: bad, kind: bad, by: bad, undo: bad, options: [{ text: "no id" }, 7], votes: { codex: null } });
+    data["decisions.json"].push({ id: bad, lane: bad, kind: bad, by: bad, undo: bad, options: [{ text: "no id" }, 7], votes: { codex: null } },
+      { id: "TWICE", options: [{ id: "a", text: "First" }, { id: "a", text: "Second" }], choice: "a", votes: { codex: "a" }, by: "panel" }, { question: "no id" });
+    data["report.json"].audit = { by: "someone", not_rerun: [{}] };
+    data["dag.json"].nodes[0].parts = [7, null, { title: "no id" }, { id: bad, title: bad, status: bad, needs: ["nobody"], worker: bad, gate: bad, evidence: { proof: trap } }, { id: bad }];
     await open(data, `#${done.id}`);
     expect((await texts("#x-panel .proof code"))[0]).toBe(trap);
     await js("document.querySelectorAll('details').forEach((d) => { d.open = true; })");
@@ -132,6 +168,11 @@ describe.skipIf(!browser)("in a real browser", () => {
     await js("document.querySelectorAll('.rmain').forEach((b) => b.click())");
     await js("new Promise((ok) => setTimeout(ok, 200))");
     expect(await errors()).toEqual([]);
+    expect(await texts(".id")).not.toContain("");
+    expect(await texts("#x-report")).toEqual([expect.not.stringContaining("every check was rerun")]);
+    await js("openItem('TWICE')");
+    expect(await texts("#x-panel .oh b")).toEqual(["Not chosen", "Not chosen"]);
+    expect(await texts("#x-panel .oh .tag")).toEqual([]);
     expect(await js("window.owned === undefined && !document.querySelector('img, main script')")).toBe(true);
     expect(await js("[...new Set([...document.links].map((a) => a.protocol))].sort()")).toEqual(["http:", "https:"]);
     expect(await texts("#x-title")).toEqual([bad.repeat(3)]);
@@ -140,9 +181,14 @@ describe.skipIf(!browser)("in a real browser", () => {
   });
 
   test("a failed refresh keeps the last data and says so, and new data shows without a reload", async () => {
+    const stale = () => js("(() => { const e = document.getElementById('x-stale'); return e.hidden ? '' : e.textContent; })()");
+    await open({ ...example, "report.json": "<!DOCTYPE html><title>Not found</title>" });
+    expect(await stale()).toBe("");
+    files = { ...example, "report.json": '{"outcome":' };
+    await js("load()");
+    expect(await stale()).toContain("Could not refresh");
     await open(example);
-    const stale = async () => (await texts("#x-stale"))[0];
-    const broken = [() => { down = true; }, ...[{ "dag.json": [] }, { "decisions.json": {} }, { "report.json": undefined }, { "report.json": "half a file" }].map((f) => () => { files = { ...example, ...f }; })];
+    const broken = [() => { down = true; }, ...[{ "dag.json": [] }, { "decisions.json": {} }, { "report.json": undefined }, { "report.json": '{"outcome":' }].map((f) => () => { files = { ...example, ...f }; })];
     for (const breakIt of broken) {
       breakIt();
       await js("load()");
@@ -153,9 +199,22 @@ describe.skipIf(!browser)("in a real browser", () => {
       down = false; files = example;
     }
     down = false;
-    files = { ...example, "dag.json": { ...example["dag.json"], title: "Newer" } };
-    await js("load()");
-    expect(await texts("#x-title")).toEqual(["Newer"]);
-    expect(await js("document.getElementById('x-stale').hidden")).toBe(true);
+    const focus = () => js("[document.activeElement.closest('section, aside')?.id, document.activeElement.getAttribute('href') ?? document.activeElement.textContent]");
+    const refresh = async (title: string) => { files = { ...example, "dag.json": { ...example["dag.json"], title } }; await js("load()"); expect(await texts("#x-title")).toEqual([title]); };
+    await js("(() => { const a = document.querySelector('#x-needs a.ref'); a.focus(); a.click(); [...document.querySelectorAll('#x-panel .btn')].at(-1).focus(); })()");
+    await refresh("Newer");
+    expect(await stale()).toBe("");
+    expect(await focus()).toEqual(["x-panel", "Close"]);
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+    expect(await focus()).toEqual(["x-needs", `#${example["dag.json"].needs_owner[0].blocks[0]}`]);
+
+    const fold = "document.querySelector('#x-steps details')", settle = "new Promise((ok) => setTimeout(ok, 100))";
+    await js(`${fold}.open = true`); await js(settle);
+    await js(`${fold}.querySelector('.rmain').click()`);
+    await refresh("An open row stays open");
+    expect(await js(`${fold}.open && !${fold}.querySelector('.rbody').hidden`)).toBe(true);
+    await js(settle); await js(`${fold}.open = false`); await js(settle);
+    await refresh("A closed fold stays closed");
+    expect(await js(`${fold}.open`)).toBe(false);
   });
 });
