@@ -48,6 +48,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - run: bun test tests/orchestrate-board.test.ts
+      - run: bun test tests/orchestrate-page.test.ts
       - run: bash tests/smoke-orchestrate.sh
 
   orchestrate-status:
