@@ -44,7 +44,7 @@ describe.skipIf(!browser)("in a real browser", () => {
   // body clips what is too wide, so the document's own width proves nothing.
   const tooWide = () => js("[...document.querySelectorAll('header *, main *, #x-panel *')].filter((e) => !e.closest('.gscroll') && e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.outerHTML.slice(0, 80))");
 
-  beforeAll(() => {
+  beforeAll(async () => {
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
       const name = new URL(req.url).pathname.split("/").at(-1)!;
       if (!name) return new Response(html.replace("<head>", `<head><script>window.seen = []; addEventListener('error', (e) => seen.push(e.message)); addEventListener('unhandledrejection', (e) => seen.push(String(e.reason)));${host}</script>`), { headers: { "content-type": "text/html" } });
@@ -53,7 +53,8 @@ describe.skipIf(!browser)("in a real browser", () => {
       return !file ? new Response("", { status: 404 }) : typeof file === "string" ? new Response(file) : Response.json(file);
     } });
     view = new Bun.WebView({ width: 360, height: 800, backend: { type: "chrome", path: browser, argv: ["--no-sandbox"] } } as any);
-  });
+    await view.navigate(server.url.href); // a cold browser can need longer to start than a test may take
+  }, 60_000);
   afterAll(() => { view?.close(); server?.stop(true); });
 
   test("shows the example, with and without a report, and no part is wider than a phone", async () => {
