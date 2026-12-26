@@ -121,29 +121,44 @@ describe.skipIf(!browser)("in a real browser", () => {
 
   test("a step with parts shows their count, their list, and which are being worked on", async () => {
     const dag = example["dag.json"], part = (id: string, status: string, more = {}) => ({ id, title: `Title of ${id}`, status, ...more });
-    const evidence = { commit: "4be1c2a97d0f", proof: "bun run e2e one", result: "6 passed" };
+    const evidence = { commit: "4be1c2a97d0f", proof: "https://example.test/run/7", result: "6 passed" };
     const seven = ["done", "done", "working", "blocked", "planned", "dropped", "done"].map((status, i) => part(`S7.${i + 1}`, status, status === "done" ? { evidence } : {}));
-    Object.assign(seven[2], { worker: "lane-three", note: "One case left", eta: "tonight", needs: ["S7.1", "S7.5"] });
+    Object.assign(seven[2], { worker: "lane-three", note: "One case left", eta: "tonight", needs: ["S7.1", "S7.5", "S7.5", "S7.3", "nobody"] });
+    Object.assign(seven[5], { needs: ["S7.5"], gate: "Never", eta: "never" });
     const twelve = Array.from({ length: 12 }, (_, i) => part(`S12.${i + 1}`, i < 11 ? "done" : "working", { worker: "phones", evidence: i < 11 ? evidence : null }));
     const step = { track: dag.tracks[0].id, needs: [], status: "working", gate: "All of it passes." };
     const decision = { ...example["decisions.json"][0], id: "D99", lane: "S7.3", replaces: null };
-    const data = { "dag.json": { ...dag, nodes: [...dag.nodes, { ...step, id: "S7", title: "Seven", parts: seven }, { ...step, id: "S12", title: "Twelve", parts: twelve }] }, "decisions.json": [...example["decisions.json"], decision] };
+    const data = { "dag.json": { ...dag, nodes: [...dag.nodes, { ...step, id: "S7", title: "Seven", parts: seven }, { ...step, id: "S12", title: "Twelve", status: "blocked", parts: twelve },
+      { ...step, id: "S1P", title: "Planned", status: "planned", parts: [part("S1P.1", "blocked")] }] }, "decisions.json": [...example["decisions.json"], decision] };
     await open(data, "#S7");
-    expect(await texts(".node small")).toEqual(["3 of 6", "11 of 12"]);
-    expect(await js("[...document.querySelectorAll('.node .pb')].map((e) => Math.round(parseFloat(e.style.getPropertyValue('--p'))))")).toEqual([50, 92]);
+    expect(await texts(".node small")).toEqual(["3 of 6", "11 of 12", "0 of 1"]);
+    expect(await js("[...document.querySelectorAll('.node .pb')].map((e) => Math.round(parseFloat(e.style.getPropertyValue('--p'))))")).toEqual([50, 92, 0]);
     expect(await texts("#x-panel .parts > li p:first-child > b")).toEqual(seven.map((p) => p.id));
     expect(await texts("#x-panel .parts .meta > b")).toEqual(["Proven", "Proven", "Working", "Blocked", "Planned", "Dropped", "Proven"]);
     const lines = await texts("#x-panel .parts > li");
     for (const words of [evidence.result, evidence.proof]) expect(lines[0]).toContain(words);
-    for (const words of ["lane-three", "One case left", "tonight", "Waits for S7.5"]) expect(lines[2]).toContain(words);
+    for (const words of ["lane-three", "One case left", "Waits for S7.5Expected: tonight"]) expect(lines[2]).toContain(words);
+    expect(lines[5]).toBe("S7.6 Title of S7.6Dropped");
     expect(await js("[...document.querySelectorAll('#x-now .card')].filter((c) => c.querySelector('.parts')).map((c) => [c.querySelector('h3').textContent, ...[...c.querySelectorAll('li p:first-child > b')].map((b) => b.textContent)])"))
-      .toEqual([["S7 Seven", "S7.3", "S7.4"], ["S12 Twelve", "S12.12"]]);
+      .toEqual([["S12 Twelve", "S12.12"], ["S7 Seven", "S7.3", "S7.4"], ["S1P Planned", "S1P.1"]]);
+    expect(await texts("#x-now")).toEqual([expect.not.stringContaining("No part is being worked on")]);
+    expect((await texts("#x-now .next")).join()).not.toContain("S1P");
     await js("document.querySelector('.node[data-k=nodeS12]').click()");
     expect(await texts("#x-panel .parts > li")).toHaveLength(12);
     expect(await tooWide()).toEqual([]);
     await js("document.querySelector('#x-decs a[href=\"#S7.3\"]').click()");
     expect(await texts("#x-panel .phead .id")).toEqual(["S7"]);
     expect((await texts("#x-panel .here"))[0]).toContain("S7.3");
+    expect(await js("location.hash")).toBe("#S7.3");
+    await js("openItem('S12.12')");
+    const place = () => js("[document.querySelector('#x-panel .here b').textContent, Math.round(document.querySelector('#x-panel .here').getBoundingClientRect().top), document.activeElement.closest('li')?.id]");
+    await js("document.getElementById('x-panel-S12.11').querySelector('a').focus({ preventScroll: true })");
+    const before = await place();
+    twelve[0].note = "Something long happened here. ".repeat(20);
+    await js("load()");
+    expect(await texts("#x-panel .parts > li:first-child")).toEqual([expect.stringContaining("Something long")]);
+    expect(await place()).toEqual(before);
+    expect(before).toEqual(["S12.12", expect.any(Number), "x-panel-S12.11"]);
     await set("lane", "S7");
     expect(await texts("#x-decs .id")).toEqual(["D99"]);
     expect(await errors()).toEqual([]);

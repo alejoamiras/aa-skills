@@ -191,7 +191,7 @@ tfoot td { border: 0; font-weight: 650; }
 .node b { font: 680 12px/1.2 var(--mono); }
 .node .i { width: 14px; height: 14px; }
 .node em { font-style: normal; -webkit-line-clamp: 3; }
-.node small { position: absolute; top: 7px; right: 8px; font-size: 11px; color: var(--mut); }
+.node small { position: absolute; top: 7px; right: 8px; font-size: 11px; }
 .node > span:has(+ small) { margin-right: 46px; }
 .node .pb { position: absolute; inset: auto 8px 3px; }
 .pb { height: 3px; border-radius: 9px; background: linear-gradient(90deg, var(--c-done) var(--p), #8885 0); }
@@ -428,7 +428,7 @@ const item = (n) => {
 const isDone = (s) => s.look === 'done', isLive = (s) => s.look !== 'dropped', isBusy = (s) => s.look === 'working' || s.look === 'blocked';
 
 let P = null;
-const ui = { open: new Set(), show: { log: 40, arch: 12 }, old: false, item: null, fit: null, scrolled: false };
+const ui = { open: new Set(), show: { log: 40, arch: 12 }, old: false, item: null, part: null, fit: null, scrolled: false };
 
 const walk = (s, dir, seen = new Set()) => { for (const n of s[dir]) if (!seen.has(n)) { seen.add(n); walk(n, dir, seen); } return seen; };
 function model(d, log, end) {
@@ -440,6 +440,7 @@ function model(d, log, end) {
     if (!s.id || steps.has(s.id)) continue;
     steps.set(s.id, s); (s.track = track(txt(n.track))).steps.push(s);
     for (const p of list(n.parts).map(item)) if (p.id && !parts.has(p.id)) { p.step = s; parts.set(p.id, p); s.parts.push(p); }
+    for (const p of s.parts) p.needs = [...new Set(p.needs)].filter((id) => id !== p.id && s.parts.some((q) => q.id === id));
     const due = s.parts.filter(isLive), done = due.filter(isDone).length;
     if (due.length) { s.tally = `${done} of ${due.length}`; s.share = done / due.length; }
   }
@@ -521,20 +522,24 @@ const proof = (pr) => [
   pr.commit && h('p.mut', 'At commit ', set(h('code', pr.commit.slice(0, 10)), { title: pr.commit })),
 ];
 const share = (s) => { const i = h('div.pb'); i.style.setProperty('--p', s.share * 100 + '%'); return i; };
-function partRow(p) {
-  const waits = p.needs.filter((id) => !['done', 'dropped'].includes(P.parts.get(id)?.look));
-  return h('li', icon(p.look), h('div',
-    h('p', h('b', p.id), ' ' + p.title),
+function partRow(p, where) {
+  const waits = p.needs.filter((id) => { const q = P.parts.get(id); return isLive(q) && !isDone(q); }), due = isLive(p) && !isDone(p);
+  const li = h('li' + (where === 'panel' && p.id === ui.part ? '.here' : ''), icon(p.look), h('div',
+    h('p', h('b', p.id), p.title !== p.id && ' ' + p.title),
     para(p.note),
-    p.gate && !isDone(p) && h('p.mut', 'Works when: ' + p.gate),
+    due && p.gate && h('p.mut', 'Works when: ' + p.gate),
     p.proof && h('div.run', proof(p.proof)),
     h('p.meta', h('b', named(STATUS, p.status)), p.worker && say(p.worker),
-      isDone(p) ? p.finished && time(p.finished) : [
+      isDone(p) && p.finished && time(p.finished),
+      due && [
         p.started && say('Started ', time(p.started)),
         waits.length > 0 && say('Waits for ' + waits.join(', ')),
         p.eta && say('Expected: ' + p.eta),
       ])));
+  li.id = `x-${where}-${p.id}`;
+  return li;
 }
+const partList = (parts, where) => h('ul.parts', parts.map((p) => partRow(p, where)));
 
 function allDecisions(s) {
   closePanel(); reset();
@@ -542,7 +547,7 @@ function allDecisions(s) {
   $('lane').value = s.id; log();
   $('log').scrollIntoView(); $('lane').focus({ preventScroll: true });
 }
-function stepBody(s) {
+function stepBody(s, where = 'step') {
   const next = s.kids.filter((k) => k.near.includes(s));
   return h('div.body.two',
     h('div.body',
@@ -550,7 +555,7 @@ function stepBody(s) {
       part('What it is for', para(s.intent)),
       part('How we know it works', para(s.gate) || h('p.mut', 'Not written yet')),
       part('Proof', s.proof ? h('div.proof.ok', proof(s.proof)) : h('p.mut', isLive(s) ? 'None yet' : 'None: this step was dropped')),
-      s.parts.length > 0 && part('Parts' + (s.tally && `: ${s.tally} proven`), s.tally && share(s), h('ul.parts', s.parts.map(partRow)))),
+      s.parts.length > 0 && part('Parts' + (s.tally && `: ${s.tally} proven`), s.tally && share(s), partList(s.parts, where))),
     h('div.body',
       part('Needs', s.near.length ? refs(s.near) : h('p.mut', 'Nothing')),
       next.length > 0 && part('Unblocks', refs(next)),
@@ -559,7 +564,7 @@ function stepBody(s) {
       s.started && say('Started ', time(s.started, 'at')),
       s.finished && say('Proven ', time(s.finished, 'at')),
       s.started && s.finished && s.finished > s.started && say('Took ' + span(s.finished - s.started)),
-      s.eta && !isDone(s) && say('Expected: ' + s.eta),
+      s.eta && isLive(s) && !isDone(s) && say('Expected: ' + s.eta),
       s.worker && say('Worker: ' + s.worker)));
 }
 
@@ -600,7 +605,7 @@ function row(key, item, lead, main, tags, body) {
     ui.open[on ? 'add' : 'delete'](key);
     show(on);
   };
-  b.dataset.k = key; r.id = 'x-row-' + key;
+  b.dataset.k = key; r.id = 'x-row-' + key; // the id is for spot()
   show(ui.open.has(key));
   r.append(top, box);
   return r;
@@ -716,14 +721,14 @@ function report() {
 function now() {
   const blockedFirst = (a, b) => (b.look === 'blocked') - (a.look === 'blocked') || (a.started ?? 0) - (b.started ?? 0);
   const on = P.live.filter((s) => isBusy(s) || s.parts.some(isBusy)).sort(blockedFirst);
-  const next = P.live.filter((s) => s.look === 'planned' && s.needs.every((p) => isDone(p) || !isLive(p)));
+  const next = P.live.filter((s) => s.look === 'planned' && !s.parts.some(isBusy) && s.needs.every((p) => isDone(p) || !isLive(p)));
   const card = (s) => {
     const doing = s.parts.filter(isBusy), blocked = s.look === 'blocked', a = h('a', `${s.id} ${s.title}`);
     a.href = '#' + encodeURIComponent(s.id); a.dataset.k = 'now' + s.id;
     return h('article.card.glass.' + s.look,
       h('div.t', icon(s.look), h('h3', a)),
-      (blocked || s.note || !doing.length) && h('p', blocked && h('b', 'Blocked. '), s.note || (s.parts.length ? 'No part is being worked on' : 'No note')),
-      doing.length > 0 && h('ul.parts', doing.map(partRow)),
+      (blocked || s.note || !doing.length) && h('p', blocked && h('b', 'Blocked. '), s.note || (!doing.length && (s.parts.length ? 'No part is being worked on' : 'No note'))),
+      doing.length > 0 && partList(doing, 'now'),
       h('p.meta', s.worker && say(h('b', s.worker)), s.tally && say(`${s.tally} parts proven`), s.started && say('Started ', time(s.started)), (s.eta || !doing.length) && say('Expected: ', h('b', s.eta || 'unknown'))));
   };
   fill('now', head('Working now'),
@@ -791,7 +796,7 @@ function log() {
   $('log').hidden = false; $('filters').hidden = !P.decs.size;
 }
 
-// The graph: levels left to right, tracks as swimlanes. "small" shows ids only, so a phone sees the shape in one look.
+// The graph: levels left to right, tracks as swimlanes. "small" leaves the titles out, so a phone sees the shape in one look.
 let G = null;
 const dag = $('dag'), scroller = $('scroll');
 function place(t) {
@@ -891,13 +896,16 @@ function pad() {
 function drawPanel() {
   const s = P.steps.get(ui.item), c = P.decs.get(ui.item);
   if (!s && !c) return closePanel();
-  const was = panel.shown === ui.item ? panel.lastChild?.scrollTop : 0;
-  const body = set(h('div.pbody', h('h3', s ? s.title : c.question), s ? stepBody(s) : decBody(c)), { tabindex: 0, 'data-k': 'body' });
+  const y = (e) => e.getBoundingClientRect().top, old = panel.shown === ui.item && panel.lastChild, was = old ? old.scrollTop : 0;
+  const seen = was > 0 && [...old.querySelectorAll('.parts > li')].find((e) => y(e) >= y(old)), at = seen && y(seen);
+  const body = set(h('div.pbody', h('h3', s ? s.title : c.question), s ? stepBody(s, 'panel') : decBody(c)), { tabindex: 0, 'data-k': 'body' });
   panel.hidden = false;
   panel.replaceChildren(h('div.phead', copyId(ui.item),
     s ? [icon(s.look), named(STATUS, s.status)] : c.by === 'open' ? 'Still open' : 'Decided by: ' + decider(c).toLowerCase(),
     s && button('btn', 'In the graph', () => inGraph(s)), button('btn', 'Close', () => closePanel(true))), body);
   panel.shown = ui.item; body.scrollTop = was;
+  const again = seen && document.getElementById(seen.id);
+  if (again) body.scrollTop += y(again) - at;
 }
 let opener = null;
 const address = (to) => { try { history.replaceState(null, '', to); } catch { /* some embedded pages forbid it */ } };
@@ -905,19 +913,16 @@ function openItem(to) {
   const p = P.steps.has(to) ? null : P.parts.get(to), id = p ? p.step.id : to;
   if (!P.steps.has(id) && !P.decs.has(id)) return false;
   if (panel.hidden) { const e = focused(); opener = { e, at: spot(e) }; }
-  ui.item = id;
+  ui.item = id; ui.part = p?.id;
   drawPanel(); pad(); light();
-  address('#' + encodeURIComponent(id));
+  address('#' + encodeURIComponent(ui.part ?? id));
   panel.focus({ preventScroll: true });
-  if (p) {
-    const line = panel.querySelectorAll('.parts > li')[p.step.parts.indexOf(p)];
-    line.classList.add('here'); line.scrollIntoView({ block: 'center' });
-  }
+  if (p) $('panel-' + p.id).scrollIntoView({ block: 'center' });
   if (P.steps.has(id)) reveal(P.steps.get(id));
   return true;
 }
 function closePanel(back) {
-  ui.item = null; panel.hidden = true; panel.replaceChildren();
+  ui.item = ui.part = null; panel.hidden = true; panel.replaceChildren();
   pad();
   light();
   address(location.pathname + location.search);
@@ -954,7 +959,7 @@ for (const k in FILTERS) $(k).onchange = () => { ui.show.log = 40; log(); };
 $('clear').onclick = () => { reset(); log(); $('q').focus(); };
 $('old').onclick = () => { ui.old = !ui.old; choices(); log(); };
 
-// A redraw replaces every element. This names one so that its successor is found: its part of the page, then its key, address or words.
+// Names an element so that a redraw can find its successor: the nearest id, then its own key, address or words.
 const spot = (e) => [e.closest('[id]')?.id, e.dataset.k ?? e.getAttribute('href') ?? e.textContent].join(' ');
 const focused = () => document.activeElement ?? document.body;
 const refocus = (at) => { for (const e of document.querySelectorAll('a, button, summary, [data-k]')) if (spot(e) === at) return e.focus({ preventScroll: true }); };
