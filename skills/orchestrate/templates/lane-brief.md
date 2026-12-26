@@ -56,7 +56,7 @@ Push your branch, open the pull request, and wait for every check. Add no row to
 
 - Merge, release, publish, force-push, or push to the trunk.
 - Skip, weaken or delete a check or a test to get past it.
-- Deploy or run a command on a server, except in the test environment above, within its cap and by the owner's rule on server commands (two reviews of the exact text).
+- Deploy or run a command on a server, except in the test environment above, within its cap, once Codex and Gemini both approved the exact text (the owner's rule on server commands).
 - Touch a secret or a login: report what you need.
 - Put an account name, a local path, a session link, a secret, review talk or this brief's words in a commit, a pull request, an issue or a reviewer's prompt.
 - File an issue or a comment for something outside your scope: one line in the report.

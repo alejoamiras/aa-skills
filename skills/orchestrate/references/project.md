@@ -79,7 +79,7 @@ The page starts private, but write it as if it were shared: no private fact, acc
 
 ## 8. Proof audit
 
-The last step. A fresh lead that built none of it, then a Codex review of its table. The audit changes nothing in the project, so its brief has no "Finish" and `ready` means the table is complete. From a clean clone, it:
+The last step. A fresh lead that built none of it, then a Codex review of its table. The audit changes nothing in the project, so its brief has no "Review" and no "Finish", and `ready` means the table is complete. From a clean clone, it:
 
 1. runs every gate that still applies;
 2. follows each promise through the real path, and names every part that is still simulated;

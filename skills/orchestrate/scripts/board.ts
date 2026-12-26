@@ -28,6 +28,7 @@ const obj = (x: unknown): x is Rec => typeof x === "object" && x !== null && !Ar
 const time = (x: unknown): x is string =>
   typeof x === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(x) && !Number.isNaN(Date.parse(x));
 const oneOf = (x: unknown, all: string[]) => typeof x === "string" && all.includes(x);
+const begun = (x: any) => oneOf(x?.status, ["working", "done"]) || x?.started != null;
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
 function json(file: string): any {
@@ -204,10 +205,10 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
     bad(n.parts == null || Array.isArray(n.parts), "parts: a list");
     bad(!oneOf(n.status, ["working", "done"]) || text(n.gate), `${n.status} without a gate`);
     bad(n.status !== "done" || time(n.finished), "done without a finish time");
-    bad(n.kind !== "build" || !oneOf(n.status, ["working", "done"]) || dag.approved != null, `${n.status} before the graph is approved`);
+    bad(n.kind !== "build" || dag.approved != null || ![n, ...list(n.parts)].some(begun), "begun before the graph is approved");
     const parts = new Map<string, Rec>(list(n.parts).map((x) => [x?.id, x]));
     const unmet = list(n.needs).filter((m) => nodes.has(m) && !oneOf(nodes.get(m)?.status, ["done", "dropped"]));
-    const begun = list(last?.dag.nodes).flatMap((o) => list(o.parts)).filter((x) => x.status !== "planned").map((x) => x.id);
+    const before = list(last?.dag.nodes).flatMap((o) => list(o.parts)).filter(begun).map((x) => x.id);
     for (const [pid, x] of parts) {
       if (!obj(x) || !text(id) || !new RegExp(`^${RegExp.escape(id)}\\.\\d+$`).test(pid)) {
         p.push(`${pid}: a part's id is its step's, a dot and a number (${id}.1)`);
@@ -216,8 +217,7 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
       p.push(...itemProblems(pid, x, parts, PART_KEYS, n.kind === "build"));
       bad(!oneOf(n.status, ["done", "dropped"]) || oneOf(x.status, ["done", "dropped"]), `${n.status} while its part ${pid} is ${x.status}`);
       // Work already begun goes on when what it needs is reopened; nothing new starts.
-      const early = last && unmet.length > 0 && oneOf(x.status, ["working", "done"]) && !begun.includes(pid);
-      bad(!early, `its part ${pid} started while ${unmet.join(", ")} is not done`);
+      bad(unmet.length === 0 || !begun(x) || before.includes(pid), `its part ${pid} started while ${unmet.join(", ")} is not done`);
       bad(n.status !== "planned" || (oneOf(x.status, ["planned", "dropped"]) && x.started == null), `planned, but its part ${pid} has started`);
     }
   }
@@ -257,8 +257,9 @@ function reportProblems(r: unknown, dag: Rec): string[] {
 
 function build(folder: string, page: string) {
   const site = join(folder, "site");
-  const lastDag = join(site, "dag.json");
-  const last = existsSync(lastDag) ? { dag: json(lastDag), decisions: json(join(site, "decisions.json")) } : null;
+  const [lastDag, lastDecisions] = [join(site, "dag.json"), join(site, "decisions.json")];
+  // A first build cut short can leave the graph without the decisions.
+  const last = existsSync(lastDag) ? { dag: json(lastDag), decisions: existsSync(lastDecisions) ? json(lastDecisions) : [] } : null;
   const dag = json(join(folder, "dag.json"));
   const decisions = readDecisions(folder);
   const reported = existsSync(join(folder, "report.json"));

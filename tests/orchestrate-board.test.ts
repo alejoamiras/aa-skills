@@ -58,7 +58,7 @@ test("decisions logged at the same moment each get an id of their own", async ()
 });
 
 test("a step whose need is reopened keeps the parts it has begun", () => {
-  const f = folder();
+  const f = folder(), fresh = folder();
   build(f);
   const dag = read(join(f, "dag.json"));
   Object.assign(node(dag, "R6"), { status: "blocked", note: "R1 is reopened" });
@@ -67,6 +67,8 @@ test("a step whose need is reopened keeps the parts it has begun", () => {
   for (const x of dag.nodes) if (x.needs.includes("R1") && x.id !== "R6" && x.status !== "dropped") Object.assign(x, { status: "blocked", note: "R1 is reopened" });
   for (const id of ["R3", "L4"]) Object.assign(node(dag, id), { status: "blocked", note: "R1 is reopened" });
   writeFileSync(join(f, "dag.json"), JSON.stringify(dag));
+  writeFileSync(join(fresh, "dag.json"), JSON.stringify(dag));
+  expect(build(fresh).err).toContain("R6: its part R6.2 started while R1 is not done");
   expect(build(f)).toMatchObject({ code: 0, err: "" });
   expect(read(join(f, "site/dag.json")).nodes.find((x: Dag) => x.id === "R6").parts[1].status).toBe("working");
 });
@@ -126,6 +128,8 @@ test("build writes the site, names only what changed, and dates it", () => {
   node(src, "R6.2").note = "The fix is merged";
   writeFileSync(join(f, "dag.json"), JSON.stringify(src));
   expect(build(f).out).toBe("dag.json\n");
+  rmSync(join(f, "site/decisions.json"));
+  expect(build(f)).toMatchObject({ code: 0, out: "dag.json\ndecisions.json\n" });
 });
 
 type Dag = Record<string, any>;
@@ -136,7 +140,8 @@ const BAD_DAGS: [string, (d: Dag) => void, string][] = [
   ["a cycle", (d) => { node(d, "L3").needs = ["L2", "L3"]; }, "L3: is on a cycle"],
   ["work before its parent is done", (d) => { node(d, "L3").status = "working"; }, "L3: working while L2 is blocked"],
   ["work without a gate", (d) => { node(d, "R6").gate = null; }, "R6: working without a gate"],
-  ["a build before the graph is approved", (d) => { d.approved = null; }, "R6: working before the graph is approved"],
+  ["a build before the graph is approved", (d) => { d.approved = null; }, "R6: begun before the graph is approved"],
+  ["a part before the graph is approved", (d) => { d.approved = null; Object.assign(node(d, "R6"), { status: "blocked", note: "x", started: null }); }, "R6: begun before the graph is approved"],
   ["done without evidence", (d) => { node(d, "R1").evidence = null; }, "R1: done without evidence"],
   ["done without a finish time", (d) => { node(d, "R1").finished = null; }, "R1: done without a finish time"],
   ["blocked without a note", (d) => { node(d, "L2").note = null; }, "L2: blocked without a note"],
@@ -156,6 +161,7 @@ const BAD_DAGS: [string, (d: Dag) => void, string][] = [
   ["a done step with an open part", (d) => { Object.assign(node(d, "R6"), { status: "done", finished: "2026-12-17T20:00:00Z", evidence: node(d, "R6.1").evidence }); }, "R6: done while its part R6.2 is working"],
   ["a dropped step with a part under way", (d) => { node(d, "R6").status = "dropped"; }, "R6: dropped while its part R6.2 is working"],
   ["a part started before what its step needs", (d) => { Object.assign(node(d, "R6"), { status: "blocked", note: "x", needs: ["L2"] }); node(d, "R6.3").status = "working"; node(d, "R6.3").needs = []; }, "R6: its part R6.3 started while L2 is not done"],
+  ["a dropped part taken up before what its step needs", (d) => { Object.assign(node(d, "R6"), { status: "blocked", note: "x", needs: ["L2"] }); node(d, "R6.4").status = "working"; }, "R6: its part R6.4 started while L2 is not done"],
   ["parts that disappear", (d) => { node(d, "R6").parts = null; }, "R6.1: gone since the last build"],
   ["a planned step with a part under way", (d) => { node(d, "R6").status = "planned"; }, "R6: planned, but its part R6.1 has started"],
   ["a misspelt field at the top", (d) => { d.needsOwner = d.needs_owner; }, "unknown field needsOwner"],
