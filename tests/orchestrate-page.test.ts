@@ -14,7 +14,7 @@ const example = {
 
 test("the page is one file of at most 60 KB that asks for its three data files and nothing else", () => {
   expect(Buffer.byteLength(html)).toBeLessThanOrEqual(60_000);
-  new Function(script); // throws on a syntax error, runs nothing
+  new Function(script); // parses it, runs nothing
   expect(html).not.toMatch(/<(link|iframe|img)\b|<script[^>]+src|@import|\bimport\s*\(/i);
   expect(html.slice(0, html.indexOf("</style>"))).not.toContain("url(");
   expect(html.match(/https?:\/\/[^\s"'`)]+/g)).toEqual(["http://www.w3.org/2000/svg"]);
@@ -40,15 +40,17 @@ describe.skipIf(!browser)("in a real browser", () => {
     await js("new Promise((ok) => { const t = setInterval(() => { if (document.getElementById('x-title').textContent !== 'Loading…') { clearInterval(t); ok(1); } }, 20); })");
   }
   const errors = () => js("window.seen");
+  // body clips what is too wide, so the document's own width proves nothing.
+  const tooWide = () => js("[...document.querySelectorAll('header *, main *, #x-panel *')].filter((e) => !e.closest('.gscroll') && e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.outerHTML.slice(0, 80))");
 
   beforeAll(() => {
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
       const name = new URL(req.url).pathname.split("/").at(-1)!;
       if (!name) return new Response(html.replace("<head>", "<head><script>window.seen = []; addEventListener('error', (e) => seen.push(e.message)); addEventListener('unhandledrejection', (e) => seen.push(String(e.reason)));</script>"), { headers: { "content-type": "text/html" } });
       if (down) return new Response("", { status: 500 });
-      return name in files ? Response.json(files[name]) : new Response("", { status: 404 });
+      return files[name] ? Response.json(files[name]) : new Response("", { status: 404 });
     } });
-    view = new Bun.WebView({ width: 390, height: 800, backend: { type: "chrome", path: browser, argv: ["--no-sandbox"] } } as any);
+    view = new Bun.WebView({ width: 360, height: 800, backend: { type: "chrome", path: browser, argv: ["--no-sandbox"] } } as any);
   });
   afterAll(() => { view?.close(); server?.stop(true); });
 
@@ -62,7 +64,8 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(await texts("#x-needs h3")).toEqual(expect.arrayContaining(dag.needs_owner.map((a: any) => a.what)));
     expect(await texts(".node b")).toEqual(expect.arrayContaining(dag.nodes.map((n: any) => n.id)));
     expect(await texts("#x-report .proms .met")).toHaveLength(report.promises.length);
-    expect(await js("document.documentElement.scrollWidth")).toBeLessThanOrEqual(390);
+    expect(await texts("#x-report h3")).toEqual([...report.promises.map((p: any) => expect.stringContaining(`${p.id}: `)), "What went well", "What went badly", "What is left", "Lanes", "What the audit could not rerun"]);
+    expect(await tooWide()).toEqual([]);
     await open({ "dag.json": dag, "decisions.json": decisions });
     expect(await js("document.getElementById('x-report').hidden")).toBe(true);
     await open({ "dag.json": { ...dag, needs_owner: [] }, "decisions.json": [] });
@@ -95,38 +98,60 @@ describe.skipIf(!browser)("in a real browser", () => {
     const d = example["decisions.json"].find((x) => x.replaces)!, step = example["dag.json"].nodes.find((n: any) => n.needs.length === 1);
     await open(example, `#${d.id}`);
     const panel = async () => (await texts("#x-panel"))[0];
-    expect(await panel()).toContain(d.question);
+    expect(await panel()).toContain(`Close${d.question}${d.options[0].id === d.choice ? "Chosen" : "Not chosen"}option`);
     for (const o of d.options) expect(await panel()).toContain(o.why_not ?? o.text);
     await js(`document.querySelector('#x-panel a[href="#${d.replaces}"]').click()`);
     expect(await panel()).toContain(example["decisions.json"].find((x) => x.id === d.replaces)!.question);
     await open(example, `#${step.id}`);
     expect(await panel()).toContain(step.gate);
+    expect(await texts("#x-panel h4")).toEqual(expect.arrayContaining(["What it is for", "How we know it works", "Proof", "Needs"]));
     expect(await texts(".node.sel b")).toEqual([step.id]);
     expect(await texts(".node.on b")).toContain(step.needs[0]);
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+    expect(await texts(".node.on b")).toEqual([]);
+    await js(`document.querySelector('[data-k="node${step.id}"]').focus()`);
+    expect(await texts(".node.on b")).toContain(step.needs[0]);
+    await open({ "dag.json": { title: "No steps yet" }, "decisions.json": [d] }, `#${d.id}`);
+    expect(await panel()).toContain(d.question);
+    expect(await js("document.getElementById('x-stale').hidden")).toBe(true);
   });
 
   test("a hostile string is text everywhere, and broken records do not stop the page", async () => {
-    const bad = `<img src=x onerror="window.owned=1"><script>window.owned=1</script>`;
-    const poison = (v: any, key = ""): any => Array.isArray(v) ? (key === "needs" ? v : [...v.map((x) => poison(x)), null, 7]) : v && typeof v === "object"
+    const bad = `<img src=x onerror="window.owned=1"><script>window.owned=1</script>`, trap = "javascript:window.owned=1";
+    const poison = (v: any, key = ""): any => Array.isArray(v) ? (key === "needs" ? v : key === "prs" ? [trap] : [...v.map((x) => poison(x)), null, 7]) : v && typeof v === "object"
       ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, poison(x, k)]))
-      : typeof v === "string" && !["id", "track", "status", "choice", "lane"].includes(key) ? (key === "proof" ? "javascript:window.owned=1" : bad) : v;
-    const data = poison(example);
-    data["dag.json"].nodes.push({ id: "__proto__", status: "constructor", needs: ["X1"] }, { id: "X1", needs: ["__proto__", "nobody"], track: 5 });
-    await open(data, `#${example["decisions.json"][0].id}`);
-    await js("document.querySelectorAll('summary, .rmain').forEach((b) => b.click())");
+      : typeof v === "string" && !["id", "track", "status", "choice", "lane"].includes(key) ? (key === "proof" ? trap : bad.repeat(3)) : v;
+    const data = poison(example), done = example["dag.json"].nodes.find((n: any) => n.status === "done");
+    data["dag.json"].nodes.push({ id: "__proto__", status: "constructor", needs: ["X1"] }, { id: "X1", needs: ["__proto__", "nobody"], track: 5 },
+      { id: bad, status: bad, needs: [] }, { id: "\ud800", status: "working" }, { id: "OK1", status: "done", evidence: { proof: "https://example.test/run" } });
+    data["decisions.json"].push({ id: bad, lane: bad, kind: bad, by: bad, undo: bad, options: [{ text: "no id" }, 7], votes: { codex: null } });
+    await open(data, `#${done.id}`);
+    expect((await texts("#x-panel .proof code"))[0]).toBe(trap);
+    await js("document.querySelectorAll('details').forEach((d) => { d.open = true; })");
+    await js("new Promise((ok) => setTimeout(ok, 100))"); // a fold draws its rows on toggle
+    await js("document.querySelectorAll('.rmain').forEach((b) => b.click())");
     await js("new Promise((ok) => setTimeout(ok, 200))");
     expect(await errors()).toEqual([]);
-    expect(await js("window.owned === undefined && !document.querySelector('img, body script ~ script') && ![...document.links].some((a) => !/^https?:$/.test(a.protocol))")).toBe(true);
-    expect(await texts("#x-title")).toEqual([bad]);
-    expect(await texts(".node b")).toContain("X1");
+    expect(await js("window.owned === undefined && !document.querySelector('img, main script')")).toBe(true);
+    expect(await js("[...new Set([...document.links].map((a) => a.protocol))].sort()")).toEqual(["http:", "https:"]);
+    expect(await texts("#x-title")).toEqual([bad.repeat(3)]);
+    expect(await texts(".node b")).toEqual(expect.arrayContaining(["X1", "OK1", bad]));
+    expect(await tooWide()).toEqual([]);
   });
 
   test("a failed refresh keeps the last data and says so, and new data shows without a reload", async () => {
     await open(example);
-    down = true;
-    await js("load()");
-    expect((await texts("#x-stale"))[0]).toContain("Could not refresh");
-    expect(await texts("#x-title")).toEqual([example["dag.json"].title]);
+    const stale = async () => (await texts("#x-stale"))[0];
+    const broken = [() => { down = true; }, ...[{ "dag.json": [] }, { "decisions.json": {} }, { "report.json": undefined }, { "report.json": "half a file" }].map((f) => () => { files = { ...example, ...f }; })];
+    for (const breakIt of broken) {
+      breakIt();
+      await js("load()");
+      expect(await stale()).toContain("Could not refresh");
+      expect(await texts("#x-title")).toEqual([example["dag.json"].title]);
+      expect(await texts("#x-decs .id")).not.toEqual([]);
+      expect(await js("document.getElementById('x-report').hidden")).toBe(false);
+      down = false; files = example;
+    }
     down = false;
     files = { ...example, "dag.json": { ...example["dag.json"], title: "Newer" } };
     await js("load()");
