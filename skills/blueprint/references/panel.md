@@ -13,7 +13,7 @@ The owner decides these, never the panel:
 - Phase 0's settings (models, tier, budget, the explainer, `/code-review`): their own Phase 0 rules decide them, and the explainer and `/code-review` need the owner's own words;
 - a risk only the owner can weigh, named by a member and confirmed by the driver.
 
-A brief, a Phase 0 answer or another skill may reserve more for the owner, never less: start-orchy keeps what users see or do, and Required: Proportion keeps its plan changes unless the owner predelegated them in writing, as start-orchy does to its orchestrator. The panel answers questions. It never passes an owner gate (plan approval, a merge, filing, publishing). The owner may take up any panel decision, and their word then decides.
+A brief, a Phase 0 answer or another skill may reserve more for the owner, never less, and Required: Proportion keeps its plan changes unless the owner predelegated them in writing. The panel answers questions. It never passes an owner gate (plan approval, a merge, filing, publishing). The owner may take up any panel decision, and their word then decides.
 
 ## Members
 
@@ -32,7 +32,7 @@ One decision maker per model family, each a fresh session, never the driver itse
 
 ## Before convening
 
-Sort every open Ask against the fence. A fenced Ask goes to the owner at once; unattended, it goes where the run's brief routes it, or with no route, the part that depends on it waits while the rest goes on. The panel gets the rest.
+Sort every open Ask against the fence. A fenced Ask goes to the owner at once; unattended, it goes where the run's brief routes it, or with no route, the part that depends on it waits while the rest goes on. The panel gets the rest. A caller that runs several lanes (`orchestrate`) may convene the panel itself, with one question file and one log for all of them: a lane's brief says so, and the lane then sends its Asks up and convenes nothing.
 
 ## The question file
 

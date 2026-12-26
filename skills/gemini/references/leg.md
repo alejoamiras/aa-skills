@@ -24,7 +24,7 @@ A protocol that asks which Gemini model to run (blueprint, harden) asks it this 
 
 ## Precedence
 
-Blueprint, harden and start-orchy refer to this section. First the marker, a line exactly `Gemini leg: off` in `AGENTS.md` or `CLAUDE.md` at the repository's top level or its main checkout's root, which turns the leg off whatever else says; then an explicit value (the owner's answer, a brief, plan.md's front matter, the orchy config), where front matter or a config without the key reads `off`; then the unattended default (`protocol.gemini_leg.model` in `lib/models.json` when `--check` exits 0). A lead whose brief gives a value never falls back to its own `--check`.
+Blueprint, harden and orchestrate refer to this section. First the marker, a line exactly `Gemini leg: off` in `AGENTS.md` or `CLAUDE.md` at the repository's top level or its main checkout's root, which turns the leg off whatever else says; then an explicit value (the owner's answer, a brief, plan.md's front matter), where front matter without the key reads `off`; then the unattended default (`protocol.gemini_leg.model` in `lib/models.json` when `--check` exits 0). A lead whose brief gives a value never falls back to its own `--check`.
 
 ## Calls
 
@@ -40,7 +40,7 @@ Blueprint, harden and start-orchy refer to this section. First the marker, a lin
 - `--check` admits the caller, runs the scripts' off checks and sends nothing: 2 refuses a caller (Who may start it) or a cwd outside a git work tree; 4 prints why the leg is off; 0 prints `auth: subscription` or `auth: key` on stderr, stdout empty. Exit 0 means that preflight passed, not that a call will start: the engine's own setup checks (the pin's hash, the binary; in key mode the settings file's contents and the key file's shape) and, on the subscription, the quota gate run only at a real call.
 - `resume-agy.sh` takes the `SESSION_ID` and `GEMINI_DIR` a run printed, or `""` for the id recorded in the dir, and refuses a mismatch, and refuses a run dir recorded under another auth (none recorded is key). It keeps the run's model and, by default, its effort, reruns the off checks, and runs the next turn in the recorded top level, so a fix-loop resume sees the fixed code. One call per run dir at a time: a second waits for the first, then checks its session id, and only then meets the quota gate.
 
-A protocol or an orchy lead runs `run-agy.sh <prompt-file> <worktree> high open <gemini_model>` in the background, since a call can take 40 minutes. The scripts are also linked under `~/.agents/skills/gemini/scripts/`.
+A protocol or an orchestrate lead runs `run-agy.sh <prompt-file> <worktree> high open <gemini_model>` in the background, since a call can take 40 minutes. The scripts are also linked under `~/.agents/skills/gemini/scripts/`.
 
 ## Exits, trailer and record line
 

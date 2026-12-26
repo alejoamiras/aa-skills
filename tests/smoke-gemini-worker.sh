@@ -42,7 +42,7 @@ inside a crew worker with no grant|$FLAG|$S|starts only what its grant names (AG
 inside a granted crew worker started with permission checks|--plain|$S|they prove rung 0|CREW_WORKER=1 AGENT_MAY_START=gemini $S/unmark $CLI start $WT1
 under a consult|$FLAG|$S|a consult or review leg starts nothing|AGENT_CONSULT=1 $S/unmark $CLI start $WT1
 under a writer|$FLAG|$S|a writer starts nothing|AGENT_WRITER=1 $S/unmark $CLI start $WT1
-an orchy lead, past the director check, at the bad effort|$FLAG|$S|the effort must be|ORCHY_LEAD=lane $S/unmark $CLI start $WT1 --effort max
+an orchestrate lead, past the director check, at the bad effort|$FLAG|$S|the effort must be|ORCHESTRATE_LEAD=lane $S/unmark $CLI start $WT1 --effort max
 a director started with permission checks|--plain|$S|everything-allowed|$CLI start $WT1
 a dir below the worktree's top|$FLAG|$S|is not the top dir|$CLI start $WT1/sub
 a repo that is not a linked worktree|$FLAG|$S|is not a linked worktree|$CLI start $REPO/.claude/worktrees/plain

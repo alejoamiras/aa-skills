@@ -119,10 +119,9 @@ check_mode() {
 # Admits a spawn of a worker in mode $1, handed the grant $3 when $2 is 1; sets CREW_OWNER and CREW_GRANT.
 crew_admit() {
   director_may_start crew || die "${DIRECTOR_WHY}"
-  # A headless lead's messaging socket is its orchestrator's: its worker would report there, outside orchy's caps and
-  # stop tree.
-  if director_marked ORCHY_LEAD; then
-    director_mark_why ORCHY_LEAD "an orchy lead starts no crew worker (ORCHY_LEAD)"
+  # The orchestrator would neither see such a worker nor stop it with its lead.
+  if director_marked ORCHESTRATE_LEAD; then
+    director_mark_why ORCHESTRATE_LEAD "an orchestrate lead starts no crew worker (ORCHESTRATE_LEAD)"
     die "${DIRECTOR_WHY}"
   fi
   if [[ -z ${CLAUDE_CODE_MESSAGING_SOCKET:-} ]] || ! CREW_OWNER=$(my_owner); then

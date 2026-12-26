@@ -9,7 +9,7 @@ const READER = join(ROOT, "lib/models.sh");
 const table = JSON.parse(readFileSync(join(ROOT, "lib/models.json"), "utf8"));
 
 const MODEL = /^[a-z0-9][a-z0-9.-]*$/;
-// The efforts each family's CLI takes; orchy and protocol entries hold a model only.
+// The efforts each family's CLI takes; orchestrate, orchy and protocol entries hold a model only.
 const EFFORTS: Record<string, string[]> = {
   codex: ["low", "medium", "high", "xhigh", "max"],
   claude: ["low", "medium", "high", "xhigh", "max"],
@@ -39,6 +39,7 @@ test("every default is a model or an effort its family takes", () => {
     else expect(EFFORTS[group], `${key}: only a family's own role has an effort`).toContain(value as string);
   }
   for (const [role, fields] of Object.entries(table.defaults.protocol)) expect(Object.keys(fields as object), role).toEqual(["model"]);
+  for (const [role, fields] of Object.entries(table.defaults.orchestrate)) expect(Object.keys(fields as object), role).toEqual(["model"]);
   for (const [role, fields] of Object.entries(table.defaults.orchy)) expect(Object.keys(fields as object), role).toEqual(["model"]);
 });
 
@@ -64,11 +65,12 @@ const SITES: [string, string[]][] = [
   ["skills/kimi/scripts/resume-kimi.sh", ["kimi.consult.effort"]],
   ["skills/gemini/scripts/run-gemini.sh", ["gemini.consult.effort"]],
   ["skills/gemini/scripts/worker-gemini.sh", ["gemini.worker.model", "gemini.worker.effort"]],
+  ["skills/orchestrate/scripts/lead.sh", ["orchestrate.lead.model"]],
   ["skills/start-orchy/scripts/orchy/leads.sh", ["orchy.lead.model"]],
   ["skills/start-orchy/scripts/orchy/codexlead.sh", ["codex.lead.effort", "codex.lead.model"]],
   ["skills/start-orchy/scripts/orchy/schedules.sh", ["orchy.lead.model", "protocol.codex_leg.model"]],
 ];
-const READ = /\b(?:consult_model|gc_default|gw_default|cfg_or [a-z_.]+) ([a-z_]+\.[a-z_]+\.(?:model|effort))\b/g;
+const READ = /\b(?:consult_model|gc_default|gw_default|cfg_or [a-z_.]+|models\.sh") ([a-z_]+\.[a-z_]+\.(?:model|effort))\b/g;
 
 test("each script default is read through the table, with no default value beside it", () => {
   const values = [...new Set(leaves.map((l) => l.value as string))];
@@ -91,7 +93,7 @@ const PROTOCOL_READERS: [string, string[]][] = [
   ["protocol.claude_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/explainer/SKILL.md"]],
   ["protocol.codex_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/references/bootstrap.md", "skills/explainer/SKILL.md"]],
   ["protocol.gemini_leg.model", ["skills/blueprint/SKILL.md", "skills/harden/SKILL.md", "skills/start-orchy/references/bootstrap.md", "skills/gemini/references/leg.md"]],
-  ["protocol.recon.model", ["skills/blueprint/SKILL.md", "skills/start-orchy/templates/common-brief.md"]],
+  ["protocol.recon.model", ["skills/blueprint/SKILL.md", "skills/orchestrate/SKILL.md", "skills/orchestrate/templates/lane-brief.md", "skills/start-orchy/templates/common-brief.md"]],
   ["protocol.recon_check.model", ["skills/blueprint/SKILL.md"]],
   ["orchy.lead.model", ["skills/start-orchy/references/bootstrap.md"]],
 ];
