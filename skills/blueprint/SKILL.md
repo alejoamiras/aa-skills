@@ -632,6 +632,8 @@ The rules of Post-implementation step 3 on showing one leg's answer to another, 
 
 Present everything together. User approves explicitly using one of the three verdict formats.
 
+**In an `/orchestrate` lane** the director that wrote the brief gives this approval, under the same block conditions. The lane has no ELI5, explainer or seeds, and closes its plan out before the last review round, leaving out the pull request's number.
+
 **Immediately after approval** (especially conditional approvals): finalize the `/goal` + `/loop` seeds against the approved scope — fold in conditions, dropped phases, new constraints — deliver them in chat as paste-ready blocks, and sync the ELI5 companion (redeploy the Artifact, or update `eli5.html`) + plan.md's Seeds section. Pre-gate seeds are drafts; post-approval seeds are canonical.
 
 ---

@@ -24,7 +24,7 @@ One batch, before any planning:
 - What is the most that may be spent on anything that costs money?
 - Three or five review rounds per pull request?
 - When do they leave, and when are they back?
-- What can only they supply? Set all of it up with them before they leave, and try it: a login that fails at night stops the night.
+- What can only they supply? Set up and tried before they leave.
 
 ## 2. Mark the start
 
@@ -49,7 +49,7 @@ Something only the owner can do is a step too (`kind: owner`), so everyone sees 
 
 ## 5. Have it audited
 
-Codex, a fresh Claude and Gemini (its review leg), on one prompt file, none seeing another's answer. The goal and promises come first in it, the draft last. Ask each to write the steps it would expect before it judges the draft, then to look for:
+Codex, a fresh Claude and Gemini (its review leg, unless it is off), on one prompt file, none seeing another's answer. The goal and promises come first in it, the draft last. Ask each to write the steps it would expect before it judges the draft, then to look for:
 
 - a missing dependency;
 - a gate that can pass while the thing is broken;
@@ -68,16 +68,16 @@ A step may have **parts**, listed in `parts` once you know them. "End-to-end tes
 **Done** means: merged, and you ran the gate again on a fresh checkout of the merged trunk. Put the commit, the command and what it printed in `evidence`. A lead's own run is not evidence: a branch can pass and the trunk fail. With parts, each must be done or dropped too, but that is not enough: seven views that pass one by one do not prove the app.
 
 - `note` says what is true now, in 160 characters. It is not a history.
-- A gate is frozen once its step can start. The panel may add, split or reorder steps, or sharpen a gate. Loosening a gate or dropping a promise is the owner's. `BOARD build` refuses a changed gate until a decision with that step as its `lane` is logged.
-- A gate that fails later reopens its step, and the steps that need it go back to `planned`.
-- A step you cut becomes `dropped`, with the reason in `note`. Never delete one.
+- A gate is frozen once its step can start. The panel may add, split or reorder steps, or sharpen a gate. Loosening a gate or dropping a promise is the owner's. `BOARD build` refuses a changed gate until a settled decision with that step as its `lane` is logged.
+- A gate that fails later reopens its step. The steps that need it go back to `planned`; one with a part that has started becomes `blocked`, says why in `note`, and keeps its parts.
+- A step you cut becomes `dropped`, with the reason in `note`, and so do its open parts. Never delete one.
 - After level 1, break the code on purpose once and see its gate fail. A gate that stays green proves nothing, and later steps copy its pattern.
 
 ## 7. Keep the page true
 
 After every change of status, and at each report: edit `dag.json`, run `BOARD build`, publish only the files it names. If it refuses, the last good page stays; fix what it lists.
 
-The page starts private, but write it as if it were shared: no private fact, account name or path. One account owns it. After an account move, publish a new page from the same files and give the owner the new link.
+The page starts private, but write it as if it were shared: no private fact, account name or path. One account owns it. After an account move, publish all of `site/` as a new page, even when the build finds no change, and give the owner the new link.
 
 ## 8. Proof audit
 

@@ -41,7 +41,7 @@ ol_lane() {
 ol_known() { ol_lane "$1"; [[ -f ${L}/lead.json ]] || ol_die "no lead was ever started for lane $1"; }
 ol_field() { jq -r --arg k "$1" '.[$k] // empty' "${L}/lead.json"; }
 
-# Pid $1's start time, which tells a lead from a later process with its pid; nothing when it is gone or a zombie.
+# Pid $1's start time, as a later process can get the same pid. Empty when it is gone or a zombie.
 ol_started() {
   local s
   s=$(cat "/proc/$1/stat" 2> /dev/null) || return 0
@@ -82,17 +82,20 @@ ol_launch() { # <lane> <account|best> <dir> <prompt-file> <model> <session> <cla
   dir=$(cd "${dir}" && pwd -P) || ol_die "no directory for lane ${lane} (above)"
   [[ ${acct} != best ]] || acct=other
   acct=$(claude-usage resolve "${acct}") && [[ -n ${acct} ]] || ol_die "no account for lane ${lane} (above)"
-  mkdir -p "${L}" && exec 9> "${L}/.lock" && flock -n 9 || ol_die "another start of lane ${lane} is under way"
+  # -w: a wait holds the lock for a moment too.
+  mkdir -p "${L}" && exec 9> "${L}/.lock" && flock -w 5 9 || ol_die "another start of lane ${lane} is under way"
   ! ol_alive || ol_die "lane ${lane}'s lead is running (pid $(ol_field pid)): wait for it, or stop it"
   at=$(date -u +%Y%m%dT%H%M%S.%3NZ)
   # An earlier run's report must not pass for this one's.
   [[ ! -e ${L}/report.md ]] || mv "${L}/report.md" "${L}/report-until-${at}.md" || exit 1
-  { grep -qm1 "Don't run memo" "${prompt}" || printf "You are a subagent. Don't run memo.\n\n"; cat "${prompt}"; } > "${L}/prompt-${at}.md" || exit 1
+  {
+    grep -qm1 "Don't run memo" "${prompt}" || printf "You are a subagent. Don't run memo.\n\n"
+    cat "${prompt}"
+  } > "${L}/prompt-${at}.md" || exit 1
   # A killed run can leave half a line: the newline keeps this marker, which splits the log into runs, on one of its own.
   printf '\n{"type":"orchestrate_run","at":"%s","session_id":"%s"}\n' "${at}" "${sid}" >> "${L}/log" && : > "${L}/err" || exit 1
-  # setsid: the lead outlives this session; as a background subshell leads no process group, it does not fork, and $! is
-  # the lead. The prompt comes on stdin, as argv is world-readable. Without the ceiling's 0, a headless session stops its
-  # background subagents ten minutes after its last turn.
+  # A background subshell leads no process group, so setsid does not fork and $! is the lead. The prompt comes on stdin,
+  # as argv is world-readable. Ceiling 0: else a headless session stops its background subagents after its last turn.
   (
     cd "${dir}" || exit 1
     unset CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR \
@@ -106,7 +109,11 @@ ol_launch() { # <lane> <account|best> <dir> <prompt-file> <model> <session> <cla
     --argjson pid "${pid}" --arg start "$(ol_started "${pid}")" --arg at "${at}" '$ARGS.named' > "${L}/.lead.json" &&
     mv "${L}/.lead.json" "${L}/lead.json" || { kill "${pid}"; ol_die "cannot record lane ${lane}; its lead was stopped"; }
   for ((i = 0; i < 80; i++)); do
-    ol_alive || { ol_end "${lane}" >&2; printf '%s' "${at}" > "${L}/seen"; ol_die "lane ${lane}'s lead ended at once"; }
+    if ! ol_alive; then
+      ol_end "${lane}" >&2
+      printf '%s' "${at}" > "${L}/seen"
+      ol_die "lane ${lane}'s lead ended at once"
+    fi
     [[ $(ol_run) != *'"subtype":"init"'* ]] || break
     sleep 0.25
   done
@@ -117,7 +124,8 @@ cmd_lead_start() {
   local model="" mode="" sid args=()
   while (($#)); do
     case $1 in
-      --model | --permission-mode) (($# > 1)) || ol_die "$1 needs a value"
+      --model | --permission-mode)
+        (($# > 1)) || ol_die "$1 needs a value"
         if [[ $1 == --model ]]; then model=$2; else mode=$2; fi
         shift 2 ;;
       -*) ol_die "unknown option: $1" ;;
@@ -131,14 +139,14 @@ cmd_lead_start() {
     sid=$(< /proc/sys/kernel/random/uuid)
     ol_launch "${args[@]}" "${model}" "${sid}" --session-id "${sid}"
   else
-    ((${#args[@]} == 2 || ${#args[@]} == 3)) && [[ -z ${model} ]] || ol_die "resume takes <lane> <prompt-file> [account|best] (see --help)"
+    ((${#args[@]} == 2 || ${#args[@]} == 3)) && [[ -z ${model} ]] ||
+      ol_die "resume takes <lane> <prompt-file> [account|best] (see --help)"
     ol_known "${args[0]}"; ol_mode "${mode}"
     sid=$(ol_field session)
     ol_launch "${args[0]}" "${args[2]:-=$(ol_field account)}" "$(ol_field dir)" "${args[1]}" "$(ol_field model)" "${sid}" --resume "${sid}"
   fi
 }
 
-# The last run's part of the log.
 ol_run() { sed -n "/^{\"type\":\"orchestrate_run\",\"at\":\"$(ol_field at)\"/,\$p" "${L}/log" 2> /dev/null; }
 
 ol_end() { # <lane>
@@ -159,12 +167,25 @@ cmd_lead_wait() {
     for L in "${H}"/leads/*; do
       lane=${L##*/}
       [[ -f ${L}/lead.json ]] && { (($# == 0)) || [[ " $* " == *" ${lane} "* ]]; } || continue
-      at=$(ol_field at)
-      # A held lock is a start under way, which tells of its own failure.
-      if ol_alive || ! flock -n "${L}/.lock" true; then live+=" ${lane}"
-      elif [[ $(cat "${L}/seen" 2> /dev/null) != "${at}" ]]; then ol_end "${lane}"; printf '%s' "${at}" > "${L}/seen"; ended=1; fi
+      # Held until the end is told, so that no other wait tells it too and no resume swaps the run meanwhile. Already held:
+      # another wait, or a start under way, which tells of its own failure.
+      {
+        if ! flock -n 8 || ol_alive; then
+          live+=" ${lane}"
+        else
+          at=$(ol_field at)
+          if [[ $(cat "${L}/seen" 2> /dev/null) != "${at}" ]]; then
+            ol_end "${lane}"
+            printf '%s' "${at}" > "${L}/seen"
+            ended=1
+          fi
+        fi
+      } 8> "${L}/.lock"
     done
-    ((!ended)) || { [[ -z ${live} ]] || printf 'still running, wait again:%s\n' "${live}"; return 0; }
+    if ((ended)); then
+      [[ -z ${live} ]] || printf 'still running, wait again:%s\n' "${live}"
+      return 0
+    fi
     [[ -n ${live} ]] || { echo "no lead is running, and none ended since the last wait"; return 1; }
     sleep 2
   done
@@ -175,7 +196,8 @@ cmd_lead_status() {
   rows=$(for L in "${H}"/leads/*; do
     [[ -f ${L}/lead.json ]] || continue
     state=ended; ol_alive && state=running
-    newest=$(ol_run | tail -n 200 | jq -rnR '[inputs | fromjson? | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")] | last // empty | (.input.command // .name) | .[0:200]')
+    newest=$(ol_run | tail -n 200 | jq -rnR '[inputs | fromjson? | select(.type == "assistant") | .message.content[]?
+      | select(.type == "tool_use")] | last // empty | (.input.command // .name) | .[0:200]')
     # total_cost_usd is a running total per session, so each session counts its last result once.
     grep -F '"type":"result"' "${L}/log" 2> /dev/null | jq -cnR --slurpfile lead "${L}/lead.json" --arg state "${state}" \
       --argjson quiet "$((($(date +%s) - $(stat -c %Y "${L}/log")) / 60))" --arg newest "${newest}" \
@@ -187,7 +209,9 @@ cmd_lead_status() {
   if [[ ${1:-} == --json ]]; then jq -s . <<< "${rows}"; return; fi
   printf 'home: %s\n' "${H}"
   [[ -n ${rows} ]] || { echo "no leads yet"; return; }
-  jq -rs '["LANE", "STATE", "QUIET", "ACCOUNT", "USD", "PROGRESS"], (.[] | [.lane, .state, "\(.quiet_minutes)m", .account, .usd // "-", (.progress | select(. != "")) // "-"]) | map(tostring) | join("\t")' <<< "${rows}" | column -t -s $'\t'
+  jq -rs '["LANE", "STATE", "QUIET", "ACCOUNT", "USD", "PROGRESS"],
+    (.[] | [.lane, .state, "\(.quiet_minutes)m", .account, .usd // "-", (.progress | select(. != "")) // "-"])
+    | map(tostring) | join("\t")' <<< "${rows}" | column -t -s $'\t'
   jq -r 'select(.state == "running" and .quiet_minutes >= 15) | "\(.lane) is quiet; its newest command: \(.newest)"' <<< "${rows}"
 }
 

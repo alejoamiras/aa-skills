@@ -64,14 +64,16 @@ so_refused() {
   before=$(ls "$MOCK"); so_as "$@"; rc=$?; after=$(ls "$MOCK")
   so_ok "refused: $label" bash -c '[ "$1" -ne 0 ] && grep -qF -- "$2" "$3" && [ "$4" = "$5" ]' _ "$rc" "$why" "$S/o.err" "$before" "$after"
 }
+# A zombie, which kill -0 still finds, is gone too.
+so_gone() { ! grep -qs '^State:.[^Z]' "/proc/$1/status"; }
 so_prompt() { printf '%s\n' "$2" > "$S/$1.md"; echo "$S/$1.md"; }
 BYPASS=--dangerously-skip-permissions
-R=$(so_prompt report $'report\ncost 1.5'); HANG=$(so_prompt hang hang)
+R=$(so_prompt report $'report\nheron-4417\ncost 1.5'); HANG=$(so_prompt hang hang)
 
 # --- start ---
 so_as "$BYPASS" "$LEAD" start one best "$S/tree" "$R"
 so_ok "start: returns at once, with the best account other than this session's" grep -q '^one: running on acct-b, pid [0-9]*, session ' "$S/o.out"
-so_ok "start: the prompt goes in on stdin, with the memo line, and never in argv" bash -c 'head -1 "$0/0.prompt" | grep -qx "You are a subagent. Don.t run memo." && grep -q "^report" "$0/0.prompt" && ! grep -q report "$0/0.args"' "$MOCK"
+so_ok "start: the prompt goes in on stdin, with the memo line, and never in argv" bash -c 'head -1 "$0/0.prompt" | grep -qx "You are a subagent. Don.t run memo." && grep -qx heron-4417 "$0/0.prompt" && ! grep -q heron "$0/0.args"' "$MOCK"
 so_ok "start: runs in its folder, with the default model and this session's own mode" bash -c 'grep -qx "$1" "$0/0.cwd" && grep -A1 -x -- --model "$0/0.args" | grep -qx opus && grep -qx -- --dangerously-skip-permissions "$0/0.args"' "$MOCK" "$S/tree"
 so_ok "start: the director's session and messaging stay behind, and the lead is marked" bash -c '! grep -qE "^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_MESSAGING_.*)$" "$0/0.env" && grep -qx ORCHESTRATE_LEAD=one "$0/0.env" && grep -qx CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 "$0/0.env"' "$MOCK"
 so_as "--permission-mode auto" "$LEAD" start two acct-c "$S/tree" "$HANG" --model haiku
@@ -105,7 +107,10 @@ so_ok "start: a lead that ends at once is a failure, with its error" bash -c '[ 
 
 # --- resume ---
 sid=$(jq -r .session "$H/leads/one/lead.json")
-so_as "$BYPASS" "$LEAD" resume one "$(so_prompt limit $'error\ncost 4')" acct-d; so_as "" "$LEAD" wait one
+so_as "$BYPASS" "$LEAD" resume one "$(so_prompt limit $'error\ncost 4')" acct-d
+(cd "$S/repo" && "$LEAD" wait one > "$S/other.out" 2>&1) & so_as "" "$LEAD" wait one; wait "$!"
+so_ok "wait: of two waits at once, one tells of the end" test "$(cat "$S/o.out" "$S/other.out" | grep -c '^== one: ')" -eq 1
+[ -s "$S/other.out" ] && grep -q '^== one: ' "$S/other.out" && cp "$S/other.out" "$S/o.out"
 so_ok "resume: the same session, model and folder, on another account" bash -c 'grep -qx =acct-d "$0/3.args" && grep -A1 -x -- --resume "$0/3.args" | grep -qx "$1" && grep -A1 -x -- --model "$0/3.args" | grep -qx opus && grep -qx "$2" "$0/3.cwd"' "$MOCK" "$sid" "$S/tree"
 so_ok "wait: an error is one, and an earlier run's report is not this one's" bash -c 'grep -q "^== one: stopped by an error: You have hit your limit" "$0" && grep -q "no report in this run" "$0" && ! grep -q "STATUS done" "$0"' "$S/o.out"
 so_ok "resume: an earlier report is set aside, not lost" bash -c 'grep -qx "STATUS done" "$0"/report-until-*.md && [ ! -e "$0/report.md" ]' "$H/leads/one"
@@ -123,6 +128,8 @@ cp "$H/leads/two/lead.json" "$S/two.json"
 jq '.start = "1"' "$S/two.json" > "$H/leads/two/lead.json"; so_as "$BYPASS" "$LEAD" stop two
 so_ok "stop: a pid that now names another process is left alone" bash -c 'grep -q "not running" "$0" && kill -0 "$1"' "$S/o.out" "$pid"
 cp "$S/two.json" "$H/leads/two/lead.json"; so_as "$BYPASS" "$LEAD" stop two
-so_ok "stop: ends the lead and a command in a session of its own" bash -c 'grep -q "^two: stopped" "$0" && ! kill -0 "$1" && ! kill -0 "$2"' "$S/o.out" "$pid" "$child"
+so_ok "stop: ends the lead" grep -q "^two: stopped" "$S/o.out"
+so_ok "stop: its process is gone" so_gone "$pid"
+so_ok "stop: so is a command in a session of its own" so_gone "$child"
 [ "$FAILED" -eq 0 ] && echo "all ok"
 exit "$FAILED"

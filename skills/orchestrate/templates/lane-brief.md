@@ -2,12 +2,12 @@ You are a subagent. Don't run memo.
 
 # Lane <LANE>
 
-You lead one lane. The session that started you, the director, reads your report. Nobody answers questions while you run.
+You lead one lane for the session that started you, the director. It reads your report, and its messages while you run can change this brief, except its Never list. Nobody answers questions.
 
 **Goal**: <one or two sentences: what changes, and for whom; in a project, the step, or the parts of one>
 **In scope**: <what>. **Out of scope**: <what the lane must not touch>
 **Done looks like**: <what anyone can observe when it works>
-**Read first**: the repository's own instructions and lessons, `~/.agents/machine.md`, then <files>
+**Read first**: the repository's instructions and lessons, `~/.agents/machine.md`, then <files>
 **The check**: `<command>` proves a change in under two minutes. Run it after every step.
 **Planning**: <none | light | mid | deep>. **Gemini**: <neon | carbon | off>
 
@@ -23,33 +23,33 @@ You lead one lane. The session that started you, the director, reads your report
 
 **Anything else**: run the `blueprint` skill at that tier. Its Phase 0 is answered:
 
-- Every other model is the one `models.sh` prints for its `protocol.*` role. `code_review: off`, `explainer: off`. No ELI5 page: the approval gate does without it.
+- Every other model is the one `models.sh` prints for its `protocol.*` role. `code_review: off`, `explainer: off`. No ELI5 page, no seeds.
 - `decision_panel: on`, but the director convenes it, for all lanes: put your open questions in the report.
-- At the approval gate, commit the plan, write the report with `STATUS: plan`, and end your turn. The director resumes you with answers and approval. Then implement, review and finish as below.
+- At the approval gate, commit the plan, write the report with `STATUS: plan`, and end your turn. You are resumed with answers and approval. Then implement, review and finish.
 
-A later question: if the choice takes at most an hour to redo, take your recommendation and list it under `CHOSE`; if not, list it under `QUESTIONS` and go on with the rest.
+A later question on how to build it, at most an hour to redo: take your recommendation, listed under `CHOSE`. Any other goes under `QUESTIONS`; go on with the rest.
 
 ## Long commands
 
-Measured on Claude Code 2.1.357, without a terminal:
+Measured on Claude Code 2.1.357:
 
-- Start a command that can outlast 10 minutes with `run_in_background` and a `timeout` (up to 7200000 ms). Without a `timeout` it is stopped after 10 minutes.
-- You may end your turn while it runs: you are woken when it ends. Never detach a command to look at it later.
+- A command that can outlast 10 minutes needs `run_in_background` and a `timeout` (up to 7200000 ms): without one it is stopped after 10 minutes.
+- You may end your turn: you are woken when it ends. Never detach it.
 
 ## Review
 
 Review before the pull request. Close out a plan before the last round, leaving its pull request number out: the head they end on is the one you deliver. Codex and Gemini get the same prompt file:
 
-- `~/.claude/skills/codex/scripts/run-codex.sh <prompt> <WORKTREE> high read-only <protocol.codex_leg model>`
+- `CODEX_ACCOUNT=best ~/.claude/skills/codex/scripts/run-codex.sh <prompt> <WORKTREE> high read-only <protocol.codex_leg model>`
 - `~/.claude/skills/gemini/scripts/run-agy.sh <prompt> <WORKTREE> high open <Gemini, above>`, in the background, unless it is off. Read that skill's `references/leg.md` first, and change nothing in the worktree while it runs.
 
 Ask for bugs and small fixes, not new layers. A finding counts only once you opened its lines and followed its path. Fix and review again, at most <ROUNDS> rounds.
 
-**A fix that grows the design** (stored state, background work, a coordination protocol, a recovery policy, a public contract) is the owner's to approve. Take the simpler fix, or name the limit in the pull request; put the bigger fix under `QUESTIONS` and go on. Report `blocked` only if the defect left does real harm: data or money lost, a boundary crossed. In a plan not yet approved, these are ordinary design.
+**A fix that grows the design** (stored state, background work, a coordination protocol, a recovery policy, a public contract) is the owner's to approve. Take the simpler fix, or name the limit in the pull request; put the bigger fix under `QUESTIONS` and go on. Report `blocked` only if what is left does real harm: data or money lost, a boundary crossed. In a plan not yet approved, these are ordinary design.
 
 ## Finish
 
-Push your branch, open the pull request, and wait until every check has ended. Add no row to the shared plan index before the close-out.
+Push your branch, open the pull request, and wait for every check. Add no row to the shared plan index before the close-out.
 
 ## Never
 
@@ -75,4 +75,4 @@ QUESTIONS: <numbered; each with its options, your recommendation and the evidenc
 NOT DONE OR SIMULATED: <each, or none>
 ```
 
-`ready` means: pull request open, checks green, reviews ended on that `HEAD`.
+`ready` means: pull request open, checks green, and the last reviews ran on that `HEAD` and left nothing open but limits the pull request names. Otherwise `blocked`.

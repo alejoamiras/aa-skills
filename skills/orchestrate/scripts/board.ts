@@ -5,7 +5,9 @@
 //   board.ts build <folder> [--page <file>]    checks dag.json, decisions.jsonl and report.json (if present), writes
 //                                              site/ and prints the files that changed since the last build
 // Exit 1 lists every problem and changes nothing; exit 2 is a wrong call.
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -23,7 +25,8 @@ const refuse = (problems: string[]) => { if (problems.length) throw new Refused(
 const text = (x: unknown): x is string => typeof x === "string" && x.trim() !== "";
 const list = (x: unknown): any[] => (Array.isArray(x) ? x : []);
 const obj = (x: unknown): x is Rec => typeof x === "object" && x !== null && !Array.isArray(x);
-const time = (x: unknown): x is string => typeof x === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(x) && !Number.isNaN(Date.parse(x));
+const time = (x: unknown): x is string =>
+  typeof x === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(x) && !Number.isNaN(Date.parse(x));
 const oneOf = (x: unknown, all: string[]) => typeof x === "string" && all.includes(x);
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
@@ -39,8 +42,11 @@ function accounts(): string[] {
     const r = Bun.spawnSync([tool, "--json", "--cached"], { stderr: "ignore" });
     let rows: unknown;
     try { rows = JSON.parse(r.stdout.toString()); } catch { /* no snapshot yet */ }
-    if (!Array.isArray(rows)) { console.error(`board: ${tool} has no cached accounts, so its names are not checked`); continue; }
-    for (const row of rows) for (const n of [row?.account, row?.email]) if (text(n) && !["main", "sub", "-"].includes(n)) names.add(n);
+    if (!Array.isArray(rows)) {
+      console.error(`board: ${tool} has no cached accounts, so its names are not checked`);
+      continue;
+    }
+    for (const n of rows.flatMap((row) => [row?.account, row?.email])) if (text(n) && !["main", "sub", "-"].includes(n)) names.add(n);
   }
   return [...names];
 }
@@ -107,18 +113,22 @@ function readDecisions(folder: string): Rec[] {
   return all;
 }
 
+// Two decisions logged at once would take the same id, and two builds could publish one's steps with the other's decisions.
+async function locked(folder: string, work: () => void) {
+  const lock = join(folder, ".lock");
+  for (let i = 0; ; i++) {
+    try { closeSync(openSync(lock, "wx")); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+    if (i === 50) throw new Refused(`another board.ts holds ${lock}; remove it if none is running`);
+    await Bun.sleep(100);
+  }
+  try { work(); } finally { rmSync(lock, { force: true }); }
+}
+
 async function decide(folder: string, file?: string) {
   const raw = file ? readFileSync(file, "utf8") : await Bun.stdin.text();
   let d: any;
   try { d = JSON.parse(raw); } catch (e) { throw new Refused(`not one JSON object: ${(e as Error).message}`); }
-  // Two decisions logged at once would take the same id.
-  const lock = join(folder, ".decide.lock");
-  for (let i = 0; ; i++) {
-    try { closeSync(openSync(lock, "wx")); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
-    if (i === 50) throw new Refused(`another decide holds ${lock}; remove it if none is running`);
-    await Bun.sleep(100);
-  }
-  try {
+  await locked(folder, () => {
     const earlier = readDecisions(folder);
     const problems = decisionProblems(d, earlier);
     if (obj(d) && ("id" in d || "at" in d)) problems.push("id and at: leave them out, this command sets them");
@@ -129,20 +139,22 @@ async function decide(folder: string, file?: string) {
     const cut = existsSync(log) && !/(^|\n)$/.test(readFileSync(log, "utf8"));
     appendFileSync(log, `${cut ? "\n" : ""}${JSON.stringify({ id, at: now(), ...d })}\n`);
     console.log(id);
-  } finally {
-    rmSync(lock, { force: true });
-  }
+  });
 }
 
 // Every id reachable through needs, itself excluded unless it is on a cycle.
 function upstream(id: string, items: Map<string, Rec>): Set<string> {
   const seen = new Set<string>();
   const queue = [...list(items.get(id)?.needs)];
-  for (let n = queue.pop(); n !== undefined; n = queue.pop()) if (!seen.has(n)) { seen.add(n); queue.push(...list(items.get(n)?.needs)); }
+  for (let n = queue.pop(); n !== undefined; n = queue.pop()) {
+    if (seen.has(n)) continue;
+    seen.add(n);
+    queue.push(...list(items.get(n)?.needs));
+  }
   return seen;
 }
 
-// What holds for a node among the nodes, and for a part among the parts of its step.
+// items: all that n may need. For a part, only the parts of its own step.
 function itemProblems(id: string, n: Rec, items: Map<string, Rec>, keys: string[], build: boolean): string[] {
   const p: string[] = [];
   const need = (ok: boolean, why: string) => { if (!ok) p.push(`${id}: ${why}`); };
@@ -155,7 +167,9 @@ function itemProblems(id: string, n: Rec, items: Map<string, Rec>, keys: string[
   need([n.started, n.finished].every((t) => t == null || time(t)), "started and finished: UTC times");
   need(n.status !== "blocked" || text(n.note), "blocked without a note that says on what");
   const e = n.evidence;
-  need(n.status !== "done" || (text(e?.proof) && text(e?.result) && (!build || /^[0-9a-f]{7,40}$/.test(e?.commit))), "done without evidence (proof, result, and the commit of what was built)");
+  const proven = text(e?.proof) && text(e?.result) && (!build || /^[0-9a-f]{7,40}$/.test(e?.commit));
+  need(n.status !== "done" || proven, "done without evidence (proof, result, and the commit of what was built)");
+  need(n.needs == null || Array.isArray(n.needs), "needs: a list of ids");
   for (const m of list(n.needs)) {
     need(items.has(m), `needs unknown ${m}`);
     need(!running || !items.has(m) || oneOf(items.get(m)?.status, ["done", "dropped"]), `${n.status} while ${m} is ${items.get(m)?.status}`);
@@ -176,34 +190,44 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
   for (const k of Object.keys(dag)) need(DAG_KEYS.includes(k), `unknown field ${k}`);
   need(text(dag.title) && text(dag.goal) && list(dag.tracks).every((t) => text(t?.title)), "title, goal, or a track's title: missing");
   need(list(dag.promises).length > 0 && [...dag.promises].every((x: any) => text(x?.text)), "promises: at least one, each with its text");
-  need(list(dag.start).length > 0 && dag.start.every((s: any) => text(s?.repo) && /^[0-9a-f]{40}$/.test(s?.commit)), "start: each repository with its full starting commit");
+  const started = (s: any) => text(s?.repo) && /^[0-9a-f]{40}$/.test(s?.commit);
+  need(list(dag.start).length > 0 && dag.start.every(started), "start: each repository with its full starting commit");
   need(dag.approved == null || (oneOf(dag.approved.by, ["owner", "panel"]) && time(dag.approved.at)), "approved: by (owner or panel) and at");
-  need(dag.needs_owner == null || (Array.isArray(dag.needs_owner) && dag.needs_owner.every((w: any) => text(w?.what) && time(w.since) && Array.isArray(w.blocks) && w.blocks.every((b: any) => steps.includes(b)))), "needs_owner: a list, each with what, since, and blocks (steps or parts)");
+  const waits = (w: any) => text(w?.what) && time(w.since) && Array.isArray(w.blocks) && w.blocks.every((b: any) => steps.includes(b));
+  need(dag.needs_owner == null || (Array.isArray(dag.needs_owner) && dag.needs_owner.every(waits)), "needs_owner: a list, each with what, since, and blocks (steps or parts)");
   for (const [id, n] of nodes) {
     const bad = (ok: boolean, why: string) => need(ok, `${id}: ${why}`);
     p.push(...itemProblems(id, n, nodes, NODE_KEYS, n.kind === "build"));
     bad(list(dag.tracks).some((t) => t?.id === n.track), `unknown track ${n.track}`);
     bad(oneOf(n.kind, ["build", "research", "setup", "owner", "audit"]), `unknown kind ${n.kind}`);
-    bad(text(n.intent) && Array.isArray(n.needs), "intent, or needs as a list: missing");
+    bad(text(n.intent) && n.needs != null, "intent or needs: missing");
+    bad(n.parts == null || Array.isArray(n.parts), "parts: a list");
     bad(!oneOf(n.status, ["working", "done"]) || text(n.gate), `${n.status} without a gate`);
     bad(n.status !== "done" || time(n.finished), "done without a finish time");
     const parts = new Map<string, Rec>(list(n.parts).map((x) => [x?.id, x]));
     for (const [pid, x] of parts) {
-      if (!obj(x) || !new RegExp(`^${RegExp.escape(id)}\\.\\d+$`).test(pid)) { p.push(`${pid}: a part's id is its step's, a dot and a number (${id}.1)`); continue; }
+      if (!obj(x) || !text(id) || !new RegExp(`^${RegExp.escape(id)}\\.\\d+$`).test(pid)) {
+        p.push(`${pid}: a part's id is its step's, a dot and a number (${id}.1)`);
+        continue;
+      }
       p.push(...itemProblems(pid, x, parts, PART_KEYS, n.kind === "build"));
-      bad(n.status !== "done" || oneOf(x.status, ["done", "dropped"]), `done while its part ${pid} is ${x.status}`);
+      bad(!oneOf(n.status, ["done", "dropped"]) || oneOf(x.status, ["done", "dropped"]), `${n.status} while its part ${pid} is ${x.status}`);
       bad(n.status !== "planned" || (oneOf(x.status, ["planned", "dropped"]) && x.started == null), `planned, but its part ${pid} has started`);
     }
   }
   const end = list(dag.nodes).at(-1);
-  const audited = upstream(end?.id, nodes);
-  const missed = [...nodes.values()].filter((n) => n.kind === "build" && n.status !== "dropped" && !audited.has(n.id)).map((n) => n.id);
-  need(end?.kind === "audit" && end.status !== "dropped" && missed.length === 0, `the last node must be an audit that depends on every build node${missed.length ? `; it misses ${missed.join(", ")}` : ""}`);
+  // A dropped step holds nothing up, so what lies behind it could still be open when the audit runs.
+  const active = new Map([...nodes].filter(([, n]) => n.status !== "dropped"));
+  const audited = upstream(end?.id, active);
+  const missed = [...active.values()].filter((n) => n.kind === "build" && !audited.has(n.id)).map((n) => n.id);
+  const misses = missed.length ? `; it misses ${missed.join(", ")}` : "";
+  need(end?.kind === "audit" && end.status !== "dropped" && !misses, `the last node must be an audit that depends on every build node${misses}`);
   const fresh = decisions.filter((d) => d.by !== "open" && !last?.decisions.some((x) => x.id === d.id));
   for (const old of list(last?.dag.nodes)) {
     const n = nodes.get(old.id);
     need(n !== undefined, `${old.id}: gone since the last build; mark it dropped instead`);
-    need(!n || !text(old.gate) || n.gate === old.gate || fresh.some((d) => d.lane === old.id), `${old.id}: its gate changed, and no settled decision with the lane ${old.id} was logged since the last build`);
+    const settled = !n || !text(old.gate) || n.gate === old.gate || fresh.some((d) => d.lane === old.id);
+    need(settled, `${old.id}: its gate changed, and no settled decision with the lane ${old.id} was logged since the last build`);
   }
   return p;
 }
@@ -213,11 +237,13 @@ function reportProblems(r: unknown, dag: Rec): string[] {
   const p: string[] = [];
   const need = (ok: boolean, why: string) => { if (!ok) p.push(`report.json: ${why}`); };
   const sentences = (x: unknown) => Array.isArray(x) && x.every(text);
+  const ids = (x: unknown) => JSON.stringify(list(x).map((y) => y?.id).sort());
   need(text(r.outcome), "outcome is missing");
-  need(list(r.promises).map((x) => x?.id).sort().join() === list(dag.promises).map((x) => x?.id).sort().join(), "promises: one entry for each promise of dag.json");
+  need(ids(r.promises) === ids(dag.promises), "promises: one entry for each promise of dag.json");
   for (const x of list(r.promises)) need(oneOf(x?.met, ["yes", "partly", "no"]) && text(x?.proof), `promise ${x?.id}: met (yes, partly or no) and its proof`);
   for (const k of ["went_well", "went_badly", "left"]) need(sentences(r[k]), `${k}: a list of sentences`);
-  need(Array.isArray(r.lanes) && r.lanes.every((l: Rec) => text(l?.lane) && Array.isArray(l.prs) && typeof l.hours === "number" && (l.usd === null || typeof l.usd === "number")), "lanes: lane, prs, hours, and usd or null");
+  const lane = (l: any) => text(l?.lane) && Array.isArray(l.prs) && typeof l.hours === "number" && (l.usd === null || typeof l.usd === "number");
+  need(Array.isArray(r.lanes) && r.lanes.every(lane), "lanes: lane, prs, hours, and usd or null");
   need(text(r.audit?.by) && time(r.audit?.at) && sentences(r.audit?.not_rerun), "audit: by, at and not_rerun");
   return p;
 }
@@ -230,8 +256,11 @@ function build(folder: string, page: string) {
   const decisions = readDecisions(folder);
   const reported = existsSync(join(folder, "report.json"));
   const report = reported ? json(join(folder, "report.json")) : null;
+  const gone = !reported && existsSync(join(site, "report.json"));
   refuse([
-    ...dagProblems(dag, decisions, last), ...(reported ? reportProblems(report, dag) : []), ...(!reported && existsSync(join(site, "report.json")) ? ["report.json was published and is gone: put it back, corrected"] : []),
+    ...dagProblems(dag, decisions, last),
+    ...(reported ? reportProblems(report, dag) : []),
+    ...(gone ? ["report.json was published and is gone: put it back, corrected"] : []),
     ...privateText("the project's files", [dag, decisions, report]),
     ...(existsSync(page) ? [] : [`no page to publish: ${page} does not exist`]),
   ]);
@@ -251,7 +280,7 @@ function build(folder: string, page: string) {
 const [cmd, folder, ...rest] = process.argv.slice(2);
 try {
   if (cmd === "decide" && folder && rest.length <= 1) await decide(folder, rest[0]);
-  else if (cmd === "build" && folder && (rest.length === 0 || (rest.length === 2 && rest[0] === "--page"))) build(folder, rest[1] ?? PAGE);
+  else if (cmd === "build" && folder && (rest.length === 0 || (rest.length === 2 && rest[0] === "--page"))) await locked(folder, () => build(folder, rest[1] ?? PAGE));
   else { console.error("usage: board.ts decide <folder> [file] | build <folder> [--page <file>]"); process.exit(2); }
 } catch (e) {
   if (!(e instanceof Refused) && !(e as NodeJS.ErrnoException).code) throw e;

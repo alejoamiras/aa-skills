@@ -274,6 +274,15 @@
           "title": "Printed list for the front desk",
           "status": "dropped",
           "note": "Nobody uses it on a screen"
+        },
+        {
+          "id": "R6.5",
+          "title": "Get the code",
+          "status": "blocked",
+          "worker": "keyboard",
+          "tier": "none",
+          "note": "Waits for the locker maker's answer: may a phone read the code aloud?",
+          "started": "2026-12-17T10:05:00Z"
         }
       ]
     },

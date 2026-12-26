@@ -25,7 +25,7 @@ If `state.md` exists, go to Resume.
 
 1. Read the repository's instructions and lessons. Run `agents-usage`.
 2. Send cheap subagents in parallel to read the code and the docs of what it uses. Model: `"$(cd -P ~/.claude/skills/orchestrate/../../lib && pwd -P)/models.sh" protocol.recon.model`.
-3. Ask ONE batch of questions: what is unclear; what only the owner can supply (logins, tokens, permissions, money); who merges here, if not you; the spend cap and review rounds; when they leave and return.
+3. Ask ONE batch of questions: what is unclear; what only the owner can supply (logins, tokens, permissions, money); who merges here, if not you; whether Gemini reviews; the spend cap and review rounds; when they leave and return. What only they can supply, set up with them and try before they leave: a login that fails at night stops the night.
 4. Write `state.md`, start the report job, launch all that needs no answer.
 
 **Triage**, only when asked: read each open issue once. Sort: ready, needs the owner, waits on something outside, not worth it. Group the ready ones by the code they touch, two to six to a lane. Show the table before launching.
@@ -40,9 +40,13 @@ A lane is one goal, one branch, one worktree, one lead.
 4. `LEAD start <lane> <account> <worktree> <brief>`, then `LEAD wait` as a background command: it wakes you when a lead ends; then run it again.
 5. A planned lane stops with its plan. Read it, take its questions to the panel, then `LEAD resume <lane> <prompt file> [account]` with the answers and your approval.
 
+A running lead hears you: `crew.sh peers --json` (the `crew` skill) lists its `uds:` address beside its pid, and SendMessage reaches it, also while it waits. Never stop it for that.
+
 Use `crew` when the owner wants to watch or steer, or a lane needs back-and-forth. Subagents spend this session's account: reading and short tasks only.
 
-**Account**: not this session's. Of those with a quarter of their week left (and 30% of any 5-hour window), take the one whose week resets first; at most two mid or deep lanes each. Before a night or weekend, divide what is left by the days to the reset: that is a day's share. A lead stopped by a limit resumes on another.
+**Account**: not this session's. Of those with a quarter of their week left (and 30% of any 5-hour window), take the one whose week resets first; at most two mid or deep lanes each. Before a night or weekend, divide what is left by the days to the reset: that is a day's share. A lead stopped by a limit resumes on another. If you must move yourself, name an account without live leads.
+
+**Gemini** has one setting for the whole run, settled as "Precedence" in the `gemini` skill's `references/leg.md` says. Write it in `state.md` and every brief; the panel and the audits follow it.
 
 **Stuck**: quiet for 15 minutes, read its newest command (`LEAD status`). Failed: one retry, with the change of approach logged; then the panel, or the owner. An ended lane waits for you: answer it first.
 
@@ -59,7 +63,7 @@ In a hurry, real choices get called "running things" and vanish. In doubt, log a
 **The panel** is Codex, Claude and Gemini on the `protocol.*` models, run as `blueprint`'s `references/panel.md` says, except:
 
 - You convene it, for all lanes, with one question file in `panel/`. One convening at a time: at the next report, or at once when a question holds a lane.
-- What takes at most an hour to redo goes ahead on your recommended option meanwhile. Nothing built on an open answer is merged.
+- If the answer takes at most an hour to redo, go ahead on your recommendation meanwhile. Nothing built on an open answer is merged.
 - No majority: a cheap choice goes ahead, logged `open` for the owner; a costly one waits for them.
 - Log each with `BOARD decide <folder>`: the home, or the project's folder. `page/example/decisions.jsonl` shows the shape.
 
@@ -70,7 +74,7 @@ One sha all the way: the head the lead reported is the one the reviews ended on,
 1. Read the whole diff, tests, CI, configuration and lockfiles above all. Search it for stubs, mocks on real paths, skipped tests and TODOs.
 2. Look at anything visible in a real headless browser, with a real wallet extension where one is involved.
 3. Rerun the check yourself. "Tests pass" is a claim.
-4. `gh pr merge <n> --squash --match-head-commit <sha>`. Never onto a red trunk, except the fix for it.
+4. `gh pr merge <n> --squash --match-head-commit <sha>`. Never onto a red trunk, except its fix.
 5. `agent-worktree done <lane> --merged`.
 
 Where someone else merges, stop before 4 and report it ready.
@@ -85,7 +89,7 @@ The owner's words, reasons and private facts stay here: briefs, plans, issues an
 
 ## Resume
 
-Also after an account move (`/handoff`): leads keep running. Read `state.md` and the end of `log.md`, run `LEAD status`, list open pull requests. Read every ended lane's report. If nothing shows a logged act done, do it or drop it. Start the report job and `LEAD wait` again.
+Also after an account move (`/handoff`; stop crew workers before it): leads keep running. Read `state.md` and the end of `log.md`, run `LEAD status`, list open pull requests. Read every ended lane's report. If nothing shows a logged act done, do it or drop it. Start the report job and `LEAD wait` again.
 
 ## The end
 
