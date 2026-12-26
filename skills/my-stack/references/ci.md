@@ -79,6 +79,34 @@ jobs:
       - run: bun run --cwd packages/<package> test
 ```
 
+### Secret scan
+
+`gitleaks.yml`, beside the pre-commit hook, which `--no-verify` skips:
+
+```yaml
+name: gitleaks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: read                # the action lists a PR's commits; without it every PR scan ends in a 403
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+The action needs a license in a repository an organization owns. There, download a pinned gitleaks release, check it against its published checksum, and run `gitleaks git --redact --no-banner`.
+
 ### Reusable workflow template
 
 ```yaml

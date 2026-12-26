@@ -7,7 +7,7 @@ A repository has one of two shapes, and its release skill (below) says which.
 
 The promote conventions, each with its reason:
 
-- **Rulesets, never classic branch protection.** Classic protection is invisible to `GET repos/<owner>/<name>/rules/branches/<branch>`, the one read that answers for every ruleset, so a tool that derives the rules (orchy's release profile) needs a second read to find it. A private repository on a free plan gets neither: GitHub answers 403 and enforces nothing.
+- **Rulesets, never classic branch protection.** Classic protection is invisible to `GET repos/<owner>/<name>/rules/branches/<branch>`, the one read that answers for every ruleset, so a tool that reads the rules needs a second read to find it. A private repository on a free plan gets neither: GitHub answers 403 and enforces nothing.
 - **The trunk allows squash and merge, with no linear history.** Lanes squash. The back-sync lands as a merge commit, which linear history forbids, so every release would need an admin bypass.
 - **The release branch is merge-only and up to date** (`allowed_merge_methods: ["merge"]`, strict status checks). A merge keeps the trunk's commits as they are, so what ships is exactly what passed on the trunk, and strict makes each promote carry the last back-sync.
 - **release-please runs on the release branch with an App token** (`target-branch: main`). A PR opened with `GITHUB_TOKEN` starts no workflow, so the release PR's checks would never run; an App's token does, and its bot (`app/<slug>`) is an author tools can tell from a person.
@@ -17,7 +17,7 @@ The promote conventions, each with its reason:
 - **One workflow, `release.yml`** (`release-<target>.yml` when there are several): release-please, the publish jobs, each in its environment, and the back-sync.
 - **PR titles** `chore(release): promote dev to main` and `chore(release): sync main into dev`, so each merge commit says what it is and passes commitlint.
 
-The rulesets and an environment, in the style of start-orchy's `references/from-scratch.md` §8 (`checks` holds the required job names, `<app-id>` the release App's id):
+The rulesets and an environment: run the calls of the repository's own shape. `<app-id>` is the release App's id. `checks` holds the required check names: the jobs of a green run (`gh workflow run <package>.yml --ref <trunk>`, then `gh run view <id> --json jobs --jq '.jobs[].name'`), read before a ruleset requires them, because a required name that no run reports blocks every pull request.
 
 ```sh
 rules() { # rules <methods json> <strict>: the pull-request and status-check rules of a branch ruleset
@@ -28,6 +28,10 @@ rules() { # rules <methods json> <strict>: the pull-request and status-check rul
     {type: "required_status_checks", parameters: {strict_required_status_checks_policy: $strict, required_status_checks: .}},
     {type: "non_fast_forward"}, {type: "deletion"}]'
 }
+# single
+rules '["squash"]' false | jq '{name: "main", target: "branch", enforcement: "active",
+  conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}}, rules: .}' | gh api -X POST "repos/<owner>/<name>/rulesets" --input -
+# promote
 rules '["squash", "merge"]' false | jq '{name: "dev", target: "branch", enforcement: "active",
   conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}}, rules: .}' | gh api -X POST "repos/<owner>/<name>/rulesets" --input -
 rules '["merge"]' true | jq '{name: "main", target: "branch", enforcement: "active",
@@ -40,6 +44,6 @@ jq -n --argjson id "$(gh api user --jq .id)" '{reviewers: [{type: "User", id: $i
   | gh api -X PUT "repos/<owner>/<name>/environments/<environment>" --input -
 ```
 
-No ruleset requires a review: orchy's merge watcher cannot give one.
+No ruleset requires a review: agents open pull requests as the maintainer, and GitHub lets nobody approve their own.
 
-**The release skill.** Copy [`templates/release-skill.md`](../templates/release-skill.md) to `.claude/skills/release/SKILL.md` and fill it in: who does each step and which are the maintainer's alone, the procedures, the staged switches, troubleshooting, the steps GitHub cannot see, and the `## Release profile` block, where orchy's derivation reads what GitHub cannot say.
+**The release skill.** Copy [`templates/release-skill.md`](../templates/release-skill.md) to `.claude/skills/release/SKILL.md` and fill it in: who does each step and which are the maintainer's alone, the procedures, the staged switches, troubleshooting, and the steps GitHub cannot see.

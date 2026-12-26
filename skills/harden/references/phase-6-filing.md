@@ -22,7 +22,7 @@ Until the audit dir lands, it is a finding's only record, and an unlanded worktr
    | the rest | report only; the owner may promote any row to an issue |
 
    Findings NOT pursued are never filed.
-2. **Match existing items**. This step only proposes; it writes nothing.
+2. **Match existing items**. This step only proposes; it writes nothing. A skip-filed run (one asked to leave out what is already filed) does this step before its report: a verified finding that an open issue, or a draft or triage advisory, already tracks goes under `## Already tracked` with that number, and stays out of the findings and the counts.
    - Each filed item carries `harden-fp: <focus>/<mapping>/<path>#<symbol>` in plain text under `## Record`. Mapping is the CWE, bug type or smell. Path and symbol are the primary sink or location. Leave out line numbers, because they drift.
    - Collect candidates from the complete lists, not from search:
      - issues: `gh api --paginate "repos/<owner>/<repo>/issues?state=all&per_page=100"`, dropping entries that have `pull_request`;
