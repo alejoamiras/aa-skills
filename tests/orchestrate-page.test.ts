@@ -128,7 +128,7 @@ describe.skipIf(!browser)("in a real browser", () => {
     const twelve = Array.from({ length: 12 }, (_, i) => part(`S12.${i + 1}`, i < 11 ? "done" : "working", { worker: "phones", evidence: i < 11 ? evidence : null }));
     const step = { track: dag.tracks[0].id, needs: [], status: "working", gate: "All of it passes." };
     const decision = { ...example["decisions.json"][0], id: "D99", lane: "S7.3", replaces: null };
-    const data = { "dag.json": { ...dag, nodes: [...dag.nodes, { ...step, id: "S7", title: "Seven", parts: seven }, { ...step, id: "S12", title: "Twelve", status: "blocked", parts: twelve },
+    const data = { "dag.json": { ...dag, nodes: [...dag.nodes.map((n: any) => ({ ...n, parts: [] })), { ...step, id: "S7", title: "Seven", parts: seven }, { ...step, id: "S12", title: "Twelve", status: "blocked", parts: twelve },
       { ...step, id: "S1P", title: "Planned", status: "planned", parts: [part("S1P.1", "blocked")] }] }, "decisions.json": [...example["decisions.json"], decision] };
     await open(data, "#S7");
     expect(await texts(".node small")).toEqual(["3 of 6", "11 of 12", "0 of 1"]);
@@ -159,6 +159,15 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(await texts("#x-panel .parts > li:first-child")).toEqual([expect.stringContaining("Something long")]);
     expect(await place()).toEqual(before);
     expect(before).toEqual(["S12.12", expect.any(Number), "x-panel-S12.11"]);
+    // Parts below what the reader sees must not hold the place: here the proof between the two grows.
+    const long = "A long line of text. ".repeat(60), tall = data["dag.json"].nodes.find((n: any) => n.id === "S12");
+    Object.assign(tall, { intent: long, gate: long });
+    await js("load()");
+    await js("document.querySelector('.pbody').scrollTop = 40");
+    tall.evidence = { result: long };
+    await js("load()");
+    expect(await texts("#x-panel .proof")).toHaveLength(1);
+    expect(await js("document.querySelector('.pbody').scrollTop")).toBe(40);
     await set("lane", "S7");
     expect(await texts("#x-decs .id")).toEqual(["D99"]);
     expect(await errors()).toEqual([]);

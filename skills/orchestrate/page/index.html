@@ -416,7 +416,6 @@ const time = (t, how = 'ago') => {
 };
 setInterval(() => { for (const e of document.querySelectorAll('time[data-t]')) e.textContent = REL[e.dataset.how](+e.dataset.t); }, 3e4);
 
-// A step, or one of its parts: the same fields.
 const item = (n) => {
   const ev = obj(n.evidence), id = txt(n.id), status = txt(n.status) || 'planned', proof = { commit: txt(ev.commit), how: txt(ev.proof), result: txt(ev.result) };
   return {
@@ -896,8 +895,8 @@ function pad() {
 function drawPanel() {
   const s = P.steps.get(ui.item), c = P.decs.get(ui.item);
   if (!s && !c) return closePanel();
-  const y = (e) => e.getBoundingClientRect().top, old = panel.shown === ui.item && panel.lastChild, was = old ? old.scrollTop : 0;
-  const seen = was > 0 && [...old.querySelectorAll('.parts > li')].find((e) => y(e) >= y(old)), at = seen && y(seen);
+  const box = (e) => e.getBoundingClientRect(), old = panel.shown === ui.item && panel.lastChild, was = old ? old.scrollTop : 0;
+  const seen = was > 0 && [...old.querySelectorAll('.parts > li')].find((e) => box(e).bottom > box(old).top && box(e).top < box(old).bottom), at = seen && box(seen).top;
   const body = set(h('div.pbody', h('h3', s ? s.title : c.question), s ? stepBody(s, 'panel') : decBody(c)), { tabindex: 0, 'data-k': 'body' });
   panel.hidden = false;
   panel.replaceChildren(h('div.phead', copyId(ui.item),
@@ -905,7 +904,7 @@ function drawPanel() {
     s && button('btn', 'In the graph', () => inGraph(s)), button('btn', 'Close', () => closePanel(true))), body);
   panel.shown = ui.item; body.scrollTop = was;
   const again = seen && document.getElementById(seen.id);
-  if (again) body.scrollTop += y(again) - at;
+  if (again) body.scrollTop += box(again).top - at;
 }
 let opener = null;
 const address = (to) => { try { history.replaceState(null, '', to); } catch { /* some embedded pages forbid it */ } };
