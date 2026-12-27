@@ -11,7 +11,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 export const SCHEMA = "harden.findings/1";
 export type Focus = "security" | "bugs" | "quality";
-// the FINDINGS line's buckets, in the order orchy's schedules.sh renders them
+// in the order the FINDINGS line prints them
 export const BUCKETS: Record<Focus, string[]> = {
   security: ["critical", "high", "medium", "low"],
   bugs: ["blocker", "critical", "major", "minor"],
@@ -218,7 +218,7 @@ export function counts(focus: Focus, findings: { impact: string }[]): Record<str
   for (const e of findings) c[e.impact]++;
   return c;
 }
-/** The line a scheduled run's report block carries; orchy's findings() reads it back as these counts. */
+/** The report block's counts line. `none` means nothing was verified: a run with only tracked findings prints zeroes. */
 export function findingsLine(d: Pick<Data, "focus" | "counts" | "findings" | "tracked">): string {
   if (d.findings.length + d.tracked.length === 0) return "FINDINGS: none";
   return `FINDINGS: ${BUCKETS[d.focus].map((b) => `${b}=${d.counts[b]}`).join(" ")}`;

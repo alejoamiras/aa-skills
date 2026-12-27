@@ -79,6 +79,39 @@ jobs:
       - run: bun run --cwd packages/<package> test
 ```
 
+### Secret scan
+
+`gitleaks.yml`, beside the pre-commit hook, which `--no-verify` skips. It runs the binary, not `gitleaks/gitleaks-action`: on a pull request v2 of the action scans up to the last commit on the API's first page, so it misses every commit after the 30th, and it needs a license in a repository an organization owns.
+
+```yaml
+name: gitleaks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]                 # [dev, main] in the promote shape
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Fetch gitleaks, checked against its published checksum
+        env:
+          VERSION: 8.24.3
+          SHA256: 9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+      # all of HEAD's history: a commit range is invalid on a branch's first push. git log shows no merge's diff unless asked
+      - run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="--diff-merges=first-parent HEAD"'
+```
+
 ### Reusable workflow template
 
 ```yaml

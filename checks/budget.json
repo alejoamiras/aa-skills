@@ -13,7 +13,6 @@
     }
   },
   "duplicates": {
-    "A": ["tests/live-orchy-release.sh", "tests/smoke-orchy-release.sh", "tests/smoke-orchy.sh"],
     "T": ["skills/crew/scripts/crew.sh", "tests/smoke-crew.sh"],
     "account_home": ["bin/claude-usage", "skills/crew/scripts/crew.sh"],
     "account_rows": ["bin/claude-usage", "bin/codex-usage"],
@@ -31,13 +30,10 @@
     "cmd_statusline": ["bin/claude-usage", "bin/codex-usage"],
     "current_account": ["bin/claude-usage", "bin/codex-usage"],
     "die": ["bin/agent-worktree", "bin/claude-usage", "bin/codex-usage", "bin/send-to-mac", "skills/crew/scripts/crew.sh"],
-    "fail": ["skills/start-orchy/page/smoke.sh", "tests/live-orchy-release.sh", "tests/smoke-orchy-release.sh", "tests/smoke-orchy.sh"],
-    "fp": ["tests/smoke-orchy-release.sh", "tests/smoke-orchy.sh"],
     "gather": ["bin/claude-usage", "bin/codex-usage"],
     "json": ["bin/claude-usage", "bin/codex-usage"],
     "json_num": ["bin/claude-usage", "bin/codex-usage"],
     "mark_active": ["bin/claude-usage", "bin/codex-usage"],
-    "ok": ["skills/start-orchy/page/smoke.sh", "tests/live-crew.sh"],
     "pct_plain": ["bin/claude-usage", "bin/codex-usage"],
     "probe": ["bin/claude-usage", "bin/codex-usage"],
     "proc_start": ["bin/claude-usage", "skills/crew/scripts/crew.sh"],
@@ -47,8 +43,6 @@
     "t": ["tests/smoke-agent-worktree.sh", "tests/smoke-claude-usage.sh", "tests/smoke-crew.sh", "tests/smoke-keyed.sh"],
     "table": ["bin/claude-usage", "bin/codex-usage"],
     "tn": ["tests/smoke-agent-worktree.sh", "tests/smoke-claude-usage.sh", "tests/smoke-crew.sh", "tests/smoke-keyed.sh"],
-    "usage": ["bin/agent-worktree", "skills/start-orchy/scripts/orchy.sh"],
-    "valid_name": ["bin/claude-usage", "bin/codex-usage"],
-    "w": ["tests/smoke-orchy-release.sh", "tests/smoke-orchy.sh"]
+    "valid_name": ["bin/claude-usage", "bin/codex-usage"]
   }
 }

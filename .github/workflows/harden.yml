@@ -25,7 +25,6 @@ jobs:
           filters: |
             relevant:
               - 'skills/harden/**'
-              - 'skills/start-orchy/scripts/orchy/schedules.ts'
               - 'tests/**'
               - 'checks/**'
               - '.github/workflows/harden.yml'

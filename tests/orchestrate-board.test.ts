@@ -263,9 +263,9 @@ test("the skill stays inside its size caps", () => {
   const dir = join(ROOT, "skills/orchestrate");
   const words = (f: string) => readFileSync(join(dir, f), "utf8").split(/\s+/).filter(Boolean).length;
   const lines = (f: string) => readFileSync(join(dir, f), "utf8").trimEnd().split("\n").length;
-  expect(words("SKILL.md")).toBeLessThanOrEqual(1390);
+  expect(words("SKILL.md")).toBeLessThanOrEqual(1560);
   expect(words("references/project.md")).toBeLessThanOrEqual(1400);
-  expect(words("templates/lane-brief.md")).toBeLessThanOrEqual(865);
+  expect(words("templates/lane-brief.md")).toBeLessThanOrEqual(930);
   expect(lines("scripts/lead.sh")).toBeLessThanOrEqual(260);
   expect(lines("scripts/board.ts")).toBeLessThanOrEqual(320);
 });

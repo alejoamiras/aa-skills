@@ -7,7 +7,8 @@
 # who is WORKING on what, where (sibling of ~/.agents/ports.md).
 #
 #   agent-worktree new <slug> [--plan <path>] [--start|--no-start] [--no-carry]
-#                                    (--no-carry: no .worktreeinclude files, for a writer's worktree)
+#                                    (--no-carry: no .worktreeinclude files, for a writer's worktree. Never pipe
+#                                    new into head: SIGPIPE can end it with the branch made and no worktree)
 #   agent-worktree list [--all]      (--all: also the linked worktrees of the known clones that no row names)
 #   agent-worktree resume <slug> [--pick]
 #   agent-worktree status <slug> <one-line status...>

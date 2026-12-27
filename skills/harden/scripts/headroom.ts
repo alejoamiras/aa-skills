@@ -1,7 +1,7 @@
 // A harden run's account headroom, from claude-usage's cached snapshot only (`--json --cached`, then `current` and
 // `list`, which never probe once a snapshot exists): `gate` judges this session's account, `fanout` deals the Claude
-// cluster agents over the roster accounts with headroom, this session's account last. The floors and the 2-hour life
-// of a reading mirror orchy's heavy-lead defaults (accounts.sh acct_view).
+// cluster agents over the roster accounts with headroom, this session's account last. The floors are
+// the ones /orchestrate asks of a lead's account.
 // Usage (through run.sh):
 //   gate --model <alias>      prints "ok: …" (exit 0) or "stop: …" (exit 1)
 //   fanout --model <alias> [--passes 1|2] [--exclude-from <file>] <cluster>…

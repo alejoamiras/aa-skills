@@ -9,6 +9,6 @@ Two standing biases worth knowing before you scaffold:
 
 Includes the supply-chain hardening defaults (7-day npm minimum release age via `bunfig.toml`, frozen lockfiles in CI, OIDC + npm trusted publisher with provenance instead of static tokens), per-package CI workflow conventions with path filtering, and parallel-safe E2E patterns (ephemeral ports, worktree-scoped cleanup).
 
-It also names the two branch and release shapes (one branch that ships, or a trunk promoted into a release branch) with their rulesets, and ships [`templates/release-skill.md`](templates/release-skill.md), a repository's release skill whose `## Release profile` block start-orchy reads.
+It also names the two branch and release shapes (one branch that ships, or a trunk promoted into a release branch) with their rulesets, and ships [`templates/release-skill.md`](templates/release-skill.md), a repository's release skill to fill in.
 
 [`SKILL.md`](SKILL.md) holds the stack choices and an index of the topics. The full scaffolding sequence, run isolation, CI/CD, the release shapes and keyed runs are in [`references/`](references/), with their file templates inline; [`templates/`](templates/) holds the two standalone files, the port-registry client and the release skill.

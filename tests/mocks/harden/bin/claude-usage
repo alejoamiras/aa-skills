@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# claude-usage over the files in $MOCK_CU. Any other call fails, a live `--json` probe above all.
+set -euo pipefail
+case "$*" in
+list) cat "$MOCK_CU/list.txt" ;;
+current) c=$(cat "$MOCK_CU/current.txt"); echo "$c"; [ "$c" != "?" ] ;;
+"--json --cached") [ -f "$MOCK_CU/rows.json" ] || { echo "no snapshot yet: run claude-usage refresh" >&2; exit 1; }; cat "$MOCK_CU/rows.json" ;;
+*) echo "MOCK claude-usage: unexpected call: $*" >&2; exit 1 ;;
+esac

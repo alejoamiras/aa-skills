@@ -3,7 +3,6 @@ import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlin
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Entry, check, diff, fingerprint, findingsLine, write } from "../skills/harden/scripts/findings.ts";
-import { findings as orchyFindings } from "../skills/start-orchy/scripts/orchy/schedules.ts";
 
 const M = join(import.meta.dir, "mocks/harden");
 const RUN_SH = join(import.meta.dir, "../skills/harden/scripts/run.sh");
@@ -29,13 +28,13 @@ const plant = (r: string, name: string, o: Record<string, unknown> = {}) => {
 const statuses = (r: string) => JSON.parse(readFileSync(join(runDir(r), "findings.json"), "utf8"));
 
 describe("harden.findings/1", () => {
-  test("write produces the pinned file, its FINDINGS line reads back through orchy, and check holds both runs", () => {
+  test("write produces the pinned file, its FINDINGS line carries the counts, and check holds both runs", () => {
     const r = tree(), o = cli(T, "findings", "write", runDir(r), join(M, "entries.json"));
     expect(o).toMatchObject({ code: 0, err: "" });
     const [line, summary] = o.out.trimEnd().split("\n");
     expect(summary).toBe(`2 findings, 1 tracked: 1 new, 2 recurring; 1 gone since ${BASE}`);
     expect(readFileSync(join(runDir(r), "findings.json"), "utf8")).toBe(PINNED);
-    expect(orchyFindings(line)).toEqual(JSON.parse(PINNED).counts);
+    expect(line).toBe("FINDINGS: critical=1 high=1 medium=0 low=0");
     // the baseline's primary file was deleted since: history is never held to today's tree
     for (const d of [runDir(r), runDir(r, BASE)]) expect(cli(T, "findings", "check", d)).toMatchObject({ code: 0, out: "ok\n" });
   });
@@ -181,11 +180,10 @@ describe("harden.findings/1", () => {
     expect(check(d).gone[0].heading).toBe("[Low] F-003: Error responses leak stack traces");
   });
 
-  test("the FINDINGS line: none only when nothing was verified; tracked alone still reads every bucket at zero", () => {
+  test("the FINDINGS line: none only when nothing was verified; tracked alone still prints every bucket at zero", () => {
     const one = { focus: "bugs" as const, counts: { blocker: 0, critical: 0, major: 0, minor: 0 }, findings: [] };
     expect(findingsLine({ ...one, tracked: [] })).toBe("FINDINGS: none");
-    const t = findingsLine({ ...one, tracked: [{} as Entry] });
-    expect([t, orchyFindings(t), orchyFindings("FINDINGS: none")]).toEqual(["FINDINGS: blocker=0 critical=0 major=0 minor=0", one.counts, {}]);
+    expect(findingsLine({ ...one, tracked: [{} as Entry] })).toBe("FINDINGS: blocker=0 critical=0 major=0 minor=0");
   });
 
   test("run.sh starts bun from its own directory: a bunfig preload planted in the working directory never runs", () => {

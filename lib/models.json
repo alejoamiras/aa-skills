@@ -4,8 +4,7 @@
     "codex": {
       "consult": { "model": "gpt-6.2-astra", "effort": "xhigh" },
       "image": { "model": "gpt-5.6-luna", "effort": "low" },
-      "writer": { "model": "gpt-6.3-astra", "effort": "high" },
-      "lead": { "model": "gpt-6.3-astra", "effort": "high" }
+      "writer": { "model": "gpt-6.3-astra", "effort": "high" }
     },
     "claude": {
       "consult": { "model": "fable", "effort": "xhigh" },
@@ -17,9 +16,6 @@
     "gemini": {
       "consult": { "effort": "high" },
       "worker": { "model": "gemini-4-carbon", "effort": "high" }
-    },
-    "orchy": {
-      "lead": { "model": "opus" }
     },
     "orchestrate": {
       "lead": { "model": "opus" }

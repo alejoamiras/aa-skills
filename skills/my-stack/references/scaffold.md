@@ -46,8 +46,9 @@ For single-package repos, flatten (no `packages/` dir) but keep all other conven
 ```bash
 mkdir <project-name> && cd <project-name>
 git init
+printf '[install]\nminimumReleaseAge = 604800\n' > bunfig.toml   # before anything installs; step 3 completes it
 bun init -y
-bunx npm-check-updates -u           # land on current latest deps
+bunx npm-check-updates -u --cooldown 7   # the newest versions the age gate lets in
 bun install
 ```
 
@@ -67,7 +68,7 @@ Root `package.json`:
 
 ### 3. Supply-chain hardening (do this BEFORE installing prod deps)
 
-Create `bunfig.toml`:
+Complete `bunfig.toml`:
 
 ```toml
 [install]
@@ -84,6 +85,8 @@ The isolated linker also kills phantom dependencies (a package can only import w
 In CI workflows, use `bun install --frozen-lockfile` (or `bun ci`) so any un-committed dependency change fails the pipeline.
 
 Commit `bun.lock`.
+
+`bun audit` can fail on a transitive package whose fixed version is younger than the minimum age. `bun audit fix` installs it past the gate, and frozen installs accept the lockfile afterwards. That is a deliberate bypass: name the advisory, the package, its version and its age in the commit message, and never lower the age.
 
 ### 4. Biome (lint + format — replaces ESLint + Prettier)
 
@@ -167,13 +170,16 @@ Hooks:
 
 ```bash
 echo "bunx commitlint --edit \$1" > .husky/commit-msg
-echo "bunx lint-staged" > .husky/pre-commit
+echo "gitleaks git --pre-commit --staged --redact --no-banner" > .husky/pre-commit
+echo "bunx lint-staged" >> .husky/pre-commit
 ```
+
+GitHub's squash appends ` (#123)` to the PR title and commitlint caps a header at 100 characters, so keep PR titles to 93.
 
 ### 6. Shell & workflow linting
 
 ```bash
-brew install shellcheck actionlint     # macOS; use apt/dnf/etc. otherwise
+brew install shellcheck actionlint gitleaks     # macOS; use apt/dnf/etc. otherwise
 bun add -d sort-package-json
 ```
 
@@ -184,6 +190,8 @@ bun add -d sort-package-json
 ```bash
 # Tests run via `bun test`. Colocate as *.test.ts next to source.
 ```
+
+`bun test` exits 1 when it finds no test, so the first gate needs one test that asserts a real behavior.
 
 **React component tests — Vitest** (when Vite is the bundler):
 
@@ -250,6 +258,8 @@ describe("ProverClient", () => {
   describe.skipIf(!process.env.AZTEC_NETWORK)("Network", () => { /* ... */ });
 });
 ```
+
+Pair an assertion that something never happens with a control where it does: alone, it also passes when the probe is broken.
 
 Extract shared logic (e.g. `deploySchnorrAccount()`) into in-file helpers. Promote to a shared file only when reused across files.
 
@@ -394,7 +404,7 @@ EOF
 
 Why plans stay in git at all: the lessons logs are what stop a future run repeating a dead end, and a plan committed with its code keeps provenance (`git log -- <file>` leads to the plan that changed it). What they must not do is pollute search or masquerade as live instructions — hence the archive, the two ignore files, and the Outcome block every closed plan carries. Open work never gets a file here: it lives in GitHub issues, or a private draft security advisory for a suspected exploitable weakness. Full discipline, including the close-out that promotes lessons and files open work before archiving and the size budget that stops `lessons.md` rotting into the same problem, lives in the `blueprint` skill and the personal `AGENTS.md`.
 
-`linguist-generated=true` does two things: collapses the diff in GitHub review AND drops the files from the repo's language statistics. `linguist-documentation=true` only does the latter — it does **not** collapse diffs, so it is not a substitute here. Use neither for `docs/`, which should stay visible in review.
+`linguist-generated=true` does two things: collapses the diff in GitHub review AND drops the files from the repo's language statistics. `linguist-documentation=true` only does the latter — it does **not** collapse diffs, so it is not a substitute here. Use neither for `docs/`, which should stay visible in review. Add no `merge=union` for the index or the lessons file: git honours it locally and GitHub ignores it, so the pull request still conflicts. Keep both sides' lines by hand.
 
 Create `CLAUDE.md` at repo root describing:
 - Current state (packages, architecture)
@@ -445,6 +455,24 @@ mkdir -p infra/tofu
 
 **Moving up a tier is a decision, not a drift.** If a Tier 1 project sprouts a VPS, that's a plan-worthy change (blueprint it) — retrofitting IaC over hand-clicked resources is the expensive path.
 
-### 13. Public repository: collaborator-only pull requests
+### 13. On GitHub
 
-Once it is public on GitHub, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
+The owner settles the name, the visibility (private first) and the public description. Before the repository is created:
+
+1. `gh auth status` lists the scopes `repo` and `workflow` (pushing `.github/workflows/` needs the second). The owner adds a missing one: `gh auth refresh -h github.com -s repo,workflow`.
+2. The secret scan is in (`references/ci.md`) and the local gates are green.
+3. The scaffold's paths are staged by name, never `git add -A`, in one signed commit.
+4. `gitleaks dir . --redact --no-banner` and `gitleaks git --redact --no-banner` find nothing.
+
+```bash
+gh repo create <owner>/<name> --<visibility> --description "<description>" --source . --remote origin
+```
+
+**Public repository: collaborator-only pull requests.** Now, before the first push, or as soon as a private repository turns public, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
+
+```bash
+git ls-remote origin                   # origin takes gh's git_protocol; plain git must be able to read it
+git push -u origin HEAD
+```
+
+Once the gates have run green, require their checks with a ruleset (`references/releases.md`).

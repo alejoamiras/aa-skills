@@ -90,7 +90,7 @@ describe("headroom", () => {
     writeFileSync(join(cuDir, "current.txt"), "cedar\n");
     writeFileSync(join(cuDir, "rows.json"), JSON.stringify([row("atlas", {}, now), row("beacon", { week_left_pct: 10 }, now), row("cedar", {}, now)]));
     writeFileSync(join(T, "never.json"), JSON.stringify({ never: ["atlas"] }));
-    const mocks = join(import.meta.dir, "mocks/orchy"), run = join(import.meta.dir, "../skills/harden/scripts/run.sh");
+    const mocks = join(import.meta.dir, "mocks/harden/bin"), run = join(import.meta.dir, "../skills/harden/scripts/run.sh");
     const cli = (path: string, ...a: string[]) => {
       const r = Bun.spawnSync([run, "headroom", ...a], { env: { ...process.env, PATH: path, MOCK_CU: cuDir }, timeout: 20_000 });
       return { code: r.exitCode, out: r.stdout.toString() };

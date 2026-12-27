@@ -25,6 +25,7 @@ jobs:
           filters: |
             relevant:
               - 'skills/my-stack/**'
+              - 'skills/orchestrate/**'
               - 'tests/**'
               - 'checks/**'
               - '.github/workflows/my-stack.yml'
@@ -47,6 +48,7 @@ jobs:
       - name: Node here can run the client, so the test's Node half is not skipped
         run: node -e "require('node:sqlite'); process.exit(+!process.features.typescript)"
       - run: bun test tests/run-registry.test.ts
+      - run: bash tests/smoke-names.sh
 
   my-stack-status:
     needs: [changes, test]
