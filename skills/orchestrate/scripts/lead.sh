@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # lead.sh: headless Claude Code leads on the owner's other claude-usage accounts, one per lane. Linux only.
 #
-#   lead.sh start <lane> <account|best> <dir> <prompt-file> [--model <m>] [--permission-mode <mode>]
+#   lead.sh start <lane> <account|best> <dir> <prompt-file> [--model <m>]
 #       a new session in <dir>; returns once it runs. best: the best account other than this session's
-#   lead.sh resume <lane> <prompt-file> [account|best] [--permission-mode <mode>]
+#   lead.sh resume <lane> <prompt-file> [account|best]
 #       the same session with a new prompt, on its last account or the one named
 #   lead.sh wait [lane...]    run it as a background command: returns when a lead ends (at once for one that ended
 #                             since the last wait) and prints how, and the end of its report; exit 1: none runs
 #   lead.sh status [--json]   the home folder, then one row per lane; an ended one whose folder is gone only in --json
 #   lead.sh stop <lane>       ends the lead and every process under it
 #
-# A lead gets the mode this session's launch flags prove; when they prove none, --permission-mode names this session's.
+# Leads run with full permissions (--dangerously-skip-permissions), so only a session started with them starts one.
 # Home: $ORCHESTRATE_HOME, else ~/.cache/orchestrate/<owner>-<repo>, from the origin of the repository this runs in. Its
 # leads/<lane>/ holds lead.json, prompt-<time>.md, log (every run's stream-json), err, report.md and progress.md.
 
@@ -55,25 +55,11 @@ ol_alive() {
   [[ -n ${pid:-} && -n ${start:-} && $(ol_started "${pid}") == "${start}" ]]
 }
 
-# Sets MODE to claude's arguments for this session's own permission mode; $1 is --permission-mode's value, or empty.
-ol_mode() {
-  local rung mode=$1
+OL_NOT_FULL="this session was not started with full permissions, so it starts no lead: leave with /exit, then run 'clu resume-last', which reopens this conversation with them"
+ol_may_start() {
   if director_is_worker || director_marked ORCHESTRATE_LEAD; then ol_die "a lead, a worker or a consult starts no lead (${DIRECTOR_MARK})"; fi
   director_find && [[ ${DIRECTOR_KIND} == claude ]] || ol_die "only a Claude Code session starts a lead: ${DIRECTOR_WHY:-the nearest one above is not}"
-  [[ -n ${mode} ]] || case ${DIRECTOR_RANK} in
-    3) mode=bypassPermissions ;; 2) mode=auto ;; 1) mode=acceptEdits ;; -1) mode=plan ;;
-    *) ol_die "this session's launch flags prove no permission mode: add --permission-mode with this session's own mode" ;;
-  esac
-  case ${mode} in
-    bypassPermissions) rung=3 ;; auto) rung=2 ;; acceptEdits) rung=1 ;; default | manual | dontAsk) rung=0 ;; plan) rung=-1 ;;
-    *) ol_die "unknown permission mode: ${mode}" ;;
-  esac
-  # Unproven (0) may still be auto, set in a session's settings or after its launch; skipped checks always show in argv.
-  if ((rung > DIRECTOR_RANK)) && ! ((DIRECTOR_RANK == 0 && rung < 3 && rung <= DIRECTOR_ABOVE)); then
-    ol_die "a lead is never looser than the session that starts it: ${mode} is more than its launch flags prove"
-  fi
-  MODE=(--permission-mode "${mode}" --permission-prompts none)
-  ((rung < 3)) || MODE=(--dangerously-skip-permissions)
+  ((DIRECTOR_RANK == 3)) || ol_die "${OL_NOT_FULL}"
 }
 
 ol_launch() { # <lane> <account|best> <dir> <prompt-file> <model> <session> <claude's session arguments>...
@@ -101,7 +87,7 @@ ol_launch() { # <lane> <account|best> <dir> <prompt-file> <model> <session> <cla
     unset CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR \
       CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ATTENDED "${!CLAUDE_CODE_MESSAGING_@}"
     exec 9>&- env CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 ORCHESTRATE_LEAD="${lane}" setsid claude-usage run "=${acct}" "$@" \
-      -p --model "${model}" "${MODE[@]}" --add-dir "${L}" --verbose --output-format stream-json \
+      -p --model "${model}" --dangerously-skip-permissions --add-dir "${L}" --verbose --output-format stream-json \
       < "${L}/prompt-${at}.md" >> "${L}/log" 2>> "${L}/err"
   ) &
   pid=$!
@@ -121,27 +107,24 @@ ol_launch() { # <lane> <account|best> <dir> <prompt-file> <model> <session> <cla
 }
 
 cmd_lead_start() {
-  local model="" mode="" sid args=()
+  local model="" sid args=()
   while (($#)); do
     case $1 in
-      --model | --permission-mode)
-        (($# > 1)) || ol_die "$1 needs a value"
-        if [[ $1 == --model ]]; then model=$2; else mode=$2; fi
-        shift 2 ;;
+      --model) (($# > 1)) || ol_die "$1 needs a value"; model=$2; shift 2 ;;
       -*) ol_die "unknown option: $1" ;;
       *) args+=("$1"); shift ;;
     esac
   done
   if [[ ${VERB} == start ]]; then
     ((${#args[@]} == 4)) || ol_die "start takes <lane> <account|best> <dir> <prompt-file> (see --help)"
-    ol_lane "${args[0]}"; ol_mode "${mode}"
+    ol_lane "${args[0]}"; ol_may_start
     [[ -n ${model} ]] || model=$("${HERE}/../../../lib/models.sh" orchestrate.lead.model) || exit 1
     sid=$(< /proc/sys/kernel/random/uuid)
     ol_launch "${args[@]}" "${model}" "${sid}" --session-id "${sid}"
   else
     ((${#args[@]} == 2 || ${#args[@]} == 3)) && [[ -z ${model} ]] ||
       ol_die "resume takes <lane> <prompt-file> [account|best] (see --help)"
-    ol_known "${args[0]}"; ol_mode "${mode}"
+    ol_known "${args[0]}"; ol_may_start
     sid=$(ol_field session)
     ol_launch "${args[0]}" "${args[2]:-=$(ol_field account)}" "$(ol_field dir)" "${args[1]}" "$(ol_field model)" "${sid}" --resume "${sid}"
   fi
@@ -210,6 +193,7 @@ cmd_lead_status() {
   done)
   if [[ ${1:-} == --json ]]; then jq -s . <<< "${rows}"; return; fi
   printf 'home: %s\n' "${H}"
+  director_skips_checks || [[ ${DIRECTOR_KIND} != claude ]] || printf '%s\n' "${OL_NOT_FULL}"
   [[ -n ${rows} ]] || { echo "no leads yet"; return; }
   jq -rs '["LANE", "STATE", "QUIET", "ACCOUNT", "USD", "PROGRESS"],
     (.[] | select(.gone | not) | [.lane, .state, "\(.quiet_minutes)m", .account, .usd // "-", (.progress | select(. != "")) // "-"])

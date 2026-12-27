@@ -74,17 +74,19 @@ R=$(so_prompt report $'report\nheron-4417\ncost 1.5'); HANG=$(so_prompt hang han
 so_as "$BYPASS" "$LEAD" start one best "$S/tree" "$R"
 so_ok "start: returns at once, with the best account other than this session's" grep -q '^one: running on acct-b, pid [0-9]*, session ' "$S/o.out"
 so_ok "start: the prompt goes in on stdin, with the memo line, and never in argv" bash -c 'head -1 "$0/0.prompt" | grep -qx "You are a subagent. Don.t run memo." && grep -qx heron-4417 "$0/0.prompt" && ! grep -q heron "$0/0.args"' "$MOCK"
-so_ok "start: runs in its folder, with the default model and this session's own mode" bash -c 'grep -qx "$1" "$0/0.cwd" && grep -A1 -x -- --model "$0/0.args" | grep -qx opus && grep -qx -- --dangerously-skip-permissions "$0/0.args"' "$MOCK" "$S/tree"
+so_ok "start: runs in its folder, with the default model and full permissions" bash -c 'grep -qx "$1" "$0/0.cwd" && grep -A1 -x -- --model "$0/0.args" | grep -qx opus && grep -qx -- --dangerously-skip-permissions "$0/0.args"' "$MOCK" "$S/tree"
 so_ok "start: the director's session and messaging stay behind, and the lead is marked" bash -c '! grep -qE "^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_MESSAGING_.*)$" "$0/0.env" && grep -qx ORCHESTRATE_LEAD=one "$0/0.env" && grep -qx CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 "$0/0.env"' "$MOCK"
-so_as "--permission-mode auto" "$LEAD" start two acct-c "$S/tree" "$HANG" --model haiku
-so_ok "start: an auto session's lead runs in auto, where nobody answers prompts" bash -c 'grep -A1 -x -- --permission-mode "$0/1.args" | grep -qx auto && grep -A1 -x -- --permission-prompts "$0/1.args" | grep -qx none && grep -qx haiku "$0/1.args"' "$MOCK"
+so_as "$BYPASS" "$LEAD" start two acct-c "$S/tree" "$HANG" --model haiku
+so_ok "start: on the account and model named" bash -c 'grep -qx =acct-c "$0/1.args" && grep -A1 -x -- --model "$0/1.args" | grep -qx haiku' "$MOCK"
 
 # --- wait and status ---
 so_as "" "$LEAD" wait
 so_ok "wait: returns when one lead ends, with its last words and its report, and names the rest" bash -c 'grep -q "^== one: ended, saying: all done" "$0" && grep -qx "STATUS done" "$0" && grep -q "still running, wait again: two" "$0"' "$S/o.out"
-so_as "" "$LEAD" status
+so_as "$BYPASS" "$LEAD" status
 so_ok "status: the home, then what a finished lead cost and a running one does not know yet" bash -c 'grep -qx "home: $1" "$0" && grep -qE "^one +ended +0m +acct-b +1.5 +12:00Z tests written" "$0" && grep -qE "^two +running +0m +acct-c +- +-" "$0"' "$S/o.out" "$H"
-touch -d '20 minutes ago' "$H/leads/two/log"; so_as "" "$LEAD" status
+so_ok "status: no word on permissions from a session that has them all" bash -c '! grep -q "full permissions" "$0"' "$S/o.out"
+touch -d '20 minutes ago' "$H/leads/two/log"; so_as "--permission-mode auto" "$LEAD" status
+so_ok "status: right under the home, a session without full permissions reads how to get them" bash -c 'sed -n 2p "$0" | grep "not started with full permissions" | grep -q "/exit, then run .clu resume-last."' "$S/o.out"
 so_ok "status: a quiet lead shows its newest command" grep -qx "two is quiet; its newest command: bun test slow" "$S/o.out"
 so_as "" "$LEAD" wait one; rc=$?
 so_ok "wait: an ended lead is told once" test "$rc" -eq 1
@@ -93,9 +95,10 @@ so_ok "wait: an ended lead is told once" test "$rc" -eq 1
 so_refused "a second lead on a running lane" "lead is running" "$BYPASS" "$LEAD" start two best "$S/tree" "$R"
 so_refused "a lead starting a lead" "starts no lead (ORCHESTRATE_LEAD)" "$BYPASS" env ORCHESTRATE_LEAD=one "$LEAD" start x best "$S/tree" "$R"
 so_refused "a crew worker starting a lead" "starts no lead (CREW_WORKER)" "$BYPASS" env CREW_WORKER=1 "$LEAD" start x best "$S/tree" "$R"
-so_refused "a mode looser than this session's" "never looser" "--permission-mode acceptEdits" "$LEAD" start x best "$S/tree" "$R" --permission-mode auto
-so_refused "skipped checks from a session that does not prove them" "never looser" "" "$LEAD" start x best "$S/tree" "$R" --permission-mode bypassPermissions
-so_refused "a session whose flags prove no mode, unless it names its own" "prove no permission mode" "" "$LEAD" start x best "$S/tree" "$R"
+so_refused "a session in auto" "run 'clu resume-last'" "--permission-mode auto" "$LEAD" start x best "$S/tree" "$R"
+so_refused "a session whose flags prove no mode" "run 'clu resume-last'" "" "$LEAD" start x best "$S/tree" "$R"
+so_refused "a resume from a session without full permissions" "run 'clu resume-last'" "" "$LEAD" resume one "$R"
+so_refused "a mode for the lead" "unknown option: --permission-mode" "$BYPASS" "$LEAD" start x best "$S/tree" "$R" --permission-mode auto
 so_refused "a lane name that leaves the folder" "a lane is named with" "$BYPASS" "$LEAD" start ../x best "$S/tree" "$R"
 so_refused "an unknown account" "no account for lane x" "$BYPASS" "$LEAD" start x nobody "$S/tree" "$R"
 so_refused "a missing prompt" "no prompt in" "$BYPASS" "$LEAD" start x best "$S/tree" "$S/none.md"
@@ -111,7 +114,7 @@ so_as "$BYPASS" "$LEAD" resume one "$(so_prompt limit $'error\ncost 4')" acct-d
 (cd "$S/repo" && "$LEAD" wait one > "$S/other.out" 2>&1) & so_as "" "$LEAD" wait one; wait "$!"
 so_ok "wait: of two waits at once, one tells of the end" test "$(cat "$S/o.out" "$S/other.out" | grep -c '^== one: ')" -eq 1
 [ -s "$S/other.out" ] && grep -q '^== one: ' "$S/other.out" && cp "$S/other.out" "$S/o.out"
-so_ok "resume: the same session, model and folder, on another account" bash -c 'grep -qx =acct-d "$0/3.args" && grep -A1 -x -- --resume "$0/3.args" | grep -qx "$1" && grep -A1 -x -- --model "$0/3.args" | grep -qx opus && grep -qx "$2" "$0/3.cwd"' "$MOCK" "$sid" "$S/tree"
+so_ok "resume: the same session, model, folder and permissions, on another account" bash -c 'grep -qx =acct-d "$0/3.args" && grep -qx -- --dangerously-skip-permissions "$0/3.args" && grep -A1 -x -- --resume "$0/3.args" | grep -qx "$1" && grep -A1 -x -- --model "$0/3.args" | grep -qx opus && grep -qx "$2" "$0/3.cwd"' "$MOCK" "$sid" "$S/tree"
 so_ok "wait: an error is one, and an earlier run's report is not this one's" bash -c 'grep -q "^== one: stopped by an error: You have hit your limit" "$0" && grep -q "no report in this run" "$0" && ! grep -q "STATUS done" "$0"' "$S/o.out"
 so_ok "resume: an earlier report is set aside, not lost" bash -c 'grep -qx "STATUS done" "$0"/report-until-*.md && [ ! -e "$0/report.md" ]' "$H/leads/one"
 yes '{"type":"user"}' | head -20000 >> "$H/leads/one/log"
