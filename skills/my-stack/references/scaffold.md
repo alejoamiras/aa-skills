@@ -466,11 +466,13 @@ The owner settles the name, the visibility (private first) and the public descri
 
 ```bash
 gh repo create <owner>/<name> --<visibility> --description "<description>" --source . --remote origin
-# public: restrict pull requests here, before anything is pushed (below)
+```
+
+**Public repository: collaborator-only pull requests.** Now, before the first push, or as soon as a private repository turns public, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
+
+```bash
 git ls-remote origin                   # origin takes gh's git_protocol; plain git must be able to read it
 git push -u origin HEAD
 ```
-
-**Public repository: collaborator-only pull requests.** Before that push, or as soon as a private repository turns public, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
 
 Once the gates have run green, require their checks with a ruleset (`references/releases.md`).

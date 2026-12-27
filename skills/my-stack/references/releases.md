@@ -21,7 +21,7 @@ The rulesets and an environment: run the calls of the repository's own shape. `<
 
 ```sh
 checks=$(set -o pipefail; for id in <run-id>...; do gh run view "$id" --json jobs --jq '.jobs[].name' || exit 1; done | sort -u) \
-  || echo "STOP: a run could not be read, so checks is incomplete"
+  || { echo "a run could not be read, so checks is incomplete" >&2; exit 1; }
 rules() { # rules <methods json> <strict>: the pull-request and status-check rules of a branch ruleset
   printf '%s\n' "$checks" | jq -R '{context: .}' | jq -s --argjson m "$1" --argjson strict "$2" '[
     {type: "pull_request", parameters: {allowed_merge_methods: $m, required_approving_review_count: 0,
