@@ -18,7 +18,7 @@ A project is a graph of steps. A **step** is one piece of the project with one p
 
 Before any planning, in the same batch as the questions of `SKILL.md`'s Start:
 
-- What does done mean? Write it as three to seven numbered promises that someone could check.
+- What does done mean? Write it as three to seven promises that someone could check.
 - What must not change?
 - Who approves the graph: the owner or the panel?
 
@@ -41,9 +41,11 @@ You write it. For every step ask: what must be true before this can start? That,
 - Then breadth, in parallel wherever two steps share nothing.
 - Last: the proof audit, which depends on every build step.
 
-Give each track a letter other than D: `D3` is a decision. Every step has a one-line `intent`. Those that can start next also have their `gate`. Write one that would fail if the thing were faked. "The tests pass" is no gate. "A forged signature is refused by the deployed contract" is.
+The owner reads every text on the page: write names and plain words there, never an id, a lane's name, a command or a code in a sentence. An id is a few lower-case words joined by hyphens, such as `no-double-booking`. A title has at most 40 characters, because it has to fit its box; a decision's `name` has two to four words ("Date picker").
 
-Something only the owner can do is a step too (`kind: owner`), so everyone sees what it holds up. List it in `needs_owner` as well.
+Every step has a one-line `intent`. Those that can start next also have their `gate`. Write one that would fail if the thing were faked. "The tests pass" is no gate. "A forged signature is refused by the deployed contract" is.
+
+Something only the owner can do is a step too (`kind: owner`), so everyone sees what it holds up. List it in `needs_owner` as well: `what` starts with what to do, in at most 80 characters.
 
 ## 5. Have it audited
 
@@ -73,7 +75,7 @@ A step may have **parts**, listed in `parts` once you know them. "End-to-end tes
 
 ## 7. Keep the page true
 
-After every change of status, and at each report: edit `dag.json`, run `BOARD build`, publish only the files it names. If it refuses, the last good page stays; fix what it lists.
+After every change of status, and at each report: edit `dag.json`, run `BOARD build`, publish only the files it names. If it refuses, the last good page stays; fix what it lists. A published decision is never edited: log one that replaces it.
 
 The page starts private, but write it as if it were shared: no private fact, account name or path. One account owns it. After an account move, publish all of `site/` as a new page, even when the build finds no change, and give the owner the new link.
 

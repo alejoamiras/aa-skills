@@ -4,38 +4,49 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Project page</title>
-<meta name="claude:search" content="A status page for one large piece of work that coding agents carry out over days. The person who owns the work opens it to see whether anything needs them, how far along it is, what each step is for and what proved it, and why each decision was made. At the end it also says which promises were kept and what is still simulated. It looks like frosted glass cards over soft drifting colours, light or dark, with a graph of the steps in rows, short status lists and a searchable log of decisions.">
+<meta name="claude:search" content="A status page for one large piece of work that coding agents carry out over days. The person who owns the work opens it to see whether anything needs them, how far along it is, how the steps depend on each other, what each one is for and how it was checked, and what was decided, with the options and the reason. At the end it also says which promises were kept and what is still a stand-in. It looks like clear glass over a soft still glow, light or dark, with a map of the steps in rows and a searchable list of decisions.">
 <style>
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f2f5f9, #090c12);
-  --ink: light-dark(#101828, #edf1f7);
-  --ink-2: light-dark(#26344a, #d3dbe7);
-  --mut: light-dark(#475163, #a9b5c6);
-  --glass: light-dark(rgb(255 255 255 / .58), rgb(26 32 44 / .62));
-  --solid: light-dark(rgb(255 255 255 / .93), rgb(25 31 43 / .95));
-  --pill: light-dark(rgb(255 255 255 / .82), rgb(42 49 64 / .82));
-  --pill-hi: light-dark(#fff, rgb(56 65 84 / .95));
-  --line: light-dark(rgb(255 255 255 / .85), rgb(255 255 255 / .11));
-  --hair: light-dark(rgb(15 23 42 / .1), rgb(255 255 255 / .1));
-  --rim: 1px solid var(--hair);
-  --well: light-dark(rgb(255 255 255 / .5), rgb(9 12 18 / .36));
-  --hi: light-dark(rgb(255 255 255 / .95), rgb(255 255 255 / .13));
-  --shc: light-dark(rgb(30 41 59 / .09), rgb(0 0 0 / .42));
-  --lane: light-dark(rgb(15 23 42 / .035), rgb(255 255 255 / .04));
-  --edge: light-dark(#6b7486, #8f9bb0);
-  --accent: light-dark(#0759c9, #6db3ff);
-  --accent-soft: light-dark(rgb(11 108 240 / .12), rgb(90 169 255 / .2));
-  --c-planned: light-dark(#737d8f, #909bad);
-  --c-working: light-dark(#0a6fe8, #4aa3ff);
-  --c-done: light-dark(#15803d, #36d27c);
-  --c-blocked: light-dark(#d02f36, #ff7278);
-  --c-owner: light-dark(#8a4700, #ffc155);
-  --owner-bg: light-dark(rgb(255 242 212 / .93), rgb(56 43 24 / .9));
-  --owner-line: light-dark(#d18d1c, rgb(255 193 85 / .6));
-  --mark: light-dark(#fff, #0b1018);
-  --font: -apple-system, "SF Pro Text", Inter, system-ui, "Segoe UI", Roboto, sans-serif;
+  --bg: light-dark(#edf2f8, #070b12);
+  --glow-1: light-dark(#bfd8fa, #1a4a94);
+  --glow-2: light-dark(#d6dff9, #0c5148);
+  --glow-3: light-dark(#f3e6da, #4a2a1c);
+  --ink: light-dark(#0f172a, #f1f5f9);
+  --ink-2: light-dark(#334155, #cbd5e1);
+  --mut: light-dark(#4f5b6f, #abb8cc);
+  --glass: linear-gradient(155deg, light-dark(rgb(255 255 255 / .8), rgb(31 41 59 / .72)), light-dark(rgb(255 255 255 / .6), rgb(17 23 36 / .62)));
+  --clear: linear-gradient(155deg, light-dark(rgb(255 255 255 / .62), rgb(44 58 84 / .5)), light-dark(rgb(255 255 255 / .4), rgb(17 23 36 / .46)));
+  --clear-hi: linear-gradient(155deg, light-dark(rgb(255 255 255 / .8), rgb(33 43 62 / .78)), light-dark(rgb(255 255 255 / .66), rgb(16 22 35 / .7)));
+  --rim: light-dark(rgb(255 255 255 / .85), rgb(255 255 255 / .13));
+  --shine: inset 0 1px 0 light-dark(rgb(255 255 255 / .96), rgb(255 255 255 / .2)), inset 1px 0 0 light-dark(rgb(255 255 255 / .55), rgb(255 255 255 / .08));
+  --ring: 0 0 0 1px light-dark(rgb(15 23 42 / .07), rgb(0 0 0 / .35));
+  --shadow: 0 10px 28px -8px light-dark(rgb(15 23 42 / .1), rgb(0 0 0 / .52)), var(--ring);
+  --float: 0 22px 52px -12px light-dark(rgb(15 23 42 / .22), rgb(0 0 0 / .72)), var(--ring);
+  --hair: light-dark(rgb(15 23 42 / .09), rgb(255 255 255 / .1));
+  --well: light-dark(rgb(15 23 42 / .034), rgb(255 255 255 / .04));
+  --hover: light-dark(rgb(255 255 255 / .62), rgb(255 255 255 / .065));
+  --card: light-dark(#fbfcfe, #1a2231);
+  --card-done: light-dark(#f0faf4, #12281f);
+  --rail: light-dark(#f3f6fb, #1b2434);
+  --pill: light-dark(rgb(255 255 255 / .74), rgb(255 255 255 / .08));
+  --pill-hi: light-dark(#fff, rgb(255 255 255 / .15));
+  --edge: light-dark(#64748b, #94a3b8);
+  --accent: light-dark(#0a56ba, #7ab3fb);
+  --accent-soft: light-dark(rgb(11 99 214 / .11), rgb(96 165 250 / .18));
+  --done: light-dark(#15803d, #34d399);
+  --working: light-dark(#0b63d6, #60a5fa);
+  --blocked: light-dark(#bd1a2e, #fb8494);
+  --blocked-soft: light-dark(rgb(200 30 50 / .09), rgb(251 113 133 / .15));
+  --blocked-line: light-dark(rgb(200 30 50 / .34), rgb(251 113 133 / .4));
+  --planned: light-dark(#64748b, #94a3b8);
+  --owner: light-dark(#8a4400, #fbbf24);
+  --owner-soft: linear-gradient(145deg, light-dark(rgb(255 247 228 / .92), rgb(66 47 18 / .8)), light-dark(rgb(254 240 207 / .8), rgb(44 31 12 / .74)));
+  --owner-line: light-dark(rgb(217 146 38 / .5), rgb(251 191 36 / .36));
+  --mark: light-dark(#fff, #070b12);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.22, 1, .36, 1);
 }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
@@ -44,278 +55,277 @@
 [hidden] { display: none !important; }
 html { scroll-behavior: smooth; scroll-padding-top: 72px; }
 body {
-  margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font);
-  font-variant-numeric: tabular-nums; overflow-x: clip; /* hidden would unstick the nav */ overflow-wrap: anywhere;
+  margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font); font-variant-numeric: tabular-nums;
+  overflow-x: clip; /* hidden would unstick the menu */ overflow-wrap: anywhere; -webkit-font-smoothing: antialiased;
 }
-p, h1, h2, h3, ul, ol, dl, dd { margin: 0; }
-ul, ol { padding: 0; list-style: none; }
-a { color: var(--accent); }
+h1, h2, h3, h4, p, ul, dl, dd { margin: 0; }
+ul { padding: 0; list-style: none; }
 button, input, select { font: inherit; color: inherit; }
-button { cursor: pointer; }
+button, summary { cursor: pointer; }
+a { color: var(--accent); text-decoration: none; }
 ::placeholder { color: var(--mut); opacity: 1; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
-.shead, .legend, .refs, .facts, .more, .meta, .next, .tags, .oh, .fl, .phead, .big { display: flex; flex-wrap: wrap; }
-.shead p, .legend, .facts, .meta, .next, .fl, .phead, .lhead, .day, footer, .fold summary { font-size: 14px; color: var(--mut); }
-.mut, .oh { color: var(--mut); }
-.id, .ref b, .ref span, .lane p, .node b, .tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rmain .c, .rmain .y, .node em { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; }
+.mut { color: var(--mut); }
 
-.sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-.sky i {
-  position: absolute; width: 72vmax; height: 72vmax; border-radius: 50%; background: radial-gradient(closest-side, var(--b), transparent);
-  will-change: transform; animation: drift 52s ease-in-out infinite alternate;
+.glow { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.glow i { position: absolute; border-radius: 50%; filter: blur(80px); opacity: .78; }
+.glow i:nth-child(1) { width: 58vmax; height: 58vmax; top: -24vmax; left: -14vmax; background: var(--glow-1); }
+.glow i:nth-child(2) { width: 52vmax; height: 52vmax; top: -10vmax; right: -18vmax; background: var(--glow-2); }
+.glow i:nth-child(3) { width: 60vmax; height: 48vmax; bottom: -26vmax; left: 20vw; background: var(--glow-3); }
+
+.wrap { max-width: 1260px; margin: 0 auto; padding: 0 clamp(14px, 2.5vw, 28px); }
+.glass, .clear, .ask {
+  background: var(--glass); border: 1px solid var(--rim); border-radius: 22px; box-shadow: var(--shine), var(--shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(150%); backdrop-filter: blur(22px) saturate(150%);
 }
-.sky i:nth-child(1) { --b: light-dark(#9fd0ff, #16437f); top: -30vmax; left: -18vmax; }
-.sky i:nth-child(2) { --b: light-dark(#a6ead6, #0c4d46); top: -8vmax; right: -30vmax; animation-direction: alternate-reverse; }
-.sky i:nth-child(3) { --b: light-dark(#ffd8c2, #55301d); bottom: -38vmax; left: 12vw; }
-.sky i:nth-child(4) { --b: light-dark(#c4e4ff, #14345a); top: 38vh; left: -36vmax; animation-direction: alternate-reverse; }
-@keyframes drift { to { transform: translate(9vw, 7vh) scale(1.08); } }
+.clear { background: var(--clear); }
+.float { background: var(--clear-hi); box-shadow: var(--shine), var(--float); -webkit-backdrop-filter: blur(26px) saturate(180%); backdrop-filter: blur(26px) saturate(180%); }
 
-.wrap { max-width: 1400px; margin: 0 auto; padding: 0 max(2vw, 16px); }
-section { padding-top: 34px; }
-.glass {
-  background: var(--glass); border: 1px solid var(--line); border-radius: 22px;
-  box-shadow: inset 0 1px 0 var(--hi), 0 12px 34px var(--shc);
-  -webkit-backdrop-filter: blur(22px) saturate(160%); backdrop-filter: blur(22px) saturate(160%);
+.i { width: 15px; height: 15px; flex: none; vertical-align: -2.5px; color: var(--planned); fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.i-done { color: var(--done); }
+.i-working { color: var(--working); }
+.i-blocked, .i-no { color: var(--blocked); }
+.i-ask, .i-partly { color: var(--owner); }
+
+.pill, .chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 99px; border: 1px solid var(--hair);
+  background: var(--pill); color: var(--ink); font-size: 13px; font-weight: 560; line-height: 1.25; white-space: nowrap;
 }
+.pill:hover, .chip:hover { background: var(--pill-hi); border-color: var(--accent); }
+.pill[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 620; }
+.pill small { font-size: 12px; opacity: .85; }
+.chip { padding: 4px 10px; font-size: 12.5px; max-width: 100%; }
+.chip span { overflow: hidden; text-overflow: ellipsis; }
+.chip .i { width: 13px; height: 13px; }
+.chip.blocked { border-color: var(--blocked-line); background: var(--blocked-soft); }
+.chip.gone { text-decoration: line-through; color: var(--mut); }
+.chips, .counts, .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.more { border: 0; background: none; padding: 2px 4px; color: var(--accent); font-size: 13px; font-weight: 580; }
+.more:hover { text-decoration: underline; }
 
-h1 { font-size: clamp(28px, 4.2vw, 46px); line-height: 1.08; letter-spacing: -.025em; font-weight: 700; }
-h2 { font-size: 21px; line-height: 1.25; font-weight: 680; letter-spacing: -.01em; }
-h3 { font-size: 16px; line-height: 1.3; font-weight: 650; }
-.shead { align-items: baseline; justify-content: space-between; gap: 6px 18px; margin-bottom: 12px; }
-.legend { gap: 4px 16px; }
-.legend li { display: inline-flex; align-items: center; gap: 6px; }
+header.wrap { padding-top: clamp(18px, 3vw, 32px); }
+h1 { font-size: clamp(24px, 3vw, 34px); line-height: 1.12; letter-spacing: -.028em; font-weight: 700; }
+.goal { margin-top: 6px; font-size: 15.5px; color: var(--ink-2); max-width: 68ch; }
+.meta { gap: 4px 8px; font-size: 13px; color: var(--mut); }
+.goal + .meta { margin-top: 6px; }
+.meta > * + *::before { content: "· "; }
 
-.i { width: 15px; height: 15px; flex: none; vertical-align: -2.5px; color: var(--c-planned); fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.i-done { color: var(--c-done); }
-.i-working { color: var(--c-working); }
-.i-blocked, .i-no { color: var(--c-blocked); }
-.i-partly, .i-ask { color: var(--c-owner); }
+.sum { margin-top: 16px; padding: 16px 20px; display: grid; grid-template-columns: minmax(250px, 1fr) minmax(0, 1.55fr); gap: 14px 28px; align-items: center; }
+.big { display: flex; align-items: baseline; gap: 7px; font-size: 15px; color: var(--mut); }
+.big b { font-size: 32px; line-height: 1; letter-spacing: -.03em; font-weight: 720; color: var(--ink); }
+.big span:last-child:not(:nth-child(2)) { margin-left: auto; font-size: 12.5px; }
+.bar { display: flex; gap: 3px; height: 8px; margin: 10px 0 9px; }
+.bar i { border-radius: 99px; min-width: 6px; }
+.counts { gap: 4px 14px; font-size: 12.5px; color: var(--mut); }
+.counts li { display: inline-flex; align-items: center; gap: 5px; }
+.counts .i { width: 13px; height: 13px; }
+.lines { display: grid; gap: 8px; padding-left: 24px; border-left: 1px solid var(--hair); font-size: 13.5px; }
+.lines dl { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 8px 6px; align-items: center; }
+.lines dt { font-size: 12.5px; font-weight: 640; color: var(--mut); }
+.lines .prom dd { gap: 4px 12px; }
+.lines .prom a { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); font-weight: 560; }
+.lines .prom a:hover { color: var(--accent); }
 
-.btn {
-  display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 32px; padding: 4px 13px; border-radius: 99px;
-  border: var(--rim); background: var(--pill); font-size: 13.5px; font-weight: 570; white-space: nowrap; text-decoration: none; color: var(--ink);
-}
-.btn:hover { background: var(--pill-hi); }
-.btn[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
-.id {
-  flex: none; max-width: 11em; padding: 1px 7px; border-radius: 8px; border: var(--rim); background: var(--pill);
-  font: 650 12.5px/1.6 var(--mono); min-width: 4.1em; align-self: flex-start;
-}
-.id:hover { border-color: var(--accent); }
-.copy { position: fixed; top: 0; opacity: 0; }
-.id.ok { background: var(--c-done); color: var(--mark); }
-
-/* A step or a decision named inside text: opens it in the side panel. */
-.ref {
-  display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 2px 10px; border-radius: 99px; border: var(--rim);
-  background: var(--pill); color: var(--ink); font-size: 13px; line-height: 1.5; text-decoration: none;
-}
-.ref:hover { background: var(--pill-hi); border-color: var(--accent); }
-.ref b { font: 650 12px/1.5 var(--mono); max-width: 9em; flex: none; }
-.ref .i { width: 12px; height: 12px; align-self: center; }
-.refs { gap: 6px; }
-
-header.wrap { padding-top: clamp(22px, 4vw, 48px); }
-.titles { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
-.top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px 36px; align-items: center; }
-.goal { font-size: 17px; color: var(--ink-2); max-width: 64ch; }
-.facts { gap: 2px 16px; margin-top: 10px; }
-.promises { margin-top: 8px; font-size: 14.5px; }
-.promises summary { cursor: pointer; color: var(--mut); font-weight: 570; }
-.promises li { display: flex; gap: 9px; margin-top: 7px; color: var(--ink-2); }
-.prog { padding: 16px 20px; }
-.big { align-items: baseline; gap: 8px; font-size: 16px; color: var(--mut); }
-.big b { font-size: 42px; line-height: 1; font-weight: 700; letter-spacing: -.03em; color: var(--ink); }
-.bar { display: flex; gap: 2px; height: 9px; margin: 12px 0 10px; }
-.bar i { border-radius: 99px; min-width: 6px; background: currentColor; }
-.bar .i-planned { opacity: .45; }
-.last { margin-top: 9px; font-size: 14px; color: var(--ink-2); }
-.last .refs { display: inline-flex; vertical-align: middle; }
-
-nav.wrap { position: sticky; top: 8px; z-index: 20; margin-top: 18px; }
-nav .glass { border-radius: 99px; background: var(--solid); padding: 5px; }
-nav ul { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; border-radius: 99px; }
-nav li { flex: none; }
-nav a { display: block; padding: 5px 13px; border-radius: 99px; font-size: 14px; font-weight: 570; color: var(--ink); text-decoration: none; white-space: nowrap; }
+nav.wrap { position: sticky; top: 10px; z-index: 20; margin-top: 16px; }
+nav ul { border-radius: 99px; padding: 4px; display: flex; gap: 2px; }
+nav a { display: flex; align-items: baseline; gap: 6px; padding: 6px 14px; border-radius: 99px; font-size: 13.5px; font-weight: 590; color: var(--ink); white-space: nowrap; }
 nav a:hover { background: var(--accent-soft); }
-nav a.hot { background: var(--owner-bg); box-shadow: inset 0 0 0 1px var(--owner-line); color: var(--c-owner); font-weight: 680; }
-#x-stale { margin-top: 6px; padding: 7px 14px; border-radius: 14px; font-size: 14px; background: var(--solid); border: 1px solid var(--owner-line); }
+nav a.hot { background: var(--owner-soft); box-shadow: inset 0 0 0 1px var(--owner-line); color: var(--owner); font-weight: 660; }
+nav small { font-size: 12px; font-weight: 660; }
+#x-stale { margin-top: 6px; padding: 7px 14px; border-radius: 14px; font-size: 14px; background: var(--card); border: 1px solid var(--owner-line); }
 
+section { padding-top: 28px; }
+main.wrap { display: flex; flex-direction: column; padding-bottom: 24px; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; font-size: 13.5px; color: var(--mut); }
+h2 { font-size: 19px; line-height: 1.25; font-weight: 660; letter-spacing: -.015em; color: var(--ink); }
 .quiet { display: flex; align-items: center; gap: 9px; color: var(--ink-2); }
+
 .asks { display: grid; gap: 10px; }
-.ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 13px; padding: 14px 18px; background: var(--owner-bg); border-color: var(--owner-line); }
-.ask > .i { width: 22px; height: 22px; margin-top: 1px; }
-.ask h3 { font-size: 17px; }
-.ask .more { grid-column: 2; align-items: center; gap: 6px 8px; font-size: 14px; color: var(--ink-2); }
-.more p { flex-basis: 100%; }
-.ask .btn { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
+.ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; padding: 14px 18px; border-radius: 20px; background: var(--owner-soft); border-color: var(--owner-line); }
+.ask > .i { width: 20px; height: 20px; margin-top: 1px; }
+.ask h3 { font-size: 16px; font-weight: 650; line-height: 1.35; }
+.ask > p, .ask > .chips { grid-column: 2; font-size: 14px; color: var(--ink-2); }
+.ask > .chips { margin-top: 4px; font-size: 13px; gap: 6px 8px; }
+.ask > .pill { grid-column: 3; grid-row: 1 / span 3; align-self: center; }
 
-.report { padding: 20px 22px; display: grid; gap: 22px; }
-.outcome { font-size: 18px; line-height: 1.5; max-width: 78ch; }
-.proms > li { display: grid; grid-template-columns: 8.2em minmax(0, 1fr); gap: 4px 14px; padding: 13px 0; border-top: var(--rim); }
-.met { display: flex; align-items: flex-start; gap: 7px; font-weight: 650; }
-.met .i { margin-top: 4px; }
-.kv { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 5px 14px; margin-top: 6px; font-size: 14.5px; line-height: 1.5; }
-.kv dt { color: var(--mut); }
-.kv dd { color: var(--ink-2); }
-.sim, .kv .sim { color: var(--c-owner); font-weight: 570; }
-.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
-.plain { display: grid; gap: 6px; margin-top: 7px; font-size: 14.5px; color: var(--ink-2); }
-.plain li { padding-left: 15px; position: relative; }
-.plain li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--c-planned); }
-table { width: 100%; border-collapse: collapse; margin-top: 7px; font-size: 14.5px; }
-th { font-weight: 570; color: var(--mut); text-align: left; overflow-wrap: normal; }
-td:first-child { min-width: 6.7em; }
-th, td { padding: 6px 12px 6px 0; border-bottom: var(--rim); vertical-align: top; }
-th:nth-child(n+3), td:nth-child(n+3) { text-align: right; min-width: 5.2em; }
-tfoot td { border: 0; font-weight: 650; }
-
-.gbox { padding: 6px; }
-.gscroll { overflow: auto hidden; border-radius: 17px; overscroll-behavior-x: contain; scrollbar-width: thin; mask-image: linear-gradient(90deg, transparent, #000 var(--l, 0px), #000 calc(100% - var(--r, 0px)), transparent); }
+.seg { display: inline-flex; padding: 3px; border-radius: 99px; background: var(--well); border: 1px solid var(--hair); }
+.seg button { border: 0; background: none; padding: 4px 14px; border-radius: 99px; font-size: 13px; font-weight: 580; color: var(--ink-2); }
+.seg [aria-pressed=true] { background: var(--pill-hi); color: var(--ink); box-shadow: 0 1px 4px rgb(15 23 42 / .1); }
+.frame { padding: 10px; }
+#x-scroll { mask-image: linear-gradient(90deg, #000 calc(100% - var(--r, 0px)), transparent); overflow: auto hidden; border-radius: 14px; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .dag { position: relative; }
-.lane { position: absolute; left: 0; border-radius: 16px; background: var(--lane); }
-.lane p { position: sticky; left: var(--l, 0px); width: fit-content; max-width: min(100%, 80vw); padding: 5px 12px; font-size: 13.5px; font-weight: 650; z-index: 1; border-radius: 16px; background: var(--solid); }
-.lane span { margin-left: 7px; font-weight: 500; color: var(--mut); }
-.dag svg.edges { position: absolute; left: 0; top: 0; pointer-events: none; }
-.e { fill: none; stroke: var(--edge); stroke-width: 1.4; stroke-linecap: round; opacity: .55; transition: opacity .2s; }
-.e.x { opacity: .34; }
-.e.far { opacity: .17; }
-.e.on { opacity: 1; stroke: var(--accent); stroke-width: 2.2; }
-.lit .e:not(.on) { opacity: .07; }
-.node {
-  position: absolute; padding: 7px 8px; border-radius: 13px; border: var(--rim); background: var(--solid);
-  box-shadow: 0 3px 10px var(--shc); font-size: 12.5px; line-height: 1.25; text-align: left; transition: opacity .2s, box-shadow .2s;
-  display: flex; flex-direction: column; gap: 3px;
+.lane { position: absolute; left: 0; border-radius: 14px; background: var(--well); border: 1px solid var(--hair); }
+.lane > div {
+  position: sticky; left: 0; z-index: 3; width: 138px; min-height: 100%; padding: 8px 12px; border-radius: 13px 0 0 13px;
+  display: flex; flex-direction: column; justify-content: center; background: var(--rail); border-right: 1px solid var(--hair); font-size: 12px; color: var(--mut);
 }
-.node > span { display: flex; align-items: center; gap: 5px; }
-.node b { font: 680 12px/1.2 var(--mono); }
-.node .i { width: 14px; height: 14px; }
-.node em { font-style: normal; -webkit-line-clamp: 3; }
-.node small { position: absolute; top: 7px; right: 8px; font-size: 11px; }
-.node > span:has(+ small) { margin-right: 46px; }
-.node .pb { position: absolute; inset: auto 8px 3px; }
-.pb { height: 3px; border-radius: 9px; background: linear-gradient(90deg, var(--c-done) var(--p), #8885 0); }
-.node.done { background: light-dark(rgb(240 250 244 / .95), rgb(20 40 34 / .95)); }
-.node.working { border: 2px solid var(--c-working); padding: 6px 7px; }
-.node.blocked { border: 2px solid var(--c-blocked); padding: 6px 7px; }
-.node.dropped { border-style: dashed; background: none; box-shadow: none; color: var(--mut); }
-.node.dropped em { text-decoration: line-through; }
-.node:hover { box-shadow: 0 6px 18px var(--shc), 0 0 0 2px var(--accent-soft); }
-.lit .on { box-shadow: 0 0 0 2px var(--accent-soft); }
-.node.sel { box-shadow: 0 0 0 3px var(--accent); }
-.lit .node:not(.on, .dropped) { opacity: .62; }
-.small .node { padding: 0 1px; justify-content: center; align-items: center; border-radius: 9px; }
-.small .lane p { padding: 2px 10px; font-size: 13px; }
-.small .node em { display: none; }
-.small .node > span { gap: 2px; max-width: 100%; margin: 0; }
-.small small { position: static; font-size: 10px; line-height: 1; }
-.small .node:has(.pb) { padding-bottom: 5px; }
-.small .node b { font-size: 11.5px; letter-spacing: -.03em; }
-.small .node .i { width: 12px; height: 12px; }
+.lane b { font-size: 13px; font-weight: 650; line-height: 1.25; color: var(--ink); }
+.lane.shut { background: var(--rail); z-index: 2; }
+.lane.shut > div { width: max-content; max-width: min(100%, 86vw); flex-direction: row; align-items: center; justify-content: start; gap: 4px 12px; border: 0; }
+.lane.on { border-color: var(--accent); }
+.edges { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
+.e { fill: none; stroke: var(--edge); stroke-width: 1.4; opacity: .75; }
+.e.x { stroke-dasharray: .1 4.6; stroke-width: 1.6; stroke-linecap: round; opacity: .7; }
+.lit .e { opacity: .13; }
+.lit .e.on { opacity: 1; stroke: var(--accent); stroke-width: 2; stroke-dasharray: none; }
+.node {
+  position: absolute; z-index: 2; width: var(--w); min-height: 44px; padding: 7px 10px; border-radius: 13px; border: 1px solid var(--hair); background: var(--card);
+  box-shadow: 0 3px 10px light-dark(rgb(15 23 42 / .07), rgb(0 0 0 / .3)); display: flex; flex-direction: column; justify-content: center; gap: 4px; text-align: left; line-height: 1.25;
+  transition: border-color .16s var(--ease), box-shadow .16s var(--ease);
+}
+.node > span { display: flex; gap: 6px; }
+.node .i { width: 14px; height: 14px; margin-top: 1px; }
+.node .t { font-size: 12.5px; font-weight: 590; overflow-wrap: break-word; }
+.foot { justify-content: space-between; font-size: 11.5px; color: var(--mut); }
+.stuck { color: var(--blocked); font-weight: 650; }
+.pb { height: 3px; border-radius: 99px; overflow: hidden; background: linear-gradient(90deg, var(--done) var(--p), var(--hair) 0); }
+.node.done { background: var(--card-done); }
+.node.working { box-shadow: inset 0 0 0 .8px var(--working); border-color: var(--working); }
+.node.blocked { box-shadow: inset 0 0 0 .8px var(--blocked); border-color: var(--blocked); }
+.node.dropped { background: var(--rail); border-style: dashed; box-shadow: none; }
+.dropped .t { text-decoration: line-through; color: var(--mut); }
+.node:hover { border-color: var(--accent); box-shadow: 0 6px 16px light-dark(rgb(15 23 42 / .13), rgb(0 0 0 / .45)), 0 0 0 2px var(--accent-soft); }
+.lit .node:not(.on) { background: var(--rail); border-color: transparent; box-shadow: none; }
+.lit .node:not(.on) .t { color: var(--mut); font-weight: 500; }
+.lit .node:not(.on) :is(.i, .pb) { opacity: .45; }
+.node.sel { box-shadow: 0 0 0 2.5px var(--accent); }
+.legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; padding: 10px 6px 2px; font-size: 12.5px; color: var(--mut); }
 
-.now { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 10px; }
-.card { padding: 14px 16px; display: grid; gap: 7px; align-content: start; }
-.card.blocked { border-color: var(--c-blocked); }
-.card .t { display: flex; gap: 9px; align-items: flex-start; }
-.card .t a { color: var(--ink); text-decoration: none; }
-.card .t .i { margin-top: 3px; }
-.meta { gap: 2px 14px; }
-.report .meta { margin-top: 10px; }
-.meta b { font-weight: 600; color: var(--ink-2); }
-.next { margin-top: 12px; align-items: center; gap: 6px; }
+.stack { display: grid; gap: 10px; }
+.track { border-radius: 14px; background: var(--well); border: 1px solid var(--hair); overflow: hidden; }
+.track > p { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 14px; font-size: 13px; color: var(--mut); }
+.track > p b { font-size: 14px; font-weight: 650; color: var(--ink); }
+.row { display: grid; gap: 2px 12px; padding: 11px 14px; border-top: 1px solid var(--hair); color: var(--ink-2); font-size: 13.5px; }
+.row:hover { background: var(--hover); }
+.row b { font-size: 15px; font-weight: 630; line-height: 1.35; color: var(--ink); }
+.step { grid-template-columns: auto minmax(0, 1fr) auto; }
+.step .i { margin-top: 3px; }
+.step > span { grid-column: 2; }
+.step > em { grid-column: 3; grid-row: 1; font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--mut); }
+.step.blocked > em { color: var(--blocked); }
+.step.working > em { color: var(--accent); }
+.fold > summary { padding: 10px 14px; border-top: 1px solid var(--hair); font-size: 13.5px; font-weight: 580; color: var(--mut); }
+.fold > summary:hover { color: var(--ink); }
 
-/* Rows: steps and decisions share one shape */
-.stack { display: grid; gap: 12px; }
+.find { padding: 12px 14px; margin-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.find :is(input, select) { min-height: 36px; padding: 6px 13px; border-radius: 99px; border: 1px solid light-dark(rgb(15 23 42 / .22), rgb(255 255 255 / .22)); background: var(--pill-hi); font-size: 14px; }
+.find input { flex: 1 1 220px; }
+.find select { max-width: 100%; }
+.find select option { background: var(--card); }
+.find > p { flex-basis: 100%; display: flex; justify-content: space-between; gap: 10px; padding: 0 4px; font-size: 13px; color: var(--mut); }
 .list { overflow: hidden; }
-.lhead h3 { color: var(--ink); }
-.lhead span { flex: none; }
-.lhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 11px 18px; }
-.row { border-top: var(--rim); }
-.rhead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 11px; padding: 10px 18px; cursor: pointer; }
-.rhead:hover { background: light-dark(rgb(255 255 255 / .4), rgb(255 255 255 / .04)); }
-.rmain { padding: 0; border: 0; background: none; text-align: left; display: grid; gap: 2px; font-size: 14.5px; line-height: 1.4; }
-.rmain .q { font-weight: 620; font-size: 15.5px; }
-.rmain .c { color: var(--ink-2); }
-.rmain .y { color: var(--mut); }
-.rmain i { font-style: normal; font-weight: 700; color: var(--accent); }
-.open > .rhead .c, .open > .rhead .y { display: none; }
-.lead { display: flex; gap: 9px; align-items: center; align-self: start; }
-.tags { justify-content: flex-end; align-content: flex-start; gap: 5px; max-width: 27rem; }
-.tag { padding: 1px 9px; border-radius: 99px; font-size: 12.5px; line-height: 1.6; background: var(--pill); border: var(--rim); color: var(--ink-2); max-width: 16em; }
-.tag.own { background: var(--owner-bg); border-color: var(--owner-line); color: var(--c-owner); font-weight: 620; }
-.tag.me { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); font-weight: 620; }
-.tag.warn { border-color: var(--c-blocked); font-weight: 600; }
-.rbody { padding: 4px 18px 18px; }
-.gone .q { text-decoration: line-through; text-decoration-color: var(--mut); }
-.day { padding: 14px 18px 7px; border-top: var(--rim); font-weight: 650; }
-.list > .day:first-child, .list > .row:first-child { border-top: 0; }
-details.fold > summary { cursor: pointer; padding: 10px 18px; border-top: var(--rim); font-weight: 570; }
-.pager { padding: 12px 18px; border-top: var(--rim); }
+.list h3 { padding: 14px 18px 6px; font-size: 13px; font-weight: 650; color: var(--mut); border-top: 1px solid var(--hair); }
+.list > div:first-child h3 { border-top: 0; }
+.list h3 + .row { border-top: 0; }
+.dec { grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto 6.6em; align-items: baseline; padding: 11px 18px; font-size: 14px; }
+.dec time { text-align: right; font-size: 12.5px; color: var(--mut); }
+.dec i { font-style: normal; font-weight: 630; color: var(--owner); }
+.dec.gone b { text-decoration: line-through; color: var(--mut); }
+.tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.tag { max-width: 15em; padding: 1px 9px; border-radius: 99px; background: var(--well); border: 1px solid var(--hair); font-size: 12px; font-weight: 580; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag.own { background: var(--owner-soft); border-color: var(--owner-line); color: var(--owner); }
+.tag.me { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.tag.hard { color: var(--ink-2); }
+.pager { padding: 10px 18px 12px; border-top: 1px solid var(--hair); }
+.empty { padding: 18px; color: var(--mut); }
 
-/* Bodies of a step and of a decision, in a row or in the panel */
-.body { display: grid; gap: 14px; font-size: 15px; line-height: 1.5; }
-.rbody { container-type: inline-size; }
-@container (min-width: 760px) { .two { grid-template-columns: 1.3fr 1fr; column-gap: 34px; } .two > .meta { grid-column: 1 / -1; } }
-.body > * { align-content: start; }
-.refs + .btn { margin-top: 7px; }
-.body h4 { margin: 0 0 3px; font-size: 13px; font-weight: 650; color: var(--mut); }
-.body code { font: 13px/1.5 var(--mono); padding: 1px 6px; border-radius: 6px; background: var(--well); border: var(--rim); }
-.long { max-height: 15em; overflow: auto; white-space: pre-line; }
-.proof { padding: 11px 14px; border-radius: 14px; border: var(--rim); background: var(--well); display: grid; gap: 7px; }
-.proof.ok { border-left: 4px solid var(--c-done); }
-.parts { display: grid; gap: 11px; font-size: 14px; line-height: 1.4; }
-.parts li { display: flex; gap: 8px; }
-.parts .i { margin-top: 2px; }
-.pb + .parts { margin-top: 11px; }
-.parts .here { background: var(--accent-soft); border-radius: 8px; box-shadow: 0 0 0 5px var(--accent-soft); }
-.run p { display: inline; margin-right: 8px; }
+.report { padding: 20px 22px; display: grid; gap: 20px; }
+.report > * + * { padding-top: 16px; border-top: 1px solid var(--hair); }
+.report h3 { font-size: 14px; font-weight: 650; }
+.lead { font-size: 16.5px; line-height: 1.5; max-width: 74ch; }
+.lead + p { margin-top: 8px; font-size: 14px; font-weight: 620; color: var(--owner); }
+.promise { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 4px 16px; font-size: 14px; color: var(--ink-2); }
+.promise + .promise { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.promise > span { font-size: 13.5px; font-weight: 640; }
+.promise h3 { font-size: 15.5px; color: var(--ink); }
+.promise p { margin-top: 4px; }
+.promise .own { margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: var(--owner-soft); border: 1px solid var(--owner-line); font-size: 13.5px; font-weight: 580; color: var(--owner); }
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.dots { display: grid; gap: 6px; margin-top: 6px; font-size: 14px; color: var(--ink-2); }
+.dots li { padding-left: 14px; position: relative; }
+.dots li::before { content: ""; position: absolute; left: 2px; top: .6em; width: 4.5px; height: 4.5px; border-radius: 50%; background: var(--planned); }
+.report .fold > summary { padding: 0; border: 0; }
+.report .meta { margin-top: 10px; }
+table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
+th { text-align: left; color: var(--mut); font-weight: 580; overflow-wrap: normal; }
+th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--hair); vertical-align: top; }
+:is(th, td):nth-child(n+2) { text-align: right; }
+tfoot td { border: 0; font-weight: 660; }
+
+.scrim { position: fixed; inset: 0; z-index: 40; background: light-dark(rgb(15 23 42 / .3), rgb(0 0 0 / .5)); touch-action: none; }
+.sheet { position: fixed; z-index: 50; top: 14px; right: 14px; bottom: 14px; width: min(470px, calc(100vw - 28px)); border-radius: 26px; display: flex; flex-direction: column; overflow: hidden; animation: from-side .22s var(--ease); }
+.sheet:focus { outline: 0; }
+@keyframes from-side { from { transform: translateX(28px); opacity: 0; } }
+@keyframes from-below { from { transform: translateY(40px); opacity: 0; } }
+.sheet > div:first-child { display: flex; align-items: center; gap: 7px; padding: 12px 14px 11px 20px; border-bottom: 1px solid var(--hair); font-size: 13px; color: var(--mut); }
+.sheet > div:first-child b { font-size: 13.5px; font-weight: 620; color: var(--ink); }
+.sheet > div:first-child .pill { margin-left: auto; }
+.body { overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 26px; display: grid; gap: 16px; align-content: start; font-size: 14.5px; color: var(--ink-2); }
+.body:focus-visible { outline-offset: -3px; border-radius: 0 0 26px 26px; }
+.body h3 { font-size: 19px; line-height: 1.25; font-weight: 680; letter-spacing: -.015em; color: var(--ink); }
+.body h4 { margin-bottom: 3px; font-size: 13px; font-weight: 650; color: var(--mut); }
+.body h3 + .meta { margin-top: 4px; }
+.kick { margin-bottom: 2px; font-size: 13px; font-weight: 640; color: var(--mut); }
+.note { padding: 10px 14px; border-radius: 14px; border: 1px solid var(--hair); background: var(--well); color: var(--ink); }
+.note.blocked { background: var(--blocked-soft); border-color: var(--blocked-line); }
+.note.done { border-left: 3.5px solid var(--done); }
+.note.own { background: var(--owner-soft); border-color: var(--owner-line); }
+.long { max-height: 15em; overflow: auto; }
+.parts li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 9px; padding: 9px 0; border-top: 1px solid var(--hair); font-size: 13.5px; }
+.pb + .parts { margin-top: 8px; }
+h4 + .pb { height: 5px; }
+.parts li:first-child { border-top: 0; }
+.parts .i { margin-top: 3px; }
+.parts .t { font-size: 14px; font-weight: 620; color: var(--ink); }
+.parts .dropped .t { color: var(--mut); }
+.parts em { font-style: normal; font-size: 12.5px; color: var(--mut); }
+.parts :is(p, .chips) { grid-column: 2 / -1; }
+.parts .here { margin: 0 -10px; padding: 9px 10px; border-radius: 12px; border-color: transparent; background: var(--accent-soft); }
 .opts { display: grid; gap: 8px; }
-.opt { padding: 10px 14px; border-radius: 14px; border: var(--rim); background: var(--well); display: grid; gap: 4px; }
-.opt.win { border: 2px solid var(--c-done); padding: 9px 13px; }
-.opt.win.tmp { border-color: var(--owner-line); }
-.oh { align-items: center; gap: 4px 8px; font-size: 13px; }
-.oh b { color: var(--ink); font-weight: 680; }
-.oh .tag { margin-left: auto; max-width: none; white-space: normal; }
+.opt { padding: 11px 14px; border-radius: 14px; border: 1px solid var(--hair); background: var(--well); display: grid; gap: 4px; }
+.opt.win { border-color: var(--done); box-shadow: inset 0 0 0 .8px var(--done); background: var(--card-done); }
+.opt.win.tmp { border-color: var(--owner-line); box-shadow: none; background: var(--owner-soft); }
+.opt b { font-size: 12.5px; font-weight: 650; color: var(--ink); }
+.opt .i { margin-right: 5px; }
+.opt p:first-of-type { color: var(--ink); font-weight: 540; }
+.opt .mut { font-size: 13px; }
+.body .fold { border-top: 1px solid var(--hair); padding-top: 10px; font-size: 13px; }
+.body .fold > summary { padding: 0; border: 0; font-size: 13px; }
+.tech { display: grid; gap: 6px; margin-top: 8px; }
+.tech code { font: 12px/1.4 var(--mono); padding: 1px 6px; border-radius: 6px; background: var(--well); border: 1px solid var(--hair); }
 
-.filters { padding: 12px 14px; margin-bottom: 12px; display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(4, minmax(0, 1fr)); gap: 8px; }
-.filters input, .filters select { width: 100%; min-height: 36px; padding: 5px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--pill-hi); font-size: 14px; text-overflow: ellipsis; }
-.filters .set { border: 2px solid var(--accent); padding: 4px 11px; }
-.fl { grid-column: 1 / -1; align-items: center; gap: 8px 12px; }
+footer.wrap { padding-bottom: 34px; font-size: 13px; color: var(--mut); }
 
-.panel { position: fixed; z-index: 30; right: 14px; top: 14px; bottom: 14px; width: min(440px, calc(100vw - 28px)); display: flex; flex-direction: column; background: var(--solid); }
-.phead { align-items: center; gap: 9px; padding: 12px 14px 10px 18px; border-bottom: var(--rim); }
-.panel:focus { outline: 0; }
-.phead .id { align-self: center; }
-.phead .btn { margin-left: auto; }
-.phead .btn + .btn { margin-left: 0; }
-.pbody { overflow: auto; overscroll-behavior: contain; padding: 14px 18px 22px; }
-.pbody h3 { font-size: 19px; margin-bottom: 12px; }
-
-footer { padding: 30px 0 34px; }
-.empty { padding: 20px 18px; color: var(--mut); }
-
-@media (max-width: 960px) {
-  .top, .cols { grid-template-columns: minmax(0, 1fr); }
-  .filters { grid-template-columns: 1fr 1fr; }
-  .filters input { grid-column: 1 / -1; }
-  .rhead { grid-template-columns: auto minmax(0, 1fr); }
-  .tags { grid-column: 2; justify-content: flex-start; max-width: none; }
+@media (max-width: 900px) {
+  .sum { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .lines { padding: 12px 0 0; border-left: 0; border-top: 1px solid var(--hair); }
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  .dec { grid-template-columns: minmax(0, 1fr) auto; }
+  .dec > span:nth-of-type(1) { grid-column: 1 / -1; grid-row: 2; }
+  .tags { grid-column: 1 / -1; justify-content: flex-start; margin-top: 4px; }
+  .dec time { grid-column: 2; grid-row: 1; }
 }
 @media (max-width: 700px) {
-  table { font-size: 13px; } th, td { padding-right: 8px; }
-  .sky i { animation: none; }
-  .goal { font-size: 16px; }
-  .filters input, .filters select { font-size: 16px; min-height: 40px; }
-  .ask { grid-template-columns: auto minmax(0, 1fr); padding: 13px 14px; }
-  .ask .btn { grid-column: 2; grid-row: auto; justify-self: start; }
+  .goal { font-size: 14.5px; }
+  .sum { padding: 13px 16px; }
+  .big b { font-size: 28px; }
+  .lines .wide, .step > .wide { display: none; }
+  .counts { gap: 4px 10px; }
+  .lines .prom dd { gap: 4px 10px; }
+  .lines dl { grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; }
+  nav ul { justify-content: space-between; }
+  nav a { padding: 6px 7px; font-size: 13px; gap: 4px; }
+  section { padding-top: 22px; }
+  .ask { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 14px; }
+  .ask > .pill { grid-column: 2; grid-row: auto; justify-self: start; margin-top: 6px; }
+  .find input, .find select { font-size: 16px; }
+  .lane > div { width: max-content; max-width: 86vw; min-height: 0; padding: 5px 12px; border: 0; border-radius: 13px; flex-direction: row; align-items: baseline; justify-content: start; gap: 8px; }
   .report { padding: 16px; }
-  .proms > li, .kv { grid-template-columns: minmax(0, 1fr); }
-  .kv { gap: 0; }
-  .kv dd { margin-bottom: 6px; }
-  .rhead, .rbody, .lhead, .day, details.fold > summary { padding-left: 13px; padding-right: 13px; }
-  .phead { gap: 7px; padding-left: 13px; padding-right: 11px; }
-  .panel { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 66vh; border-radius: 22px 22px 0 0; }
+  .promise { grid-template-columns: minmax(0, 1fr); }
+  .row, .list h3, .pager { padding-left: 14px; padding-right: 14px; }
+  .sheet { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 84vh; border-radius: 26px 26px 0 0; animation-name: from-below; }
+  .sheet::before { content: ""; flex: none; width: 38px; height: 4px; margin: 8px auto -4px; border-radius: 99px; background: var(--planned); opacity: .5; }
+  html:has(.sheet:not([hidden])) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -325,56 +335,58 @@ footer { padding: 30px 0 34px; }
 </head>
 <body>
 <svg hidden>
-  <symbol id="i-done" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M4.6 8.3l2.3 2.3 4.5-4.9" stroke="var(--mark)" stroke-width="1.9"/></symbol>
-  <symbol id="i-working" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" stroke="currentColor" stroke-width="1.8"/><path d="M8 3.6a4.4 4.4 0 0 1 0 8.8z" fill="currentColor"/></symbol>
-  <symbol id="i-blocked" viewBox="0 0 16 16"><path d="M5 .7h6L15.3 5v6L11 15.3H5L.7 11V5z" fill="currentColor"/><path d="M8 4v4.7M8 11.5v.1" stroke="var(--mark)" stroke-width="2"/></symbol>
-  <symbol id="i-planned" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" stroke="currentColor" stroke-width="1.7"/></symbol>
-  <symbol id="i-dropped" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" stroke="currentColor" stroke-width="1.5"/><path d="M4.8 8h6.4" stroke="currentColor" stroke-width="1.7"/></symbol>
-  <symbol id="i-no" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M5.4 5.4l5.2 5.2m0-5.2l-5.2 5.2" stroke="var(--mark)" stroke-width="1.9"/></symbol>
-  <symbol id="i-partly" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" stroke="currentColor" stroke-width="1.8"/><path d="M8 1.4a6.6 6.6 0 0 0 0 13.2z" fill="currentColor"/></symbol>
-  <symbol id="i-ask" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M8 3.9v4.6M8 11.7v.1" stroke="var(--mark)" stroke-width="2"/></symbol>
+  <symbol id="i-done" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.2" fill="currentColor"/><path d="M4.6 8.3l2.2 2.2 4.6-4.8" stroke="var(--mark)" stroke-width="1.9"/></symbol>
+  <symbol id="i-working" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" stroke="currentColor" stroke-width="1.8"/><path d="M8 3.6a4.4 4.4 0 0 1 0 8.8z" fill="currentColor"/></symbol>
+  <symbol id="i-blocked" viewBox="0 0 16 16"><path d="M5 .8h6L15.2 5v6L11 15.2H5L.8 11V5z" fill="currentColor"/><path d="M8 4.2v4.5M8 11.4v.1" stroke="var(--mark)" stroke-width="2"/></symbol>
+  <symbol id="i-planned" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-dropped" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M4.8 8h6.4" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-no" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.2" fill="currentColor"/><path d="M5.4 5.4l5.2 5.2m0-5.2l-5.2 5.2" stroke="var(--mark)" stroke-width="1.9"/></symbol>
+  <symbol id="i-partly" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" stroke="currentColor" stroke-width="1.8"/><path d="M8 1.6a6.4 6.4 0 0 0 0 12.8z" fill="currentColor"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.2" fill="currentColor"/><path d="M8 4v4.5M8 11.5v.1" stroke="var(--mark)" stroke-width="2"/></symbol>
 </svg>
-<div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="glow" aria-hidden="true"><i></i><i></i><i></i></div>
 
 <header class="wrap">
-  <div class="top">
-    <div><div class="titles"><h1 id="x-title">Loading…</h1><button type="button" id="x-theme" class="btn">Theme: auto</button></div><p id="x-goal" class="goal"></p><div id="x-facts" class="facts"></div><details id="x-promises" class="promises" hidden></details></div>
-    <div id="x-prog" class="glass prog" hidden></div>
-  </div>
+  <h1 id="x-title">Loading…</h1>
+  <p id="x-goal" class="goal"></p>
+  <p id="x-meta" class="meta"></p>
+  <div id="x-sum" class="clear sum" hidden></div>
 </header>
 <nav class="wrap" aria-label="Sections">
-  <div class="glass"><ul id="x-nav"></ul></div>
+  <ul id="x-nav" class="clear float"></ul>
   <p id="x-stale" role="status" hidden></p>
 </nav>
 
 <main class="wrap">
   <section id="x-needs" hidden></section>
-  <section id="x-report" hidden></section>
-  <section id="x-graph" hidden>
-    <div class="shead"><h2>The graph</h2><p id="x-hint"></p><button type="button" id="x-fit" class="btn"></button></div>
-    <div class="glass gbox"><div id="x-scroll" class="gscroll"><div id="x-dag" class="dag" role="group" aria-label="Steps, from first to last. Arrow keys move between steps, Enter opens one."></div></div></div>
-    <div class="next"><ul id="x-legend" class="legend"></ul></div>
+  <section id="x-plan" hidden>
+    <div class="head"><h2>The plan</h2><div id="x-view" class="seg" role="group" aria-label="Show the plan as"></div></div>
+    <div class="glass frame">
+      <div id="x-scroll"><div id="x-dag" class="dag" role="group" aria-label="Map of the steps, from first to last. Arrow keys move between steps, Enter opens one."></div></div>
+      <div id="x-list" class="stack"></div>
+      <div class="legend"><ul id="x-legend" class="counts"></ul><span>A step is done when its check passed on the merged code.</span></div>
+    </div>
   </section>
-  <section id="x-now" hidden></section>
-  <section id="x-steps" hidden></section>
-  <section id="x-arch" hidden></section>
   <section id="x-log" hidden>
-    <div class="shead"><h2>All decisions</h2><p>Newest first. To ask about one, name its id in the chat.</p></div>
-    <div id="x-filters" class="glass filters" role="search">
-      <input type="search" id="x-q" aria-label="Search decisions" placeholder="Search, or type an id" autocomplete="off">
-      <select id="x-lane" aria-label="Step or lane"></select><select id="x-kind" aria-label="Kind"></select><select id="x-by" aria-label="Who decided"></select><select id="x-undo" aria-label="How costly to undo"></select>
-      <div class="fl"><span id="x-count" role="status"></span><button type="button" id="x-old" class="btn" aria-pressed="false"></button><button type="button" id="x-clear" class="btn">Clear filters</button></div>
+    <div class="head"><h2>Decisions</h2><span>Open one to see the options and why it was chosen.</span></div>
+    <div id="x-find" class="glass find" role="search">
+      <input type="search" id="x-q" aria-label="Search decisions" placeholder="Search decisions" autocomplete="off">
+      <div id="x-pills" class="chips" role="group" aria-label="Show only"></div>
+      <select id="x-track" aria-label="Part of the plan"></select>
+      <p><span id="x-count" role="status"></span><button type="button" id="x-old" class="more"></button></p>
     </div>
     <div id="x-decs" class="glass list"></div>
   </section>
+  <section id="x-report" hidden></section>
 </main>
-<aside id="x-panel" data-k="panel" class="panel glass" tabindex="-1" aria-label="Details" hidden></aside>
-<footer class="wrap" id="x-foot"></footer>
+<footer class="wrap">This page looks for new data every minute.</footer>
+<div id="x-scrim" class="scrim" hidden></div>
+<aside id="x-sheet" class="clear float sheet" role="dialog" tabindex="-1" aria-label="Details" hidden></aside>
 
 <script>
 'use strict';
 // The data comes from people and agents: its strings become text nodes or plain attributes, never markup, and an address
-// becomes a link only through url(). Element ids start with "x-", so that "#S1" never scrolls to one.
+// becomes a link only through url(). Element ids start with "x-", so that the address of a step never scrolls to one.
 const $ = (id) => document.getElementById('x-' + id);
 const h = (spec, ...kids) => { // spec: "tag.class.class"
   const [tag, ...cls] = spec.split('.'), e = document.createElement(tag);
@@ -386,63 +398,69 @@ const say = (...kids) => h('span', ...kids);
 const set = (e, attrs) => { for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const svg = (tag, attrs) => set(document.createElementNS('http://www.w3.org/2000/svg', tag), attrs);
 const icon = (name) => { const s = svg('svg', { class: 'i i-' + name, 'aria-hidden': 'true' }); s.append(svg('use', { href: '#i-' + name })); return s; };
-const button = (cls, text, on) => { const b = h('button.' + cls, text); b.type = 'button'; b.onclick = on; return b; };
+const button = (cls, text, on, attrs) => { const b = set(h('button.' + cls, text), { type: 'button', ...attrs }); b.onclick = on; return b; };
 
 const txt = (v) => (typeof v === 'string' ? v.toWellFormed().trim() : typeof v === 'number' ? String(v) : '');
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x != null) : []);
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-const named = (map, v) => (Object.hasOwn(map, v) ? map[v] : v.charAt(0).toUpperCase() + v.slice(1));
+const inWords = (v) => { const s = v.replace(/[-_]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
+const named = (map, v) => (Object.hasOwn(map, v) ? map[v] : inWords(v));
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const url = (v) => { try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; } };
-const link = (v, label = v) => { const a = h('a', label); a.href = url(v); a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
+const link = (v) => { const a = h('a', v); a.href = url(v); a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
 
-const STATUS = { done: 'Proven', working: 'Working', blocked: 'Blocked', planned: 'Planned', dropped: 'Dropped' };
-const BY = { open: 'Still open' };
-const UNDO = { cheap: 'Easy to undo', costly: 'Costly to undo', 'one-way': 'Cannot be undone' };
-const MET = { yes: 'Met', partly: 'Partly met', no: 'Not met' };
+const STATUS = { done: 'Done', working: 'In progress', blocked: 'Blocked', planned: 'Planned', dropped: 'Dropped' };
+const UNDO = { cheap: 'Easy to change later.', costly: 'Hard to change later.', 'one-way': 'It cannot be undone.' };
+const PILLS = {
+  all: ['All', () => true], open: ['Waiting on you', (c) => c.by === 'open' && !c.replacedBy],
+  owner: ['Your calls', (c) => c.by === 'owner'], hard: ['Hard to change', (c) => c.hard],
+};
 
 const ms = (v) => { const t = Date.parse(txt(v)); return Number.isFinite(t) ? t : null; };
-const fmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const dayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+const full = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const short = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 const span = (d) => {
   const m = Math.max(0, Math.round(d / 6e4)), hrs = Math.floor(m / 60), days = Math.floor(hrs / 24);
-  if (days) return plural(days, 'day') + (days < 7 && hrs % 24 ? ` ${hrs % 24} h` : '');
+  if (days) return plural(days, 'day');
   return hrs ? `${hrs} h` + (hrs < 10 && m % 60 ? ` ${m % 60} min` : '') : `${m} min`;
 };
 const REL = { ago: (t) => (Date.now() - t < 6e4 ? 'just now' : span(Date.now() - t) + ' ago'), for: (t) => span(Date.now() - t) };
 const time = (t, how = 'ago') => {
-  const e = set(h('time', how === 'at' ? fmt.format(t) : REL[how](t)), { datetime: new Date(t).toISOString(), title: fmt.format(t) });
-  if (how !== 'at') Object.assign(e.dataset, { t, how });
+  const e = set(h('time', how === 'on' ? short.format(t) : REL[how](t)), { datetime: new Date(t).toISOString(), title: full.format(t) });
+  if (how !== 'on') Object.assign(e.dataset, { t, how });
   return e;
 };
 setInterval(() => { for (const e of document.querySelectorAll('time[data-t]')) e.textContent = REL[e.dataset.how](+e.dataset.t); }, 3e4);
 
+let P = null;
+const ROWS = 12, LARGE = 24;
+const ui = { open: new Set(), show: { arch: ROWS, rest: ROWS }, old: false, pill: 'all', view: null, item: null, scrolled: false };
+const phone = matchMedia('(max-width: 700px)');
+
 const item = (n) => {
-  const ev = obj(n.evidence), id = txt(n.id), status = txt(n.status) || 'planned', proof = { commit: txt(ev.commit), how: txt(ev.proof), result: txt(ev.result) };
+  const ev = obj(n.evidence), id = txt(n.id), status = txt(n.status) || 'planned';
   return {
-    id, title: txt(n.title) || id, needs: list(n.needs).map(txt), intent: txt(n.intent), gate: txt(n.gate), status, look: Object.hasOwn(STATUS, status) ? status : 'planned',
-    note: txt(n.note), worker: txt(n.worker), eta: txt(n.eta), started: ms(n.started), finished: ms(n.finished), proof: Object.values(proof).some(Boolean) ? proof : null,
-    kids: [], decs: [], parts: [], tally: '',
+    id, to: id, title: txt(n.title) || 'Untitled', needs: list(n.needs).map(txt), intent: txt(n.intent), gate: txt(n.gate), note: txt(n.note), status,
+    look: Object.hasOwn(STATUS, status) ? status : 'planned', worker: txt(n.worker), tier: txt(n.tier), eta: txt(n.eta), started: ms(n.started), finished: ms(n.finished),
+    result: txt(ev.result), command: txt(ev.proof), commit: txt(ev.commit), kids: [], decs: [], parts: [], tally: '', stuck: 0,
   };
 };
-const isDone = (s) => s.look === 'done', isLive = (s) => s.look !== 'dropped', isBusy = (s) => s.look === 'working' || s.look === 'blocked';
-
-let P = null;
-const ui = { open: new Set(), show: { log: 40, arch: 12 }, old: false, item: null, part: null, fit: null, scrolled: false };
+const isDone = (s) => s.look === 'done', isLive = (s) => s.look !== 'dropped', isOpen = (s) => isLive(s) && !isDone(s);
+const waits = (s) => s.near.filter(isOpen);
 
 const walk = (s, dir, seen = new Set()) => { for (const n of s[dir]) if (!seen.has(n)) { seen.add(n); walk(n, dir, seen); } return seen; };
 function model(d, log, end) {
   const steps = new Map(), parts = new Map(), tracks = new Map(), decs = new Map();
-  const track = (id, title) => tracks.get(id) ?? tracks.set(id, { id, title: title || id || 'Other steps', steps: [], rows: 1 }).get(id);
+  const track = (id, title) => tracks.get(id) ?? tracks.set(id, { id, title: title || 'Other steps', steps: [] }).get(id);
   for (const t of list(d.tracks)) track(txt(t.id), txt(t.title));
   for (const n of list(d.nodes)) {
     const s = item(n);
     if (!s.id || steps.has(s.id)) continue;
     steps.set(s.id, s); (s.track = track(txt(n.track))).steps.push(s);
     for (const p of list(n.parts).map(item)) if (p.id && !parts.has(p.id)) { p.step = s; parts.set(p.id, p); s.parts.push(p); }
-    for (const p of s.parts) p.needs = [...new Set(p.needs)].filter((id) => id !== p.id && s.parts.some((q) => q.id === id));
+    for (const p of s.parts) p.near = [...new Set(p.needs)].map((id) => s.parts.find((q) => q.id === id)).filter((q) => q && q !== p);
     const due = s.parts.filter(isLive), done = due.filter(isDone).length;
-    if (due.length) { s.tally = `${done} of ${due.length}`; s.share = done / due.length; }
+    if (due.length) Object.assign(s, { tally: `${done} of ${due.length}`, share: done / due.length, stuck: due.filter((p) => p.look === 'blocked').length });
   }
   for (const s of steps.values()) {
     s.needs = [...new Set(s.needs)].map((i) => steps.get(i)).filter((p) => p && p !== s);
@@ -462,403 +480,239 @@ function model(d, log, end) {
   }
 
   for (const r of list(log)) {
-    const id = txt(r.id), part = txt(r.lane);
+    const id = txt(r.id), lane = txt(r.lane);
     if (!id || decs.has(id)) continue;
+    const part = steps.has(lane) ? null : parts.get(lane), step = steps.get(lane) ?? part?.step;
     const c = {
-      id, at: ms(r.at), part, lane: steps.has(part) ? part : parts.get(part)?.step.id ?? part, // a decision about a part is filed under its step
-      kind: txt(r.kind), question: txt(r.question) || 'No question recorded', why: txt(r.why), by: txt(r.by),
-      undo: txt(r.undo), revisit: txt(r.revisit), choice: txt(r.choice), replaces: txt(r.replaces), replacedBy: '',
-      options: list(r.options).map((o) => ({ id: txt(o.id), text: txt(o.text), not: txt(o.why_not) })).filter((o) => o.id || o.text),
-      votes: Object.entries(obj(r.votes)).map(([who, v]) => [named({}, who), txt(v)]),
+      id, to: 'decision-' + id, name: txt(r.name) || 'Unnamed decision', at: ms(r.at), part, step, arch: txt(r.kind) === 'architecture', by: txt(r.by), undo: txt(r.undo),
+      question: txt(r.question), why: txt(r.why), revisit: txt(r.revisit), replaces: decs.get(txt(r.replaces)), replacedBy: null,
+      options: list(r.options).map((o) => ({ id: txt(o.id), text: txt(o.text), not: txt(o.why_not) })).filter((o) => o.id || o.text), votes: Object.entries(obj(r.votes)),
     };
     for (const o of c.options.filter((o) => c.options.some((p) => p !== o && p.id === o.id))) o.id = ''; // two options with one id: neither can be the one meant
-    c.won = c.options.find((o) => o.id && o.id === c.choice);
-    c.pick = c.won?.text || c.choice || 'Nothing chosen';
-    c.hay = [id, c.question, c.why, c.lane, part, c.by, c.revisit, ...c.options.flatMap((o) => [o.text, o.not])].join('\n').toLowerCase();
-    if (decs.has(c.replaces)) decs.get(c.replaces).replacedBy = id; // only an earlier record can be replaced
+    c.won = c.options.find((o) => o.id && o.id === txt(r.choice));
+    c.pick = c.won?.text || 'Nothing chosen';
+    c.hard = c.undo !== '' && c.undo !== 'cheap';
+    c.track = step?.track ?? null;
+    c.hay = [c.name, c.question, c.why, c.revisit, step?.title, part?.title, c.track?.title, ...c.options.flatMap((o) => [o.text, o.not])].join('\n').toLowerCase();
+    if (c.replaces) c.replaces.replacedBy = c;
     decs.set(id, c);
-    steps.get(c.lane)?.decs.push(c);
+    step?.decs.unshift(c);
   }
 
   const all = [...steps.values()], live = all.filter(isLive), newest = [...decs.values()].reverse();
   return {
-    title: txt(d.title) || 'Project', goal: txt(d.goal), updated: ms(d.updated), approved: obj(d.approved), start: list(d.start),
-    promises: list(d.promises).map((p) => ({ id: txt(p.id), text: txt(p.text) || txt(p) })).filter((p) => p.text),
-    asks: list(d.needs_owner).map((a) => ({ what: txt(a.what) || txt(a), since: ms(a.since), blocks: list(a.blocks).map(txt).filter(Boolean) })).filter((a) => a.what),
-    steps, parts, tracks: [...tracks.values()].filter((t) => t.steps.length), all, live, done: live.filter(isDone),
-    decs, newest, open: newest.filter((c) => c.by === 'open' && !c.replacedBy), report: end,
+    title: txt(d.title) || 'Project', goal: txt(d.goal), updated: ms(d.updated), approved: ms(obj(d.approved).at),
+    promises: list(d.promises).map((p) => ({ id: txt(p.id), text: txt(p.text) })).filter((p) => p.text),
+    asks: list(d.needs_owner).map((a) => ({ what: txt(a.what), since: ms(a.since), blocks: list(a.blocks).map((b) => steps.get(txt(b)) ?? parts.get(txt(b))).filter(Boolean) })).filter((a) => a.what),
+    steps, parts, tracks: [...tracks.values()].filter((t) => t.steps.length), all, live, done: live.filter(isDone), decs, newest, open: newest.filter(PILLS.open[1]),
+    report: end, finished: !!end && live.length > 0 && live.every(isDone),
   };
 }
+const find = (to) => P.steps.get(to) ?? P.parts.get(to) ?? (to.startsWith('decision-') ? P.decs.get(to.slice(9)) : undefined);
+const count = (t) => { const live = t.steps.filter(isLive); return `${live.filter(isDone).length} of ${live.length} done`; };
 
-const ref = (id, short) => {
-  const s = P.steps.get(id) ?? P.parts.get(id), c = P.decs.get(id);
-  if (!s && !c) return h('span.ref', h('b', id));
-  const a = h('a.ref', s && icon(s.look), h('b', id), !short && say(s ? s.title : c.question));
-  a.href = '#' + encodeURIComponent(id);
-  a.title = s ? `${s.title} (${named(STATUS, s.status)})` : c.question;
+const chip = (x, more) => {
+  const a = h('a.chip' + (x.look === 'blocked' ? '.blocked' : x.replacedBy ? '.gone' : ''), x.look && icon(x.look), say(x.title ?? x.name, more && ` · ${more}`));
+  a.href = '#' + encodeURIComponent(x.to);
+  if (x.look) a.title = named(STATUS, x.status);
   return a;
 };
-const refs = (items, short) => h('span.refs', items.map((i) => ref(i.id ?? i, short)));
-const copyId = (id) => {
-  const b = button('id', id, async () => {
-    let ok = true;
-    try { await navigator.clipboard.writeText(id); } catch { // an embedded page may have no clipboard permission
-      const t = h('textarea.copy'); t.value = id; document.body.append(t); t.select();
-      try { ok = document.execCommand('copy'); } catch { ok = false; } t.remove(); b.focus({ preventScroll: true });
-    }
-    b.textContent = ok ? 'Copied' : id; b.classList.toggle('ok', ok);
-    setTimeout(() => { b.textContent = id; b.classList.remove('ok'); }, 1200);
-  });
-  return set(b, { title: 'Copy ' + id });
-};
-const part = (title, ...kids) => { const k = kids.flat().filter(Boolean); return k.length ? h('div', h('h4', title), ...k) : null; };
-const para = (s) => s && h('p' + (s.length > 700 ? '.long' : ''), s);
-const head = (title, ...right) => h('div.shead', h('h2', title), ...right);
+const chips = (xs) => h('div.chips', xs.map((x) => chip(x)));
+const para = (s, cls = '') => s && h('p' + cls + (s.length > 700 ? '.long' : ''), s);
+const head = (title, note) => h('div.head', h('h2', title), say(note));
 const fill = (id, ...kids) => { const e = $(id); e.hidden = !kids.length; e.replaceChildren(...kids.flat().filter(Boolean)); };
-
-const proof = (pr) => [
-  para(pr.result),
-  pr.how && h('p', url(pr.how) ? link(pr.how) : h('code', pr.how)),
-  pr.commit && h('p.mut', 'At commit ', set(h('code', pr.commit.slice(0, 10)), { title: pr.commit })),
-];
 const share = (s) => { const i = h('div.pb'); i.style.setProperty('--p', s.share * 100 + '%'); return i; };
-function partRow(p, where) {
-  const waits = p.needs.filter((id) => { const q = P.parts.get(id); return isLive(q) && !isDone(q); }), due = isLive(p) && !isDone(p);
-  const li = h('li' + (where === 'panel' && p.id === ui.part ? '.here' : ''), icon(p.look), h('div',
-    h('p', h('b', p.id), p.title !== p.id && ' ' + p.title),
-    para(p.note),
-    due && p.gate && h('p.mut', 'Works when: ' + p.gate),
-    p.proof && h('div.run', proof(p.proof)),
-    h('p.meta', h('b', named(STATUS, p.status)), p.worker && say(p.worker),
-      isDone(p) && p.finished && time(p.finished),
-      due && [
-        p.started && say('Started ', time(p.started)),
-        waits.length > 0 && say('Waits for ' + waits.join(', ')),
-        p.eta && say('Expected: ' + p.eta),
-      ])));
-  li.id = `x-${where}-${p.id}`;
-  return li;
-}
-const partList = (parts, where) => h('ul.parts', parts.map((p) => partRow(p, where)));
-
-function allDecisions(s) {
-  closePanel(); reset();
-  ui.old = true; choices();
-  $('lane').value = s.id; log();
-  $('log').scrollIntoView(); $('lane').focus({ preventScroll: true });
-}
-function stepBody(s, where = 'step') {
-  const next = s.kids.filter((k) => k.near.includes(s));
-  return h('div.body.two',
-    h('div.body',
-      s.note && !isDone(s) && part('Right now', para(s.note)),
-      part('What it is for', para(s.intent)),
-      part('How we know it works', para(s.gate) || h('p.mut', 'Not written yet')),
-      part('Proof', s.proof ? h('div.proof.ok', proof(s.proof)) : h('p.mut', isLive(s) ? 'None yet' : 'None: this step was dropped')),
-      s.parts.length > 0 && part('Parts' + (s.tally && `: ${s.tally} proven`), s.tally && share(s), partList(s.parts, where))),
-    h('div.body',
-      part('Needs', s.near.length ? refs(s.near) : h('p.mut', 'Nothing')),
-      next.length > 0 && part('Unblocks', refs(next)),
-      s.decs.length > 0 && part('Decisions', refs(s.decs.slice(-6).reverse()), s.decs.length > 6 && button('btn', `All ${s.decs.length} in the log`, () => allDecisions(s)))),
-    h('p.meta',
-      s.started && say('Started ', time(s.started, 'at')),
-      s.finished && say('Proven ', time(s.finished, 'at')),
-      s.started && s.finished && s.finished > s.started && say('Took ' + span(s.finished - s.started)),
-      s.eta && isLive(s) && !isDone(s) && say('Expected: ' + s.eta),
-      s.worker && say('Worker: ' + s.worker)));
-}
-
-function decBody(c) {
-  const open = c.by === 'open', on = new Map(c.options.filter((o) => o.id).map((o) => [o.id, []])), rest = [];
-  for (const [who, v] of c.votes) (on.get(v) ?? rest).push(on.has(v) ? who : `${who}: ${v || 'no answer'}`);
-  return h('div.body',
-    open && h('p', 'Nobody has settled this yet. The marked option is what we build on until then.'),
-    c.options.length > 0 && h('ul.opts', c.options.map((o) => {
-      const win = o === c.won, votes = on.get(o.id) ?? [];
-      return h(`li.opt${win ? '.win' : ''}${win && open ? '.tmp' : ''}`,
-        h('div.oh', win && icon(open ? 'partly' : 'done'), h('b', win ? (open ? 'Used for now' : 'Chosen') : open ? 'Other option' : 'Not chosen'),
-          o.id && say(`option ${o.id}`), votes.length > 0 && h('span.tag', 'Votes: ' + votes.join(', '))),
-        h('p', o.text), !win && o.not && h('p.mut', 'Why not: ' + o.not));
-    })),
-    !c.won && part(open ? 'Used for now' : 'Chosen', para(c.pick)),
-    rest.length > 0 && h('p.mut', 'Votes that did not count: ' + rest.join(', ')),
-    part(open ? 'Why this one for now' : 'Why', para(c.why)),
-    part('Can it be undone?', para(named(UNDO, c.undo)), c.revisit && para('What would reopen it: ' + c.revisit)),
-    c.replacedBy && part('Replaced by', refs([c.replacedBy])), c.replaces && part('Replaces', refs([c.replaces])),
-    P.steps.has(c.lane) && part('Step', refs([...new Set([c.lane, c.part])])),
-    h('p.meta', c.at && say(time(c.at, 'at')), c.by && say('Decided by: ' + (open ? 'nobody yet' : decider(c).toLowerCase())),
-      c.kind && say('Kind: ' + c.kind), c.lane && !P.steps.has(c.lane) && say('Lane: ' + c.lane)));
-}
-
-// A row that opens in place. Its body is built when first opened: 500 decisions would be 10,000 elements otherwise.
-function row(key, item, lead, main, tags, body) {
-  const r = h('article.row'), b = h('button.rmain', ...main), box = h('div.rbody');
-  b.type = 'button';
-  const show = (on) => {
-    r.classList.toggle('open', on); b.setAttribute('aria-expanded', on); box.hidden = !on;
-    if (on && !box.firstChild) box.append(body(item));
-  };
-  const top = h('div.rhead', h('div.lead', lead, copyId(item.id)), b, tags.some(Boolean) && h('div.tags', ...tags));
-  top.onclick = (e) => {
-    if (e.target.closest('a, .id') || (e.detail && String(getSelection()))) return; // detail is 0 for a key press
-    const on = box.hidden;
-    ui.open[on ? 'add' : 'delete'](key);
-    show(on);
-  };
-  b.dataset.k = key; r.id = 'x-row-' + key; // the id is for spot()
-  show(ui.open.has(key));
-  r.append(top, box);
-  return r;
-}
-
-const decider = (c) => {
-  const real = c.votes.filter(([, v]) => v && c.options.some((o) => o.id === v));
-  return named(BY, c.by) + (c.by === 'panel' && real.length ? `, ${real.filter(([, v]) => v === c.choice).length} of ${real.length} votes` : '');
+// A fold remembers that it was opened, also after a refresh.
+const fold = (key, title, ...kids) => {
+  const d = h('details.fold', h('summary', title), ...kids);
+  d.firstChild.dataset.k = key; d.open = ui.open.has(key);
+  d.ontoggle = () => ui.open[d.open ? 'add' : 'delete'](key);
+  return d;
 };
-function decRow(c, where) {
-  const r = row(where + c.id, c, null,
-    [h('span.q', c.question), h('span.c', h('i', c.by === 'open' ? 'For now: ' : '→ '), c.pick), where === 'arch' && c.why && h('span.y', 'Because: ' + c.why)],
-    [c.replacedBy && h('span.tag', 'Replaced by ' + c.replacedBy),
-      c.by && h('span.tag' + (c.by === 'owner' ? '.me' : c.by === 'open' ? '.own' : ''), decider(c)),
-      where !== 'arch' && c.kind && h('span.tag', named({}, c.kind)),
-      c.undo && c.undo !== 'cheap' && h('span.tag' + (c.undo === 'one-way' ? '.warn' : ''), named(UNDO, c.undo)),
-      P.steps.has(c.lane) && ref(c.part, true)], decBody);
-  if (c.replacedBy) r.classList.add('gone');
-  return r;
-}
 
-const stepRow = (s) => row('step' + s.id, s, icon(s.look), [h('span.q', s.title), h('span.c', s.intent),
-  h('span.y', s.look === 'dropped' ? s.note : s.look === 'done' ? 'Proof: ' + (s.proof?.result || s.proof?.how || 'not recorded') : s.gate ? 'Works when: ' + s.gate : 'How we know it works is not written yet')],
-  [h('span.tag', named(STATUS, s.status)), s.tally && h('span.tag', s.tally + ' parts'), s.finished && h('span.tag', time(s.finished))], stepBody);
-
-const pager = (key, total, draw) => total > ui.show[key] && h('div.pager', button('btn', `Show all ${total}`, () => { ui.show[key] = 1e9; draw(); }));
+const promises = () => list(P.report?.promises).map((p) => ({ id: txt(p.id), met: txt(p.met), proof: txt(p.proof), sim: p.simulated })).filter((p) => p.id || p.met || p.proof);
+const mark = (met) => icon(met === 'yes' ? 'done' : met === 'no' ? 'no' : 'partly');
+const met = (v) => ({ yes: 'Kept', partly: 'Partly kept', no: P.finished ? 'Not kept' : 'Not kept yet' })[v] ?? 'Not stated';
 
 function header() {
-  const n = P.live.length, done = P.done.length, by = txt(P.approved.by), at = ms(P.approved.at), need = P.asks.length + P.open.length;
+  const need = P.asks.length + P.open.length, left = P.live.length - P.done.length, dropped = P.all.length - P.live.length;
   document.title = (need ? `(${need}) ` : '') + P.title;
   $('title').textContent = P.title;
   $('goal').textContent = P.goal;
-  $('facts').replaceChildren(say(P.updated ? 'Updated ' : 'No update time', P.updated && time(P.updated)),
-    say(by ? `Graph approved by the ${by}` : 'Graph not approved yet', by && at && [', ', time(at, 'at')]));
-  $('promises').hidden = !P.promises.length;
-  $('promises').replaceChildren(h('summary', `What done means: ${plural(P.promises.length, 'promise')}`), h('ul', P.promises.map((p) => h('li', p.id && h('b', p.id), say(p.text)))));
+  $('meta').replaceChildren(say(P.updated ? ['Updated ', time(P.updated)] : 'No update time'), say(P.approved ? ['Plan approved ', time(P.approved, 'on')] : 'Plan not approved yet'));
 
-  const tally = Object.keys(STATUS).map((k) => [k, P.all.filter((s) => s.look === k).length]).filter(([, c]) => c);
-  const last = P.done.filter((s) => s.finished).sort((a, b) => b.finished - a.finished);
-  const day = last.filter((s) => Date.now() - s.finished < 864e5).length;
-  const bar = h('div.bar', tally.filter(([k]) => k !== 'dropped').map(([k, c]) => { const i = h('i.i-' + k); i.style.flex = c; i.style.color = `var(--c-${k})`; return i; }));
-  fill('prog', h('p.big', h('b', done), `of ${plural(n, 'step')} proven`), bar, h('ul.legend', tally.map(([k, c]) => h('li', icon(k), `${c} ${STATUS[k].toLowerCase()}`))),
-    last.length > 0 && h('p.last', h('b', done === n ? 'Finished ' : 'Last proven '), time(last[0].finished),
-      done < n && `: ${last[0].id} ${last[0].title}`, done < n && day > 1 && ` (${day} in the last 24 hours)`));
-  const busy = P.live.filter((s) => s.look === 'working');
-  if (busy.length) $('prog').append(h('p.last', 'Working on ', refs(busy.slice(0, 6), true), busy.length > 6 && ` and ${busy.length - 6} more`));
-  $('legend').replaceChildren(...tally.map(([k]) => h('li', icon(k), STATUS[k])));
+  const tally = ['done', 'working', 'blocked', 'planned'].map((k) => [k, P.live.filter((s) => s.look === k)]).filter(([, xs]) => xs.length);
+  const bar = h('div.bar', tally.map(([k, xs]) => { const i = h('i'); i.style.cssText = `flex:${xs.length};background:var(--${k});opacity:${k === 'planned' ? 0.4 : 1}`; return i; }));
+  const line = (label, cls, ...kids) => h('dl' + cls, h('dt', label), h('dd.chips', ...kids));
+  const some = (label, xs) => xs.length > 0 && line(label, '.wide', xs.slice(0, 5).map((s) => chip(s, s.tally)), xs.length > 5 && say(`and ${xs.length - 5} more`));
+  const of = (k) => P.live.filter((s) => s.look === k), going = of('blocked').length + of('working').length;
+  const kept = promises(), jump = (...kids) => { const a = h('a', ...kids); a.href = '#x-report'; return a; };
+  const lines = [
+    P.live.length > 0 && !left && line('Finished', '', P.report ? ['Every step is done. ', jump('Read the report')] : 'Every step is done. The report comes next.'),
+    some('Blocked', of('blocked')), some('In progress', of('working')),
+    !going && some('Can start', of('planned').filter((s) => !waits(s).length)),
+    P.promises.length > 0 && line('Promises', '.prom', !kept.length ? jump(`${P.promises.length} to keep`)
+      : ['yes', 'partly', 'no', ''].map((k) => [k, kept.filter((p) => (met(p.met) === 'Not stated' ? '' : p.met) === k).length]).filter(([, n]) => n).map(([k, n]) => jump(mark(k), `${n} ${{ yes: 'kept', partly: 'partly', no: P.finished ? 'not kept' : 'not yet' }[k] ?? 'not stated'}`))),
+  ].filter(Boolean);
+  fill('sum', h('div', h('p.big', h('b', P.done.length), say(`of ${plural(P.live.length, 'step')} done`), dropped > 0 && say(`${dropped} dropped`)), bar,
+    h('ul.counts', tally.map(([k, xs]) => h('li', icon(k), `${xs.length} ${STATUS[k].toLowerCase()}`)))), lines.length > 0 && h('div.lines', lines));
 
-  const jumps = {
-    needs: `Needs you: ${need || 'nothing'}`, report: P.report && 'Final report', graph: P.all.length && 'Graph', now: 'Working now',
-    steps: 'Steps', arch: P.newest.some(isArch) && 'Architecture', log: `Decisions: ${P.decs.size}`,
-  };
-  $('nav').replaceChildren(...Object.entries(jumps).filter(([, label]) => label).map(([id, label]) => {
-    const a = h('a' + (id === 'needs' && need ? '.hot' : ''), label);
+  const jumps = [['needs', 'Needs you', need], P.all.length && ['plan', 'Plan'], ['log', 'Decisions', P.newest.filter((c) => !c.replacedBy).length], (P.report || P.promises.length) && ['report', P.report ? 'Report' : 'Promises']].filter(Boolean);
+  if (P.finished) jumps.splice(1, 0, jumps.pop());
+  $('nav').replaceChildren(...jumps.map(([id, label, n]) => {
+    const a = h('a' + (id === 'needs' && need ? '.hot' : ''), label, n > 0 && h('small', n));
     a.href = '#x-' + id;
     return h('li', a);
   }));
-  const from = P.start.map((s) => [txt(s.repo), txt(s.commit).slice(0, 10)].filter(Boolean).join(' at ')).filter(Boolean);
-  $('foot').replaceChildren(h('p', 'This page looks for new data every minute.', from.length ? ` The work started from ${from.join(', ')}.` : ''));
+  $('plan').style.order = $('log').style.order = P.finished ? 1 : 0;
 }
 
 function needs() {
   if (!P.asks.length && !P.open.length) return fill('needs', h('p.quiet', icon('done'), 'Nothing needs you right now.'));
-  const example = P.open.length > 0 && ` Name a decision by its id, for example “${P.open[0].id}: ${P.open[0].choice || 'a'}”.`;
-  fill('needs', head('Needs you', h('p', 'Answer in the chat.', example)), h('div.asks',
-    P.asks.map((a) => h('div.ask.glass', icon('ask'), h('h3', a.what),
-      h('div.more', a.since && say('Waiting ', time(a.since, 'for')), a.blocks.length > 0 && say('Holds up'), a.blocks.map((b) => ref(b))))),
-    P.open.map((c) => h('div.ask.glass', icon('ask'), h('h3', `${c.id}: ${c.question}`),
-      h('div.more', h('p', 'For now we build on: ' + c.pick), c.at && say('Waiting ', time(c.at, 'for')), P.steps.has(c.lane) && ['Concerns', ref(c.part)]),
-      set(button('btn', `See the ${plural(c.options.length, 'option')}`, () => openItem(c.id)), { 'data-k': 'ask' + c.id })))));
+  const wait = (since, ...kids) => h('div.chips', since && say('Waiting ', time(since, 'for')), ...kids);
+  fill('needs', head('Needs you', 'Answer in the chat, by name.'), h('div.asks',
+    P.asks.map((a) => h('div.ask', icon('ask'), h('h3', a.what), para(a.blocks.find((b) => b.look === 'blocked' && b.note)?.note),
+      wait(a.since, a.blocks.length > 0 && [say('· Holding up'), ...a.blocks.map((b) => chip(b))]))),
+    P.open.map((c) => h('div.ask', icon('ask'), h('h3', c.name), h('p', c.question, ' ', h('b', 'Using for now: '), c.pick),
+      wait(c.at, c.step && [say('· Affects'), chip(c.part ?? c.step)]),
+      button('pill', `See the ${plural(c.options.length, 'option')}`, () => openItem(c.to), { 'data-k': 'ask-' + c.id })))));
 }
 
-function report() {
-  const r = P.report;
-  if (!r) return fill('report');
-  const words = (v) => list(v).map(txt).filter(Boolean);
-  const num = (v) => (Number.isFinite(v) ? v : null), usd = (v) => '$' + v.toFixed(2);
-
-  const mark = (met) => icon(met === 'yes' ? 'done' : met === 'no' ? 'no' : 'partly');
-  // Null: the report does not say. Empty: nothing is simulated.
-  const simulated = (v) => (v === undefined ? null : [v].flat().map((x) => txt(x) || (x ? 'Yes' : '')).filter(Boolean).join('; '));
-  const proms = list(r.promises).map((p) => ({ id: txt(p.id), met: txt(p.met), proof: txt(p.proof), sim: simulated(p.simulated) })).filter((p) => p.id || p.met || p.proof);
-  const tally = [...new Set(proms.map((p) => p.met))].map((met) => h('li', mark(met), `${proms.filter((p) => p.met === met).length} ${(named(MET, met) || 'not stated').toLowerCase()}`));
-  const promise = (p) => h('li', h('span.met', mark(p.met), named(MET, p.met) || 'Not stated'), h('div',
-    h('h3', [p.id, P.promises.find((q) => q.id === p.id)?.text].filter(Boolean).join(': ')),
-    h('dl.kv',
-      h('dt', 'How we know'), h('dd', url(p.proof) ? link(p.proof) : p.proof || 'No proof given'),
-      h('dt', 'Still simulated'), h('dd' + (p.sim ? '.sim' : ''), p.sim === null ? 'Not stated' : p.sim || 'Nothing'))));
-
-  const bullets = (title, v, none = 'Nothing noted') => h('div', h('h3', title), words(v).length ? h('ul.plain', words(v).map((x) => h('li', x))) : h('p.mut', none));
-
-  const lanes = list(r.lanes).filter((l) => txt(l.lane));
-  const pull = (s) => (url(s) ? link(s, '#' + (s.match(/(\d+)\/?$/)?.[1] ?? 'link')) : say(/^\d+$/.test(s) ? '#' + s : s));
-  const total = (k, show) => (lanes.some((l) => num(l[k]) === null) ? 'at least ' : '') + show(lanes.reduce((n, l) => n + (num(l[k]) ?? 0), 0));
-  const cells = (...kids) => h('tr', kids.map((k) => h('td', k)));
-  const table = () => h('table',
-    h('thead', h('tr', ['Lane', 'Pull requests', 'Hours', 'Cost'].map((t) => set(h('th', t), { scope: 'col' })))),
-    h('tbody', lanes.map((l) => cells(txt(l.lane), words(l.prs).flatMap((v, i) => [i ? ', ' : '', pull(v)]), num(l.hours) ?? 'unknown', num(l.usd) === null ? 'unknown' : usd(l.usd)))),
-    h('tfoot', cells('Total', lanes.reduce((n, l) => n + words(l.prs).length, 0), total('hours', (n) => Math.round(n * 10) / 10), total('usd', usd))));
-
-  const audit = obj(r.audit), by = txt(audit.by), at = ms(audit.at), skipped = audit.not_rerun;
-  const unlisted = !by ? 'No audit recorded' : Array.isArray(skipped) && !skipped.length ? 'Nothing: every check was rerun' : 'Not stated';
-
-  fill('report', head('Final report', h('ul.legend', tally)), h('div.glass.report',
-    txt(r.outcome) && h('p.outcome', txt(r.outcome)),
-    P.done.length < P.live.length && h('p.sim', `Not finished: ${plural(P.live.length - P.done.length, 'step')} not proven yet.`),
-    proms.length > 0 && h('ul.proms', proms.map(promise)),
-    h('div.cols', bullets('What went well', r.went_well), bullets('What went badly', r.went_badly), bullets('What is left', r.left)),
-    lanes.length > 0 && h('div', h('h3', 'Lanes'), table()),
-    h('div', bullets('What the audit could not rerun', skipped, unlisted), by && h('p.meta', say('Audited by: ' + by), at && time(at, 'at')))));
+const mapped = () => (ui.view ?? (phone.matches ? 'list' : 'map')) === 'map';
+function plan() {
+  $('plan').hidden = !P.all.length;
+  $('view').replaceChildren(...['map', 'list'].map((v) => button('v', inWords(v), () => { ui.view = v; plan(); refocus('x-view view-' + v); }, { 'aria-pressed': mapped() === (v === 'map'), 'data-k': 'view-' + v })));
+  $('legend').replaceChildren(...Object.keys(STATUS).filter((k) => P.all.some((s) => s.look === k)).map((k) => h('li', icon(k), STATUS[k])));
+  $('scroll').hidden = !mapped(); $('list').hidden = mapped();
+  if (mapped()) map(); else rows();
 }
-
-function now() {
-  const blockedFirst = (a, b) => (b.look === 'blocked') - (a.look === 'blocked') || (a.started ?? 0) - (b.started ?? 0);
-  const on = P.live.filter((s) => isBusy(s) || s.parts.some(isBusy)).sort(blockedFirst);
-  const next = P.live.filter((s) => s.look === 'planned' && !s.parts.some(isBusy) && s.needs.every((p) => isDone(p) || !isLive(p)));
-  const card = (s) => {
-    const doing = s.parts.filter(isBusy), blocked = s.look === 'blocked', a = h('a', `${s.id} ${s.title}`);
-    a.href = '#' + encodeURIComponent(s.id); a.dataset.k = 'now' + s.id;
-    return h('article.card.glass.' + s.look,
-      h('div.t', icon(s.look), h('h3', a)),
-      (blocked || s.note || !doing.length) && h('p', blocked && h('b', 'Blocked. '), s.note || (!doing.length && (s.parts.length ? 'No part is being worked on' : 'No note'))),
-      doing.length > 0 && partList(doing, 'now'),
-      h('p.meta', s.worker && say(h('b', s.worker)), s.tally && say(`${s.tally} parts proven`), s.started && say('Started ', time(s.started)), (s.eta || !doing.length) && say('Expected: ', h('b', s.eta || 'unknown'))));
+function rows() {
+  G = null;
+  const row = (s) => {
+    const what = [s.tally && s.look !== 'done' && `${s.tally} parts done${s.stuck ? `, ${s.stuck} blocked` : ''}`, isLive(s) && isDone(s) ? '' : s.look === 'planned' && waits(s).length ? 'Waits for ' + waits(s).map((p) => p.title).join(', ') : s.note];
+    const a = h('a.row.step.' + s.look, icon(s.look), h('b.t', s.title), h('em', named(STATUS, s.status)), isOpen(s) && s.intent && h('span.wide', s.intent), what.map((w) => w && h('span.mut', w)));
+    a.href = '#' + encodeURIComponent(s.to); a.dataset.k = 'row-' + s.id;
+    return a;
   };
-  fill('now', head('Working now'),
-    on.length > 0 && h('div.now', on.map(card)),
-    !on.length && h('p.quiet', P.live.length && P.done.length === P.live.length ? 'Nothing: every step is proven.' : 'No step is being worked on right now.'),
-    next.length > 0 && h('div.next', 'Can start next:', next.map((s) => ref(s.id))));
+  $('list').replaceChildren(...P.tracks.map((t) => {
+    const steps = [...t.steps].sort((a, b) => a.level - b.level), away = P.all.length > LARGE ? steps.filter(isDone) : [];
+    return h('div.track', h('p', h('b', t.title), say(count(t))), steps.filter((s) => !away.includes(s)).map(row), away.length > 0 && fold('list-' + t.id, plural(away.length, 'done step'), away.map(row)));
+  }));
 }
 
-function steps() {
-  fill('steps', head('Steps', h('p', 'What each step is for, how we know it works, and what proved it.')), h('div.stack', P.tracks.map((t) => {
-    const done = t.steps.filter(isDone).sort((a, b) => (b.finished ?? 0) - (a.finished ?? 0)), rest = t.steps.filter((s) => !isDone(s)).sort((a, b) => a.level - b.level), key = 'track' + t.id;
-    const fold = done.length > 0 && h('details.fold', h('summary', plural(done.length, 'proven step')));
-    if (fold) {
-      const draw = () => { if (fold.open && fold.children.length === 1) fold.append(...done.map(stepRow)); };
-      fold.firstChild.dataset.k = key;
-      fold.open = ui.open.has(key) || done.some((s) => ui.open.has('step' + s.id)); draw();
-      fold.ontoggle = () => {
-        ui.open[fold.open ? 'add' : 'delete'](key);
-        if (fold.open) return draw();
-        for (const s of done) ui.open.delete('step' + s.id); // an open row would open the fold again at the next refresh
-        fold.replaceChildren(fold.firstChild);
-      };
-    }
-    return h('div.glass.list', h('div.lhead', h('h3', t.title), say(count(t))), rest.map(stepRow), fold);
-  })));
-}
-const count = (t) => { const live = t.steps.filter(isLive); return `${live.filter(isDone).length} of ${live.length} proven`; };
-
-const isArch = (c) => c.kind === 'architecture' && !c.replacedBy;
-function arch() {
-  const xs = P.newest.filter(isArch);
-  if (!xs.length) return fill('arch');
-  fill('arch', head('Architecture decisions', h('p', `How it is built, and why. ${xs.length} in force.`)), h('div.glass.list', xs.slice(0, ui.show.arch).map((c) => decRow(c, 'arch')), pager('arch', xs.length, arch)));
-}
-
-const FILTERS = { lane: 'Any step', kind: 'Any kind', by: 'By anyone', undo: 'Any undo cost' };
-function reset() { for (const k in FILTERS) $(k).value = ''; $('q').value = ''; ui.show.log = 40; }
-function choices() {
-  const names = { by: BY, undo: UNDO, lane: { project: 'The whole project' } }, order = [...P.steps.keys()];
-  for (const k in FILTERS) {
-    const n = new Map(), was = $(k).value;
-    for (const c of P.newest) if (c[k] && (ui.old || !c.replacedBy)) n.set(c[k], (n.get(c[k]) ?? 0) + 1);
-    $(k).replaceChildren(new Option(FILTERS[k], ''), ...[...n].sort((a, b) => (k === 'lane' ? order.indexOf(a[0]) - order.indexOf(b[0]) : b[1] - a[1]))
-      .map(([v, c]) => new Option(`${k === 'lane' && P.steps.has(v) ? `${v} ${P.steps.get(v).title}` : named(names[k] ?? {}, v)} (${c})`, v)));
-    $(k).value = n.has(was) ? was : '';
-  }
-}
-function log() {
-  const q = $('q').value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), exact = P.newest.find((c) => c.id.toLowerCase() === q);
-  const on = Object.keys(FILTERS).filter((k) => $(k).value), gone = P.newest.filter((c) => c.replacedBy).length;
-  const hit = P.newest.filter((c) => on.every((k) => c[k] === $(k).value) && (exact ? c === exact : (ui.old || !c.replacedBy) && words.every((w) => c.hay.includes(w))));
-  for (const k in FILTERS) $(k).classList.toggle('set', on.includes(k));
-  $('count').textContent = P.decs.size ? (on.length || q ? `${hit.length} of ${P.decs.size} decisions` : plural(hit.length, 'decision') + (gone && !ui.old ? ' in force' : '')) : '';
-  $('old').hidden = !gone; $('old').textContent = `${ui.old ? 'Hide' : 'Show'} ${gone} replaced`; $('old').setAttribute('aria-pressed', ui.old);
-  $('clear').hidden = !on.length && !q;
-  const out = []; let day;
-  for (const c of hit.slice(0, ui.show.log)) {
-    const d = c.at ? dayFmt.format(c.at) : 'No date';
-    if (d !== day) out.push(h('h3.day', (day = d)));
-    out.push(decRow(c, 'log'));
-  }
-  if (!hit.length) out.push(h('p.empty', P.decs.size ? 'No decision matches.' : 'No decisions yet.'));
-  const more = pager('log', hit.length, log);
-  $('decs').replaceChildren(...out, ...(more ? [more] : []));
-  $('log').hidden = false; $('filters').hidden = !P.decs.size;
-}
-
-// The graph: levels left to right, tracks as swimlanes. "small" leaves the titles out, so a phone sees the shape in one look.
+// The map: tracks are rows, levels are columns. Lines run only between columns and between rows, so none crosses a box.
 let G = null;
-const dag = $('dag'), scroller = $('scroll');
+const dag = $('dag'), scroller = $('scroll'), GAP = 28;
 function place(t) {
   const taken = [];
   t.rows = 1;
+  for (const s of t.steps) s.row = null;
   for (const s of [...t.steps].sort((a, b) => a.level - b.level)) {
     const mine = s.near.filter((p) => p.track === t && p.row != null), want = mine.length ? mine.reduce((n, p) => n + p.row, 0) / mine.length : 0;
     let best = 0, cost = Infinity;
     for (let r = 0; r <= t.rows; r++) {
       if (taken[s.level]?.has(r)) continue;
       let c = Math.abs(r - want) + (r === t.rows ? 1.5 : 0);
-      for (const p of mine) for (let l = p.level + 1; l < s.level; l++) if (taken[l]?.has(r)) c += 1; // the line would run under a step
+      for (const p of mine) for (let l = p.level + 1; l < s.level; l++) if (taken[l]?.has(r)) c += 1; // the line would need a detour
       if (c < cost) { cost = c; best = r; }
     }
     s.row = best; (taken[s.level] ??= new Set()).add(best); t.rows = Math.max(t.rows, best + 1);
   }
 }
-
-function graph() {
-  $('graph').hidden = !P.all.length;
-  if (!P.all.length) return (G = null);
-  const room = scroller.clientWidth || 1000, cols = 1 + Math.max(...P.all.map((s) => s.level)), wide = cols * 132 > room;
-  const small = ui.fit ?? innerWidth < 700, gap = small ? 9 : 24, cw = small ? Math.min(90, Math.max(56, room / cols)) : Math.min(230, Math.max(132, room / cols));
-  const nh = !small ? 80 : P.all.some((s) => s.tally) ? 38 : 30, rg = small ? 8 : 11, top = small ? 27 : 31, W = Math.max(room, cols * cw), nodes = [], lanes = [], edges = svg('svg', { class: 'edges', 'aria-hidden': 'true' });
-  let y = 0;
-  for (const t of P.tracks) {
-    place(t);
-    const high = top + t.rows * (nh + rg) + 2, lane = h('div.lane', h('p', t.title, say(count(t))));
-    Object.assign(lane.style, { top: y + 'px', height: high + 'px', width: W + 'px' });
-    lanes.push(lane);
-    for (const s of t.steps) { s.x = gap / 2 + s.level * cw; s.y = y + top + s.row * (nh + rg); }
-    y += high + 7;
+// A line through the points, with round corners.
+function path(points) {
+  const p = points.filter(([x, y], i) => !i || x !== points[i - 1][0] || y !== points[i - 1][1]);
+  let d = `M${p[0]}`;
+  for (let i = 1; i < p.length - 1; i++) {
+    const [[ax, ay], [bx, by], [cx, cy]] = p.slice(i - 1, i + 2), r = Math.min(7, Math.hypot(bx - ax, by - ay) / 2, Math.hypot(cx - bx, cy - by) / 2);
+    const at = (x, y) => [bx + Math.sign(x - bx) * r, by + Math.sign(y - by) * r];
+    d += `L${at(ax, ay)}Q${p[i]} ${at(cx, cy)}`;
   }
-  G = { W, H: y - 7, w: cw - gap, nh, room };
-  for (const s of P.all) {
-    for (const p of s.near) {
-      const x1 = p.x + G.w, y1 = p.y + nh / 2, y2 = s.y + nh / 2, dx = Math.max(gap, (s.x - x1) / 2);
-      const e = svg('path', { d: `M${x1} ${y1}C${x1 + dx} ${y1} ${s.x - dx} ${y2} ${s.x} ${y2}`, class: 'e' + (p.track === s.track ? '' : s.level - p.level > 3 ? ' far' : ' x') });
-      e.ends = [p, s]; edges.append(e);
+  return d + `L${p.at(-1)}`;
+}
+function map() {
+  const small = phone.matches, rail = small ? 0 : 138, pad = small ? 8 : 12, top = small ? 32 : 8, room = scroller.clientWidth || 1000;
+  const shut = (t) => P.all.length > LARGE && !ui.open.has('track-' + t.id) && !t.steps.some(isOpen);
+  const shown = P.tracks.filter((t) => !shut(t)).flatMap((t) => t.steps), levels = [...new Set(shown.map((s) => s.level))].sort((a, b) => a - b);
+  const cw = Math.min(236, Math.max(170, (room - rail - 2 * pad + GAP) / Math.max(1, levels.length))), w = cw - GAP, W = Math.max(room, rail + 2 * pad + levels.length * cw - GAP);
+  const edges = svg('svg', { class: 'edges', 'aria-hidden': 'true' });
+  for (const s of P.all) s.el = null;
+  for (const s of shown) {
+    const b = s.el = button('node.' + s.look, null, () => openItem(s.to), { tabindex: -1, 'data-k': 'node-' + s.id });
+    b.append(say(icon(s.look), h('b.t', s.title)), ...(s.tally ? [h('span.foot', say(s.tally), s.stuck > 0 && h('b.stuck', `${s.stuck} blocked`)), share(s)] : []));
+    b.setAttribute('aria-label', [s.title, named(STATUS, s.status), s.tally && s.tally + ' parts done', s.stuck && s.stuck + ' blocked'].filter(Boolean).join(', '));
+    b.step = s;
+  }
+  for (const t of P.tracks) {
+    const big = P.all.length > LARGE && !t.steps.some(isOpen), turn = () => { ui.open[shut(t) ? 'add' : 'delete']('track-' + t.id); map(); refocus('x-dag track-' + t.id); };
+    t.el = h('div.lane' + (shut(t) ? '.shut' : ''), h('div', h('b', t.title), say(count(t)), big && button('more', shut(t) ? 'Show' : 'Fold', turn, { 'data-k': 'track-' + t.id, 'aria-label': `${shut(t) ? 'Show' : 'Fold'} the steps of ${t.title}` })));
+  }
+  dag.style.setProperty('--w', w + 'px');
+  dag.replaceChildren(...P.tracks.map((t) => t.el), edges, ...shown.map((s) => s.el));
+  for (const s of shown) s.h = s.el.offsetHeight;
+
+  let y = 0; const lines = [];
+  for (const t of P.tracks) {
+    let at = y + top;
+    if (!shut(t)) {
+      place(t);
+      for (let r = 0; r < t.rows; r++) {
+        const mine = t.steps.filter((s) => s.row === r), high = Math.max(44, ...mine.map((s) => s.h)), line = { over: at - 5, mid: at + high / 2, under: at + high + 5, on: new Set() };
+        for (const s of mine) { Object.assign(s, { col: levels.indexOf(s.level), y: at, h: high, line }); s.x = rail + pad + s.col * cw; line.on.add(s.col); }
+        lines.push(line); at += high + 10;
+      }
+      at -= 2;
+    } else at = y;
+    const high = Math.max(at - y, t.el.firstChild.offsetHeight + 2);
+    Object.assign(t.el.style, { top: y + 'px', height: high + 'px', width: W + 'px' });
+    y += high + 6;
+  }
+  G = { W, H: y - 6, w, room, shown };
+  for (const s of shown) Object.assign(s.el.style, { left: s.x + 'px', top: s.y + 'px', height: s.h + 'px' });
+
+  const arrow = (id, color) => {
+    const m = svg('marker', { id, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' });
+    m.append(svg('path', { d: 'M1.5 1.2L7 4L1.5 6.8', fill: 'none', stroke: color, 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    return m;
+  };
+  edges.append(arrow('x-tip', 'var(--edge)'), arrow('x-tip-on', 'var(--accent)'));
+  // In a gap between two columns, each step's lines run upright on one track of their own.
+  const slots = new Map(), slot = (col, key) => {
+    const used = slots.get(col) ?? slots.set(col, new Map()).get(col);
+    if (!used.has(key)) used.set(key, used.size % 4);
+    return 6 + 4 * used.get(key);
+  };
+  const ends = shown.flatMap((s) => s.near.filter((p) => shown.includes(p)).map((p) => [p, s])).sort(([a, b], [c, d]) => (a.track !== b.track) - (c.track !== d.track));
+  for (const [p, s] of ends) {
+    const from = [p.x + w, p.line.mid], to = [s.x - 1, s.line.mid], next = s.col === p.col + 1, a = from[0] + slot(p.col, next && p.track !== s.track && s.near.length > 1 ? s : p);
+    const free = (l) => { for (let c = p.col + 1; c < s.col; c++) if (l.on.has(c)) return false; return s.col > p.col; };
+    let points = [from, [a, from[1]], [a, to[1]], to];
+    if (!next) {
+      const b = s.x - GAP + slot(s.col - 1, s), ways = [lines[0].over, ...lines.map((l) => l.under)].map((y) => ({ y, bend: 1 }));
+      for (const l of new Set([p.line, s.line])) if (free(l)) ways.push({ y: l.mid, bend: 0 });
+      const cost = (v) => Math.abs(v.y - from[1]) + Math.abs(v.y - to[1]) + 14 * v.bend, best = ways.reduce((m, v) => (cost(v) < cost(m) ? v : m)).y;
+      points = best === from[1] ? [from, [b, best], [b, to[1]], to] : best === to[1] ? [from, [a, from[1]], [a, best], to] : [from, [a, from[1]], [a, best], [b, best], [b, to[1]], to];
     }
-    const b = button('node.' + s.look, null, () => openItem(s.id)), name = `${s.id} ${s.title} (${named(STATUS, s.status)}${s.tally && `, ${s.tally} parts proven`})`;
-    b.append(say(icon(s.look), h('b', s.id)), ...(s.tally ? [h('small', s.tally), h('em', s.title), share(s)] : [h('em', s.title)]));
-    set(b, { title: name, 'aria-label': name, tabindex: -1, 'data-k': 'node' + s.id });
-    Object.assign(b.style, { left: s.x + 'px', top: s.y + 'px', width: G.w + 'px', height: nh + 'px' });
-    b.step = s; s.el = b; nodes.push(b);
+    const e = svg('path', { d: path(points.reverse()), class: p.track === s.track ? 'e' : 'e x' }); // from its end, so that dotted lines that meet share their dots
+    e.ends = [p, s]; edges.append(e);
   }
   set(edges, { width: W, height: G.H });
-  dag.className = 'dag' + (small ? ' small' : '');
-  dag.replaceChildren(...lanes, edges, ...nodes);
-  const first = P.all.filter(isBusy).sort((a, b) => a.level - b.level)[0];
-  (P.steps.get(ui.item)?.el ?? first?.el ?? nodes[0]).tabIndex = 0;
-  pad();
-  if (!ui.scrolled) { ui.scrolled = true; scroller.scrollLeft = first && first.x + 2 * cw > room ? (first.level - 1) * cw + gap / 2 - 26 : 0; fade(); }
-  $('fit').hidden = !wide && !small; $('fit').textContent = small ? 'Show the titles' : 'Fit the width';
-  $('hint').textContent = (W > room + 1 ? 'Scroll sideways to follow it. ' : '') + 'Pick a step to see what it needs, what it unblocks and its proof.';
+  const first = shown.filter((s) => s.look === 'working' || s.look === 'blocked').sort((a, b) => a.col - b.col)[0];
+  const now = P.steps.get(ui.item)?.el ?? first?.el ?? shown[0]?.el;
+  if (now) now.tabIndex = 0;
+  widen();
+  if (!ui.scrolled) { ui.scrolled = true; scroller.scrollLeft = first && first.x + 2 * cw > room ? (first.col - 1) * cw : 0; }
   light();
 }
-function light(s = P.steps.get(ui.item)) {
-  const near = s && new Set([s, ...walk(s, 'needs'), ...walk(s, 'kids')]), up = s && walk(s, 'needs').add(s), down = s && walk(s, 'kids').add(s);
+function light(s = P.steps.get(ui.item) ?? P.parts.get(ui.item)?.step) {
+  const up = s && walk(s, 'needs').add(s), down = s && walk(s, 'kids').add(s), near = (x) => !!s && (up.has(x) || down.has(x));
   dag.classList.toggle('lit', !!s);
-  for (const b of dag.querySelectorAll('.node')) { b.classList.toggle('on', !!near?.has(b.step)); b.classList.toggle('sel', b.step.id === ui.item); }
-  for (const { ends: [a, b], classList } of dag.querySelectorAll('.e')) classList.toggle('on', !!s && ((up.has(a) && up.has(b)) || (down.has(a) && down.has(b))));
+  for (const b of dag.querySelectorAll('.node')) { b.classList.toggle('on', near(b.step)); b.classList.toggle('sel', !!ui.item && b.step === (P.steps.get(ui.item) ?? P.parts.get(ui.item)?.step)); }
+  for (const t of P.tracks) t.el?.classList.toggle('on', t.el.classList.contains('shut') && t.steps.some(near));
+  for (const e of dag.querySelectorAll('.e')) {
+    const [a, b] = e.ends, on = !!s && ((up.has(a) && up.has(b)) || (down.has(a) && down.has(b)));
+    e.classList.toggle('on', on); e.setAttribute('marker-start', `url(#x-tip${on ? '-on' : ''})`);
+  }
 }
 const nodeAt = (e) => e.target.closest?.('.node')?.step;
 dag.onpointerover = (e) => { if (e.pointerType === 'mouse') light(nodeAt(e)); };
@@ -870,104 +724,205 @@ dag.onkeydown = (e) => {
   if (!s || dx == null) return;
   e.preventDefault();
   let best = null, cost = Infinity;
-  for (const n of P.all) {
+  for (const n of G.shown) {
     const a = (n.x - s.x) * dx + (n.y - s.y) * dy, off = Math.abs((n.x - s.x) * dy) + Math.abs((n.y - s.y) * dx);
     if (a > 0 && a + 3 * off < cost) { cost = a + 3 * off; best = n; }
   }
   if (best) { s.el.tabIndex = -1; best.el.tabIndex = 0; best.el.focus(); }
 };
-$('fit').onclick = () => { ui.fit = !dag.classList.contains('small'); ui.scrolled = false; graph(); };
 // Fades the side that has more to scroll to.
-const fade = () => {
-  const { scrollLeft: left, clientWidth, scrollWidth, style } = scroller;
-  style.setProperty('--l', left > 4 ? '26px' : '0px'); style.setProperty('--r', left + clientWidth < scrollWidth - 4 ? '26px' : '0px');
-};
-scroller.onscroll = fade;
-new ResizeObserver(() => { if (G && scroller.clientWidth !== G.room) graph(); }).observe(scroller);
+scroller.onscroll = () => scroller.style.setProperty('--r', scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 4 ? '30px' : '0px');
+new ResizeObserver(() => requestAnimationFrame(() => { if (G && scroller.clientWidth !== G.room) map(); })).observe(scroller);
 
-const panel = $('panel');
-// While the panel covers the right side of the graph, the graph gets that much more room to scroll.
-function pad() {
-  if (!G) return;
-  const covered = !panel.hidden && innerWidth > 700 ? Math.max(0, scroller.getBoundingClientRect().right - panel.offsetLeft + 14) : 0;
-  dag.style.height = G.H + 'px'; dag.style.width = G.W + covered + 'px';
-  fade();
+const tag = (label, cls = '') => h('span.tag' + cls, label);
+function decRow(c) {
+  const tags = [c.replacedBy && tag('Replaced'), PILLS.open[1](c) && tag('Waiting on you', '.own'), c.by === 'owner' && tag('Your call', '.me'), c.hard && tag('Hard to change', '.hard'), c.step && tag(c.step.title)];
+  const a = h('a.row.dec' + (c.replacedBy ? '.gone' : ''), h('b', c.name), say(c.by === 'open' && h('i', 'Using for now: '), c.pick), h('span.tags', tags.filter(Boolean).slice(0, 2)), c.at ? time(c.at) : say());
+  a.href = '#' + encodeURIComponent(c.to); a.dataset.k = 'log-' + c.id;
+  return a;
 }
-// Where the reader is in a scrolled view, as plain values that outlive its elements: one element in sight, and how high it stands.
-const page = document.documentElement, box = (e) => e.getBoundingClientRect(), nameOf = (e) => e.dataset.k || e.id || e.textContent;
+function choices() {
+  const was = $('track').value, now = P.newest.filter((c) => ui.old || !c.replacedBy), of = (t) => now.filter((c) => c.track === t).length, whole = of(null);
+  $('track').hidden = P.decs.size <= 25;
+  $('track').replaceChildren(new Option('All tracks', ''), ...P.tracks.filter(of).map((t) => new Option(`${t.title} (${of(t)})`, 'track-' + t.id)), ...(whole ? [new Option(`The whole project (${whole})`, 'project')] : []));
+  $('track').value = was;
+  if ($('track').selectedIndex < 0 || $('track').hidden) $('track').value = '';
+}
+function log() {
+  const words = $('q').value.toLowerCase().split(/\s+/).filter(Boolean), track = $('track').value, gone = P.newest.filter((c) => c.replacedBy).length;
+  const now = P.newest.filter((c) => ui.old || !c.replacedBy), hit = now.filter((c) => PILLS[ui.pill][1](c) && (!track || (c.track ? 'track-' + c.track.id : 'project') === track) && words.every((w) => c.hay.includes(w)));
+  $('pills').replaceChildren(...Object.entries(PILLS).map(([k, [label, test]]) => {
+    const n = now.filter(test).length;
+    return button('pill', [label, k !== 'all' && h('small', n)], () => { ui.pill = k; fresh(); refocus('x-pills pill-' + k); }, { 'aria-pressed': ui.pill === k, 'data-k': 'pill-' + k });
+  }));
+  $('count').textContent = hit.length === now.length ? plural(now.length, 'decision') : `${hit.length} of ${plural(now.length, 'decision')}`;
+  $('old').hidden = !gone; $('old').textContent = `${ui.old ? 'Hide' : 'Show'} ${gone} replaced`;
+  const group = (key, title, xs) => {
+    const more = Math.min(25, xs.length - ui.show[key]);
+    return xs.length > 0 && h('div', title && h('h3', title), xs.slice(0, ui.show[key]).map(decRow), more > 0 && h('div.pager', button('pill', `Show ${more} more`, () => {
+      const at = ui.show[key];
+      ui.show[key] += 25; log(); refocus('x-decs log-' + xs[at].id);
+    }, { 'data-k': 'more-' + key })));
+  };
+  const arch = hit.filter((c) => c.arch), rest = hit.filter((c) => !c.arch);
+  $('decs').replaceChildren(...[group('arch', 'Architecture', arch), group('rest', arch.length ? 'Everything else' : '', rest)].filter(Boolean), ...(hit.length ? [] : [h('p.empty', P.decs.size ? 'No decision matches.' : 'No decisions yet.')]));
+  $('log').hidden = false; $('find').hidden = !P.decs.size;
+}
+const fresh = () => { ui.show = { arch: ROWS, rest: ROWS }; log(); };
+
+function report() {
+  const r = P.report, open = P.live.length - P.done.length;
+  if (!r) return P.promises.length ? fill('report', head('Promises', 'What has to be true at the end.'), h('div.glass.report', h('ul.dots', P.promises.map((p) => h('li', p.text))))) : fill('report');
+  const words = (v) => list(v).map(txt).filter(Boolean), num = (v) => (Number.isFinite(v) ? v : null), usd = (v) => '$' + v.toFixed(2);
+  const bullets = (title, v, none = 'Nothing noted.') => h('div', h('h3', title), words(v).length ? h('ul.dots', words(v).map((x) => h('li', x))) : h('p.mut', none));
+
+  // Undefined: the report does not say. Null or empty: nothing is a stand-in.
+  const standIn = (v) => (v === undefined ? 'not stated' : [v].flat().map((x) => txt(x) || (x ? 'yes' : '')).filter(Boolean).join(' '));
+  const promise = (p) => h('li.promise', h('span', mark(p.met), ' ', met(p.met)), h('div', h('h3', P.promises.find((q) => q.id === p.id)?.text || 'A promise the plan does not list'),
+    h('p', h('b', 'How we know: '), url(p.proof) ? link(p.proof) : p.proof || 'Nothing recorded.'), standIn(p.sim) && h('p.own', 'Still a stand-in: ' + standIn(p.sim))));
+
+  const lanes = list(r.lanes).filter((l) => txt(l.lane)), cells = (...kids) => h('tr', kids.map((k) => h('td', k)));
+  const total = (k, show) => (lanes.some((l) => num(l[k]) === null) ? 'at least ' : '') + show(lanes.reduce((n, l) => n + (num(l[k]) ?? 0), 0));
+  const hours = total('hours', (n) => Math.round(n * 10) / 10), cost = total('usd', usd);
+  const table = () => h('table',
+    h('thead', h('tr', ['Lane', 'Pull requests', 'Hours', 'Cost'].map((t) => set(h('th', t), { scope: 'col' })))),
+    h('tbody', lanes.map((l) => cells(inWords(txt(l.lane)), list(l.prs).length, num(l.hours) ?? 'unknown', num(l.usd) === null ? 'unknown' : usd(l.usd)))),
+    h('tfoot', cells('Total', lanes.reduce((n, l) => n + list(l.prs).length, 0), hours, cost)));
+
+  const audit = obj(r.audit), by = txt(audit.by), at = ms(audit.at), skipped = audit.not_rerun;
+  const unlisted = !by ? 'No audit recorded.' : Array.isArray(skipped) && !skipped.length ? 'Nothing: every check ran again.' : 'Not stated.';
+  fill('report', head('Promises and report', 'What works for real, and what is still a stand-in.'), h('div.glass.report',
+    h('div', para(txt(r.outcome), '.lead'), open > 0 && h('p', icon('ask'), ` Not finished: ${plural(open, 'step')} ${open === 1 ? 'is' : 'are'} still open.`)),
+    promises().length > 0 && h('ul', promises().map(promise)),
+    h('div.cols', bullets('What went well', r.went_well), bullets('What went badly', r.went_badly), bullets('What is left', r.left)),
+    h('div', bullets('What the audit could not check again', skipped, unlisted), by && h('p.meta', say('Audited by: ' + by), at && say(time(at, 'on')))),
+    lanes.length > 0 && fold('cost', `Time and cost by lane: ${hours} hours, ${cost}`, table())));
+}
+
+const block = (title, ...kids) => { const k = kids.flat().filter(Boolean); return k.length ? h('div', h('h4', title), ...k) : null; };
+function technical(s) {
+  const rows = [s, ...s.parts].flatMap((x) => {
+    const of = [x.command && (url(x.command) ? link(x.command) : h('code', x.command)), x.commit && ['commit ', set(h('code', x.commit.slice(0, 10)), { title: x.commit })],
+      x.worker && ['lane ', h('code', x.worker)], x.tier && ['planning ', h('code', x.tier)]].filter(Boolean);
+    return of.length ? [h('p', x !== s && h('b', x.title + ': '), of.flatMap((k, i) => [i ? ', ' : '', k].flat()))] : [];
+  });
+  return rows.length > 0 && fold('tech-' + s.id, 'Technical details', h('div.tech', rows));
+}
+function partRow(p) {
+  const li = h('li.' + p.look + (p.id === ui.item ? '.here' : ''), icon(p.look), h('span.t', p.title), h('em', named(STATUS, p.status), isDone(p) && p.finished && [' ', time(p.finished)]),
+    para(p.result), para(p.note), isOpen(p) && [p.gate && h('p.mut', 'How we check it: ' + p.gate), waits(p).length > 0 && h('p.mut', 'Waits for: ' + waits(p).map((q) => q.title).join(', ')), p.eta && h('p.mut', 'Expected: ' + p.eta)],
+    p.step.decs.some((c) => c.part === p) && chips(p.step.decs.filter((c) => c.part === p)));
+  li.id = 'x-part-' + p.id;
+  return li;
+}
+function stepBody(s) {
+  const next = s.kids.filter((k) => k.near.includes(s)), took = s.started && s.finished > s.started && span(s.finished - s.started), decs = s.decs.filter((c) => !c.part);
+  return [h('div', h('h3', s.title), h('p.meta', isDone(s) ? s.finished && say('Done ', time(s.finished)) : s.started && isLive(s) && say('Started ', time(s.started)), isDone(s) && took && say('Took ' + took), isOpen(s) && s.eta && say('Expected: ' + s.eta))),
+    !isDone(s) && para(s.note, '.note.' + s.look),
+    block('Why it matters', para(s.intent)),
+    isLive(s) && block('How we check it', para(s.gate) || h('p.mut', 'Not written yet.')),
+    isLive(s) && block('How we know', isDone(s) ? para(s.result || 'Nothing recorded.', '.note.done') : h('p.mut', 'Not checked yet.')),
+    s.parts.length > 0 && block('Parts' + (s.tally && `: ${s.tally} done`) + (s.stuck ? `, ${s.stuck} blocked` : ''), s.tally && share(s), h('ul.parts', s.parts.map(partRow))),
+    block('Waits for', s.near.length ? chips(s.near) : h('p.mut', 'Nothing.')),
+    next.length > 0 && block('Unlocks', chips(next)),
+    decs.length > 0 && block('Decisions', chips(decs.slice(0, 6)), decs.length > 6 && button('more', `All ${s.decs.length} in the list`, () => decisionsOf(s))),
+    technical(s)];
+}
+function decisionsOf(s) {
+  closeSheet();
+  ui.pill = 'all'; $('track').value = ''; $('q').value = s.title; fresh();
+  $('log').scrollIntoView(); $('q').focus({ preventScroll: true });
+}
+function decBody(c) {
+  const open = c.by === 'open', voted = (v) => c.options.find((o) => o.id && o.id === txt(v))?.text ?? { unavailable: 'did not answer', 'not counted': 'not counted' }[txt(v)] ?? 'no answer';
+  return [h('div', h('p.kick', c.name), h('h3', c.question || c.name)),
+    open && !c.replacedBy && h('p.note.own', 'Not settled yet. We build on the marked option until you answer in the chat.'),
+    c.options.length > 0 && h('ul.opts', [...c.options].sort((a, b) => (b === c.won) - (a === c.won)).map((o) => h('li.opt' + (o === c.won ? '.win' : '') + (o === c.won && open ? '.tmp' : ''),
+      h('b', o === c.won && icon(open ? 'partly' : 'done'), o === c.won ? (open ? 'Using for now' : 'Chosen') : open ? 'Other option' : 'Not chosen'), h('p', o.text), o !== c.won && o.not && h('p.mut', 'Why not: ' + o.not)))),
+    block(open ? 'Why this one for now' : 'Why this choice', para(c.why)),
+    block('How hard to change', para(named(UNDO, c.undo)), c.revisit && para('What would reopen it: ' + c.revisit)),
+    c.replacedBy && block('Replaced by', chips([c.replacedBy])), c.replaces && block('Replaces', chips([c.replaces])),
+    c.step && block('Related step', chips([c.step, c.part].filter(Boolean))),
+    c.votes.length > 0 && fold('votes-' + c.id, 'Voting details', h('div.tech', c.votes.map(([who, v]) => h('p', h('b', inWords(who) + ': '), voted(v)))))];
+}
+
+const sheet = $('sheet'), scrim = $('scrim');
+// While the sheet covers the right side of the map, the map gets that much more room to scroll.
+function widen() {
+  if (!G) return;
+  const covered = !sheet.hidden && !phone.matches ? Math.max(0, scroller.getBoundingClientRect().right - sheet.offsetLeft + 14) : 0;
+  dag.style.height = G.H + 'px'; dag.style.width = G.W + covered + 'px';
+  scroller.onscroll();
+}
+// Where the reader is in a scrolled view, as plain values that outlive its elements: one element in sight, and how high it stands in that view.
+const page = document.documentElement, box = (e) => e.getBoundingClientRect(), stands = (e, view) => box(e).top - (view === page ? 0 : box(view).top), nameOf = (e) => e.dataset.k || e.id || e.textContent;
 const marks = (view) => [...view.querySelectorAll(view === page ? 'main [data-k], #x-report h3' : '.parts > li')];
 function readingPlace(view) {
-  const inSight = (e) => (view === page ? box(e).top > 60 && box(e).top < innerHeight : box(e).bottom > box(view).top && box(e).top < box(view).bottom);
-  const e = view.scrollTop > 0 && marks(view).find(inSight);
-  return { top: view.scrollTop, name: e && nameOf(e), y: e && box(e).top };
+  const [from, to] = view === page ? [60, innerHeight] : [box(view).top, box(view).bottom], all = view.scrollTop > 0 ? marks(view) : [];
+  const e = all.find((e) => box(e).top >= from && box(e).top < to) ?? all.find((e) => box(e).top < from && box(e).bottom > from);
+  return { top: view.scrollTop, name: e && nameOf(e), y: e && stands(e, view) };
 }
 function putBack(view, { top, name, y }) {
   view.scrollTo({ top, behavior: 'instant' });
   const e = name && marks(view).find((e) => nameOf(e) === name);
-  if (e) view.scrollBy({ top: box(e).top - y, behavior: 'instant' });
+  if (e) view.scrollBy({ top: stands(e, view) - y, behavior: 'instant' });
 }
-function drawPanel() {
-  const s = P.steps.get(ui.item), c = P.decs.get(ui.item);
-  if (!s && !c) return closePanel();
-  const was = panel.shown === ui.item && panel.lastChild && readingPlace(panel.lastChild);
-  const body = set(h('div.pbody', h('h3', s ? s.title : c.question), s ? stepBody(s, 'panel') : decBody(c)), { tabindex: 0, 'data-k': 'body' });
-  panel.hidden = false;
-  panel.replaceChildren(h('div.phead', copyId(ui.item),
-    s ? [icon(s.look), named(STATUS, s.status)] : c.by === 'open' ? 'Still open' : 'Decided by: ' + decider(c).toLowerCase(),
-    s && button('btn', 'In the graph', () => inGraph(s)), button('btn', 'Close', () => closePanel(true))), body);
-  panel.shown = ui.item;
+// On a phone the sheet covers the page, so nothing behind it can be reached; on a laptop the page stays in use.
+function cover() {
+  const on = !sheet.hidden && phone.matches;
+  scrim.hidden = !on; sheet.ariaModal = on ? 'true' : null;
+  for (const e of document.querySelectorAll('header, nav, main, footer')) e.inert = on;
+}
+function drawSheet() {
+  const x = find(ui.item), s = x?.step && x.look ? x.step : x;
+  if (!s) return closeSheet();
+  const was = sheet.shown === ui.item && sheet.lastChild && readingPlace(sheet.lastChild);
+  const body = set(h('div.body', s.look ? stepBody(s) : decBody(s)), { tabindex: 0, 'data-k': 'body' });
+  const state = s.look ? [icon(s.look), h('b', named(STATUS, s.status)), say('· ' + s.track.title)]
+    : [icon(PILLS.open[1](s) ? 'ask' : 'done'), h('b', s.replacedBy ? 'Replaced' : s.by === 'open' ? 'Waiting on you' : s.by === 'owner' ? 'Your call' : 'Settled by the panel'), s.at && say('· ', time(s.at, 'on'))];
+  sheet.hidden = false;
+  sheet.replaceChildren(h('div', ...state, button('pill', 'Close', () => closeSheet(true))), body);
+  sheet.shown = ui.item;
   if (was) putBack(body, was);
 }
 let opener = null;
 const address = (to) => { try { history.replaceState(null, '', to); } catch { /* some embedded pages forbid it */ } };
 function openItem(to) {
-  const p = P.steps.has(to) ? null : P.parts.get(to), id = p ? p.step.id : to;
-  if (!P.steps.has(id) && !P.decs.has(id)) return false;
-  if (panel.hidden) { const e = focused(); opener = { e, at: spot(e) }; }
-  ui.item = id; ui.part = p?.id;
-  drawPanel(); pad(); light();
-  address('#' + encodeURIComponent(ui.part ?? id));
-  panel.focus({ preventScroll: true });
-  if (p) $('panel-' + p.id).scrollIntoView({ block: 'center' });
-  if (P.steps.has(id)) reveal(P.steps.get(id));
+  const x = find(to), from = focused();
+  if (!x) return false;
+  if (!sheet.contains(from)) opener = { e: from, at: spot(from) };
+  ui.item = to;
+  drawSheet(); cover(); widen(); light();
+  address('#' + encodeURIComponent(to));
+  sheet.focus({ preventScroll: true });
+  if (x.look && x.step) $('part-' + x.id).scrollIntoView({ block: 'center' });
+  else if (x.el) reveal(x);
   return true;
 }
-function closePanel(back) {
-  ui.item = ui.part = null; panel.hidden = true; panel.replaceChildren();
-  pad();
-  light();
+function closeSheet(back) {
+  ui.item = null; sheet.hidden = true; sheet.replaceChildren();
+  cover(); widen(); light();
   address(location.pathname + location.search);
   if (back && opener) opener.e.isConnected ? opener.e.focus() : refocus(opener.at);
 }
-const inGraph = (s) => { s.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }); reveal(s); };
-// Brings a step's place in the graph out from under the panel, only when the graph is on the screen already.
+// Brings a step's box out from under the sheet.
 function reveal(s) {
-  const a = s.el.getBoundingClientRect(), box = scroller.getBoundingClientRect(), p = panel.getBoundingClientRect(), side = innerWidth > 700;
-  const right = Math.min(box.right, side && !panel.hidden ? p.left : box.right) - 12;
-  if (a.right > right) scroller.scrollLeft += a.right - right; else if (a.left < box.left + 12) scroller.scrollLeft -= box.left + 12 - a.left;
-  if (!side && box.top < innerHeight && box.bottom > 0 && a.bottom > p.top) scrollBy({ top: a.bottom - p.top + 16, behavior: 'instant' });
+  if (!G || phone.matches) return;
+  const a = box(s.el), view = box(scroller), right = Math.min(view.right, sheet.offsetLeft) - 12;
+  if (a.left < view.left + 150 || a.right > right) scroller.scrollLeft += Math.min(a.right - right, a.left - view.left - 150);
 }
 const hash = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ''; } };
 addEventListener('hashchange', () => { if (P) openItem(hash()); });
-document.addEventListener('click', (e) => { // a reference opens the panel without adding a step to the browser's history
-  const a = e.target.closest('a[href^="#"]');
-  if (P && a && !a.closest('nav') && !e.ctrlKey && !e.metaKey && openItem(decodeURIComponent(a.getAttribute('href').slice(1)))) e.preventDefault();
+document.addEventListener('click', (e) => {
+  const path = e.composedPath(), a = path.find((n) => n.matches?.('a[href^="#"]')); // the path holds also what this click's own handler just redrew
+  if (!P) return;
+  if (a && !a.closest('nav') && !e.ctrlKey && !e.metaKey && openItem(decodeURIComponent(a.getAttribute('href').slice(1)))) return e.preventDefault();
+  if (!sheet.hidden && !path.includes(sheet) && !path.some((n) => n.matches?.('#x-scroll button, .ask button')) && !String(getSelection())) closeSheet();
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) closePanel(true); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(true); });
+phone.onchange = () => { if (P) { plan(); cover(); } };
 
-const store = (v) => { try { if (v === undefined) return localStorage.getItem('orchestrate-theme'); localStorage.setItem('orchestrate-theme', v); } catch { /* storage may be blocked */ } };
-let theme = 'auto';
-const paint = (t) => {
-  const root = document.documentElement;
-  theme = t; $('theme').textContent = 'Theme: ' + t;
-  if (t === 'auto') delete root.dataset.theme; else root.dataset.theme = t;
-};
-if (['light', 'dark'].includes(store())) paint(store());
-$('theme').onclick = () => { paint({ auto: 'light', light: 'dark', dark: 'auto' }[theme]); store(theme); };
-
-$('q').oninput = () => { ui.show.log = 40; log(); };
-for (const k in FILTERS) $(k).onchange = () => { ui.show.log = 40; log(); };
-$('clear').onclick = () => { reset(); log(); $('q').focus(); };
+$('q').oninput = $('track').onchange = fresh;
 $('old').onclick = () => { ui.old = !ui.old; choices(); log(); };
 
 // Names an element so that a redraw can find its successor: its id, or the nearest one with its key, address or words.
@@ -977,8 +932,8 @@ const refocus = (at) => { for (const e of document.querySelectorAll('a, button, 
 function draw(...files) {
   const had = focused(), at = spot(had), was = readingPlace(page);
   P = model(...files);
-  header(); needs(); report(); graph(); now(); steps(); arch(); choices(); log();
-  if (ui.item) drawPanel();
+  header(); needs(); plan(); choices(); log(); report();
+  if (ui.item) drawSheet();
   putBack(page, was);
   if (!had.isConnected) refocus(at);
 }
@@ -989,7 +944,7 @@ async function read(name) {
   const text = await r.text();
   if (r.ok) return /^\s*</.test(text) ? null : text;
   if (r.status === 404 || r.status === 403) return null;
-  throw new Error(`${name} answered ${r.status}`);
+  throw new Error(`the server answered ${r.status}`);
 }
 let texts = [], data = [], good = null, kept = null;
 async function load() {
@@ -1002,35 +957,34 @@ async function load() {
         try { v = JSON.parse(t); } catch {}
         if (v && typeof v === 'object' && Array.isArray(v) === (i === 1)) return v;
         // Only a report, or a log nobody wrote yet, may be missing, and only until it has been there once.
-        if (!i || data[i] || t !== null) throw new Error(`${FILES[i]} is missing or damaged`);
+        if (!i || data[i] || t !== null) throw new Error('a file is missing or damaged');
         return null;
       });
       const first = !P;
       draw(...next); data = next; texts = got; good = Date.now();
       if (first && kept) {
-        pad(); scroller.scrollLeft = kept.left;
-        if (ui.item) putBack(panel.lastChild, kept.panel);
+        cover(); widen(); scroller.scrollLeft = kept.left;
+        if (ui.item) putBack(sheet.lastChild, kept.sheet);
         putBack(page, kept.page); refocus(kept.focus);
-      } else if (first && openItem(hash()) && P.steps.has(ui.item)) inGraph(P.steps.get(ui.item));
+      } else if (first && openItem(hash()) && find(ui.item).el) { find(ui.item).el.scrollIntoView({ block: 'center', behavior: 'instant' }); reveal(find(ui.item)); }
     }
     good = Date.now();
   } catch (e) { problem = String(e.message ?? e); }
   $('stale').hidden = !problem;
   if (problem && good) $('stale').replaceChildren(h('b', 'Could not refresh. '), 'This is the data from ', time(good), '. Trying again every minute.');
-  else if (problem) { $('title').textContent = 'No data yet'; $('stale').textContent = `The project's data did not load (${problem}). Trying again every minute.`; }
+  else if (problem) { $('title').textContent = 'No data yet'; $('stale').textContent = `The project's data did not load: ${problem}. Trying again every minute.`; }
 }
 // A host that reloads the page for each new version hands the reader's state, plain JSON, from the old page to the new one.
 const hot = window.claude?.hot;
-hot?.snapshot(() => (!P ? { ...kept, theme } : { // no P: the next version came before this one could draw
-  ui: { ...ui, open: [...ui.open] }, fields: ['q', ...Object.keys(FILTERS)].map((k) => [k, $(k).value]), theme, left: scroller.scrollLeft,
-  panel: ui.item && readingPlace(panel.lastChild), page: readingPlace(page), focus: document.hasFocus() && focused() !== document.body && spot(focused()),
+hot?.snapshot(() => (!P ? kept : { // no P: the next version came before this one could draw
+  ui: { ...ui, open: [...ui.open] }, q: $('q').value, track: $('track').value, left: scroller.scrollLeft,
+  sheet: ui.item && readingPlace(sheet.lastChild), page: readingPlace(page), focus: document.hasFocus() && focused() !== document.body && spot(focused()),
 }));
 function start(state) {
   load(); setInterval(load, 6e4); // first, so that a state this version cannot read stops nothing: the first draw waits for the files
-  if (state?.theme) paint(state.theme);
   if (!state?.ui) return;
   Object.assign(ui, state.ui, { open: new Set(state.ui.open) });
-  for (const [k, v] of state.fields) { if (k in FILTERS) $(k).add(new Option('', v)); $(k).value = v; } // choices() keeps a value the data still has
+  $('q').value = state.q; $('track').add(new Option('', state.track)); $('track').value = state.track; // choices() keeps a track the data still has
   kept = state;
 }
 if (hot?.ready) hot.ready(start); else start(hot?.data);

@@ -1,117 +1,55 @@
 {
-  "outcome": "Members can reserve a tool, wait for one and get a reminder, and nobody can book a tool twice. The lockers work on the simulator only: the real one has not been opened yet, so the second promise is not proved.",
+  "outcome": "Members can reserve a tool, wait for one and get a reminder, and nobody can book a tool twice. The lockers work on a stand-in only: the real one has not been opened yet, so the second promise is not fully kept.",
   "promises": [
     {
-      "id": "P1",
+      "id": "one-holder-a-day",
       "met": "yes",
-      "proof": "200 pairs of requests sent at once, rerun from a clean copy: always one reservation. With the database rule removed, 31 pairs booked twice and the test failed.",
+      "proof": "200 pairs of requests sent at once from a clean copy: always one reservation. With the database rule removed, 31 pairs booked twice and the check failed.",
       "simulated": null
     },
     {
-      "id": "P2",
+      "id": "code-opens-once",
       "met": "partly",
       "proof": "Used, expired and foreign codes are refused, also across a restart.",
-      "simulated": "The locker itself: the simulator stands in until the maker's test account is renewed"
+      "simulated": "The locker itself, until the maker's test account is renewed."
     },
     {
-      "id": "P3",
+      "id": "no-mouse-needed",
       "met": "no",
-      "proof": "The date picker traps the keyboard, so a reservation cannot be finished without a mouse.",
+      "proof": "The date picker traps the keyboard, so a reservation cannot be finished without a mouse. The fix is in review.",
       "simulated": null
     }
   ],
   "went_well": [
     "The first path worked on the first evening, and every later step was built on it.",
-    "The audit caught a proof that had used the simulator."
+    "The audit caught a check that had used the stand-in instead of the real locker."
   ],
   "went_badly": [
-    "The lock in memory (D4) lasted six hours: nobody had asked how many servers the site runs on.",
-    "The locker maker's account expired in the middle of the work."
+    "The first guard against double booking lasted six hours: nobody had asked how many servers the site runs on.",
+    "The locker maker's test account expired in the middle of the work."
   ],
   "left": [
-    "Open the real locker (L2), then what happens when it is offline (L3).",
-    "Finish the reservation with a keyboard alone (R6).",
+    "Open the real locker, then build what a member sees when it is offline.",
+    "Finish a reservation with the keyboard alone.",
     "Run the audit again."
   ],
   "lanes": [
-    {
-      "lane": "foundations",
-      "prs": [
-        1
-      ],
-      "hours": 2.4,
-      "usd": 6.1
-    },
-    {
-      "lane": "locker-research",
-      "prs": [],
-      "hours": 1.5,
-      "usd": 1.2
-    },
-    {
-      "lane": "first-path",
-      "prs": [
-        2
-      ],
-      "hours": 5.4,
-      "usd": 14.8
-    },
-    {
-      "lane": "no-double",
-      "prs": [
-        3
-      ],
-      "hours": 14.5,
-      "usd": 22.35
-    },
-    {
-      "lane": "waiting-list",
-      "prs": [
-        5
-      ],
-      "hours": 4.6,
-      "usd": 9.7
-    },
-    {
-      "lane": "reminders",
-      "prs": [
-        6
-      ],
-      "hours": 1.6,
-      "usd": 2.9
-    },
-    {
-      "lane": "one-time-codes",
-      "prs": [
-        4,
-        7
-      ],
-      "hours": 25.7,
-      "usd": 31.4
-    },
-    {
-      "lane": "lost-code",
-      "prs": [
-        8
-      ],
-      "hours": 2.4,
-      "usd": 4.05
-    },
-    {
-      "lane": "real-locker",
-      "prs": [
-        9
-      ],
-      "hours": 6.2,
-      "usd": null
-    }
+    { "lane": "foundations", "prs": [1], "hours": 2.4, "usd": 6.1 },
+    { "lane": "locker-research", "prs": [], "hours": 1.5, "usd": 1.2 },
+    { "lane": "first-path", "prs": [2], "hours": 5.4, "usd": 14.8 },
+    { "lane": "double-booking", "prs": [3], "hours": 14.5, "usd": 22.35 },
+    { "lane": "waiting-list", "prs": [5], "hours": 4.6, "usd": 9.7 },
+    { "lane": "reminders", "prs": [6], "hours": 1.6, "usd": 2.9 },
+    { "lane": "one-time-codes", "prs": [4, 7], "hours": 25.7, "usd": 31.4 },
+    { "lane": "lost-code", "prs": [8], "hours": 2.4, "usd": 4.05 },
+    { "lane": "real-locker", "prs": [9], "hours": 6.2, "usd": null }
   ],
   "audit": {
-    "by": "A lead that built none of it, then Codex",
+    "by": "someone who built none of it, then a second reviewer",
     "at": "2026-12-17T09:05:00Z",
     "not_rerun": [
-      "F2: a research step, read again but not repeated",
-      "L2 on the real locker: no account"
+      "Locker service limits: research, read again but not repeated.",
+      "Real locker opens: the maker's test account has expired."
     ]
   }
 }
