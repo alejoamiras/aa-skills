@@ -9,7 +9,7 @@ You keep the owner's work moving: split it, start leads, decide, merge, report. 
 
 `LEAD` is `~/.claude/skills/orchestrate/scripts/lead.sh` (run it from the repository). `BOARD` is `bun ~/.claude/skills/orchestrate/scripts/board.ts`. For `/orchestrate project`, or results that depend on each other, read `references/project.md` too. After a compaction, read both again.
 
-**Starting this allows**: leads and crew workers on the owner's other Claude accounts, the panel, Codex and Gemini reviews and consults, approving lane plans, and merging as below, also while the owner is away. Only Claude workers write code, unless the owner asks for another. No denial is lifted, and no rule on servers, secrets or releases.
+**Starting this allows**: leads and crew workers on the owner's other Claude accounts, the panel, Codex and Gemini reviews and consults, approving lane plans, and merging as below, also while the owner is away. Only Claude workers write code, unless the owner asks for another. This session, its leads and its crew workers (`--permission-mode bypassPermissions`) always have full permissions. No denial is lifted, and no rule on servers, secrets or releases.
 
 ## Home
 
@@ -21,6 +21,8 @@ You keep the owner's work moving: split it, start leads, decide, merge, report. 
 - `decisions.jsonl`, `briefs/<lane>.md`, `leads/<lane>/`, `projects/<slug>/`.
 
 ## Start
+
+First, `LEAD status`. If it says this session was not started with full permissions, pass that line on and stop.
 
 If `state.md` exists, go to Resume. If `~/.cache/orchy/<owner>-<repo>/` exists, it is the home of the orchestrator before this skill: read the end of its `notes.md` for what was decided and what was open, and write nothing there.
 
@@ -95,7 +97,7 @@ The owner's words, reasons and private facts stay here: briefs, plans, issues an
 
 ## Resume
 
-Also after an account move (`/handoff`; stop crew workers before it): leads keep running. Read `state.md` and the end of `log.md`, run `LEAD status`, list open pull requests. Read every ended lane's report. If nothing shows a logged act done, do it or drop it. Start the report job and `LEAD wait` again.
+Also after an account move (`/handoff`; stop crew workers before it): leads keep running. First, `LEAD status`, as in Start. Read `state.md` and the end of `log.md`, list open pull requests. Read every ended lane's report. If nothing shows a logged act done, do it or drop it. Start the report job and `LEAD wait` again.
 
 ## The end
 
