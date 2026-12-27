@@ -155,8 +155,8 @@ async function decide(folder: string, file?: string) {
     const problems = decisionProblems(d, earlier);
     if (obj(d) && ("id" in d || "at" in d)) problems.push("id and at: leave them out, this command sets them");
     const out = join(folder, "site", "decisions.json");
-    refuse([...problems, ...rewritten(earlier, existsSync(out) ? json(out) : []), ...privateText("the decision", [inWords(d?.name), d])]);
-    const id = decisionId(d, earlier);
+    const id = decisionId(obj(d) ? d : {}, earlier);
+    refuse([...problems, ...rewritten(earlier, existsSync(out) ? json(out) : []), ...privateText("the decision", [id, d])]);
     const log = join(folder, "decisions.jsonl");
     // An editor may have dropped the last newline.
     const cut = existsSync(log) && !/(^|\n)$/.test(readFileSync(log, "utf8"));
@@ -257,7 +257,7 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
     const settled = !n || !text(old.gate) || n.gate === old.gate || fresh.some((d) => d.lane === old.id);
     need(settled, `${old.id}: its gate changed, and no settled decision with the lane ${old.id} was logged since the last build`);
   }
-  return [...p, ...rewritten(decisions, list(last?.decisions))];
+  return p;
 }
 
 function reportProblems(r: unknown, dag: Rec): string[] {
@@ -288,6 +288,7 @@ function build(folder: string, page: string) {
   const gone = !reported && existsSync(join(site, "report.json"));
   refuse([
     ...dagProblems(dag, decisions, last),
+    ...rewritten(decisions, existsSync(lastDecisions) ? json(lastDecisions) : []),
     ...(reported ? reportProblems(report, dag) : []),
     ...(gone ? ["report.json was published and is gone: put it back, corrected"] : []),
     ...privateText("the project's files", [dag, decisions, report]),

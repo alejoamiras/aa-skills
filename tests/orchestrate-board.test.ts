@@ -221,6 +221,9 @@ test("build refuses, says why, and leaves the last good site alone", () => {
     writeFileSync(join(f, "decisions.jsonl"), kept.join("\n") + "\n");
     expect(build(f).err).toContain(why);
   }
+  rmSync(join(f, "site/dag.json"));
+  expect(build(f).err).toContain("decision where-to-start: gone");
+  writeFileSync(join(f, "site/dag.json"), good);
   writeFileSync(join(f, "decisions.jsonl"), "");
   expect(board(["decide", f], JSON.stringify({ ...decision, name: "Where to start" })).err).toContain("decision where-to-start: gone");
   expect(readFileSync(join(f, "decisions.jsonl"), "utf8")).toBe("");

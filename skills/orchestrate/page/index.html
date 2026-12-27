@@ -447,7 +447,7 @@ const item = (n) => {
   return {
     id, to: id, title: txt(n.title) || 'Untitled', needs: list(n.needs).map(txt), intent: txt(n.intent), gate: txt(n.gate), note: txt(n.note), status,
     look: Object.hasOwn(STATUS, status) ? status : 'planned', worker: txt(n.worker), tier: txt(n.tier), eta: txt(n.eta), started: ms(n.started), finished: ms(n.finished),
-    result: txt(ev.result), command: txt(ev.proof), commit: txt(ev.commit), kids: [], decs: [], parts: [], tally: '', stuck: 0,
+    kind: txt(n.kind), result: txt(ev.result), command: txt(ev.proof), commit: txt(ev.commit), kids: [], decs: [], parts: [], tally: '', stuck: 0,
   };
 };
 const isDone = (s) => s.look === 'done', isLive = (s) => s.look !== 'dropped', isOpen = (s) => isLive(s) && !isDone(s);
@@ -556,7 +556,7 @@ function header() {
   const lines = [
     P.live.length > 0 && !left && line('Finished', '', P.report ? ['Every step is done. ', jump('Read the report')] : 'Every step is done. The report comes next.'),
     some('Blocked', of('blocked')), some('In progress', of('working')),
-    some('Can start', of('planned').filter((s) => !waits(s).length && !P.asks.some((a) => a.blocks.includes(s)))),
+    some('Can start', of('planned').filter((s) => !waits(s).length && (P.approved || s.kind !== 'build') && !P.asks.some((a) => a.blocks.includes(s)))),
     P.promises.length > 0 && line('Promises', '.prom', !kept.length ? jump(`${P.promises.length} to keep`)
       : ['yes', 'partly', 'no', ''].map((k) => [k, kept.filter((p) => (met(p.met) === 'Not stated' ? '' : p.met) === k).length]).filter(([, n]) => n).map(([k, n]) => jump(mark(k), `${n} ${{ yes: 'kept', partly: 'partly', no: P.finished ? 'not kept' : 'not yet' }[k] ?? 'not stated'}`)).concat(fake ? set(jump(icon('ask'), plural(fake, 'stand-in')), { class: 'wide' }) : [])),
   ].filter(Boolean);
@@ -739,7 +739,7 @@ scroller.onscroll = () => {
   scroller.classList.toggle('past', scroller.scrollLeft > 4);
   scroller.style.setProperty('--r', scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 4 ? '30px' : '0px');
 };
-new ResizeObserver(() => requestAnimationFrame(() => { const e = focused(), at = dag.contains(e) && spot(e); if (G && scroller.clientWidth !== G.room) { map(); if (at) refocus(at); } })).observe(scroller);
+new ResizeObserver(() => requestAnimationFrame(() => { const e = focused(), at = dag.contains(e) && spot(e); if (G && scroller.clientWidth !== G.room) { map(); if (at) refocus(at); const s = G.shown.find((n) => n.el === focused()); if (s) reveal(s); } })).observe(scroller);
 
 const tag = (label, cls = '') => h('span.tag' + cls, label);
 function decRow(c) {

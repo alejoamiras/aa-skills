@@ -63,9 +63,10 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect((await texts(".promise > span")).map((t: string) => t.trim())).toEqual(["Kept", "Partly kept", "Not kept yet"]);
     expect(await texts("#x-report tfoot")).toEqual(["Total964.3at least $92.50"]);
     expect(await tooWide()).toEqual([]);
-    // Behind a dropped step its own need still counts, and so does an ask of the owner.
+    // What can start: nothing behind an open step, a dropped one between or not, behind the owner, or to be built before the approval.
     const small = (id: string, status: string, needs: string[] = []) => ({ id, title: id, track: "one", status, needs });
-    const nodes = [small("stuck", "blocked"), small("cut", "dropped", ["stuck"]), small("behind", "planned", ["cut", "stuck"]), small("asked", "planned"), small("free", "planned")];
+    const nodes = [small("stuck", "blocked"), small("cut", "dropped", ["stuck"]), small("behind", "planned", ["cut", "stuck"]), small("asked", "planned"), small("free", "planned"),
+      { ...small("unapproved", "planned"), kind: "build" }];
     await open({ "dag.json": { nodes, needs_owner: [{ what: "Sign it", blocks: ["asked"] }] } });
     expect(await texts("#x-sum .lines a")).toEqual(["stuck", "free"]);
     await open({ "dag.json": { ...dag, needs_owner: [] }, "decisions.json": [] });
@@ -78,8 +79,7 @@ describe.skipIf(!browser)("in a real browser", () => {
     const ids = [...items, ...dag.tracks, ...dag.promises, ...decisions].map((x) => x.id).filter((id) => id.includes("-")); // a single word is no code
     await open(example, "", 1440); await click("#x-old");
     const map = await js("document.body.innerText");
-    await click("[data-k=view-list]");
-    const seen = map + (await js("document.body.innerText"));
+    await click("[data-k=view-list]"); const seen = map + (await js("document.body.innerText"));
     for (const words of [decisions[0].name, steps[0].title, withParts.intent]) expect(seen).toContain(words);
     expect([...ids, ...proofs, dag.start[0].commit.slice(0, 7)].filter((code) => code && seen.includes(code))).toEqual([]);
   });
@@ -104,6 +104,8 @@ describe.skipIf(!browser)("in a real browser", () => {
     const arrow = 'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))';
     await js(`document.querySelector(".node").focus(), ${arrow}, draw(...data), ${arrow}`);
     expect(await js("[...document.querySelectorAll('.node')].filter((e) => e.tabIndex === 0).map((e) => e === document.activeElement)")).toEqual([true]);
+    await js("$('scroll').scrollLeft = 0, G.shown.find((s) => s.x > 900 && s.x + G.w < G.room).el.focus()"); await view.resize(900, 800); await settle();
+    expect(await js("box(document.activeElement).right <= box($('scroll')).right")).toBe(true);
   });
 
   test("the decisions: architecture first, then the rest, with search, pills and more on demand", async () => {
@@ -113,10 +115,8 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(await texts("#x-decs h3")).toEqual(["Architecture", "Everything else"]);
     expect(await shown()).toEqual(names(sorted));
     await click("[data-k=pill-hard]"); expect(await shown()).toEqual(names(sorted.filter((d) => d.undo !== "cheap")));
-    await click("[data-k=pill-all]");
-    await search(now[3].options.find((o: any) => o.why_not).why_not);
-    expect(await shown()).toEqual([now[3].name]);
-    await search(""); await click("#x-old"); expect(await shown()).toHaveLength(decisions.length);
+    await click("[data-k=pill-all]"); await search(now[3].options.find((o: any) => o.why_not).why_not);
+    expect(await shown()).toEqual([now[3].name]); await search(""); await click("#x-old"); expect(await shown()).toHaveLength(decisions.length);
     const many = Array.from({ length: 60 }, (_, i) => ({ ...decisions[0], id: `one-more-${i}`, name: `One more ${i}`, lane: i % 2 ? steps[0].id : "project" }));
     await open({ "dag.json": dag, "decisions.json": many });
     expect(await shown()).toHaveLength(12);
