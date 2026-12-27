@@ -55,7 +55,7 @@ ol_alive() {
   [[ -n ${pid:-} && -n ${start:-} && $(ol_started "${pid}") == "${start}" ]]
 }
 
-OL_NOT_FULL="this session was not started with full permissions, so it starts no lead: leave with /exit, then run 'clu resume-last', which reopens this conversation with them"
+OL_NOT_FULL="this session was not started with full permissions, so it starts no lead: leave with /exit, then run 'clu resume-last', which reopens this folder's newest session with them, or 'clu --resume ${CLAUDE_CODE_SESSION_ID:-<id>}' when another is open here"
 ol_may_start() {
   if director_is_worker || director_marked ORCHESTRATE_LEAD; then ol_die "a lead, a worker or a consult starts no lead (${DIRECTOR_MARK})"; fi
   director_find && [[ ${DIRECTOR_KIND} == claude ]] || ol_die "only a Claude Code session starts a lead: ${DIRECTOR_WHY:-the nearest one above is not}"
@@ -193,7 +193,7 @@ cmd_lead_status() {
   done)
   if [[ ${1:-} == --json ]]; then jq -s . <<< "${rows}"; return; fi
   printf 'home: %s\n' "${H}"
-  director_skips_checks || [[ ${DIRECTOR_KIND} != claude ]] || printf '%s\n' "${OL_NOT_FULL}"
+  director_find && [[ ${DIRECTOR_KIND} == claude ]] && ((DIRECTOR_RANK < 3)) && printf '%s\n' "${OL_NOT_FULL}"
   [[ -n ${rows} ]] || { echo "no leads yet"; return; }
   jq -rs '["LANE", "STATE", "QUIET", "ACCOUNT", "USD", "PROGRESS"],
     (.[] | select(.gone | not) | [.lane, .state, "\(.quiet_minutes)m", .account, .usd // "-", (.progress | select(. != "")) // "-"])

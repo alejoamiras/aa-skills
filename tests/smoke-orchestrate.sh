@@ -84,9 +84,13 @@ so_as "" "$LEAD" wait
 so_ok "wait: returns when one lead ends, with its last words and its report, and names the rest" bash -c 'grep -q "^== one: ended, saying: all done" "$0" && grep -qx "STATUS done" "$0" && grep -q "still running, wait again: two" "$0"' "$S/o.out"
 so_as "$BYPASS" "$LEAD" status
 so_ok "status: the home, then what a finished lead cost and a running one does not know yet" bash -c 'grep -qx "home: $1" "$0" && grep -qE "^one +ended +0m +acct-b +1.5 +12:00Z tests written" "$0" && grep -qE "^two +running +0m +acct-c +- +-" "$0"' "$S/o.out" "$H"
-so_ok "status: no word on permissions from a session that has them all" bash -c '! grep -q "full permissions" "$0"' "$S/o.out"
+cp "$S/o.out" "$S/quiet"
+so_quiet() { (cd "$S/repo" && fd_run "$1" "$S/o" "${@:2}"); cat "$S/o.out" >> "$S/quiet"; }
+so_quiet codex -- "$LEAD" status; so_quiet plain -- "$LEAD" status
+so_quiet plainbg -- "$FD_DIR/claude" -c "$FD_CODE" "$BYPASS" -- "$LEAD" status
+so_ok "status: no word on permissions in a session that has them, a terminal or Codex, or when the walk above it fails" bash -c '[ "$(grep -c "^home: " "$0")" -eq 4 ] && ! grep -q "full permissions" "$0"' "$S/quiet"
 touch -d '20 minutes ago' "$H/leads/two/log"; so_as "--permission-mode auto" "$LEAD" status
-so_ok "status: right under the home, a session without full permissions reads how to get them" bash -c 'sed -n 2p "$0" | grep "not started with full permissions" | grep -q "/exit, then run .clu resume-last."' "$S/o.out"
+so_ok "status: right under the home, a session without full permissions reads how to get them" bash -c 'sed -n 2p "$0" | grep "not started with full permissions" | grep -q "/exit, then run .clu resume-last.*clu --resume director-session"' "$S/o.out"
 so_ok "status: a quiet lead shows its newest command" grep -qx "two is quiet; its newest command: bun test slow" "$S/o.out"
 so_as "" "$LEAD" wait one; rc=$?
 so_ok "wait: an ended lead is told once" test "$rc" -eq 1
