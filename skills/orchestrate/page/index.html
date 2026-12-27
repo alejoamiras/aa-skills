@@ -152,7 +152,7 @@ h2 { font-size: 19px; line-height: 1.25; font-weight: 660; letter-spacing: -.015
 .seg button { border: 0; background: none; padding: 4px 14px; border-radius: 99px; font-size: 13px; font-weight: 580; color: var(--ink-2); }
 .seg [aria-pressed=true] { background: var(--pill-hi); color: var(--ink); box-shadow: 0 1px 4px rgb(15 23 42 / .1); }
 .frame { padding: 10px; }
-#x-scroll { mask-image: linear-gradient(90deg, #000 calc(100% - var(--r, 0px)), transparent); overflow: auto hidden; border-radius: 14px; overscroll-behavior-x: contain; scrollbar-width: thin; }
+#x-scroll { mask-image: linear-gradient(90deg, rgb(0 0 0 / .2), #000 var(--l, 0px), #000 calc(100% - var(--r, 0px)), transparent); overflow: auto hidden; border-radius: 14px; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .dag { position: relative; }
 .lane { position: absolute; left: 0; border-radius: 14px; background: var(--well); border: 1px solid var(--hair); }
 .lane > div {
@@ -160,12 +160,13 @@ h2 { font-size: 19px; line-height: 1.25; font-weight: 660; letter-spacing: -.015
   display: flex; flex-direction: column; justify-content: center; background: var(--rail); border-right: 1px solid var(--hair); font-size: 12px; color: var(--mut);
 }
 .lane b { font-size: 13px; font-weight: 650; line-height: 1.25; color: var(--ink); }
+.past .lane:not(.shut) > div { box-shadow: 9px 0 12px -5px light-dark(rgb(30 50 90 / .2), rgb(0 0 0 / .8)); }
 .lane.shut { background: var(--rail); z-index: 2; }
 .lane.shut > div { width: max-content; max-width: min(100%, 86vw); flex-direction: row; align-items: center; justify-content: start; gap: 4px 12px; border: 0; }
 .lane.on { border-color: var(--accent); }
 .edges { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
-.e { fill: none; stroke: var(--edge); stroke-width: 1.4; opacity: .75; }
-.e.x { stroke-dasharray: .1 4.6; stroke-width: 1.6; stroke-linecap: round; opacity: .7; }
+.e { fill: none; stroke: var(--edge); stroke-width: 1.4; opacity: .55; }
+.e.x { stroke-dasharray: .1 4.6; stroke-width: 1.6; stroke-linecap: round; opacity: .5; }
 .lit .e { opacity: .13; }
 .lit .e.on { opacity: 1; stroke: var(--accent); stroke-width: 2; stroke-dasharray: none; }
 .node {
@@ -279,6 +280,8 @@ h4 + .pb { height: 5px; }
 .parts .t { font-size: 14px; font-weight: 620; color: var(--ink); }
 .parts .dropped .t { color: var(--mut); }
 .parts em { font-style: normal; font-size: 12.5px; color: var(--mut); }
+.parts .blocked em { color: var(--blocked); font-weight: 600; }
+.parts .working em { color: var(--accent); font-weight: 600; }
 .parts :is(p, .chips) { grid-column: 2 / -1; }
 .parts .here { margin: 0 -10px; padding: 9px 10px; border-radius: 12px; border-color: transparent; background: var(--accent-soft); }
 .opts { display: grid; gap: 8px; }
@@ -321,6 +324,7 @@ footer.wrap { padding-bottom: 34px; font-size: 13px; color: var(--mut); }
   .find input, .find select { font-size: 16px; }
   .lane > div { width: max-content; max-width: 86vw; min-height: 0; padding: 5px 12px; border: 0; border-radius: 13px; flex-direction: row; align-items: baseline; justify-content: start; gap: 8px; }
   .report { padding: 16px; }
+  .past { --l: 12px; }
   .promise { grid-template-columns: minmax(0, 1fr); }
   .row, .list h3, .pager { padding-left: 14px; padding-right: 14px; }
   .sheet { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 84vh; border-radius: 26px 26px 0 0; animation-name: from-below; }
@@ -530,7 +534,9 @@ const fold = (key, title, ...kids) => {
   return d;
 };
 
-const promises = () => list(P.report?.promises).map((p) => ({ id: txt(p.id), met: txt(p.met), proof: txt(p.proof), sim: p.simulated })).filter((p) => p.id || p.met || p.proof);
+// Undefined: the report does not say. Null or empty: nothing is a stand-in.
+const standIn = (v) => (v === undefined ? 'not stated' : [v].flat().map((x) => txt(x) || (x ? 'yes' : '')).filter(Boolean).join(' '));
+const promises = () => list(P.report?.promises).map((p) => ({ id: txt(p.id), met: txt(p.met), proof: txt(p.proof), sim: standIn(p.simulated) })).filter((p) => p.id || p.met || p.proof);
 const mark = (met) => icon(met === 'yes' ? 'done' : met === 'no' ? 'no' : 'partly');
 const met = (v) => ({ yes: 'Kept', partly: 'Partly kept', no: P.finished ? 'Not kept' : 'Not kept yet' })[v] ?? 'Not stated';
 
@@ -544,15 +550,15 @@ function header() {
   const tally = ['done', 'working', 'blocked', 'planned'].map((k) => [k, P.live.filter((s) => s.look === k)]).filter(([, xs]) => xs.length);
   const bar = h('div.bar', tally.map(([k, xs]) => { const i = h('i'); i.style.cssText = `flex:${xs.length};background:var(--${k});opacity:${k === 'planned' ? 0.4 : 1}`; return i; }));
   const line = (label, cls, ...kids) => h('dl' + cls, h('dt', label), h('dd.chips', ...kids));
-  const some = (label, xs) => xs.length > 0 && line(label, '.wide', xs.slice(0, 5).map((s) => chip(s, s.tally)), xs.length > 5 && say(`and ${xs.length - 5} more`));
-  const of = (k) => P.live.filter((s) => s.look === k), going = of('blocked').length + of('working').length;
-  const kept = promises(), jump = (...kids) => { const a = h('a', ...kids); a.href = '#x-report'; return a; };
+  const some = (label, xs) => xs.length > 0 && line(label, '.wide', xs.slice(0, 5).map((s) => chip(s, s.tally && s.tally + (s.stuck ? `, ${s.stuck} blocked` : ''))), xs.length > 5 && say(`and ${xs.length - 5} more`));
+  const of = (k) => P.live.filter((s) => s.look === k);
+  const kept = promises(), fake = kept.filter((p) => p.sim && p.sim !== 'not stated').length, jump = (...kids) => { const a = h('a', ...kids); a.href = '#x-report'; return a; };
   const lines = [
     P.live.length > 0 && !left && line('Finished', '', P.report ? ['Every step is done. ', jump('Read the report')] : 'Every step is done. The report comes next.'),
     some('Blocked', of('blocked')), some('In progress', of('working')),
-    !going && some('Can start', of('planned').filter((s) => !waits(s).length)),
+    some('Can start', of('planned').filter((s) => !waits(s).length)),
     P.promises.length > 0 && line('Promises', '.prom', !kept.length ? jump(`${P.promises.length} to keep`)
-      : ['yes', 'partly', 'no', ''].map((k) => [k, kept.filter((p) => (met(p.met) === 'Not stated' ? '' : p.met) === k).length]).filter(([, n]) => n).map(([k, n]) => jump(mark(k), `${n} ${{ yes: 'kept', partly: 'partly', no: P.finished ? 'not kept' : 'not yet' }[k] ?? 'not stated'}`))),
+      : ['yes', 'partly', 'no', ''].map((k) => [k, kept.filter((p) => (met(p.met) === 'Not stated' ? '' : p.met) === k).length]).filter(([, n]) => n).map(([k, n]) => jump(mark(k), `${n} ${{ yes: 'kept', partly: 'partly', no: P.finished ? 'not kept' : 'not yet' }[k] ?? 'not stated'}`)).concat(fake ? set(jump(icon('ask'), plural(fake, 'stand-in')), { class: 'wide' }) : [])),
   ].filter(Boolean);
   fill('sum', h('div', h('p.big', h('b', P.done.length), say(`of ${plural(P.live.length, 'step')} done`), dropped > 0 && say(`${dropped} dropped`)), bar,
     h('ul.counts', tally.map(([k, xs]) => h('li', icon(k), `${xs.length} ${STATUS[k].toLowerCase()}`)))), lines.length > 0 && h('div.lines', lines));
@@ -731,7 +737,10 @@ dag.onkeydown = (e) => {
   if (best) { s.el.tabIndex = -1; best.el.tabIndex = 0; best.el.focus(); }
 };
 // Fades the side that has more to scroll to.
-scroller.onscroll = () => scroller.style.setProperty('--r', scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 4 ? '30px' : '0px');
+scroller.onscroll = () => {
+  scroller.classList.toggle('past', scroller.scrollLeft > 4);
+  scroller.style.setProperty('--r', scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 4 ? '30px' : '0px');
+};
 new ResizeObserver(() => requestAnimationFrame(() => { if (G && scroller.clientWidth !== G.room) map(); })).observe(scroller);
 
 const tag = (label, cls = '') => h('span.tag' + cls, label);
@@ -776,10 +785,8 @@ function report() {
   const words = (v) => list(v).map(txt).filter(Boolean), num = (v) => (Number.isFinite(v) ? v : null), usd = (v) => '$' + v.toFixed(2);
   const bullets = (title, v, none = 'Nothing noted.') => h('div', h('h3', title), words(v).length ? h('ul.dots', words(v).map((x) => h('li', x))) : h('p.mut', none));
 
-  // Undefined: the report does not say. Null or empty: nothing is a stand-in.
-  const standIn = (v) => (v === undefined ? 'not stated' : [v].flat().map((x) => txt(x) || (x ? 'yes' : '')).filter(Boolean).join(' '));
   const promise = (p) => h('li.promise', h('span', mark(p.met), ' ', met(p.met)), h('div', h('h3', P.promises.find((q) => q.id === p.id)?.text || 'A promise the plan does not list'),
-    h('p', h('b', 'How we know: '), url(p.proof) ? link(p.proof) : p.proof || 'Nothing recorded.'), standIn(p.sim) && h('p.own', 'Still a stand-in: ' + standIn(p.sim))));
+    h('p', h('b', 'How we know: '), url(p.proof) ? link(p.proof) : p.proof || 'Nothing recorded.'), p.sim && h('p.own', 'Still a stand-in: ' + p.sim)));
 
   const lanes = list(r.lanes).filter((l) => txt(l.lane)), cells = (...kids) => h('tr', kids.map((k) => h('td', k)));
   const total = (k, show) => (lanes.some((l) => num(l[k]) === null) ? 'at least ' : '') + show(lanes.reduce((n, l) => n + (num(l[k]) ?? 0), 0));
@@ -809,9 +816,10 @@ function technical(s) {
   return rows.length > 0 && fold('tech-' + s.id, 'Technical details', h('div.tech', rows));
 }
 function partRow(p) {
+  const decs = p.step.decs.filter((c) => c.part === p);
   const li = h('li.' + p.look + (p.id === ui.item ? '.here' : ''), icon(p.look), h('span.t', p.title), h('em', named(STATUS, p.status), isDone(p) && p.finished && [' ', time(p.finished)]),
     para(p.result), para(p.note), isOpen(p) && [p.gate && h('p.mut', 'How we check it: ' + p.gate), waits(p).length > 0 && h('p.mut', 'Waits for: ' + waits(p).map((q) => q.title).join(', ')), p.eta && h('p.mut', 'Expected: ' + p.eta)],
-    p.step.decs.some((c) => c.part === p) && chips(p.step.decs.filter((c) => c.part === p)));
+    decs.length > 0 && h('div.chips', h('span.mut', decs.length > 1 ? 'Decisions:' : 'Decision:'), decs.map((c) => chip(c))));
   li.id = 'x-part-' + p.id;
   return li;
 }
@@ -821,7 +829,7 @@ function stepBody(s) {
     !isDone(s) && para(s.note, '.note.' + s.look),
     block('Why it matters', para(s.intent)),
     isLive(s) && block('How we check it', para(s.gate) || h('p.mut', 'Not written yet.')),
-    isLive(s) && block('How we know', isDone(s) ? para(s.result || 'Nothing recorded.', '.note.done') : h('p.mut', 'Not checked yet.')),
+    isLive(s) && block('How we know', isDone(s) ? para(s.result || 'Nothing recorded.', '.note.done') : h('p.mut', s.parts.some(isDone) ? 'The whole step is not checked yet. Its parts are below.' : 'Not checked yet.')),
     s.parts.length > 0 && block('Parts' + (s.tally && `: ${s.tally} done`) + (s.stuck ? `, ${s.stuck} blocked` : ''), s.tally && share(s), h('ul.parts', s.parts.map(partRow))),
     block('Waits for', s.near.length ? chips(s.near) : h('p.mut', 'Nothing.')),
     next.length > 0 && block('Unlocks', chips(next)),
@@ -905,11 +913,12 @@ function closeSheet(back) {
   address(location.pathname + location.search);
   if (back && opener) opener.e.isConnected ? opener.e.focus() : refocus(opener.at);
 }
-// Brings a step's box out from under the sheet.
+// Brings a step's box out from under the sheet, and with it the next column when both fit.
 function reveal(s) {
   if (!G || phone.matches) return;
-  const a = box(s.el), view = box(scroller), right = Math.min(view.right, sheet.offsetLeft) - 12;
-  if (a.left < view.left + 150 || a.right > right) scroller.scrollLeft += Math.min(a.right - right, a.left - view.left - 150);
+  const a = box(s.el), view = box(scroller), edge = Math.min(view.right, sheet.offsetLeft) - 12, left = view.left + 150, next = s.kids.length ? a.width + GAP : 0;
+  const right = edge - next - a.width < left ? edge : edge - next;
+  if (a.left < left || a.right > right) scroller.scrollLeft += Math.min(a.right - right, a.left - left);
 }
 const hash = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ''; } };
 addEventListener('hashchange', () => { if (P) openItem(hash()); });
@@ -962,7 +971,7 @@ async function load() {
       });
       const first = !P;
       draw(...next); data = next; texts = got; good = Date.now();
-      if (first && kept) {
+      if (first && kept?.page) {
         cover(); widen(); scroller.scrollLeft = kept.left;
         if (ui.item) putBack(sheet.lastChild, kept.sheet);
         putBack(page, kept.page); refocus(kept.focus);
