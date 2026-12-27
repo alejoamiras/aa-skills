@@ -7,7 +7,7 @@
 #       the same session with a new prompt, on its last account or the one named
 #   lead.sh wait [lane...]    run it as a background command: returns when a lead ends (at once for one that ended
 #                             since the last wait) and prints how, and the end of its report; exit 1: none runs
-#   lead.sh status [--json]   the home folder, then one row per lane
+#   lead.sh status [--json]   the home folder, then one row per lane; an ended one whose folder is gone only in --json
 #   lead.sh stop <lane>       ends the lead and every process under it
 #
 # A lead gets the mode this session's launch flags prove; when they prove none, --permission-mode names this session's.
@@ -192,27 +192,29 @@ cmd_lead_wait() {
 }
 
 cmd_lead_status() {
-  local state newest rows
+  local state newest rows gone
   rows=$(for L in "${H}"/leads/*; do
     [[ -f ${L}/lead.json ]] || continue
     state=ended; ol_alive && state=running
+    gone=false; [[ ${state} == running || -d $(ol_field dir) ]] || gone=true
     newest=$(ol_run | tail -n 200 | jq -rnR '[inputs | fromjson? | select(.type == "assistant") | .message.content[]?
       | select(.type == "tool_use")] | last // empty | (.input.command // .name) | .[0:200]')
     # total_cost_usd is a running total per session, so each session counts its last result once.
-    grep -F '"type":"result"' "${L}/log" 2> /dev/null | jq -cnR --slurpfile lead "${L}/lead.json" --arg state "${state}" \
+    grep -F '"type":"result"' "${L}/log" 2> /dev/null | jq -cnR --slurpfile lead "${L}/lead.json" --arg state "${state}" --argjson gone "${gone}" \
       --argjson quiet "$((($(date +%s) - $(stat -c %Y "${L}/log")) / 60))" --arg newest "${newest}" \
       --arg progress "$(grep -v '^[[:space:]]*$' "${L}/progress.md" 2> /dev/null | tail -n 1 | cut -c1-160)" '
       [inputs | fromjson? | select(.type == "result" and .total_cost_usd != null)] as $r
-      | $lead[0] + {state: $state, quiet_minutes: $quiet, progress: $progress, newest: $newest,
+      | $lead[0] + {state: $state, gone: $gone, quiet_minutes: $quiet, progress: $progress, newest: $newest,
         usd: (if $r == [] then null else ([$r | group_by(.session_id)[] | last.total_cost_usd] | add | . * 100 | round / 100) end)}'
   done)
   if [[ ${1:-} == --json ]]; then jq -s . <<< "${rows}"; return; fi
   printf 'home: %s\n' "${H}"
   [[ -n ${rows} ]] || { echo "no leads yet"; return; }
   jq -rs '["LANE", "STATE", "QUIET", "ACCOUNT", "USD", "PROGRESS"],
-    (.[] | [.lane, .state, "\(.quiet_minutes)m", .account, .usd // "-", (.progress | select(. != "")) // "-"])
+    (.[] | select(.gone | not) | [.lane, .state, "\(.quiet_minutes)m", .account, .usd // "-", (.progress | select(. != "")) // "-"])
     | map(tostring) | join("\t")' <<< "${rows}" | column -t -s $'\t'
   jq -r 'select(.state == "running" and .quiet_minutes >= 15) | "\(.lane) is quiet; its newest command: \(.newest)"' <<< "${rows}"
+  jq -rs 'map(select(.gone)) | length | select(. > 0) | "\(.) finished lane\(if . == 1 then "" else "s" end) not shown"' <<< "${rows}"
 }
 
 cmd_lead_stop() {
