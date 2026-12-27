@@ -196,7 +196,8 @@ cmd_lead_status() {
   rows=$(for L in "${H}"/leads/*; do
     [[ -f ${L}/lead.json ]] || continue
     state=ended; ol_alive && state=running
-    gone=false; [[ ${state} == running || -d $(ol_field dir) ]] || gone=true
+    # An end that no wait has told yet still needs the director.
+    gone=false; [[ ${state} == running || -d $(ol_field dir) || $(cat "${L}/seen" 2> /dev/null) != "$(ol_field at)" ]] || gone=true
     newest=$(ol_run | tail -n 200 | jq -rnR '[inputs | fromjson? | select(.type == "assistant") | .message.content[]?
       | select(.type == "tool_use")] | last // empty | (.input.command // .name) | .[0:200]')
     # total_cost_usd is a running total per session, so each session counts its last result once.

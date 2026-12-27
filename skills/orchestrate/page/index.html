@@ -93,7 +93,7 @@ a { color: var(--accent); text-decoration: none; }
 }
 .pill:hover, .chip:hover { background: var(--pill-hi); border-color: var(--accent); }
 .pill[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 620; }
-.pill small { font-size: 12px; opacity: .85; }
+.pill small { font-size: 12px; }
 .chip { padding: 4px 10px; font-size: 12.5px; max-width: 100%; }
 .chip span { overflow: hidden; text-overflow: ellipsis; }
 .chip .i { width: 13px; height: 13px; }
@@ -152,7 +152,7 @@ h2 { font-size: 19px; line-height: 1.25; font-weight: 660; letter-spacing: -.015
 .seg button { border: 0; background: none; padding: 4px 14px; border-radius: 99px; font-size: 13px; font-weight: 580; color: var(--ink-2); }
 .seg [aria-pressed=true] { background: var(--pill-hi); color: var(--ink); box-shadow: 0 1px 4px rgb(15 23 42 / .1); }
 .frame { padding: 10px; }
-#x-scroll { mask-image: linear-gradient(90deg, rgb(0 0 0 / .2), #000 var(--l, 0px), #000 calc(100% - var(--r, 0px)), transparent); overflow: auto hidden; border-radius: 14px; overscroll-behavior-x: contain; scrollbar-width: thin; }
+#x-scroll { mask-image: linear-gradient(90deg, rgb(0 0 0 / .2), #000 var(--l, 0px), #000 calc(100% - var(--r, 0px)), transparent); overflow: auto hidden; border-radius: 14px; overscroll-behavior-x: contain; scroll-padding: 0 32px 0 150px; scrollbar-width: thin; }
 .dag { position: relative; }
 .lane { position: absolute; left: 0; border-radius: 14px; background: var(--well); border: 1px solid var(--hair); }
 .lane > div {
@@ -325,6 +325,7 @@ footer.wrap { padding-bottom: 34px; font-size: 13px; color: var(--mut); }
   .lane > div { width: max-content; max-width: 86vw; min-height: 0; padding: 5px 12px; border: 0; border-radius: 13px; flex-direction: row; align-items: baseline; justify-content: start; gap: 8px; }
   .report { padding: 16px; }
   .past { --l: 12px; }
+  #x-scroll { scroll-padding: 0 32px 0 14px; }
   .promise { grid-template-columns: minmax(0, 1fr); }
   .row, .list h3, .pager { padding-left: 14px; padding-right: 14px; }
   .sheet { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 84vh; border-radius: 26px 26px 0 0; animation-name: from-below; }
@@ -390,7 +391,7 @@ footer.wrap { padding-bottom: 34px; font-size: 13px; color: var(--mut); }
 <script>
 'use strict';
 // The data comes from people and agents: its strings become text nodes or plain attributes, never markup, and an address
-// becomes a link only through url(). Element ids start with "x-", so that the address of a step never scrolls to one.
+// becomes a link only through url(). Element ids start with "x-", which no step's id may, so that the address of a step never scrolls to one.
 const $ = (id) => document.getElementById('x-' + id);
 const h = (spec, ...kids) => { // spec: "tag.class.class"
   const [tag, ...cls] = spec.split('.'), e = document.createElement(tag);
@@ -408,7 +409,7 @@ const txt = (v) => (typeof v === 'string' ? v.toWellFormed().trim() : typeof v =
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x != null) : []);
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const inWords = (v) => { const s = v.replace(/[-_]+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
-const named = (map, v) => (Object.hasOwn(map, v) ? map[v] : inWords(v));
+const own = (map, v) => (Object.hasOwn(map, v) ? map[v] : undefined), named = (map, v) => own(map, v) ?? inWords(v);
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const url = (v) => { try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; } };
 const link = (v) => { const a = h('a', v); a.href = url(v); a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
@@ -452,7 +453,7 @@ const item = (n) => {
 const isDone = (s) => s.look === 'done', isLive = (s) => s.look !== 'dropped', isOpen = (s) => isLive(s) && !isDone(s);
 const waits = (s) => s.near.filter(isOpen);
 
-const walk = (s, dir, seen = new Set()) => { for (const n of s[dir]) if (!seen.has(n)) { seen.add(n); walk(n, dir, seen); } return seen; };
+const walk = (s, dir, via = () => true, seen = new Set()) => { for (const n of via(s) ? s[dir] : []) if (!seen.has(n)) { seen.add(n); walk(n, dir, via, seen); } return seen; };
 function model(d, log, end) {
   const steps = new Map(), parts = new Map(), tracks = new Map(), decs = new Map();
   const track = (id, title) => tracks.get(id) ?? tracks.set(id, { id, title: title || 'Other steps', steps: [] }).get(id);
@@ -479,8 +480,8 @@ function model(d, log, end) {
   };
   for (const s of steps.values()) {
     level(s);
-    const far = new Set(s.needs.flatMap((p) => [...walk(p, 'needs')]));
-    s.near = s.needs.filter((p) => !far.has(p) || walk(p, 'needs').has(p)); // a longer path implies the rest; on a cycle nothing is implied
+    const far = new Set(s.needs.flatMap((p) => [...walk(p, 'needs', isLive)]));
+    s.near = s.needs.filter((p) => !far.has(p) || walk(p, 'needs').has(p)); // a longer path implies the rest, but not through a dropped step, which holds nothing up; on a cycle nothing is implied
   }
 
   for (const r of list(log)) {
@@ -526,7 +527,6 @@ const para = (s, cls = '') => s && h('p' + cls + (s.length > 700 ? '.long' : '')
 const head = (title, note) => h('div.head', h('h2', title), say(note));
 const fill = (id, ...kids) => { const e = $(id); e.hidden = !kids.length; e.replaceChildren(...kids.flat().filter(Boolean)); };
 const share = (s) => { const i = h('div.pb'); i.style.setProperty('--p', s.share * 100 + '%'); return i; };
-// A fold remembers that it was opened, also after a refresh.
 const fold = (key, title, ...kids) => {
   const d = h('details.fold', h('summary', title), ...kids);
   d.firstChild.dataset.k = key; d.open = ui.open.has(key);
@@ -538,7 +538,7 @@ const fold = (key, title, ...kids) => {
 const standIn = (v) => (v === undefined ? 'not stated' : [v].flat().map((x) => txt(x) || (x ? 'yes' : '')).filter(Boolean).join(' '));
 const promises = () => list(P.report?.promises).map((p) => ({ id: txt(p.id), met: txt(p.met), proof: txt(p.proof), sim: standIn(p.simulated) })).filter((p) => p.id || p.met || p.proof);
 const mark = (met) => icon(met === 'yes' ? 'done' : met === 'no' ? 'no' : 'partly');
-const met = (v) => ({ yes: 'Kept', partly: 'Partly kept', no: P.finished ? 'Not kept' : 'Not kept yet' })[v] ?? 'Not stated';
+const met = (v) => own({ yes: 'Kept', partly: 'Partly kept', no: P.finished ? 'Not kept' : 'Not kept yet' }, v) ?? 'Not stated';
 
 function header() {
   const need = P.asks.length + P.open.length, left = P.live.length - P.done.length, dropped = P.all.length - P.live.length;
@@ -556,7 +556,7 @@ function header() {
   const lines = [
     P.live.length > 0 && !left && line('Finished', '', P.report ? ['Every step is done. ', jump('Read the report')] : 'Every step is done. The report comes next.'),
     some('Blocked', of('blocked')), some('In progress', of('working')),
-    some('Can start', of('planned').filter((s) => !waits(s).length)),
+    some('Can start', of('planned').filter((s) => !waits(s).length && !P.asks.some((a) => a.blocks.includes(s)))),
     P.promises.length > 0 && line('Promises', '.prom', !kept.length ? jump(`${P.promises.length} to keep`)
       : ['yes', 'partly', 'no', ''].map((k) => [k, kept.filter((p) => (met(p.met) === 'Not stated' ? '' : p.met) === k).length]).filter(([, n]) => n).map(([k, n]) => jump(mark(k), `${n} ${{ yes: 'kept', partly: 'partly', no: P.finished ? 'not kept' : 'not yet' }[k] ?? 'not stated'}`)).concat(fake ? set(jump(icon('ask'), plural(fake, 'stand-in')), { class: 'wide' }) : [])),
   ].filter(Boolean);
@@ -625,7 +625,6 @@ function place(t) {
     s.row = best; (taken[s.level] ??= new Set()).add(best); t.rows = Math.max(t.rows, best + 1);
   }
 }
-// A line through the points, with round corners.
 function path(points) {
   const p = points.filter(([x, y], i) => !i || x !== points[i - 1][0] || y !== points[i - 1][1]);
   let d = `M${p[0]}`;
@@ -637,7 +636,7 @@ function path(points) {
   return d + `L${p.at(-1)}`;
 }
 function map() {
-  const small = phone.matches, rail = small ? 0 : 138, pad = small ? 8 : 12, top = small ? 32 : 8, room = scroller.clientWidth || 1000;
+  const small = phone.matches, rail = small ? 0 : 138, pad = small ? 8 : 12, room = scroller.clientWidth || 1000;
   const shut = (t) => P.all.length > LARGE && !ui.open.has('track-' + t.id) && !t.steps.some(isOpen);
   const shown = P.tracks.filter((t) => !shut(t)).flatMap((t) => t.steps), levels = [...new Set(shown.map((s) => s.level))].sort((a, b) => a - b);
   const cw = Math.min(236, Math.max(170, (room - rail - 2 * pad + GAP) / Math.max(1, levels.length))), w = cw - GAP, W = Math.max(room, rail + 2 * pad + levels.length * cw - GAP);
@@ -659,7 +658,7 @@ function map() {
 
   let y = 0; const lines = [];
   for (const t of P.tracks) {
-    let at = y + top;
+    let at = y + (small ? t.el.firstChild.offsetHeight + 4 : 8);
     if (!shut(t)) {
       place(t);
       for (let r = 0; r < t.rows; r++) {
@@ -682,7 +681,7 @@ function map() {
     return m;
   };
   edges.append(arrow('x-tip', 'var(--edge)'), arrow('x-tip-on', 'var(--accent)'));
-  // In a gap between two columns, each step's lines run upright on one track of their own.
+  // Upright lines share a gap between two columns on four tracks, by the step they leave; a fifth step shares the first one's.
   const slots = new Map(), slot = (col, key) => {
     const used = slots.get(col) ?? slots.set(col, new Map()).get(col);
     if (!used.has(key)) used.set(key, used.size % 4);
@@ -723,7 +722,7 @@ function light(s = P.steps.get(ui.item) ?? P.parts.get(ui.item)?.step) {
 const nodeAt = (e) => e.target.closest?.('.node')?.step;
 dag.onpointerover = (e) => { if (e.pointerType === 'mouse') light(nodeAt(e)); };
 dag.onpointerleave = () => light();
-dag.addEventListener('focusin', (e) => light(nodeAt(e)));
+dag.addEventListener('focusin', (e) => { const s = nodeAt(e); if (s) for (const n of G.shown) n.el.tabIndex = n === s ? 0 : -1; light(s); });
 dag.addEventListener('focusout', () => light());
 dag.onkeydown = (e) => {
   const s = nodeAt(e), [dx, dy] = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[e.key] ?? [];
@@ -734,14 +733,13 @@ dag.onkeydown = (e) => {
     const a = (n.x - s.x) * dx + (n.y - s.y) * dy, off = Math.abs((n.x - s.x) * dy) + Math.abs((n.y - s.y) * dx);
     if (a > 0 && a + 3 * off < cost) { cost = a + 3 * off; best = n; }
   }
-  if (best) { s.el.tabIndex = -1; best.el.tabIndex = 0; best.el.focus(); }
+  best?.el.focus();
 };
-// Fades the side that has more to scroll to.
 scroller.onscroll = () => {
   scroller.classList.toggle('past', scroller.scrollLeft > 4);
   scroller.style.setProperty('--r', scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 4 ? '30px' : '0px');
 };
-new ResizeObserver(() => requestAnimationFrame(() => { if (G && scroller.clientWidth !== G.room) map(); })).observe(scroller);
+new ResizeObserver(() => requestAnimationFrame(() => { const e = focused(), at = dag.contains(e) && spot(e); if (G && scroller.clientWidth !== G.room) { map(); if (at) refocus(at); } })).observe(scroller);
 
 const tag = (label, cls = '') => h('span.tag' + cls, label);
 function decRow(c) {
@@ -833,16 +831,16 @@ function stepBody(s) {
     s.parts.length > 0 && block('Parts' + (s.tally && `: ${s.tally} done`) + (s.stuck ? `, ${s.stuck} blocked` : ''), s.tally && share(s), h('ul.parts', s.parts.map(partRow))),
     block('Waits for', s.near.length ? chips(s.near) : h('p.mut', 'Nothing.')),
     next.length > 0 && block('Unlocks', chips(next)),
-    decs.length > 0 && block('Decisions', chips(decs.slice(0, 6)), decs.length > 6 && button('more', `All ${s.decs.length} in the list`, () => decisionsOf(s))),
+    decs.length > 0 && block('Decisions', chips(decs.slice(0, 6)), decs.length > 6 && button('more', 'All in the list', () => decisionsOf(s))),
     technical(s)];
 }
 function decisionsOf(s) {
   closeSheet();
-  ui.pill = 'all'; $('track').value = ''; $('q').value = s.title; fresh();
+  ui.pill = 'all'; ui.old ||= s.decs.some((c) => c.replacedBy); $('track').value = ''; $('q').value = s.title; choices(); fresh();
   $('log').scrollIntoView(); $('q').focus({ preventScroll: true });
 }
 function decBody(c) {
-  const open = c.by === 'open', voted = (v) => c.options.find((o) => o.id && o.id === txt(v))?.text ?? { unavailable: 'did not answer', 'not counted': 'not counted' }[txt(v)] ?? 'no answer';
+  const open = c.by === 'open', voted = (v) => c.options.find((o) => o.id && o.id === txt(v))?.text ?? own({ unavailable: 'did not answer', 'not counted': 'not counted' }, txt(v)) ?? 'no answer';
   return [h('div', h('p.kick', c.name), h('h3', c.question || c.name)),
     open && !c.replacedBy && h('p.note.own', 'Not settled yet. We build on the marked option until you answer in the chat.'),
     c.options.length > 0 && h('ul.opts', [...c.options].sort((a, b) => (b === c.won) - (a === c.won)).map((o) => h('li.opt' + (o === c.won ? '.win' : '') + (o === c.won && open ? '.tmp' : ''),
@@ -926,7 +924,7 @@ document.addEventListener('click', (e) => {
   const path = e.composedPath(), a = path.find((n) => n.matches?.('a[href^="#"]')); // the path holds also what this click's own handler just redrew
   if (!P) return;
   if (a && !a.closest('nav') && !e.ctrlKey && !e.metaKey && openItem(decodeURIComponent(a.getAttribute('href').slice(1)))) return e.preventDefault();
-  if (!sheet.hidden && !path.includes(sheet) && !path.some((n) => n.matches?.('#x-scroll button, .ask button')) && !String(getSelection())) closeSheet();
+  if (!sheet.hidden && !path.includes(sheet) && !(path.some((n) => n.matches?.('button')) && path.some((n) => n === scroller || n.matches?.('.ask'))) && !String(getSelection())) closeSheet();
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(true); });
 phone.onchange = () => { if (P) { plan(); cover(); } };
@@ -971,7 +969,7 @@ async function load() {
       });
       const first = !P;
       draw(...next); data = next; texts = got; good = Date.now();
-      if (first && kept?.page) {
+      if (first && kept) {
         cover(); widen(); scroller.scrollLeft = kept.left;
         if (ui.item) putBack(sheet.lastChild, kept.sheet);
         putBack(page, kept.page); refocus(kept.focus);
@@ -984,14 +982,15 @@ async function load() {
   else if (problem) { $('title').textContent = 'No data yet'; $('stale').textContent = `The project's data did not load: ${problem}. Trying again every minute.`; }
 }
 // A host that reloads the page for each new version hands the reader's state, plain JSON, from the old page to the new one.
+// v names the state's shape: another one is dropped.
 const hot = window.claude?.hot;
-hot?.snapshot(() => (!P ? kept : { // no P: the next version came before this one could draw
+hot?.snapshot(() => (!P ? kept : { v: 2, // no P: the next version came before this one could draw
   ui: { ...ui, open: [...ui.open] }, q: $('q').value, track: $('track').value, left: scroller.scrollLeft,
   sheet: ui.item && readingPlace(sheet.lastChild), page: readingPlace(page), focus: document.hasFocus() && focused() !== document.body && spot(focused()),
 }));
 function start(state) {
-  load(); setInterval(load, 6e4); // first, so that a state this version cannot read stops nothing: the first draw waits for the files
-  if (!state?.ui) return;
+  load(); setInterval(load, 6e4); // the first draw waits for the files, so the state below is there before it
+  if (state?.v !== 2) return;
   Object.assign(ui, state.ui, { open: new Set(state.ui.open) });
   $('q').value = state.q; $('track').add(new Option('', state.track)); $('track').value = state.track; // choices() keeps a track the data still has
   kept = state;

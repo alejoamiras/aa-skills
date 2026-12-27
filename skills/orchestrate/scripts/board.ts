@@ -79,7 +79,7 @@ function decisionProblems(d: unknown, earlier: Rec[]): string[] {
   const need = (ok: boolean, why: string) => { if (!ok) p.push(why); };
   const ids = list(d.options).map((o) => o?.id);
   for (const k of Object.keys(d)) need(DECISION_KEYS.includes(k), `unknown field ${k}`);
-  const words = text(d.name) ? d.name.trim().split(/\s+/).length : 0;
+  const words = text(d.name) ? d.name.match(/\S*[a-z0-9]\S*/gi)?.length ?? 0 : 0;
   need(words >= 2 && words <= 4 && d.name.length <= 30 && isId(inWords(d.name)), 'name: two to four plain words, at most 30 characters, such as "Date picker"');
   const same = earlier.findLast((e) => inWords(e?.name) === inWords(d.name)) ?? earlier.find((e) => e?.id === inWords(d.name));
   need(!same || d.replaces === same.id, `name: ${same?.id} has it already; choose another, or replace that decision`);
@@ -130,6 +130,11 @@ function readDecisions(folder: string): Rec[] {
   return all;
 }
 
+// The log only grows: what is published stays at its place.
+function rewritten(log: Rec[], published: Rec[]): string[] {
+  return published.flatMap((old, i) => (Bun.deepEquals(log[i], old) ? [] : [`decision ${old.id}: gone, moved or changed since the last build; put it back, and log one that replaces it`])).slice(0, 1);
+}
+
 // Two decisions logged at once would take the same id, and two builds could publish one's steps with the other's decisions.
 async function locked(folder: string, work: () => void) {
   const lock = join(folder, ".lock");
@@ -149,7 +154,8 @@ async function decide(folder: string, file?: string) {
     const earlier = readDecisions(folder);
     const problems = decisionProblems(d, earlier);
     if (obj(d) && ("id" in d || "at" in d)) problems.push("id and at: leave them out, this command sets them");
-    refuse([...problems, ...privateText("the decision", d)]);
+    const out = join(folder, "site", "decisions.json");
+    refuse([...problems, ...rewritten(earlier, existsSync(out) ? json(out) : []), ...privateText("the decision", [inWords(d?.name), d])]);
     const id = decisionId(d, earlier);
     const log = join(folder, "decisions.jsonl");
     // An editor may have dropped the last newline.
@@ -202,8 +208,8 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
   const nodes = new Map<string, Rec>(list(dag.nodes).map((n) => [n.id, n]));
   const steps = list(dag.nodes).flatMap((n) => [n, ...list(n.parts)]).map((x) => x?.id);
   const ids = [...steps, ...list(dag.tracks).map((x) => x?.id), ...list(dag.promises).map((x) => x?.id)];
-  for (const [i, id] of ids.entries()) {
-    need(isId(id) && id !== "project", `id ${id}: a few lower-case words joined by hyphens, at most 40 characters, and not "project"`);
+  for (const [i, id] of ids.entries()) { // project is the lane of a decision about all of it; the page's own addresses start with decision- and x-
+    need(isId(id) && !/^(project$|decision-|x-)/.test(id), `id ${id}: a few lower-case words joined by hyphens, at most 40 characters; not "project", and not starting with "decision-" or "x-"`);
     need(ids.indexOf(id) === i, `id ${id}: used twice`);
   }
   for (const k of Object.keys(dag)) need(DAG_KEYS.includes(k), `unknown field ${k}`);
@@ -226,13 +232,12 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
     bad(n.kind !== "build" || dag.approved != null || ![n, ...list(n.parts)].some(begun), "begun before the graph is approved");
     const parts = new Map<string, Rec>(list(n.parts).map((x) => [x?.id, x]));
     const unmet = list(n.needs).filter((m) => nodes.has(m) && !oneOf(nodes.get(m)?.status, ["done", "dropped"]));
-    const before = list(last?.dag.nodes).flatMap((o) => list(o.parts)).filter(begun).map((x) => x.id);
     for (const [pid, x] of parts) {
       if (!obj(x)) { p.push(`${id}: a part is not an object`); continue; }
       p.push(...itemProblems(pid, x, parts, PART_KEYS, n.kind === "build"));
       bad(!oneOf(n.status, ["done", "dropped"]) || oneOf(x.status, ["done", "dropped"]), `${n.status} while its part ${pid} is ${x.status}`);
       // Work already begun goes on when what it needs is reopened; nothing new starts.
-      bad(unmet.length === 0 || !begun(x) || before.includes(pid), `its part ${pid} started while ${unmet.join(", ")} is not done`);
+      bad(unmet.length === 0 || !begun(x) || list(last?.dag.nodes).some((o) => list(o.parts).some((q) => q.id === pid && begun(q))), `its part ${pid} started while ${unmet.join(", ")} is not done`);
       bad(n.status !== "planned" || (oneOf(x.status, ["planned", "dropped"]) && x.started == null), `planned, but its part ${pid} has started`);
     }
   }
@@ -247,15 +252,12 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
   const fresh = inForce.filter((d) => !last?.decisions.some((x) => x.id === d.id));
   for (const old of list(last?.dag.nodes)) {
     const n = nodes.get(old.id);
-    for (const id of [old.id, ...list(old.parts).map((x) => x.id)]) need(steps.includes(id), `${id}: gone since the last build; mark it dropped instead`);
+    need(!!n, `${old.id}: gone since the last build; mark it dropped instead`);
+    for (const { id } of list(old.parts)) need(list(n?.parts).some((x) => x?.id === id), `${id}: gone from ${old.id} since the last build; mark it dropped there instead`);
     const settled = !n || !text(old.gate) || n.gate === old.gate || fresh.some((d) => d.lane === old.id);
     need(settled, `${old.id}: its gate changed, and no settled decision with the lane ${old.id} was logged since the last build`);
   }
-  for (const old of list(last?.decisions)) {
-    const d = decisions.find((x) => x.id === old.id);
-    need(!!d && Bun.deepEquals(d, old), `decision ${old.id}: ${d ? "changed" : "gone"} since the last build; put it back, and log one that replaces it`);
-  }
-  return p;
+  return [...p, ...rewritten(decisions, list(last?.decisions))];
 }
 
 function reportProblems(r: unknown, dag: Rec): string[] {

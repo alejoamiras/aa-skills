@@ -4,10 +4,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const PAGE = join(import.meta.dir, "../skills/orchestrate/page");
-const read = (file: string) => readFileSync(join(PAGE, file), "utf8");
-const html = read("index.html");
-const script = html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>"));
-const dag = JSON.parse(read("example/dag.json"));
+const read = (file: string) => readFileSync(join(PAGE, file), "utf8"), html = read("index.html");
+const script = html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>")), dag = JSON.parse(read("example/dag.json"));
 const decisions = read("example/decisions.jsonl").trim().split("\n").map((l) => JSON.parse(l));
 const example = { "dag.json": dag, "decisions.json": decisions, "report.json": JSON.parse(read("example/report.json")) };
 const steps: any[] = dag.nodes, withParts = steps.find((n) => n.status === "working" && n.parts);
@@ -59,13 +57,17 @@ describe.skipIf(!browser)("in a real browser", () => {
   test("a phone shows the asks first, then plan, decisions and report, and nothing is wider than it", async () => {
     await open(example);
     expect(await texts("#x-title, #x-sum .big")).toEqual([dag.title, "8of 15 steps done1 dropped"]);
-    expect(await texts("#x-nav a")).toEqual(["Needs you2", "Plan", "Decisions12", "Report"]);
-    expect(await texts("main h2")).toEqual(["Needs you", "The plan", "Decisions", "Promises and report"]);
+    expect(await texts("#x-nav a, main h2")).toEqual(["Needs you2", "Plan", "Decisions12", "Report", "Needs you", "The plan", "Decisions", "Promises and report"]);
     expect(await texts(".ask h3")).toEqual([dag.needs_owner[0].what, decisions.find((d) => d.by === "open").name]);
     expect(await js("document.querySelector('.ask').getBoundingClientRect().bottom < innerHeight")).toBe(true);
     expect((await texts(".promise > span")).map((t: string) => t.trim())).toEqual(["Kept", "Partly kept", "Not kept yet"]);
     expect(await texts("#x-report tfoot")).toEqual(["Total964.3at least $92.50"]);
     expect(await tooWide()).toEqual([]);
+    // Behind a dropped step its own need still counts, and so does an ask of the owner.
+    const small = (id: string, status: string, needs: string[] = []) => ({ id, title: id, track: "one", status, needs });
+    const nodes = [small("stuck", "blocked"), small("cut", "dropped", ["stuck"]), small("behind", "planned", ["cut", "stuck"]), small("asked", "planned"), small("free", "planned")];
+    await open({ "dag.json": { nodes, needs_owner: [{ what: "Sign it", blocks: ["asked"] }] } });
+    expect(await texts("#x-sum .lines a")).toEqual(["stuck", "free"]);
     await open({ "dag.json": { ...dag, needs_owner: [] }, "decisions.json": [] });
     expect(await texts("#x-needs, #x-decs")).toEqual(["Nothing needs you right now.", "No decisions yet."]);
     expect(await texts("#x-report h2, #x-report li")).toEqual(["Promises", ...dag.promises.map((p: any) => p.text)]);
@@ -96,9 +98,12 @@ describe.skipIf(!browser)("in a real browser", () => {
     await open({ "dag.json": { ...dag, tracks: [...dag.tracks, { id: "more", title: "More" }], nodes: [...more, ...steps] } }, "", 1440);
     expect(await texts(".lane.shut")).toEqual(["More12 of 12 doneShow"]);
     expect(await texts(".node")).toHaveLength(steps.length);
-    await click(".lane.shut button");
+    await js("openItem('extra-0')"); await click(".lane.shut button"); expect(await texts("#x-sheet h3")).toEqual(["Extra 0"]);
     expect(await texts(".node")).toHaveLength(steps.length + 12);
     expect(await js(crossed)).toEqual([0, 0]);
+    const arrow = 'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))';
+    await js(`document.querySelector(".node").focus(), ${arrow}, draw(...data), ${arrow}`);
+    expect(await js("[...document.querySelectorAll('.node')].filter((e) => e.tabIndex === 0).map((e) => e === document.activeElement)")).toEqual([true]);
   });
 
   test("the decisions: architecture first, then the rest, with search, pills and more on demand", async () => {
@@ -107,20 +112,16 @@ describe.skipIf(!browser)("in a real browser", () => {
     await open(example);
     expect(await texts("#x-decs h3")).toEqual(["Architecture", "Everything else"]);
     expect(await shown()).toEqual(names(sorted));
-    await click("[data-k=pill-hard]");
-    expect(await shown()).toEqual(names(sorted.filter((d) => d.undo !== "cheap")));
+    await click("[data-k=pill-hard]"); expect(await shown()).toEqual(names(sorted.filter((d) => d.undo !== "cheap")));
     await click("[data-k=pill-all]");
     await search(now[3].options.find((o: any) => o.why_not).why_not);
     expect(await shown()).toEqual([now[3].name]);
-    await search(""); await click("#x-old");
-    expect(await shown()).toHaveLength(decisions.length);
+    await search(""); await click("#x-old"); expect(await shown()).toHaveLength(decisions.length);
     const many = Array.from({ length: 60 }, (_, i) => ({ ...decisions[0], id: `one-more-${i}`, name: `One more ${i}`, lane: i % 2 ? steps[0].id : "project" }));
     await open({ "dag.json": dag, "decisions.json": many });
     expect(await shown()).toHaveLength(12);
-    await click("[data-k=more-rest]");
-    expect(await shown()).toHaveLength(37);
-    await search("", `track-${steps[0].track}`);
-    expect(await texts("#x-count")).toEqual(["30 of 60 decisions"]);
+    await click("[data-k=more-rest]"); expect(await shown()).toHaveLength(37);
+    await search("", `track-${steps[0].track}`); expect(await texts("#x-count")).toEqual(["30 of 60 decisions"]);
   });
 
   test("one sheet opens a step, a part or a decision, from the address or from anywhere", async () => {
@@ -134,14 +135,12 @@ describe.skipIf(!browser)("in a real browser", () => {
     expect(await js("[document.querySelector('.body').innerText.includes('bun run'), location.hash]")).toEqual([false, `#${withParts.id}`]);
     expect(await texts("#x-sheet .fold code")).toContain(part.evidence.proof);
     expect(await texts(".node.on .t")).toEqual(expect.arrayContaining(steps.filter((n) => withParts.needs.includes(n.id)).map((n) => n.title)));
-    await click("#x-goal");
-    expect(await closed()).toBe(true);
+    await click("#x-goal"); expect(await closed()).toBe(true);
     await open(example, `#${part.id}`);
     expect(await texts("#x-sheet .here .t")).toEqual([part.title]);
     expect(await js("document.querySelector('main').inert && !$('scrim').hidden")).toBe(true);
     expect(await tooWide()).toEqual([]);
-    await js(escape);
-    expect(await closed()).toBe(true);
+    await js(escape); expect(await closed()).toBe(true);
     await js(`document.querySelector(".ask .chip").focus(), document.activeElement.click(), ${escape}`);
     expect(await js("document.activeElement.className")).toContain("chip");
   });
@@ -156,18 +155,17 @@ describe.skipIf(!browser)("in a real browser", () => {
     data["dag.json"].nodes.push({ id: "__proto__", status: "constructor", needs: ["x-one"] }, { id: "x-one", needs: ["__proto__", "nobody"], track: 5 }, { id: bad, status: bad });
     data["decisions.json"].push({ id: bad, lane: bad, by: bad, undo: bad, options: [{ text: "no id" }, 7], votes: { codex: null } }, { question: "no id" },
       { id: "twice", options: [{ id: "a", text: "First" }, { id: "a", text: "Second" }], choice: "a", by: "panel" });
+    data["report.json"].promises[0].proof = "https://example.test/run";
     data["report.json"].audit = { by: "someone", not_rerun: [{}] };
     data["dag.json"].nodes[0].parts = [7, null, { title: "no id" }, { id: bad, title: bad, status: bad, needs: ["nobody"], evidence: { proof: trap } }, { id: bad }];
     await open(data, `#${done.id}`);
     expect((await texts("#x-sheet .fold code"))[0]).toBe(trap);
     expect(await tooWide()).toEqual([]);
     for (const to of ["decision-date-picker", "decision-" + bad, bad, "x-one"]) expect(await js(`openItem(${JSON.stringify(to)})`)).toBe(true);
-    await js("openItem('decision-twice')");
-    expect(await texts("#x-sheet .opt b")).toEqual(["Not chosen", "Not chosen"]);
-    await click("[data-k=view-map]");
-    expect(await texts("#x-report")).toEqual([expect.not.stringContaining("every check ran again")]);
+    await js("openItem('decision-twice')"); expect(await texts("#x-sheet .opt b")).toEqual(["Not chosen", "Not chosen"]);
+    await click("[data-k=view-map]"); expect(await texts("#x-report")).toEqual([expect.not.stringContaining("every check ran again")]);
     expect(await js("window.owned === undefined && !document.querySelector('img, main script')")).toBe(true);
-    expect(await js("[...new Set([...document.links].map((a) => a.protocol))]")).toEqual(["http:"]);
+    expect(await js("[...new Set([...document.links].map((a) => a.protocol))].sort()")).toEqual(["http:", "https:"]);
   });
 
   test("a failed refresh keeps the last data and says so, and new data keeps the reader's place", async () => {
@@ -214,7 +212,9 @@ describe.skipIf(!browser)("in a real browser", () => {
       expect(await look()).toEqual(before);
       expect(Math.abs((await top("#x-report")) - place)).toBeLessThanOrEqual(1);
     }
-    await open({ "dag.json": { title: "Without that step" } });
+    host = hot('data: { ui: { open: [], show: 25, item: "site-tests" }, left: 0 }'); await open(example); // an older page's state
+    expect(await js("[$('stale').hidden, $('sheet').hidden, $('q').value, document.querySelectorAll('.dec').length]")).toEqual([true, true, "", 12]);
+    host = hot(`data: ${state}`); await open({ "dag.json": { title: "Without that step" } });
     expect(await js("$('sheet').hidden && $('stale').hidden")).toBe(true);
   });
 });

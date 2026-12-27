@@ -132,7 +132,9 @@ so_ok "stop: ends the lead" grep -q "^two: stopped" "$S/o.out"
 so_ok "stop: its process is gone" so_gone "$pid"
 so_ok "stop: so is a command in a session of its own" so_gone "$child"
 
-mv "$S/tree" "$S/removed"; so_as "" "$LEAD" status; cp "$S/o.out" "$S/table"; so_as "" "$LEAD" status --json
-so_ok "status: an ended lane whose folder is gone is only counted, and stays in --json" bash -c '! grep -qE "^(one|two) " "$0" && [ "$(tail -1 "$0")" = "$(jq length "$1") finished lanes not shown" ] && jq -e "map(.lane) | contains([\"one\", \"two\"])" "$1"' "$S/table" "$S/o.out"
+mv "$S/tree" "$S/removed"; mv "$H/leads/two/seen" "$S/seen"; so_as "" "$LEAD" status
+so_ok "status: an end not told yet stays in sight without its folder" grep -q "^two  *ended" "$S/o.out"
+mv "$S/seen" "$H/leads/two/seen"; so_as "" "$LEAD" status; cp "$S/o.out" "$S/table"; so_as "" "$LEAD" status --json
+so_ok "status: an ended lane whose folder is gone is only counted, and stays in --json" bash -c '! grep -qE "^(one|two) " "$0" && [ "$(tail -1 "$0")" = "$(jq length "$1") finished lanes not shown" ] && jq -e "map(select(.gone).lane) | contains([\"one\", \"two\"])" "$1"' "$S/table" "$S/o.out"
 [ "$FAILED" -eq 0 ] && echo "all ok"
 exit "$FAILED"

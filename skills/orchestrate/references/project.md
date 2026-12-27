@@ -97,7 +97,7 @@ Write `report.json`; it appears on the same page. Once published, correct it, ne
 
 - Is each promise kept (`yes`, `partly`, `no`), and how do we know? What is still simulated?
 - What went well, what went badly, what is left?
-- Time and API-equivalent cost per lane. `LEAD status` has the cost.
+- Time and API-equivalent cost per lane. `LEAD status --json` has the cost.
 - What the audit could not rerun.
 
 The page itself lists the architecture decisions, then all the others. Accepting a promise that is not fully kept is the owner's choice: put it to them, never write it as done.

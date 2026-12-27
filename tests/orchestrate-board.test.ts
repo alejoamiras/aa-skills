@@ -99,6 +99,8 @@ const BAD_DECISIONS: [string, unknown, string][] = [
   ["a misspelt field", { ...decision, revist: "x" }, "unknown field revist"],
   ["an id of the caller's", { ...decision, id: "key-storage" }, "this command sets them"],
   ["a name of one word", { ...decision, name: "Keys" }, "name: two to four"],
+  ["a name with a word of signs", { ...decision, name: "Storage !!!" }, "name: two to four"],
+  ["a name that makes an account's name", { ...decision, name: "Spare Two" }, "account's name"],
   ["a name that is a sentence", { ...decision, name: "Where we keep the key" }, "name: two to four"],
   ["a long name", { ...decision, name: "Cryptographic key storage policy" }, "name: two to four"],
   ["a name of codes", { ...decision, name: "R6 E1" }, "name: two to four"],
@@ -152,7 +154,7 @@ const BAD_DAGS: [string, (d: Dag) => void, string][] = [
   ["a repeated id", (d) => { node(d, "lost-code").id = "waiting-list"; }, "id waiting-list: used twice"],
   ["a part with a step's id", (d) => { node(d, "account-view").id = "waiting-list"; }, "id waiting-list: used twice"],
   ["a track with a promise's id", (d) => { d.tracks[0].id = d.promises[0].id; }, `id one-holder-a-day: used twice`],
-  ...["R6", "r6", "site-tests.1", "Lost-code", "lost--code", "lost_code", "project", "a-very-long-name-for-one-small-step-of-it"]
+  ...["R6", "r6", "site-tests.1", "Lost-code", "lost--code", "lost_code", "project", "decision-date-picker", "x-report", "a-very-long-name-for-one-small-step-of-it"]
     .map((id): [string, (d: Dag) => void, string] => [`the id ${id}`, (d) => { node(d, "lost-code").id = id; }, `id ${id}: a few lower-case words`]),
   ["a promise named by a code", (d) => { d.promises[0].id = "P1"; }, "id P1: a few lower-case words"],
   ["a title too long for its box", (d) => { node(d, "lost-code").title = "x".repeat(41); }, "lost-code: title: missing, or over 40"],
@@ -183,7 +185,9 @@ const BAD_DAGS: [string, (d: Dag) => void, string][] = [
   ["a dropped step with a part under way", (d) => { node(d, "site-tests").status = "dropped"; }, "site-tests: dropped while its part waiting-list-view is working"],
   ["a part started before what its step needs", (d) => { waits(d); Object.assign(node(d, "account-view"), { status: "working", needs: [] }); }, "site-tests: its part account-view started while real-locker is not done"],
   ["a dropped part taken up before what its step needs", (d) => { waits(d); node(d, "reminder-view").status = "working"; }, "site-tests: its part reminder-view started while real-locker is not done"],
-  ["parts that disappear", (d) => { node(d, "site-tests").parts = null; }, "sign-in-view: gone since the last build"],
+  ["parts that disappear", (d) => { node(d, "site-tests").parts = null; }, "sign-in-view: gone from site-tests since the last build"],
+  ["a part moved to another step", (d) => { node(d, "phone-checks").parts.push(node(d, "site-tests").parts.pop()); }, "account-view: gone from site-tests since the last build"],
+  ["a published step's id given to a part", (d) => { d.nodes = d.nodes.filter((x: Dag) => x.id !== "text-reminders"); node(d, "account-view").id = "text-reminders"; }, "text-reminders: gone since the last build"],
   ["a planned step with a part under way", (d) => { node(d, "site-tests").status = "planned"; }, "site-tests: planned, but its part sign-in-view has started"],
   ["a misspelt field at the top", (d) => { d.needsOwner = d.needs_owner; }, "unknown field needsOwner"],
   ["a tier on a research node", (d) => { node(d, "locker-limits").tier = "light"; }, "locker-limits: tier"],
@@ -209,13 +213,17 @@ test("build refuses, says why, and leaves the last good site alone", () => {
   const logs: [string[], string][] = [
     [['{"id":"where-to-start"'], "line 1: not JSON"],
     [[lines[0].replace("where-to-start", "start"), ...lines.slice(1)], "line 1: its id is not where-to-start"],
-    [[...lines.slice(0, 2), ...lines.slice(3)], "decision who-creates-locker-codes: gone since the last build"],
-    [[lines[0].replace("A path that works", "A path that shines"), ...lines.slice(1)], "decision where-to-start: changed since the last build"],
+    [[...lines.slice(0, 2), ...lines.slice(3)], "decision who-creates-locker-codes: gone, moved or changed since the last build"],
+    [[lines[1], lines[0], ...lines.slice(2)], "decision where-to-start: gone, moved or changed"],
+    [[lines[0].replace("A path that works", "A path that shines"), ...lines.slice(1)], "decision where-to-start: gone, moved or changed"],
   ];
   for (const [kept, why] of logs) {
     writeFileSync(join(f, "decisions.jsonl"), kept.join("\n") + "\n");
     expect(build(f).err).toContain(why);
   }
+  writeFileSync(join(f, "decisions.jsonl"), "");
+  expect(board(["decide", f], JSON.stringify({ ...decision, name: "Where to start" })).err).toContain("decision where-to-start: gone");
+  expect(readFileSync(join(f, "decisions.jsonl"), "utf8")).toBe("");
   expect(readFileSync(join(f, "site/dag.json"), "utf8")).toBe(good);
 });
 
