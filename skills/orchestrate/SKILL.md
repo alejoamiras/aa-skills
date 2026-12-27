@@ -17,11 +17,12 @@ You keep the owner's work moving: split it, start leads, decide, merge, report. 
 
 - `state.md`, kept current: the goal, the owner's standing answers, the lanes, what waits on the owner or the panel.
 - `log.md`: dated lines, only added. Write the line, then act, so a restart repeats nothing.
-- `decisions.jsonl`, `briefs/<lane>.md`, `leads/<lane>/`, `panel/<n>.md` with each answer, `projects/<slug>/`.
+- `panel/<n>.md`: a question to the panel. Save each answer beside it as it comes in (`panel/<n>-codex.md` and so on), the Claude member's too: a restart loses what is only in the session.
+- `decisions.jsonl`, `briefs/<lane>.md`, `leads/<lane>/`, `projects/<slug>/`.
 
 ## Start
 
-If `state.md` exists, go to Resume.
+If `state.md` exists, go to Resume. The orchestrator before this skill left its home in `~/.cache/orchy/<owner>-<repo>/`: read the end of its `notes.md` for what was decided and what was open, and write nothing there.
 
 1. Read the repository's instructions and lessons. Run `agents-usage`.
 2. Send cheap subagents in parallel to read the code and the docs of what it uses. Model: `"$(cd -P ~/.claude/skills/orchestrate/../../lib && pwd -P)/models.sh" protocol.recon.model`.

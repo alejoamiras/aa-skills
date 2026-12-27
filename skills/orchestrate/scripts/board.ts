@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // The orchestrator's decisions log and project page. page/example/ holds a valid record of every kind.
-//   board.ts decide <folder> [file]            checks one decision (stdin without a file), gives it the next id and the
-//                                              time, and appends it to <folder>/decisions.jsonl
+//   board.ts decide <folder> [file]            checks one decision (stdin without a file), sets its id (its name as words
+//                                              with hyphens) and the time, appends it to <folder>/decisions.jsonl
 //   board.ts build <folder> [--page <file>]    checks dag.json, decisions.jsonl and report.json (if present), writes
 //                                              site/ and prints the files that changed since the last build
 // Exit 1 lists every problem and changes nothing; exit 2 is a wrong call.
@@ -15,7 +15,7 @@ type Rec = Record<string, any>;
 const PAGE = join(import.meta.dir, "../page/index.html");
 const FAMILIES = ["codex", "claude", "gemini"];
 const KINDS = ["planning", "architecture", "product", "security", "spend"];
-const DECISION_KEYS = "id at lane kind question options choice why by votes undo revisit replaces".split(" ");
+const DECISION_KEYS = "id at name lane kind question options choice why by votes undo revisit replaces".split(" ");
 const PART_KEYS = "id title needs gate status note worker tier eta started finished evidence".split(" ");
 const NODE_KEYS = [...PART_KEYS, "track", "kind", "intent", "parts"];
 const DAG_KEYS = "title goal promises start approved needs_owner tracks nodes updated".split(" ");
@@ -29,6 +29,7 @@ const time = (x: unknown): x is string =>
   typeof x === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(x) && !Number.isNaN(Date.parse(x));
 const oneOf = (x: unknown, all: string[]) => typeof x === "string" && all.includes(x);
 const begun = (x: any) => oneOf(x?.status, ["working", "done"]) || x?.started != null;
+const isId = (x: unknown): x is string => typeof x === "string" && x.length <= 40 && /^(?=.*[a-z]{3})[a-z0-9]+(-[a-z0-9]+)*$/.test(x);
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
 function json(file: string): any {
@@ -61,13 +62,28 @@ function privateText(where: string, value: unknown): string[] {
   ];
 }
 
+const inWords = (name: unknown) =>
+  String(name).normalize("NFKD").replace(/[\p{M}'’]/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+// Only a decision that replaces the one with its name finds the id taken: decisionProblems refuses any other.
+function decisionId(d: Rec, earlier: Rec[]): string {
+  const id = inWords(d.name);
+  const taken = (x: string) => earlier.some((e) => e?.id === x);
+  if (!taken(id)) return id;
+  for (let n = 2; ; n++) if (!taken(`${id}-${n}`)) return `${id}-${n}`;
+}
+
 function decisionProblems(d: unknown, earlier: Rec[]): string[] {
   if (!obj(d)) return ["a decision is one JSON object"];
   const p: string[] = [];
   const need = (ok: boolean, why: string) => { if (!ok) p.push(why); };
   const ids = list(d.options).map((o) => o?.id);
   for (const k of Object.keys(d)) need(DECISION_KEYS.includes(k), `unknown field ${k}`);
-  need(typeof d.lane === "string" && /^[A-Za-z0-9][\w.-]*$/.test(d.lane), "lane: project, or the id of a node or a lane");
+  const words = text(d.name) ? d.name.match(/\S*[a-z0-9]\S*/gi)?.length ?? 0 : 0;
+  need(words >= 2 && words <= 4 && d.name.length <= 30 && isId(inWords(d.name)), 'name: two to four plain words, at most 30 characters, such as "Date picker"');
+  const same = earlier.findLast((e) => inWords(e?.name) === inWords(d.name)) ?? earlier.find((e) => e?.id === inWords(d.name));
+  need(!same || d.replaces === same.id, `name: ${same?.id} has it already; choose another, or replace that decision`);
+  need(typeof d.lane === "string" && /^[A-Za-z0-9][\w.-]*$/.test(d.lane), "lane: project, or the id of a step, a part or a lane");
   need(oneOf(d.kind, KINDS), `kind: one of ${KINDS.join(", ")}`);
   need(oneOf(d.by, ["panel", "owner", "open"]), "by: panel, owner or open");
   need(oneOf(d.undo, ["cheap", "costly", "one-way"]), "undo: cheap, costly or one-way");
@@ -105,13 +121,18 @@ function readDecisions(folder: string): Rec[] {
     let d: any;
     try { d = JSON.parse(line); } catch { problems.push(`decisions.jsonl line ${i + 1}: not JSON`); continue; }
     const bad = decisionProblems(d, all);
-    if (d?.id !== `D${all.length + 1}`) bad.push(`its id is not D${all.length + 1}`);
+    if (obj(d) && d.id !== decisionId(d, all)) bad.push(`its id is not ${decisionId(d, all)}`);
     if (!time(d?.at)) bad.push("at: not a UTC time");
     problems.push(...bad.map((b) => `decisions.jsonl line ${i + 1}: ${b}`));
     all.push(d);
   }
   refuse(problems);
   return all;
+}
+
+// The log only grows: what is published stays at its place.
+function rewritten(log: Rec[], published: Rec[]): string[] {
+  return published.flatMap((old, i) => (Bun.deepEquals(log[i], old) ? [] : [`decision ${old.id}: gone, moved or changed since the last build; put it back, and log one that replaces it`])).slice(0, 1);
 }
 
 // Two decisions logged at once would take the same id, and two builds could publish one's steps with the other's decisions.
@@ -133,8 +154,9 @@ async function decide(folder: string, file?: string) {
     const earlier = readDecisions(folder);
     const problems = decisionProblems(d, earlier);
     if (obj(d) && ("id" in d || "at" in d)) problems.push("id and at: leave them out, this command sets them");
-    refuse([...problems, ...privateText("the decision", d)]);
-    const id = `D${earlier.length + 1}`;
+    const out = join(folder, "site", "decisions.json");
+    const id = decisionId(obj(d) ? d : {}, earlier);
+    refuse([...problems, ...rewritten(earlier, existsSync(out) ? json(out) : []), ...privateText("the decision", [id, d])]);
     const log = join(folder, "decisions.jsonl");
     // An editor may have dropped the last newline.
     const cut = existsSync(log) && !/(^|\n)$/.test(readFileSync(log, "utf8"));
@@ -161,7 +183,7 @@ function itemProblems(id: string, n: Rec, items: Map<string, Rec>, keys: string[
   const need = (ok: boolean, why: string) => { if (!ok) p.push(`${id}: ${why}`); };
   const running = n.status === "working" || n.status === "done";
   for (const k of Object.keys(n)) need(keys.includes(k), `unknown field ${k}`);
-  need(text(n.title), "title: missing");
+  need(text(n.title) && n.title.length <= 40, "title: missing, or over 40 characters");
   need(oneOf(n.status, ["planned", "working", "blocked", "done", "dropped"]), `unknown status ${n.status}`);
   need(n.tier == null || (build && oneOf(n.tier, ["none", "light", "mid", "deep"])), "tier: none, light, mid or deep, and only where something is built");
   need(n.note == null || (typeof n.note === "string" && n.note.length <= 160), "note: at most 160 characters, what is true now");
@@ -186,16 +208,18 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
   const nodes = new Map<string, Rec>(list(dag.nodes).map((n) => [n.id, n]));
   const steps = list(dag.nodes).flatMap((n) => [n, ...list(n.parts)]).map((x) => x?.id);
   const ids = [...steps, ...list(dag.tracks).map((x) => x?.id), ...list(dag.promises).map((x) => x?.id)];
-  for (const [i, id] of ids.entries()) need(text(id) && ids.indexOf(id) === i, `id ${id}: missing or used twice`);
-  for (const id of steps) need(!/^D\d+$/.test(id), `id ${id}: D and a number names a decision`);
+  for (const [i, id] of ids.entries()) { // project is the lane of a decision about all of it; the page's own addresses start with decision- and x-
+    need(isId(id) && !/^(project$|decision-|x-)/.test(id), `id ${id}: a few lower-case words joined by hyphens, at most 40 characters; not "project", and not starting with "decision-" or "x-"`);
+    need(ids.indexOf(id) === i, `id ${id}: used twice`);
+  }
   for (const k of Object.keys(dag)) need(DAG_KEYS.includes(k), `unknown field ${k}`);
   need(text(dag.title) && text(dag.goal) && list(dag.tracks).every((t) => text(t?.title)), "title, goal, or a track's title: missing");
   need(list(dag.promises).length > 0 && [...dag.promises].every((x: any) => text(x?.text)), "promises: at least one, each with its text");
   const started = (s: any) => text(s?.repo) && /^[0-9a-f]{40}$/.test(s?.commit);
   need(list(dag.start).length > 0 && dag.start.every(started), "start: each repository with its full starting commit");
   need(dag.approved == null || (oneOf(dag.approved.by, ["owner", "panel"]) && time(dag.approved.at)), "approved: by (owner or panel) and at");
-  const waits = (w: any) => text(w?.what) && time(w.since) && Array.isArray(w.blocks) && w.blocks.every((b: any) => steps.includes(b));
-  need(dag.needs_owner == null || (Array.isArray(dag.needs_owner) && dag.needs_owner.every(waits)), "needs_owner: a list, each with what, since, and blocks (steps or parts)");
+  const waits = (w: any) => text(w?.what) && w.what.length <= 80 && time(w.since) && Array.isArray(w.blocks) && w.blocks.every((b: any) => steps.includes(b));
+  need(dag.needs_owner == null || (Array.isArray(dag.needs_owner) && dag.needs_owner.every(waits)), "needs_owner: a list, each with what (at most 80 characters), since, and blocks (steps or parts)");
   for (const [id, n] of nodes) {
     const bad = (ok: boolean, why: string) => need(ok, `${id}: ${why}`);
     p.push(...itemProblems(id, n, nodes, NODE_KEYS, n.kind === "build"));
@@ -208,16 +232,12 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
     bad(n.kind !== "build" || dag.approved != null || ![n, ...list(n.parts)].some(begun), "begun before the graph is approved");
     const parts = new Map<string, Rec>(list(n.parts).map((x) => [x?.id, x]));
     const unmet = list(n.needs).filter((m) => nodes.has(m) && !oneOf(nodes.get(m)?.status, ["done", "dropped"]));
-    const before = list(last?.dag.nodes).flatMap((o) => list(o.parts)).filter(begun).map((x) => x.id);
     for (const [pid, x] of parts) {
-      if (!obj(x) || !text(id) || !new RegExp(`^${RegExp.escape(id)}\\.\\d+$`).test(pid)) {
-        p.push(`${pid}: a part's id is its step's, a dot and a number (${id}.1)`);
-        continue;
-      }
+      if (!obj(x)) { p.push(`${id}: a part is not an object`); continue; }
       p.push(...itemProblems(pid, x, parts, PART_KEYS, n.kind === "build"));
       bad(!oneOf(n.status, ["done", "dropped"]) || oneOf(x.status, ["done", "dropped"]), `${n.status} while its part ${pid} is ${x.status}`);
       // Work already begun goes on when what it needs is reopened; nothing new starts.
-      bad(unmet.length === 0 || !begun(x) || before.includes(pid), `its part ${pid} started while ${unmet.join(", ")} is not done`);
+      bad(unmet.length === 0 || !begun(x) || list(last?.dag.nodes).some((o) => list(o.parts).some((q) => q.id === pid && begun(q))), `its part ${pid} started while ${unmet.join(", ")} is not done`);
       bad(n.status !== "planned" || (oneOf(x.status, ["planned", "dropped"]) && x.started == null), `planned, but its part ${pid} has started`);
     }
   }
@@ -232,7 +252,8 @@ function dagProblems(dag: unknown, decisions: Rec[], last: { dag: Rec; decisions
   const fresh = inForce.filter((d) => !last?.decisions.some((x) => x.id === d.id));
   for (const old of list(last?.dag.nodes)) {
     const n = nodes.get(old.id);
-    for (const id of [old.id, ...list(old.parts).map((x) => x.id)]) need(steps.includes(id), `${id}: gone since the last build; mark it dropped instead`);
+    need(!!n, `${old.id}: gone since the last build; mark it dropped instead`);
+    for (const { id } of list(old.parts)) need(list(n?.parts).some((x) => x?.id === id), `${id}: gone from ${old.id} since the last build; mark it dropped there instead`);
     const settled = !n || !text(old.gate) || n.gate === old.gate || fresh.some((d) => d.lane === old.id);
     need(settled, `${old.id}: its gate changed, and no settled decision with the lane ${old.id} was logged since the last build`);
   }
@@ -267,6 +288,7 @@ function build(folder: string, page: string) {
   const gone = !reported && existsSync(join(site, "report.json"));
   refuse([
     ...dagProblems(dag, decisions, last),
+    ...rewritten(decisions, existsSync(lastDecisions) ? json(lastDecisions) : []),
     ...(reported ? reportProblems(report, dag) : []),
     ...(gone ? ["report.json was published and is gone: put it back, corrected"] : []),
     ...privateText("the project's files", [dag, decisions, report]),
