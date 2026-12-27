@@ -914,7 +914,7 @@ function closeSheet(back) {
 // Brings a step's box out from under the sheet, and with it the next column when both fit.
 function reveal(s) {
   if (!G || phone.matches) return;
-  const a = box(s.el), view = box(scroller), edge = Math.min(view.right, sheet.offsetLeft) - 12, left = view.left + 150, next = s.kids.length ? a.width + GAP : 0;
+  const a = box(s.el), view = box(scroller), edge = (sheet.hidden ? view.right : Math.min(view.right, sheet.offsetLeft)) - 12, left = view.left + 150, next = s.kids.length ? a.width + GAP : 0;
   const right = edge - next - a.width < left ? edge : edge - next;
   if (a.left < left || a.right > right) scroller.scrollLeft += Math.min(a.right - right, a.left - left);
 }

@@ -104,8 +104,8 @@ describe.skipIf(!browser)("in a real browser", () => {
     const arrow = 'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))';
     await js(`document.querySelector(".node").focus(), ${arrow}, draw(...data), ${arrow}`);
     expect(await js("[...document.querySelectorAll('.node')].filter((e) => e.tabIndex === 0).map((e) => e === document.activeElement)")).toEqual([true]);
-    await js("$('scroll').scrollLeft = 0, G.shown.find((s) => s.x > 900 && s.x + G.w < G.room).el.focus()"); await view.resize(900, 800); await settle();
-    expect(await js("box(document.activeElement).right <= box($('scroll')).right")).toBe(true);
+    await js("closeSheet(), $('scroll').scrollLeft = 0, G.shown.find((s) => s.x > 900 && s.x + G.w < G.room).el.focus()"); await view.resize(900, 800); await settle();
+    expect(await js("box(document.activeElement).right <= box($('scroll')).right && box(document.activeElement).left > 400")).toBe(true);
   });
 
   test("the decisions: architecture first, then the rest, with search, pills and more on demand", async () => {
