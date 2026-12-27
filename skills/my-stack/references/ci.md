@@ -108,8 +108,8 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/gitleaks.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
           echo "$SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
-      # all of HEAD's history: a commit range is invalid on a branch's first push
-      - run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts=HEAD'
+      # all of HEAD's history: a commit range is invalid on a branch's first push. git log shows no merge's diff unless asked
+      - run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="--diff-merges=first-parent HEAD"'
 ```
 
 ### Reusable workflow template

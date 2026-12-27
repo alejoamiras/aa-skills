@@ -17,10 +17,11 @@ The promote conventions, each with its reason:
 - **One workflow, `release.yml`** (`release-<target>.yml` when there are several): release-please, the publish jobs, each in its environment, and the back-sync.
 - **PR titles** `chore(release): promote dev to main` and `chore(release): sync main into dev`, so each merge commit says what it is and passes commitlint.
 
-The rulesets and an environment: run the calls of the repository's own shape. `<app-id>` is the release App's id. `checks` holds the required check names. Read them from green runs before a ruleset requires them, because a required name that no run reports blocks every pull request: `gh workflow run <workflow>.yml --ref <trunk>` for each PR gate, the secret scan included, then `gh run watch <id> --exit-status`.
+The rulesets and an environment: run the calls of the repository's own shape. `<app-id>` is the release App's id. `checks` holds the required check names. Read them from green runs before a ruleset requires them, because a required name that no run reports blocks every pull request: `gh workflow run <workflow>.yml --ref <trunk>` for each PR gate, the secret scan included, then `gh run watch <id> --exit-status` on the run it started, whose `headSha` is the trunk's head.
 
 ```sh
-checks=$(for id in <run-id>...; do gh run view "$id" --json jobs --jq '.jobs[].name'; done)   # one name per line
+checks=$(set -o pipefail; for id in <run-id>...; do gh run view "$id" --json jobs --jq '.jobs[].name' || exit 1; done | sort -u) \
+  || echo "STOP: a run could not be read, so checks is incomplete"
 rules() { # rules <methods json> <strict>: the pull-request and status-check rules of a branch ruleset
   printf '%s\n' "$checks" | jq -R '{context: .}' | jq -s --argjson m "$1" --argjson strict "$2" '[
     {type: "pull_request", parameters: {allowed_merge_methods: $m, required_approving_review_count: 0,

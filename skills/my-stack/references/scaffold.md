@@ -465,12 +465,12 @@ The owner settles the name, the visibility (private first) and the public descri
 4. `gitleaks dir . --redact --no-banner` and `gitleaks git --redact --no-banner` find nothing.
 
 ```bash
-gh repo create <owner>/<name> --<visibility> --description "<description>" --source . --remote origin --push
+gh repo create <owner>/<name> --<visibility> --description "<description>" --source . --remote origin
+# public: restrict pull requests here, before anything is pushed (below)
 git ls-remote origin                   # origin takes gh's git_protocol; plain git must be able to read it
+git push -u origin HEAD
 ```
 
-When the push fails after the repository exists, push again; never create it twice.
-
-**Public repository: collaborator-only pull requests.** As soon as it is public on GitHub, even when the push failed, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
+**Public repository: collaborator-only pull requests.** Before that push, or as soon as a private repository turns public, run the command in [`SKILL.md`](../SKILL.md) § Adversarial / safety considerations.
 
 Once the gates have run green, require their checks with a ruleset (`references/releases.md`).

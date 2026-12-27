@@ -25,8 +25,8 @@ canary() {
 PL="$T/planted"; mkdir -p "$T/ros/acct-zz" "$T/cdx/acct-yy" "$PL/sub"; echo acct-zz > "$PL/sub/g.md"
 printf 'acct-zz\n\0\n' > "$PL/n.md"
 printf '%s\n' 'acct-zz=zz.label' 'main=slot.label' 'acct-gone=gone.label' '=nokey.label' '../planted=up.label' 'acct-zz' 'lone.label' > "$T/ros/labels.conf"
-printf '%s\n' 'CLAUDE_ACCOUNT=acct-zz' 'it ran on zz.label.' 'acct-yy in /home/x' 'acct-zzz, zzxlabel, slot.label, gone.label, nokey.label, up.label and lone.label name no account' > "$PL/a.md"
-want=$(printf '%s\n' "$PL/a.md:1:CLAUDE_ACCOUNT=acct-zz" "$PL/a.md:2:it ran on zz.label." "$PL/a.md:3:acct-yy in /home/x" "$PL/n.md:1:acct-zz" "$PL/sub/g.md:1:acct-zz" | sort)
+printf '%s\n' 'CLAUDE_ACCOUNT=acct-zz' 'it ran on zz.label.' 'CODEX_ACCOUNT=acct-yy' 'cd /home/x' 'acct-zzz, zzxlabel, slot.label, gone.label, nokey.label, up.label and lone.label name no account' > "$PL/a.md"
+want=$(printf '%s\n' "$PL/a.md:1:CLAUDE_ACCOUNT=acct-zz" "$PL/a.md:2:it ran on zz.label." "$PL/a.md:3:CODEX_ACCOUNT=acct-yy" "$PL/a.md:4:cd /home/x" "$PL/n.md:1:acct-zz" "$PL/sub/g.md:1:acct-zz" | sort)
 o=$(canary "$T/ros" "$T/cdx" "$PL" | sort) && [ "$o" = "$want" ] ||
   { echo "FAIL: the canary did not match exactly a roster key and a label: $o" >&2; exit 1; }
 rc=0; canary "$T/ros" "$T/no-roster" "$PL" "$T/absent.md" > /dev/null 2>&1 || rc=$?
