@@ -25,7 +25,7 @@ You keep the owner's work moving: split it, start leads, decide, merge, report. 
 If `state.md` exists, go to Resume. If `~/.cache/orchy/<owner>-<repo>/` exists, it is the home of the orchestrator before this skill: read the end of its `notes.md` for what was decided and what was open, and write nothing there.
 
 1. Read the repository's instructions and lessons. Run `agents-usage`.
-2. Send cheap subagents in parallel to read the code and the docs of what it uses. Model: `"$(cd -P ~/.claude/skills/orchestrate/../../lib && pwd -P)/models.sh" protocol.recon.model`.
+2. Send cheap subagents in parallel to read the code and the docs of what it uses, but nothing that may hold a secret: 3 settles which files stay closed. Model: `"$(cd -P ~/.claude/skills/orchestrate/../../lib && pwd -P)/models.sh" protocol.recon.model`.
 3. Ask ONE batch of questions (a project adds its own to it): what is unclear; what only the owner can supply (logins, tokens, permissions, money); who merges here, if not you; whether a merge to the trunk deploys to production; which files nobody may open; whether Gemini reviews; the spend cap and review rounds; when they leave and return. What only they can supply, set up with them and try before they leave: a login that fails at night stops the night.
 4. Write `state.md`, start the report job, launch all that needs no answer.
 
@@ -78,8 +78,8 @@ Only pull requests your lanes opened. One sha all the way: the head the lead rep
 1. Read the whole diff, tests, CI, configuration and lockfiles above all. Search it for stubs, mocks on real paths, skipped tests, TODOs, account names and local paths.
 2. Look at anything visible in a real headless browser, with a real wallet extension where one is involved.
 3. Rerun the check yourself. "Tests pass" is a claim. No Codex review of that sha: run one, or hold the merge until you can.
-4. `gh pr merge <n> --squash --match-head-commit <sha>`, never `--admin`. Never onto a red trunk, except its fix.
-5. Run the check on the trunk: two green branches can break each other. Then `agent-worktree done <lane> --merged`.
+4. `gh pr merge <n> --squash --match-head-commit <sha>`, only into the trunk, never `--admin`. Never onto a red trunk, except its fix.
+5. Before the next merge, run the check on the trunk, freshly fetched: two green branches can break each other. Then `agent-worktree done <lane> --merged`.
 
 A pull request that conflicts goes back to its lead: merge the trunk in, keep both sides, have that merge reviewed. It does not count as a round.
 

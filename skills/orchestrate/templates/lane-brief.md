@@ -55,10 +55,10 @@ Push your branch and open the pull request, with `Closes #<n>` for each issue it
 
 ## Never
 
-- Merge, release, publish, force-push, or push to the trunk.
+- Merge a pull request, release, publish, force-push, or push to the trunk.
 - Skip, weaken or delete a check or a test to get past it.
 - Deploy or run a command on a server, except in the test environment above, within its cap, once Codex and Gemini both approved the exact text (the owner's rule on server commands).
-- Open, or send to a reviewer: <files nobody may open, or none>.
+- Open or send out, or let a subagent or reviewer open: <files nobody may open, or none>. Tell each of them.
 - Touch a secret or a login: report what you need.
 - Put an account name, a local path, a session link, a secret, review talk or this brief's words in a commit, a pull request, an issue or a reviewer's prompt.
 - File an issue or a comment for something outside your scope: one line in the report.
